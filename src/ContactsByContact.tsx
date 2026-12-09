@@ -133,7 +133,15 @@ export function ContactsByContact({
         <tbody>
           {result.rows.map((c, i) => (
             <tr key={i}>
-              <td>{c.name}</td>
+              <td>
+                {c.contactType === 'Recipient' ? (
+                  <a href={`/contact-detail?name=${encodeURIComponent(c.name)}&email=${encodeURIComponent(c.email)}`}>
+                    {c.name}
+                  </a>
+                ) : (
+                  c.name
+                )}
+              </td>
               <td>{c.phone}</td>
               <td>{c.email}</td>
               <td>{c.jobTitle}</td>

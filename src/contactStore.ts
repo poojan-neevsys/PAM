@@ -113,6 +113,30 @@ export interface ByContactResult {
   sourceBreakdown: { source: string; count: number }[];
 }
 
+export interface ContactDetailAssignment {
+  role: string;
+  fain: string;
+  projectPeriod: string;
+  pmsStatus: string;
+  startDate: string;
+  endDate: string;
+  status: string;
+  source: string;
+}
+
+export interface ContactDetail {
+  name: string;
+  email: string;
+  phone: string;
+  jobTitle: string;
+  recipients: string[];
+  departments: string[];
+  sources: string[];
+  lastUpdated: string;
+  assignments: ContactDetailAssignment[];
+  grantAssociations: { fain: string; role: string; projectPeriod: string; pmsStatus: string }[];
+}
+
 // ST-002 AC4: alphabetical within a role; AC3: ordered GMS, GMO, PO, PAO, AO, PI/PD.
 export function sortAssignments(list: Assignment[]): Assignment[] {
   const rank = (r: string) => {
@@ -149,7 +173,11 @@ export class ContactStore {
     if (!acols.some((c) => c.name === 'source')) {
       this.db.exec("ALTER TABLE grant_assignment ADD COLUMN source TEXT NOT NULL DEFAULT 'PAM'");
     }
-    const gcols = this.db.prepare('PRAGMA table_info(grant_record)').all() as unknown as { name: string }[];
+    // ST-005: last-updated stamp on assignments (empty until a writer records it).
+    if (!acols.some((c) => c.name === 'updated_at')) {
+      this.db.exec("ALTER TABLE grant_assignment ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+    }
+    const gcols =this.db.prepare('PRAGMA table_info(grant_record)').all() as unknown as { name: string }[];
     if (!gcols.some((c) => c.name === 'portfolio')) {
       this.db.exec("ALTER TABLE grant_record ADD COLUMN portfolio TEXT NOT NULL DEFAULT ''");
     }
@@ -228,6 +256,75 @@ export class ContactStore {
       sourceBreakdown: [...bySource.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([source, count]) => ({ source, count })),
+    };
+  }
+
+  // ST-005 AC1-AC3: detail for one recipient contact, identified by name and email.
+  getContactDetail(
+    name: string,
+    email: string,
+    scope: 'active' | 'all' = 'active',
+    today: string = new Date().toISOString().slice(0, 10)
+  ): ContactDetail | undefined {
+    const raw = this.db
+      .prepare(
+        `SELECT a.role AS role, a.phone AS phone, a.source AS source, a.start_date AS startDate, a.end_date AS endDate,
+                a.updated_at AS updatedAt, g.fain AS fain, g.status AS pmsStatus, g.recipient AS recipient, g.program_office AS programOffice
+         FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
+         WHERE a.name = ? AND a.email = ?
+         ORDER BY g.fain, a.id`
+      )
+      .all(name, email) as unknown as {
+      role: string;
+      phone: string;
+      source: string;
+      startDate: string;
+      endDate: string;
+      fain: string;
+      pmsStatus: string;
+      recipient: string;
+      programOffice: string;
+      updatedAt?: string;
+    }[];
+    const recipientRows = raw
+      .filter((r) => RECIPIENT_ROLES.includes(r.role))
+      .sort((x, y) => (x.fain < y.fain ? -1 : x.fain > y.fain ? 1 : 0));
+    if (recipientRows.length === 0) return undefined;
+    const first = recipientRows[0];
+    const uniq = (v: string[]) => [...new Set(v.filter((x) => x !== ''))].sort((x, y) => x.localeCompare(y));
+    const period = (r: { startDate: string; endDate: string }) =>
+      r.startDate === '' && r.endDate === '' ? '' : `${r.startDate} - ${r.endDate}`;
+    const statusOf = (r: { startDate: string; endDate: string }) =>
+      r.endDate !== '' && r.endDate < today ? 'Ended' : r.startDate !== '' && r.startDate > today ? 'Future' : 'Active';
+    const assignments = recipientRows
+      .map((r) => ({
+        role: r.role,
+        fain: r.fain,
+        projectPeriod: period(r),
+        pmsStatus: r.pmsStatus,
+        startDate: r.startDate,
+        endDate: r.endDate,
+        status: statusOf(r),
+        source: r.source,
+      }))
+      .filter((a) => scope === 'all' || a.status === 'Active');
+    return {
+      name,
+      email,
+      phone: first.phone,
+      jobTitle: uniq(recipientRows.map((r) => r.role)).join(', '),
+      recipients: uniq(recipientRows.map((r) => r.recipient)),
+      departments: uniq(recipientRows.map((r) => r.programOffice)),
+      sources: uniq(recipientRows.map((r) => r.source)),
+      // Latest recorded update across the contact's assignments; empty when none is recorded.
+      lastUpdated: recipientRows.map((r) => r.updatedAt ?? '').reduce((m, v) => (v > m ? v : m), ''),
+      assignments,
+      grantAssociations: recipientRows.map((r) => ({
+        fain: r.fain,
+        role: r.role,
+        projectPeriod: period(r),
+        pmsStatus: r.pmsStatus,
+      })),
     };
   }
 
