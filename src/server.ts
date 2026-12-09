@@ -19,9 +19,23 @@ import { demoTablesEmpty, seedDemoData } from './seed';
 import { isContactEditEnabled } from './featureFlags';
 import { htmlPage, PAM_CSS } from './layout';
 
+// Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
+function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
+  const [col, d] = (p.get('order') ?? '').split(':');
+  const sort = col === 'lastName' || col === 'email' ? col : p.get('sort') === 'email' && !col ? 'email' : 'firstName';
+  return { sort, dir: d === 'desc' ? 'desc' : 'asc' };
+}
+
 function render(
   store: ContactStore,
-  props: { mode?: 'add' | 'edit'; selectedId?: number; error?: string; query?: string; sort?: 'name' | 'email' }
+  props: {
+    mode?: 'add' | 'edit';
+    selectedId?: number;
+    error?: string;
+    query?: string;
+    sort?: 'firstName' | 'lastName' | 'email';
+    dir?: 'asc' | 'desc';
+  }
 ): string {
   const page = renderToStaticMarkup(
     createElement(ContactsPage, { contacts: store.list(), ...props })
@@ -104,7 +118,7 @@ export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): 
             mode: mode === 'add' || mode === 'edit' ? mode : undefined,
             selectedId: Number.isInteger(id) && id > 0 ? id : undefined,
             query: (url.searchParams.get('q') ?? '').slice(0, 100),
-            sort: url.searchParams.get('sort') === 'email' ? 'email' : 'name',
+            ...parseOrder(url.searchParams),
           })
         );
       }

@@ -3,12 +3,22 @@ import { DatabaseSync } from 'node:sqlite';
 export interface Contact {
   id: number;
   name: string;
+  firstName: string;
+  lastName: string;
   email: string;
 }
 
 export interface ContactInput {
   name: string;
   email: string;
+}
+
+// Combined name -> first word is the first name, the rest is the last name.
+export function splitName(full: string): { firstName: string; lastName: string } {
+  const t = full.trim();
+  const i = t.search(/\s/);
+  if (i < 0) return { firstName: t, lastName: '' };
+  return { firstName: t.slice(0, i), lastName: t.slice(i).trim().replace(/\s+/g, ' ') };
 }
 
 // Server-side validation; returns an error message or null.
@@ -272,6 +282,13 @@ export class ContactStore {
     if (!ccols.some((c) => c.name === 'organization')) {
       this.db.exec("ALTER TABLE contact ADD COLUMN organization TEXT NOT NULL DEFAULT ''");
     }
+    // Separate first/last name fields; existing combined names are split once.
+    for (const col of ['first_name', 'last_name']) {
+      if (!ccols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE contact ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
+    this.backfillNames();
     // ST-008 AC3: history for contact edits, kept even when the contact has no grant.
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS contact_history (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, event TEXT NOT NULL, created_at TEXT NOT NULL)'
@@ -428,8 +445,9 @@ export class ContactStore {
       // AC6: also keep the contact in the contact table so the Contacts page lists it.
       if (!this.hasPamContactRow(input.name.trim(), input.email.trim())) {
         this.db
-          .prepare('INSERT INTO contact (name, email, organization) VALUES (?, ?, ?)')
-          .run(input.name.trim(), input.email.trim(), recipient ?? input.organization.trim());
+          .prepare('INSERT INTO contact (name, email, organization, first_name, last_name) VALUES (?, ?, ?, ?, ?)')
+          .run(input.name.trim(), input.email.trim(), recipient ?? input.organization.trim(),
+            splitName(input.name).firstName, splitName(input.name).lastName);
       }
       // Roles are optional; a contact without roles is stored with an empty role.
       const roleList = input.roles.length > 0 ? [...new Set(input.roles)] : [''];
@@ -591,8 +609,8 @@ export class ContactStore {
           )
           .run(clean.name, clean.phone, clean.jobTitle, clean.department, clean.portalAccess ? 1 : 0, clean.comment, now, name, email);
         this.db
-          .prepare('UPDATE contact SET name = ?, organization = ? WHERE name = ? AND email = ?')
-          .run(clean.name, newOrg, name, email);
+          .prepare('UPDATE contact SET name = ?, organization = ?, first_name = ?, last_name = ? WHERE name = ? AND email = ?')
+          .run(clean.name, newOrg, splitName(clean.name).firstName, splitName(clean.name).lastName, name, email);
         if (rolesChanged) this.applyRoles(grants.map((x) => x.g), clean.name, email, newRoles, now);
       } else {
         this.db
@@ -873,20 +891,39 @@ export class ContactStore {
     return sortAssignments(rows);
   }
 
+  // Persists the split for rows written without first/last name (e.g. seeded after construction).
+  private backfillNames(): void {
+    const unsplit = this.db
+      .prepare("SELECT id, name FROM contact WHERE first_name = '' AND last_name = '' AND name <> ''")
+      .all() as unknown as { id: number; name: string }[];
+    const setSplit = this.db.prepare('UPDATE contact SET first_name = ?, last_name = ? WHERE id = ?');
+    for (const r of unsplit) {
+      const s = splitName(r.name);
+      setSplit.run(s.firstName, s.lastName, r.id);
+    }
+  }
+
   list(): Contact[] {
-    return this.db.prepare('SELECT id, name, email FROM contact ORDER BY name, id').all() as Contact[];
+    this.backfillNames();
+    const rows = this.db
+      .prepare('SELECT id, name, email, first_name AS firstName, last_name AS lastName FROM contact ORDER BY name, id')
+      .all() as unknown as Contact[];
+    // Rows written without split fields (e.g. seed data) fall back to splitting the combined name.
+    return rows.map((r) => (r.firstName === '' && r.lastName === '' ? { ...r, ...splitName(r.name) } : r));
   }
 
   add(input: ContactInput): void {
+    const s = splitName(input.name);
     this.db
-      .prepare('INSERT INTO contact (name, email) VALUES (?, ?)')
-      .run(input.name.trim(), input.email.trim());
+      .prepare('INSERT INTO contact (name, email, first_name, last_name) VALUES (?, ?, ?, ?)')
+      .run(input.name.trim(), input.email.trim(), s.firstName, s.lastName);
   }
 
   update(id: number, input: ContactInput): boolean {
+    const s = splitName(input.name);
     const result = this.db
-      .prepare('UPDATE contact SET name = ?, email = ? WHERE id = ?')
-      .run(input.name.trim(), input.email.trim(), id);
+      .prepare('UPDATE contact SET name = ?, email = ?, first_name = ?, last_name = ? WHERE id = ?')
+      .run(input.name.trim(), input.email.trim(), s.firstName, s.lastName, id);
     return Number(result.changes) > 0;
   }
 }
