@@ -143,9 +143,16 @@ export function createServer(store: ContactStore): http.Server {
         const name = (url.searchParams.get('name') ?? '').slice(0, 200);
         const email = (url.searchParams.get('email') ?? '').slice(0, 254);
         const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'active';
-        const detail = store.getContactDetail(name, email, scope);
+        const grantor = url.searchParams.get('type') === 'grantor';
+        const detail = store.getContactDetail(
+          name,
+          email,
+          scope,
+          new Date().toISOString().slice(0, 10),
+          grantor ? 'Grantor' : 'Recipient'
+        );
         if (!detail) return send(404, 'Not found');
-        const page = renderToStaticMarkup(createElement(ContactDetail, { detail, scope }));
+        const page = renderToStaticMarkup(createElement(ContactDetail, { detail, scope, grantor }));
         return send(
           200,
           `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contact Detail</title></head><body>${page}</body></html>`
