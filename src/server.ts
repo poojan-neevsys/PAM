@@ -17,7 +17,9 @@ import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
 import { demoTablesEmpty, seedDemoData } from './seed';
 import { isContactEditEnabled } from './featureFlags';
-import { htmlPage, PAM_CSS } from './layout';
+import { htmlPage, homeShell, PAM_CSS } from './layout';
+import { HomePage, PaymentRequestsPage, HOME_SCRIPT } from './Home';
+import type { HomeFilters, HomeSortKey } from './Home';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -107,6 +109,96 @@ export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): 
       // Shared stylesheet used by every page.
       if (req.method === 'GET' && url.pathname === '/pam.css') {
         return send(200, PAM_CSS, { 'Content-Type': 'text/css; charset=utf-8' });
+      }
+
+      // Home dashboard: every list and count is limited to grants assigned to the signed-in user.
+      if (req.method === 'GET' && (url.pathname === '/home' || url.pathname === '/home/export')) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
+        const filters: HomeFilters = {
+          q: q('q'), portfolio: q('portfolio'), region: q('region'), grantProgram: q('grantProgram'),
+          programOffice: q('programOffice'), gmo: q('gmo'), budgetEnd: q('budgetEnd'), projectEnd: q('projectEnd'),
+          noteTag: q('noteTag'), alert: q('alert'),
+        };
+        const [col, d] = q('order').split(':');
+        const keys: HomeSortKey[] = ['fain', 'alerts', 'recipient', 'grantProgram', 'programOffice', 'gmo', 'budgetPeriodEnd', 'projectPeriodEnd'];
+        const sort = (keys as string[]).includes(col) ? (col as HomeSortKey) : 'projectPeriodEnd';
+        const dir = d === 'desc' ? 'desc' : 'asc';
+        const all = store.listAssignedGrants(user.email);
+        const sortValue = (g: (typeof all)[number]): string => (sort === 'alerts' ? g.alerts.join(', ') : g[sort]);
+        const kw = filters.q.toLowerCase();
+        const grants = all
+          .filter((g) =>
+            (kw === '' || [g.fain, g.recipient, g.grantProgram, g.programOffice, g.gmo].some((v) => v.toLowerCase().includes(kw))) &&
+            (filters.portfolio === '' || g.portfolio === filters.portfolio) &&
+            (filters.region === '' || g.region === filters.region) &&
+            (filters.grantProgram === '' || g.grantProgram === filters.grantProgram) &&
+            (filters.programOffice === '' || g.programOffice === filters.programOffice) &&
+            (filters.gmo === '' || g.gmo === filters.gmo) &&
+            (filters.budgetEnd === '' || g.budgetPeriodEnd === filters.budgetEnd) &&
+            (filters.projectEnd === '' || g.projectPeriodEnd === filters.projectEnd) &&
+            (filters.noteTag === '' || g.noteTags.includes(filters.noteTag)) &&
+            (filters.alert === '' || g.alerts.includes(filters.alert)))
+          // Each column sorts by the value it displays (dates are ISO yyyy-mm-dd); FAIN breaks ties.
+          .sort((a, b) => (sortValue(a).localeCompare(sortValue(b)) || a.fain.localeCompare(b.fain)) * (dir === 'desc' ? -1 : 1));
+        if (url.pathname === '/home/export') {
+          const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+          const lines = [['FAIN', 'Alerts', 'Recipient', 'Grant Program', 'Program Office', 'GMM/MGM', 'Budget Period End Date', 'Project Period End Date'].map(cell).join(',')];
+          for (const g of grants) {
+            lines.push([g.fain, g.alerts.join('; '), g.recipient, g.grantProgram, g.programOffice, g.gmo, g.budgetPeriodEnd, g.projectPeriodEnd].map(cell).join(','));
+          }
+          return send(200, lines.join('\r\n') + '\r\n', {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="assigned-grants.csv"',
+          });
+        }
+        const page = renderToStaticMarkup(
+          createElement(HomePage, {
+            assignedCount: all.length,
+            paymentRequests: store.listAssignedPaymentRequests(user.email),
+            noted: /^\d{1,6}$/.test(url.searchParams.get('noted') ?? '') ? Number(url.searchParams.get('noted')) : undefined,
+            noteError: url.searchParams.get('noteError') === '1' ? 'Select at least one grant and enter a note of up to 2000 characters.' : undefined,
+            allGrants: all, grants, filters, sort, dir,
+          })
+        );
+        return send(200, homeShell('Home', page, `<script>${HOME_SCRIPT}</script>`));
+      }
+
+      // Full list of the user's assigned payment requests ("See All"); ?id= shows a single request.
+      if (req.method === 'GET' && url.pathname === '/payment-requests') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const id = url.searchParams.get('id');
+        const rows = store.listAssignedPaymentRequests(user.email).filter((r) => id === null || String(r.id) === id);
+        return send(200, homeShell('Payment Requests', renderToStaticMarkup(createElement(PaymentRequestsPage, { rows }))));
+      }
+
+      // Add PAM Note to Selected Grants; only grants assigned to the user are noted.
+      if (req.method === 'POST' && url.pathname === '/home/note') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+        let sameSite = false;
+        if (src) {
+          try {
+            sameSite = new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
+          } catch {
+            sameSite = false;
+          }
+        } else {
+          sameSite = req.headers['sec-fetch-site'] === 'same-origin';
+        }
+        if (!sameSite) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        const note = (body.get('note') ?? '').trim();
+        const tag = (body.get('tag') ?? '').trim();
+        const ids = body.getAll('sel').map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
+        if (note === '' || note.length > 2000 || tag.length > 50 || ids.length === 0) {
+          return send(303, '', { Location: '/home?noteError=1' });
+        }
+        const n = store.addPamNote(user.email, ids, note, tag);
+        return send(303, '', { Location: `/home?noted=${n}` });
       }
 
       if (req.method === 'GET' && url.pathname === '/') {
