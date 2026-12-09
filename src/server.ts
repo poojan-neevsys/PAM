@@ -5,6 +5,7 @@ import { ContactsPage } from './ContactsPage';
 import { ContactsByGrant } from './ContactsByGrant';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactStore, validateContact } from './contactStore';
+import { demoTablesEmpty, seedDemoData } from './seed';
 import { isContactEditEnabled } from './featureFlags';
 
 function render(
@@ -156,7 +157,9 @@ export function createServer(store: ContactStore): http.Server {
 }
 
 if (require.main === module) {
-  const store = new ContactStore(process.env.PAM_DB_PATH ?? 'pam.db');
+  const dbPath = process.env.PAM_DB_PATH ?? 'pam.db';
+  const store = new ContactStore(dbPath);
+  if (demoTablesEmpty(dbPath)) seedDemoData(dbPath);
   const port = Number(process.env.PORT ?? 3000);
   createServer(store).listen(port);
 }

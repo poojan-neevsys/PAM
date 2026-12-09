@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/server.js"
+    "seed": "node dist/seed.js",
+    "start":"node dist/server.js"
   },
   "dependencies": {
     "react": "^18.3.1",
