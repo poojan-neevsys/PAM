@@ -36,13 +36,19 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
         {!grantor && (
           <p>
             {/* ST-005 AC3: Edit is always present; D-011 keeps it inert where contact edits are off. */}
-            {/* No per-contact edit action exists yet (FR-CON-06), so Edit stays unavailable. */}
-            <button type="button" disabled aria-describedby="edit-off">Edit</button>{' '}
-            <span id="edit-off">
-              {isContactEditEnabled()
-                ? 'Editing this contact is not available yet.'
-                : 'Contact editing is currently turned off.'}
-            </span>
+            {/* ST-008: Edit opens Edit Recipient Contact when the contact edit switch is on. */}
+            {isContactEditEnabled() ? (
+              <form method="get" action="/recipient-contacts/edit">
+                <input type="hidden" name="name" value={detail.name} />
+                <input type="hidden" name="email" value={detail.email} />
+                <button type="submit">Edit</button>
+              </form>
+            ) : (
+              <>
+                <button type="button" disabled aria-describedby="edit-off">Edit</button>{' '}
+                <span id="edit-off">Contact editing is currently turned off.</span>
+              </>
+            )}
           </p>
         )}
       </section>

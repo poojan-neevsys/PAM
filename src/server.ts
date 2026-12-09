@@ -8,6 +8,8 @@ import { ContactsByContact } from './ContactsByContact';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardState } from './AddRecipientContact';
+import { EditRecipientContact } from './EditRecipientContact';
+import type { EditRecipientContactProps } from './EditRecipientContact';
 import { ContactStore, validateContact, validateRecipientContact } from './contactStore';
 import { demoTablesEmpty, seedDemoData } from './seed';
 import { isContactEditEnabled } from './featureFlags';
@@ -295,6 +297,49 @@ export function createServer(store: ContactStore): http.Server {
           return wrap({ step: 5, state, savedCount: new Set(state.grants).size });
         }
         return send(400, 'Bad request');
+      }
+
+      // ST-008: Edit Recipient Contact; refused while pam.feature.contactEdit is off.
+      if (url.pathname === '/recipient-contacts/edit' && (req.method === 'GET' || req.method === 'POST')) {
+        if (!isContactEditEnabled()) return send(404, 'Not found');
+        const page = (props: EditRecipientContactProps, status = 200) =>
+          send(
+            status,
+            `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Edit Recipient Contact</title></head><body>${renderToStaticMarkup(
+              createElement(EditRecipientContact, props)
+            )}</body></html>`
+          );
+        if (req.method === 'GET') {
+          const contact = store.getEditableContact(
+            (url.searchParams.get('name') ?? '').slice(0, 200),
+            (url.searchParams.get('email') ?? '').slice(0, 254)
+          );
+          if (!contact) return send(404, 'Not found');
+          return page({ contact });
+        }
+        const body = await readBody(req);
+        const name = body.get('origName') ?? '';
+        const email = body.get('origEmail') ?? '';
+        const current = store.getEditableContact(name, email);
+        if (!current) return send(404, 'Not found');
+        // Fields a non-PAM contact may not change are ignored by the store.
+        const input = {
+          name: body.get('name') ?? current.name,
+          phone: body.get('phone') ?? '',
+          jobTitle: body.get('jobTitle') ?? '',
+          department: body.get('department') ?? '',
+          portalAccess: body.get('portalAccess') === '1',
+          comment: body.get('comment') ?? '',
+          roles: body.getAll('roles').slice(0, 10),
+          organization: body.get('organization') ?? undefined,
+        };
+        const r = store.updateRecipientContact(name, email, input);
+        if (!r.ok) {
+          if (r.notFound) return send(404, 'Not found');
+          return page({ contact: { ...current, ...input, organization: input.organization ?? current.organization, roles: current.pamCreated ? input.roles : current.roles, name: current.pamCreated ? input.name : current.name }, errors: r.errors }, 400);
+        }
+        const saved = store.getEditableContact(input.name.trim() || name, email) ?? current;
+        return page({ contact: current.pamCreated ? saved : (store.getEditableContact(name, email) ?? current), saved: true });
       }
 
       const exportMatch =/^\/grants\/(\d+)\/export$/.exec(url.pathname);
