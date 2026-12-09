@@ -10,7 +10,11 @@ import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardState } from './AddRecipientContact';
 import { EditRecipientContact } from './EditRecipientContact';
 import type { EditRecipientContactProps } from './EditRecipientContact';
-import { ContactStore, validateContact, validateRecipientContact } from './contactStore';
+import { SendEmail, SEND_EMAIL_SCRIPT, fillPlaceholders, parseAddresses, isValidAddress, sanitizeHtml, htmlToText } from './SendEmail';
+import { smtpMailer } from './mailer';
+import type { Mailer } from './mailer';
+import type { EmailContact } from './SendEmail';
+import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
 import { demoTablesEmpty, seedDemoData } from './seed';
 import { isContactEditEnabled } from './featureFlags';
 import { htmlPage, PAM_CSS } from './layout';
@@ -43,12 +47,31 @@ fetch('/recipient-contacts/search?q='+encodeURIComponent(q)).then(function(r){re
 i.addEventListener('input',function(){clearTimeout(t);t=setTimeout(go,200);});
 })();`;
 
-function readBody(req: http.IncomingMessage): Promise<URLSearchParams> {
+// ST-009 AC1: the signed-in user. Identity headers set by the authenticating reverse proxy are
+// trusted only when PAM_TRUST_PROXY_AUTH=true (the proxy must strip client-supplied copies).
+// There is no static fallback identity: without a per-request principal the request is refused.
+function currentUser(req: http.IncomingMessage): { name: string; email: string } | undefined {
+  const trust = process.env.PAM_TRUST_PROXY_AUTH?.trim().toLowerCase() === 'true';
+  if (!trust) return undefined;
+  const hdr = (n: string) => {
+    const v = req.headers[n];
+    return (Array.isArray(v) ? v[0] : v ?? '').slice(0, 254).trim();
+  };
+  const email = hdr('x-pam-user-email');
+  const name = hdr('x-pam-user-name');
+  if (!isValidAddress(email) || name === '') return undefined;
+  return { name, email };
+}
+
+const escHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+function readBody(req: http.IncomingMessage, limit = 10_000): Promise<URLSearchParams> {
   return new Promise((resolve, reject) => {
     let data = '';
     req.on('data', (chunk) => {
       data += chunk;
-      if (data.length > 10_000) {
+      if (data.length > limit) {
         reject(new Error('too large'));
         req.destroy();
       }
@@ -58,7 +81,7 @@ function readBody(req: http.IncomingMessage): Promise<URLSearchParams> {
   });
 }
 
-export function createServer(store: ContactStore): http.Server {
+export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): http.Server {
   return http.createServer(async (req, res) => {
     const send = (status: number, body: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers });
@@ -335,6 +358,156 @@ export function createServer(store: ContactStore): http.Server {
         }
         const saved = store.getEditableContact(input.name.trim() || name, email) ?? current;
         return page({ contact: current.pamCreated ? saved : (store.getEditableContact(name, email) ?? current), saved: true });
+      }
+
+      // ST-009: Send Email form from Grant Detail (?grant=) or Recipient Detail (?recipient=).
+      if (url.pathname === '/send-email' && (req.method === 'GET' || req.method === 'POST')) {
+        const sender = currentUser(req);
+        if (!sender) return send(401, 'Sign in required.');
+        // CSRF: a POST must come from this site (Origin/Referer host matches, or Sec-Fetch-Site says same-origin).
+        if (req.method === 'POST') {
+          const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+          let sameSite = false;
+          if (src) {
+            try {
+              const h = new URL(src).host;
+              const hostHdr = (n: string) => {
+                const v = req.headers[n];
+                return (Array.isArray(v) ? v[0] : v ?? '').toLowerCase();
+              };
+              sameSite = h.toLowerCase() === hostHdr('host') || (hostHdr('x-forwarded-host') !== '' && h.toLowerCase() === hostHdr('x-forwarded-host'));
+            } catch {
+              sameSite = false;
+            }
+          } else {
+            sameSite = req.headers['sec-fetch-site'] === 'same-origin';
+          }
+          if (!sameSite) return send(403, 'Forbidden');
+        }
+        const posted = req.method === 'POST' ? await readBody(req, 200_000) : undefined;
+        const param = (k: string) => (posted ? posted.get(k) : url.searchParams.get(k));
+        const gid = Number(param('grant'));
+        const recipientName = (param('recipient') ?? '').slice(0, 200);
+        const grants =
+          Number.isInteger(gid) && gid > 0
+            ? [store.getGrant(gid)].filter((g): g is NonNullable<typeof g> => !!g)
+            : recipientName !== ''
+              ? store.listGrants().filter((g) => g.recipient === recipientName)
+              : [];
+        if (grants.length === 0) return send(404, 'Not found');
+        const byGrant = grants.length === 1 && Number.isInteger(gid) && gid > 0;
+        const assignments = grants.flatMap((g) => store.listAssignments(g.id));
+        const pick = (roles: string[]) => {
+          const seen = new Set<string>();
+          const out: EmailContact[] = [];
+          for (const a of assignments) {
+            const k = a.email.trim().toLowerCase();
+            if (!roles.includes(a.role) || k === '' || seen.has(k)) continue;
+            seen.add(k);
+            out.push({ name: a.name, email: a.email.trim(), role: a.role });
+          }
+          return out;
+        };
+        const recipientContacts = pick(['AO', 'PI/PD']);
+        const grantorContacts = pick(['GMS', 'GMO', 'PO', 'PAO']);
+        const templates = [
+          ...new Map(grants.flatMap((g) => store.listEmailTemplates(g.id)).map((t) => [t.id, t])).values(),
+        ];
+        const chosen = param('template') ?? 'custom';
+        const tpl = templates.find((t) => String(t.id) === chosen);
+        const testMode = process.env.PAM_EMAIL_TESTMODE?.trim().toLowerCase() === 'true' && process.env.NODE_ENV !== 'production';
+        const bccAddress = (process.env.PAM_EMAIL_BCC ?? '').trim();
+        const values = {
+          GrantNumber: grants.map((g) => g.fain).join(', '),
+          Recipient: grants[0].recipient,
+          SenderName: sender.name,
+          SenderEmail: sender.email,
+        };
+        // ST-009 AC2/AC3: server-side validation, test-mode routing, send, log, history and confirmation.
+        let formState: { to: string; cc: string; subject: string; body: string } | undefined;
+        let formError: string | undefined;
+        let bodyHtml: string | undefined;
+        if (posted) {
+          // Rich-text body: sanitized to a formatting whitelist; plain text derived for validation.
+          bodyHtml = sanitizeHtml((posted.get('body') ?? '').slice(0, 100_000));
+          formState = {
+            to: (posted.get('to') ?? '').slice(0, 2000),
+            cc: (posted.get('cc') ?? '').slice(0, 2000),
+            subject: (posted.get('subject') ?? '').slice(0, 500),
+            body: htmlToText(bodyHtml),
+          };
+          const toList = parseAddresses(formState.to);
+          const ccList = parseAddresses(formState.cc);
+          if (toList.length === 0 || !toList.every(isValidAddress)) formError = 'Enter at least one valid To address.';
+          else if (!ccList.every(isValidAddress)) formError = 'Enter valid CC addresses.';
+          else if (formState.subject.trim() === '') formError = 'Enter a subject.';
+          else if (formState.body === '') formError = 'Enter a message body.';
+          // The PAM shared mailbox is always BCC'd, so sending requires it to be configured.
+          else if (!isValidAddress(bccAddress)) formError = 'The email could not be sent because the shared mailbox is not configured.';
+          if (!formError) {
+            const admins = parseAddresses(process.env.PAM_EMAIL_ADMINS ?? '').filter(isValidAddress);
+            if (testMode && admins.length === 0) {
+              formError = 'Test mode is on but no system administrator address is configured.';
+            } else {
+              const mail = {
+                from: sender,
+                to: testMode ? admins : toList,
+                cc: testMode ? [] : ccList,
+                // The shared mailbox is BCC'd in test mode too; To/CC stay restricted to administrators.
+                bcc: [bccAddress],
+                subject: formState.subject.trim(),
+                // The bold signature is appended here; it is not part of the validated message content.
+                text: `${formState.body}\n\n${sender.name}\n${sender.email}`,
+                html: `${bodyHtml}<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>`,
+              };
+              try {
+                await mailer(mail);
+              } catch {
+                formError = 'The email could not be sent. Try again later.';
+              }
+              if (!formError) {
+                store.recordEmailSent({
+                  grantIds: grants.map((g) => g.id),
+                  recipient: grants[0].recipient,
+                  senderName: sender.name,
+                  senderEmail: sender.email,
+                  to: mail.to.join('; '),
+                  cc: mail.cc.join('; '),
+                  bcc: mail.bcc.join('; '),
+                  subject: mail.subject,
+                  templateType: tpl ? tpl.name : 'Custom Email',
+                  testMode,
+                });
+                const done = createElement('main', null,
+                  createElement('h1', null, 'Email sent'),
+                  createElement('p', { role: 'status' }, `Your email "${mail.subject}" was sent${testMode ? ' (test mode: system administrators only)' : ''}.`),
+                  createElement('a', { href: byGrant ? '/grants' : '/recipients' }, 'Back'));
+                return send(200, htmlPage('Email sent', renderToStaticMarkup(done), '/grants'));
+              }
+            }
+          }
+        }
+        const page = renderToStaticMarkup(
+          createElement(SendEmail, {
+            error: formError,
+            sender,
+            recordQuery: byGrant ? { key: 'grant', value: String(grants[0].id) } : { key: 'recipient', value: recipientName },
+            recordLabel: byGrant ? grants[0].fain : grants[0].recipient,
+            recipientContacts,
+            grantorContacts,
+            templates,
+            template: tpl ? String(tpl.id) : 'custom',
+            to: formState ? formState.to : recipientContacts.map((c) => c.email).join('; '),
+            cc: formState ? formState.cc : '',
+            subject: formState ? formState.subject : tpl ? fillPlaceholders(tpl.subject, values) : '',
+            body: formState ? formState.body : tpl ? fillPlaceholders(tpl.body, values) : '',
+            signed: !!formState,
+            bodyHtml,
+            bcc: bccAddress,
+            testMode,
+          })
+        );
+        return send(200, htmlPage('Send Email', page, '/grants', `<script>${SEND_EMAIL_SCRIPT}</script>`));
       }
 
       const exportMatch =/^\/grants\/(\d+)\/export$/.exec(url.pathname);
