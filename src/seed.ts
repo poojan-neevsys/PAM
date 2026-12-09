@@ -1,0 +1,115 @@
+import { DatabaseSync } from 'node:sqlite';
+import { ContactStore, GrantRole } from './contactStore';
+
+interface SeedGrant {
+  fain: string;
+  status: string;
+  recipient: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  people: [GrantRole, string][];
+}
+
+const P = {
+  alvarez: 'Maria Alvarez',
+  baker: 'Tom Baker',
+  chen: 'Wei Chen',
+  davis: 'Priya Davis',
+  evans: 'Jon Evans',
+  foster: 'Lena Foster',
+  garcia: 'Carlos Garcia',
+  hughes: 'Amy Hughes',
+  ito: 'Kenji Ito',
+  jones: 'Sara Jones',
+  khan: 'Omar Khan',
+  lopez: 'Elena Lopez',
+  moore: 'Dan Moore',
+  nguyen: 'Linh Nguyen',
+  owens: 'Rita Owens',
+  patel: 'Neha Patel',
+};
+
+const GRANTS: SeedGrant[] = [
+  { fain: '25-EAST-0001', status: 'ACTIVE', recipient: 'Harbor City Council', region: 'East', grantProgram: 'Clean Water', programOffice: 'Office of Water',
+    people: [['GMS', P.alvarez], ['GMO', P.baker], ['PO', P.chen], ['PAO', P.foster], ['AO', P.davis], ['PI/PD', P.evans]] },
+  { fain: '25-EAST-0002', status: 'ACTIVE', recipient: 'Harbor City Council', region: 'East', grantProgram: 'Clean Air', programOffice: 'Office of Air',
+    people: [['GMS', P.alvarez], ['GMO', P.foster], ['PO', P.garcia], ['PAO', P.hughes], ['AO', P.davis], ['PI/PD', P.ito]] },
+  // Two people in the same role (PO) to show alphabetical ordering.
+  { fain: '25-WEST-0003', status: 'ACTIVE', recipient: 'Pacific Tribal Authority', region: 'West', grantProgram: 'Clean Water', programOffice: 'Office of Water',
+    people: [['GMS', P.jones], ['GMO', P.khan], ['PO', P.moore], ['PO', P.lopez], ['PAO', P.hughes], ['AO', P.nguyen], ['PI/PD', P.owens]] },
+  { fain: '25-WEST-0004', status: 'ACTIVE', recipient: 'Pacific Tribal Authority', region: 'West', grantProgram: 'Clean Air', programOffice: 'Office of Air',
+    people: [['GMS', P.jones], ['GMO', P.baker], ['PO', P.patel], ['PAO', P.hughes], ['AO', P.nguyen], ['PI/PD', P.owens]] },
+  { fain: '25-CENT-0005', status: 'ACTIVE', recipient: 'Prairie County', region: 'Central', grantProgram: 'Clean Water', programOffice: 'Office of Water',
+    people: [['GMS', P.alvarez], ['GMO', P.khan], ['PO', P.chen], ['PAO', P.foster], ['AO', P.davis], ['PI/PD', P.evans]] },
+  { fain: '25-CENT-0006', status: 'ACTIVE', recipient: 'Prairie County', region: 'Central', grantProgram: 'Clean Air', programOffice: 'Office of Air',
+    people: [['GMS', P.jones], ['GMO', P.foster], ['PO', P.garcia], ['PAO', P.hughes], ['AO', P.davis], ['PI/PD', P.owens]] },
+  { fain: '24-EAST-0007', status: 'CLOSED', recipient: 'Harbor City Council', region: 'East', grantProgram: 'Clean Water', programOffice: 'Office of Water',
+    people: [['GMS', P.alvarez], ['GMO', P.baker], ['PO', P.chen], ['AO', P.davis]] },
+  { fain: '24-WEST-0008', status: 'CLOSED', recipient: 'Pacific Tribal Authority', region: 'West', grantProgram: 'Clean Air', programOffice: 'Office of Air',
+    people: [['GMS', P.jones], ['GMO', P.khan], ['PO', P.moore], ['AO', P.nguyen]] },
+];
+
+function emailFor(name: string): string {
+  return name.toLowerCase().replace(/[^a-z]+/g, '.') + '@example.org';
+}
+
+// Idempotent: existing grants (by FAIN), contacts (by email) and assignments are skipped.
+export function seedDemoData(path: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('BEGIN');
+    const findGrant = db.prepare('SELECT id FROM grant_record WHERE fain = ?');
+    const addGrant = db.prepare(
+      'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    const findContact = db.prepare('SELECT id FROM contact WHERE email = ?');
+    const addContact = db.prepare('INSERT INTO contact (name, email) VALUES (?, ?)');
+    const findAssign = db.prepare('SELECT id FROM grant_assignment WHERE grant_id = ? AND role = ? AND name = ?');
+    const addAssign = db.prepare(
+      'INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    let n = 0;
+    for (const g of GRANTS) {
+      let row = findGrant.get(g.fain) as { id: number } | undefined;
+      if (!row) {
+        const r = addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice);
+        row = { id: Number(r.lastInsertRowid) };
+      }
+      for (const [role, name] of g.people) {
+        const email = emailFor(name);
+        if (!findContact.get(email)) addContact.run(name, email);
+        if (!findAssign.get(row.id, role, name)) {
+          n += 1;
+          const phone = `555-01${String(n % 100).padStart(2, '0')}`;
+          addAssign.run(row.id, role, name, phone, email, '2025-01-01', '');
+        }
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  } finally {
+    db.close();
+  }
+}
+
+// True when grant_record and grant_assignment both have no rows.
+export function demoTablesEmpty(path: string): boolean {
+  const db = new DatabaseSync(path);
+  try {
+    const count = (t: string) =>
+      Number((db.prepare(`SELECT COUNT(*) AS c FROM ${t}`).get() as unknown as { c: number }).c);
+    return count('grant_record') === 0 && count('grant_assignment') === 0;
+  } finally {
+    db.close();
+  }
+}
+
+if (require.main === module) {
+  const path = process.env.PAM_DB_PATH ?? 'pam.db';
+  new ContactStore(path); // creates tables if missing
+  seedDemoData(path);
+  console.log('Demo data seeded.');
+}
