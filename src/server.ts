@@ -21,7 +21,7 @@ import { htmlPage, PAM_CSS } from './layout';
 
 function render(
   store: ContactStore,
-  props: { mode?: 'add' | 'edit'; selectedId?: number; error?: string }
+  props: { mode?: 'add' | 'edit'; selectedId?: number; error?: string; query?: string; sort?: 'name' | 'email' }
 ): string {
   const page = renderToStaticMarkup(
     createElement(ContactsPage, { contacts: store.list(), ...props })
@@ -103,6 +103,8 @@ export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): 
           render(store, {
             mode: mode === 'add' || mode === 'edit' ? mode : undefined,
             selectedId: Number.isInteger(id) && id > 0 ? id : undefined,
+            query: (url.searchParams.get('q') ?? '').slice(0, 100),
+            sort: url.searchParams.get('sort') === 'email' ? 'email' : 'name',
           })
         );
       }

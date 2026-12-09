@@ -9,6 +9,8 @@ export interface ContactsPageProps {
   error?: string;
   onAddRecipientContact?: () => void;
   onEditContact?: () => void;
+  query?: string;
+  sort?: 'name' | 'email';
 }
 
 // ST-001 AC1/AC2: the page mounts the actions and never overrides the
@@ -20,8 +22,15 @@ export function ContactsPage({
   error,
   onAddRecipientContact,
   onEditContact,
+  query = '',
+  sort = 'name',
 }: ContactsPageProps) {
   const enabled = isContactEditEnabled();
+  const needle = query.trim().toLowerCase();
+  const key = sort === 'email' ? 'email' : 'name';
+  const rows = contacts
+    .filter((c) => needle === '' || c.name.toLowerCase().includes(needle) || c.email.toLowerCase().includes(needle))
+    .sort((a, b) => a[key].localeCompare(b[key]));
   const selected = contacts.find((c) => c.id === selectedId);
   const showForm = enabled && (mode === 'add' || (mode === 'edit' && selected !== undefined));
   const formAction = mode === 'edit' && selected ? `/contacts/${selected.id}` : '/contacts';
@@ -30,25 +39,62 @@ export function ContactsPage({
   return (
     <main>
       <h1>Contacts</h1>
+      <form method="get" action="/" aria-label="Filters">
+        <p>
+          <label htmlFor="filter-q">Search name or email</label>
+          <input id="filter-q" name="q" type="text" maxLength={100} defaultValue={query} />
+        </p>
+        <p>
+          <label htmlFor="filter-sort">Sort by</label>
+          <select id="filter-sort" name="sort" defaultValue={sort}>
+            <option value="name">Name</option>
+            <option value="email">Email</option>
+          </select>
+        </p>
+        <button type="submit">Apply filters</button>
+      </form>
       <form method="get" action="/">
-        <ul>
-          {contacts.map((c) => (
-            <li key={c.id}>
-              {enabled && (
-                <input
-                  type="radio"
-                  name="id"
-                  value={c.id}
-                  id={`contact-${c.id}`}
-                  defaultChecked={c.id === selectedId}
-                />
-              )}
-              <label htmlFor={`contact-${c.id}`}>
-                {c.name} ({c.email})
-              </label>
-            </li>
-          ))}
-        </ul>
+        {/* AC1-AC4: table (scrolls horizontally on small screens) with an empty state. */}
+        {/* Striped rows, hover highlight, fonts and colors come from the shared PAM_CSS (layout.ts). */}
+        <div className="table-scroll">
+          <table className="contacts-table">
+            <caption>{query ? `Contacts matching "${query}"` : 'All contacts'}</caption>
+            <thead>
+              <tr>
+                {enabled && <th scope="col">Select</th>}
+                <th scope="col">Name</th>
+                <th scope="col">Email</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((c) => (
+                <tr key={c.id}>
+                  {enabled && (
+                    <td>
+                      <input
+                        type="radio"
+                        name="id"
+                        value={c.id}
+                        id={`contact-${c.id}`}
+                        aria-label={`Select ${c.name}`}
+                        defaultChecked={c.id === selectedId}
+                      />
+                    </td>
+                  )}
+                  <td>{c.name}</td>
+                  <td>{c.email}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {rows.length === 0 && (
+          <p role="status">
+            {contacts.length === 0
+              ? 'No contacts yet. Add a contact to get started.'
+              : 'No contacts match your search. Try a different name or email.'}
+          </p>
+        )}
         <ContactActions
           onAddRecipientContact={onAddRecipientContact}
           onEditContact={onEditContact}
