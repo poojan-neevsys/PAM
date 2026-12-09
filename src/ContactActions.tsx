@@ -17,7 +17,7 @@ export function ContactActions({
       <button type="submit" name="mode" value="add" onClick={onAddRecipientContact}>
         Add Recipient Contact
       </button>
-      <button type="submit" name="mode" value="edit" onClick={onEditContact}>
+      <button type="submit" className="btn-secondary" name="mode" value="edit" onClick={onEditContact}>
         Edit Contact
       </button>
     </div>
