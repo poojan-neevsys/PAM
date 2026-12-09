@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
 import { ContactsByGrant } from './ContactsByGrant';
 import { ContactsByRecipient } from './ContactsByRecipient';
+import { ContactsByContact } from './ContactsByContact';
 import { ContactStore, validateContact } from './contactStore';
 import { demoTablesEmpty, seedDemoData } from './seed';
 import { isContactEditEnabled } from './featureFlags';
@@ -110,6 +111,29 @@ export function createServer(store: ContactStore): http.Server {
         return send(
           200,
           `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts By Recipient</title></head><body>${page}</body></html>`
+        );
+      }
+
+      // ST-004: read-only By Contact view with statistics.
+      if (req.method === 'GET' && url.pathname === '/contacts-by-contact') {
+        const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
+        const filters = {
+          portfolio: q('portfolio'),
+          region: q('region'),
+          grantProgram: q('grantProgram'),
+          programOffice: q('programOffice'),
+          contactType: q('contactType'),
+          recipient: q('recipient'),
+          organization: q('organization'),
+          source: q('source'),
+        };
+        const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'active';
+        const page = renderToStaticMarkup(
+          createElement(ContactsByContact, { result: store.listContacts(filters, scope), filters, scope })
+        );
+        return send(
+          200,
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts By Contact</title></head><body>${page}</body></html>`
         );
       }
 
