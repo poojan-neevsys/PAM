@@ -443,7 +443,7 @@ export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): 
           else if (formState.subject.trim() === '') formError = 'Enter a subject.';
           else if (formState.body === '') formError = 'Enter a message body.';
           // The PAM shared mailbox is always BCC'd, so sending requires it to be configured.
-          else if (!isValidAddress(bccAddress)) formError = 'The email could not be sent because the shared mailbox is not configured.';
+          else if (!testMode && !isValidAddress(bccAddress)) formError = 'The email could not be sent because the shared mailbox is not configured.';
           if (!formError) {
             const admins = parseAddresses(process.env.PAM_EMAIL_ADMINS ?? '').filter(isValidAddress);
             if (testMode && admins.length === 0) {
@@ -453,8 +453,8 @@ export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): 
                 from: sender,
                 to: testMode ? admins : toList,
                 cc: testMode ? [] : ccList,
-                // The shared mailbox is BCC'd in test mode too; To/CC stay restricted to administrators.
-                bcc: [bccAddress],
+                // ST-010 AC3/AC4: test mode reaches the administrators only; otherwise the shared mailbox is BCC'd.
+                bcc: testMode ? [] : [bccAddress],
                 subject: formState.subject.trim(),
                 // The bold signature is appended here; it is not part of the validated message content.
                 text: `${formState.body}\n\n${sender.name}\n${sender.email}`,

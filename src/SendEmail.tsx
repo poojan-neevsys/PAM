@@ -89,7 +89,7 @@ export const SEND_EMAIL_SCRIPT = `(function(){
 function list(v){return v.split(';').map(function(s){return s.trim();}).filter(Boolean);}
 function sync(){var to=document.getElementById('email-to'),sub=document.getElementById('email-subject'),ed=document.getElementById('email-body-editor'),h=document.getElementById('email-body'),b=document.getElementById('email-send');
 if(ed&&h)h.value=ed.innerHTML;
-var ok=list(to.value).some(function(a){return /^[^\\s@;]+@[^\\s@;]+\\.[^\\s@;]+$/.test(a);})&&sub.value.trim()!==''&&ed&&ed.innerText.trim()!=='';
+var tl=list(to.value);var ok=tl.length>0&&tl.every(function(a){return a.length<=254&&/^[^\\s@;]+@[^\\s@;]+\\.[^\\s@;]+$/.test(a);})&&sub.value.trim()!==''&&ed&&ed.innerText.trim()!=='';
 b.disabled=!ok;}
 document.querySelectorAll('input[data-target]').forEach(function(c){c.addEventListener('change',function(){
 var f=document.getElementById(c.getAttribute('data-target')),e=c.value,l=list(f.value).filter(function(a){return a.toLowerCase()!==e.toLowerCase();});
@@ -99,7 +99,8 @@ var ed=document.getElementById('email-body-editor');if(ed)ed.addEventListener('i
 document.getElementById('email-form').addEventListener('submit',sync);
 sync();})();`;
 
-function Checklist({ legend, name, target, contacts, checked }: {
+function Checklist({ legend, name, target, contacts, checked, emptyLink }: {
+  emptyLink?: { href: string; text: string };
   legend: string;
   name: string;
   target: string;
@@ -110,7 +111,12 @@ function Checklist({ legend, name, target, contacts, checked }: {
   return (
     <fieldset>
       <legend>{legend}</legend>
-      {contacts.length === 0 && <p>No contacts with an email address.</p>}
+      {contacts.length === 0 && (
+        <p>
+          No contacts with an email address.
+          {emptyLink && <> <a href={emptyLink.href}>{emptyLink.text}</a></>}
+        </p>
+      )}
       {contacts.map((c, i) => (
         <div key={`${c.email}-${i}`}>
           <input
@@ -133,7 +139,7 @@ function Checklist({ legend, name, target, contacts, checked }: {
 export function SendEmail(p: SendEmailProps) {
   const toList = parseAddresses(p.to);
   const initiallyValid =
-    toList.some(isValidAddress) && p.subject.trim() !== '' && p.body.trim() !== '';
+    toList.length > 0 && toList.every(isValidAddress) && p.subject.trim() !== '' && p.body.trim() !== '';
   const bodyLines = p.body.split(/\r?\n/);
   return (
     <main>
@@ -175,6 +181,7 @@ export function SendEmail(p: SendEmailProps) {
           name="rc"
           target="email-to"
           contacts={p.recipientContacts}
+          emptyLink={{ href: '/recipient-contacts/new', text: 'Add a recipient contact' }}
           checked={toList}
         />
         <p>

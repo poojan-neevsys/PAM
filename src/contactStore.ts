@@ -313,7 +313,7 @@ export class ContactStore {
         .run(e.grantIds.length === 1 ? e.grantIds[0] : null, e.recipient, e.senderName, e.senderEmail, e.to, e.cc, e.bcc,
           e.subject, e.templateType, e.testMode ? 1 : 0, now);
       const hist = this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)');
-      for (const id of e.grantIds) hist.run(id, `Sent Email: ${e.subject} (${e.templateType})`, now);
+      for (const id of e.grantIds) hist.run(id, 'Sent Email', now);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
