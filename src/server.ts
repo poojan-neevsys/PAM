@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
 import { ContactsByGrant } from './ContactsByGrant';
+import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactStore, validateContact } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
 
@@ -79,6 +80,35 @@ export function createServer(store: ContactStore): http.Server {
         return send(
           200,
           `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts By Grant</title></head><body>${page}</body></html>`
+        );
+      }
+
+      // ST-003: read-only By Recipient view and Assignments panel.
+      if (req.method === 'GET' && url.pathname === '/recipients') {
+        const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
+        const filters = {
+          recipient: q('recipient'),
+          region: q('region'),
+          grantProgram: q('grantProgram'),
+          programOffice: q('programOffice'),
+        };
+        const recipients = store.listRecipients(filters);
+        const names = new Set(recipients.map((r) => r.name));
+        const expanded = url.searchParams.getAll('expand').filter((e) => names.has(e));
+        const open = url.searchParams.get('recipient_open') ?? '';
+        const selected = names.has(open) ? open : undefined;
+        const page = renderToStaticMarkup(
+          createElement(ContactsByRecipient, {
+            recipients,
+            filters,
+            expanded,
+            selected,
+            assignmentsByFain: selected ? store.listRecipientAssignments(selected) : [],
+          })
+        );
+        return send(
+          200,
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts By Recipient</title></head><body>${page}</body></html>`
         );
       }
 
