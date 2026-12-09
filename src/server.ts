@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
+import { ContactsByGrant } from './ContactsByGrant';
 import { ContactStore, validateContact } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
 
@@ -49,6 +50,55 @@ export function createServer(store: ContactStore): http.Server {
             selectedId: Number.isInteger(id) && id > 0 ? id : undefined,
           })
         );
+      }
+
+      // ST-002: read-only By Grant view and Assignments panel.
+      if (req.method === 'GET' && url.pathname === '/grants') {
+        const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
+        const filters = {
+          region: q('region'),
+          grantProgram: q('grantProgram'),
+          programOffice: q('programOffice'),
+          gms: q('gms'),
+          gmo: q('gmo'),
+          po: q('po'),
+          pao: q('pao'),
+          ao: q('ao'),
+          pipd: q('pipd'),
+        };
+        const gid = Number(url.searchParams.get('grant'));
+        const selected = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
+        const page = renderToStaticMarkup(
+          createElement(ContactsByGrant, {
+            grants: store.listGrants(filters),
+            filters,
+            selected,
+            assignments: selected ? store.listAssignments(selected.id) : [],
+          })
+        );
+        return send(
+          200,
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts By Grant</title></head><body>${page}</body></html>`
+        );
+      }
+
+      const exportMatch = /^\/grants\/(\d+)\/export$/.exec(url.pathname);
+      if (req.method === 'GET' && exportMatch) {
+        const grant = store.getGrant(Number(exportMatch[1]));
+        if (!grant) return send(404, 'Not found');
+        // Prefix formula characters to avoid spreadsheet injection.
+        const cell = (v: string) => {
+          const t = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+          return `"${t.replace(/"/g, '""')}"`;
+        };
+        const lines = [['Role', 'Name', 'Phone', 'Email', 'Start Date', 'End Date'].map(cell).join(',')];
+        for (const a of store.listAssignments(grant.id)) {
+          lines.push([a.role, a.name, a.phone, a.email, a.startDate, a.endDate].map(cell).join(','));
+        }
+        return send(200, lines.join('\r\n') + '\r\n', {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="assignments.csv"',
+        });
       }
 
       const match = /^\/contacts(?:\/(\d+))?$/.exec(url.pathname);
