@@ -1,0 +1,13 @@
+/**
+ * Feature switches. pam.feature.contactEdit (ST-001, AC1/AC2):
+ * off by default (matches Production); on by default in development and test.
+ * Override with the PAM_FEATURE_CONTACTEDIT environment variable ("true"/"false").
+ */
+export function isContactEditEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const override = env.PAM_FEATURE_CONTACTEDIT?.trim().toLowerCase();
+  if (override === 'true') return true;
+  if (override === 'false') return false;
+  return env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+}
