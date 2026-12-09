@@ -10,8 +10,35 @@ export interface ContactsPageProps {
   onAddRecipientContact?: () => void;
   onEditContact?: () => void;
   query?: string;
-  sort?: 'name' | 'email';
+  sort?: SortKey | 'name';
+  dir?: 'asc' | 'desc';
 }
+
+export type SortKey = 'firstName' | 'lastName' | 'email';
+
+// Same rule as contactStore.splitName (kept local so this component has no database import).
+function namesOf(c: Contact): { firstName: string; lastName: string } {
+  if (c.firstName !== undefined || c.lastName !== undefined) return { firstName: c.firstName ?? '', lastName: c.lastName ?? '' };
+  const t = (c.name ?? '').trim();
+  const i = t.search(/\s/);
+  return i < 0 ? { firstName: t, lastName: '' } : { firstName: t.slice(0, i), lastName: t.slice(i).trim() };
+}
+
+// Case-insensitive; blank values always last, whichever the direction.
+function cmpText(a: string, b: string, dir: 1 | -1): number {
+  const x = a.trim().toLowerCase();
+  const y = b.trim().toLowerCase();
+  if (x === '' && y === '') return 0;
+  if (x === '') return 1;
+  if (y === '') return -1;
+  return dir * (x < y ? -1 : x > y ? 1 : 0);
+}
+
+const COLUMNS: { key: SortKey; label: string }[] = [
+  { key: 'firstName', label: 'First Name' },
+  { key: 'lastName', label: 'Last Name' },
+  { key: 'email', label: 'Email' },
+];
 
 // ST-001 AC1/AC2: the page mounts the actions and never overrides the
 // pam.feature.contactEdit switch, so actions and forms are hidden when it is off.
@@ -23,14 +50,36 @@ export function ContactsPage({
   onAddRecipientContact,
   onEditContact,
   query = '',
-  sort = 'name',
+  sort = 'firstName',
+  dir = 'asc',
 }: ContactsPageProps) {
   const enabled = isContactEditEnabled();
   const needle = query.trim().toLowerCase();
-  const key = sort === 'email' ? 'email' : 'name';
-  const rows = contacts
-    .filter((c) => needle === '' || c.name.toLowerCase().includes(needle) || c.email.toLowerCase().includes(needle))
-    .sort((a, b) => a[key].localeCompare(b[key]));
+  const key: SortKey = sort === 'lastName' || sort === 'email' ? sort : 'firstName';
+  const d = dir === 'desc' ? -1 : 1;
+  // Each row with its split names; the other name breaks ties.
+  const withNames = contacts.map((c) => ({ c, ...namesOf(c) }));
+  const rows = withNames
+    .filter(({ c, firstName, lastName }) =>
+      needle === '' ||
+      firstName.toLowerCase().includes(needle) ||
+      lastName.toLowerCase().includes(needle) ||
+      `${firstName} ${lastName}`.trim().toLowerCase().includes(needle) ||
+      (c.name ?? '').toLowerCase().includes(needle) ||
+      c.email.toLowerCase().includes(needle))
+    .sort((a, b) => {
+      const order: [string, string][] =
+        key === 'lastName'
+          ? [[a.lastName, b.lastName], [a.firstName, b.firstName]]
+          : key === 'email'
+            ? [[a.c.email, b.c.email], [a.firstName, b.firstName], [a.lastName, b.lastName]]
+            : [[a.firstName, b.firstName], [a.lastName, b.lastName]];
+      for (const [x, y] of order) {
+        const r = cmpText(x, y, d);
+        if (r !== 0) return r;
+      }
+      return 0;
+    });
   const selected = contacts.find((c) => c.id === selectedId);
   const showForm = enabled && (mode === 'add' || (mode === 'edit' && selected !== undefined));
   const formAction = mode === 'edit' && selected ? `/contacts/${selected.id}` : '/contacts';
@@ -41,19 +90,14 @@ export function ContactsPage({
       <h1>Contacts</h1>
       <form method="get" action="/" aria-label="Filters">
         <p>
-          <label htmlFor="filter-q">Search name or email</label>
+          <label htmlFor="filter-q">Search name or email</label>{' '}
           <input id="filter-q" name="q" type="text" maxLength={100} defaultValue={query} />
         </p>
-        <p>
-          <label htmlFor="filter-sort">Sort by</label>
-          <select id="filter-sort" name="sort" defaultValue={sort}>
-            <option value="name">Name</option>
-            <option value="email">Email</option>
-          </select>
-        </p>
+        <input type="hidden" name="order" value={`${key}:${dir === 'desc' ? 'desc' : 'asc'}`} />
         <button type="submit">Apply filters</button>
       </form>
       <form method="get" action="/">
+        <input type="hidden" name="q" value={query} />
         {/* AC1-AC4: table (scrolls horizontally on small screens) with an empty state. */}
         {/* Striped rows, hover highlight, fonts and colors come from the shared PAM_CSS (layout.ts). */}
         <div className="table-scroll">
@@ -62,12 +106,28 @@ export function ContactsPage({
             <thead>
               <tr>
                 {enabled && <th scope="col">Select</th>}
-                <th scope="col">Name</th>
-                <th scope="col">Email</th>
+                {/* Clicking a header sorts A-Z, again Z-A; the button gives Enter/Space support. */}
+                {COLUMNS.map((col) => {
+                  const active = col.key === key;
+                  const next = active && dir !== 'desc' ? 'desc' : 'asc';
+                  return (
+                    <th
+                      key={col.key}
+                      scope="col"
+                      className="sortable"
+                      aria-sort={active ? (dir === 'desc' ? 'descending' : 'ascending') : 'none'}
+                    >
+                      <button type="submit" name="order" value={`${col.key}:${next}`} className="sort-button">
+                        {col.label}
+                        {active && <span aria-hidden="true"> {dir === 'desc' ? '▼' : '▲'}</span>}
+                      </button>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
-              {rows.map((c) => (
+              {rows.map(({ c, firstName, lastName }) => (
                 <tr key={c.id}>
                   {enabled && (
                     <td>
@@ -81,7 +141,8 @@ export function ContactsPage({
                       />
                     </td>
                   )}
-                  <td>{c.name}</td>
+                  <td>{firstName.trim() === '' ? '—' : firstName}</td>
+                  <td>{lastName.trim() === '' ? '—' : lastName}</td>
                   <td>{c.email}</td>
                 </tr>
               ))}

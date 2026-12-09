@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { ContactStore, GrantRole } from './contactStore';
+import { ContactStore, GrantRole, splitName } from './contactStore';
 
 interface SeedGrant {
   fain: string;
@@ -64,7 +64,7 @@ export function seedDemoData(path: string): void {
       'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office) VALUES (?, ?, ?, ?, ?, ?)'
     );
     const findContact = db.prepare('SELECT id FROM contact WHERE email = ?');
-    const addContact = db.prepare('INSERT INTO contact (name, email) VALUES (?, ?)');
+    const addContact = db.prepare('INSERT INTO contact (name, email, first_name, last_name) VALUES (?, ?, ?, ?)');
     const findAssign = db.prepare('SELECT id FROM grant_assignment WHERE grant_id = ? AND role = ? AND name = ?');
     const addAssign = db.prepare(
       'INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?)'
@@ -78,7 +78,10 @@ export function seedDemoData(path: string): void {
       }
       for (const [role, name] of g.people) {
         const email = emailFor(name);
-        if (!findContact.get(email)) addContact.run(name, email);
+        if (!findContact.get(email)) {
+          const s = splitName(name);
+          addContact.run(name, email, s.firstName, s.lastName);
+        }
         if (!findAssign.get(row.id, role, name)) {
           n += 1;
           const phone = `555-01${String(n % 100).padStart(2, '0')}`;
