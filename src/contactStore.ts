@@ -126,6 +126,31 @@ export interface GrantRow {
   people: Record<GrantRole, string[]>;
 }
 
+export interface AssignedGrantRow {
+  id: number;
+  fain: string;
+  recipient: string;
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  gmo: string;
+  alerts: string[];
+  budgetPeriodEnd: string;
+  projectPeriodEnd: string;
+  noteTags: string[];
+}
+
+export interface PaymentRequestRow {
+  id: number;
+  requestNumber: string;
+  alert: string;
+  fain: string;
+  recipient: string;
+  receivedDate: string;
+  dueDate: string;
+}
+
 export interface GrantFilters {
   region?: string;
   grantProgram?: string;
@@ -277,6 +302,18 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS grant_history (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, event TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
+    // Home dashboard: period end dates, PAM notes (with tag) and payment requests.
+    for (const col of ['budget_period_end', 'project_period_end']) {
+      if (!gcols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_note (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, note TEXT NOT NULL, tag TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
+    );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS payment_request (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, request_number TEXT NOT NULL, alert TEXT NOT NULL DEFAULT '', received_date TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL DEFAULT '')"
+    );
     // ST-008 AC1: organization of PAM-created contacts, added for existing databases.
     const ccols = this.db.prepare('PRAGMA table_info(contact)').all() as unknown as { name: string }[];
     if (!ccols.some((c) => c.name === 'organization')) {
@@ -336,6 +373,68 @@ export class ContactStore {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  // Home dashboard: every grant where the user is an assigned contact (matched by email), with active alerts.
+  listAssignedGrants(userEmail: string): AssignedGrantRow[] {
+    const email = userEmail.trim().toLowerCase();
+    if (email === '') return [];
+    const rows = this.db
+      .prepare(
+        `SELECT g.id AS id, g.fain AS fain, g.recipient AS recipient, g.portfolio AS portfolio, g.region AS region,
+                g.grant_program AS grantProgram, g.program_office AS programOffice,
+                g.budget_period_end AS budgetPeriodEnd, g.project_period_end AS projectPeriodEnd
+         FROM grant_record g
+         WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
+         ORDER BY g.fain, g.id`
+      )
+      .all(email) as unknown as Omit<AssignedGrantRow, 'gmo' | 'alerts' | 'noteTags'>[];
+    const gmoStmt = this.db.prepare("SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND role = 'GMO' ORDER BY name");
+    const alertStmt = this.db.prepare('SELECT DISTINCT alert_type AS t FROM grant_alert WHERE grant_id = ? AND active = 1 ORDER BY alert_type');
+    const tagStmt = this.db.prepare("SELECT DISTINCT tag AS t FROM grant_note WHERE grant_id = ? AND tag <> '' ORDER BY tag");
+    return rows.map((r) => ({
+      ...r,
+      gmo: (gmoStmt.all(r.id) as unknown as { name: string }[]).map((x) => x.name).join(', '),
+      alerts: (alertStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
+      noteTags: (tagStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
+    }));
+  }
+
+  // Home dashboard: payment requests on grants assigned to the user, most recently received first.
+  listAssignedPaymentRequests(userEmail: string): PaymentRequestRow[] {
+    const email = userEmail.trim().toLowerCase();
+    if (email === '') return [];
+    return this.db
+      .prepare(
+        `SELECT p.id AS id, p.request_number AS requestNumber, p.alert AS alert, g.fain AS fain, g.recipient AS recipient,
+                p.received_date AS receivedDate, p.due_date AS dueDate
+         FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
+         WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
+         ORDER BY p.received_date DESC, p.id DESC`
+      )
+      .all(email) as unknown as PaymentRequestRow[];
+  }
+
+  // Home dashboard: adds a PAM note to each selected grant that is assigned to the user; returns the count noted.
+  addPamNote(userEmail: string, grantIds: number[], note: string, tag: string): number {
+    const allowed = new Set(this.listAssignedGrants(userEmail).map((g) => g.id));
+    const ids = [...new Set(grantIds)].filter((id) => allowed.has(id));
+    if (ids.length === 0) return 0;
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      const ins = this.db.prepare('INSERT INTO grant_note (grant_id, note, tag, created_by, created_at) VALUES (?, ?, ?, ?, ?)');
+      const hist = this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)');
+      for (const id of ids) {
+        ins.run(id, note, tag, userEmail.trim().toLowerCase(), now);
+        hist.run(id, 'PAM Note Added', now);
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return ids.length;
   }
 
   listEmailsSent(): { grantId: number | null; subject: string; templateType: string; toAddresses: string; testMode: number }[] {

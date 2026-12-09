@@ -20,7 +20,33 @@ export function htmlPage(title: string, body: string, current: string, extraBody
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a></header><div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${body}</div></div>${extraBody}</body></html>`;
 }
 
+// Home dashboard shell: top navigation bar only (no sidebar).
+const HOME_NAV: { href: string; label: string }[] = [
+  { href: '/home', label: 'Home' },
+  { href: '/grants', label: 'Grants' },
+  { href: '/recipients', label: 'Recipients' },
+  { href: '/', label: 'Contacts' },
+  { href: '/home', label: 'Reports' },
+];
+
+export function homeShell(title: string, body: string, extraBody = ''): string {
+  const links = HOME_NAV.map(
+    (n) => `<a href="${n.href}"${n.href === '/home' ? ' aria-current="page" class="active"' : ''}>${n.label}</a>`
+  ).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a><nav class="topnav" aria-label="Main">${links}</nav></header><div class="content">${body}</div>${extraBody}</body></html>`;
+}
+
 export const PAM_CSS = `
+.topnav{display:flex;gap:var(--s2);margin-left:var(--s3)}
+.topnav a{color:#fff;text-decoration:none;padding:var(--s1)}
+.topnav a.active{font-weight:700;border-bottom:2px solid #fff}
+.home-cols{display:flex;gap:var(--s3);align-items:flex-start}
+.home-left{flex:3;min-width:0}
+.home-right{flex:1;min-width:220px}
+.card{border:1px solid var(--border);border-radius:8px;padding:var(--s2);margin-bottom:var(--s2)}
+.badge{display:inline-block;background:var(--danger);color:#fff;border-radius:8px;padding:0 var(--s1);margin-right:4px;font-size:12px}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+thead th a{color:inherit}
 :root{--primary:#005FAA;--success:#82C272;--muted:#9D9D9D;--bg:#F5F7FA;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--danger:#C62828;--text:#1F2933;--border:#DDE3EA}
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
