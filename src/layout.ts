@@ -45,6 +45,8 @@ tbody tr:nth-child(even){background:#F5F7FA}
 tbody tr:hover{background:#E3EEF8}
 tbody tr[aria-selected="true"]{outline:2px solid var(--primary);outline-offset:-2px}
 tbody th[scope=row]{font-weight:600}
+.table-scroll{overflow-x:auto;max-width:100%}
+.contacts-table td:first-child input[type=radio]{margin:0}
 input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:8px;background:#fff;color:var(--text)}
 input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 input[type=radio],input[type=checkbox]{padding:0;accent-color:var(--primary)}
