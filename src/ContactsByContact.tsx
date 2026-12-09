@@ -134,13 +134,13 @@ export function ContactsByContact({
           {result.rows.map((c, i) => (
             <tr key={i}>
               <td>
-                {c.contactType === 'Recipient' ? (
-                  <a href={`/contact-detail?name=${encodeURIComponent(c.name)}&email=${encodeURIComponent(c.email)}`}>
-                    {c.name}
-                  </a>
-                ) : (
-                  c.name
-                )}
+                <a
+                  href={`/contact-detail?name=${encodeURIComponent(c.name)}&email=${encodeURIComponent(c.email)}${
+                    c.contactType === 'Grantor' ? '&type=grantor' : ''
+                  }`}
+                >
+                  {c.name}
+                </a>
               </td>
               <td>{c.phone}</td>
               <td>{c.email}</td>

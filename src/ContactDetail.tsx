@@ -4,10 +4,11 @@ import { isContactEditEnabled } from './featureFlags';
 export interface ContactDetailProps {
   detail: Detail;
   scope?: 'active' | 'all';
+  grantor?: boolean;
 }
 
-// ST-005 AC1-AC3: recipient Contact Detail.
-export function ContactDetail({ detail, scope = 'active' }: ContactDetailProps) {
+// ST-005 AC1-AC3: recipient Contact Detail. ST-006 AC1: grantor variant.
+export function ContactDetail({ detail, scope = 'active', grantor = false }: ContactDetailProps) {
   const dash = (v: string) => (v === '' ? '-' : v);
   const query = `name=${encodeURIComponent(detail.name)}&email=${encodeURIComponent(detail.email)}`;
   return (
@@ -31,26 +32,32 @@ export function ContactDetail({ detail, scope = 'active' }: ContactDetailProps) 
           <dt>Last Updated</dt>
           <dd>{dash(detail.lastUpdated)}</dd>
         </dl>
-        {/* ST-005 AC3: Edit is always present; D-011 keeps it inert where contact edits are off. */}
-        <p>
-          {/* No per-contact edit action exists yet (FR-CON-06), so Edit stays unavailable. */}
-          <button type="button" disabled aria-describedby="edit-off">Edit</button>{' '}
-          <span id="edit-off">
-            {isContactEditEnabled()
-              ? 'Editing this contact is not available yet.'
-              : 'Contact editing is currently turned off.'}
-          </span>
-        </p>
+        {/* ST-006 AC1: grantor detail has no Edit button and no Comment card. */}
+        {!grantor && (
+          <p>
+            {/* ST-005 AC3: Edit is always present; D-011 keeps it inert where contact edits are off. */}
+            {/* No per-contact edit action exists yet (FR-CON-06), so Edit stays unavailable. */}
+            <button type="button" disabled aria-describedby="edit-off">Edit</button>{' '}
+            <span id="edit-off">
+              {isContactEditEnabled()
+                ? 'Editing this contact is not available yet.'
+                : 'Contact editing is currently turned off.'}
+            </span>
+          </p>
+        )}
       </section>
-      <section aria-labelledby="comment-h">
-        <h2 id="comment-h">Comment</h2>
-        <p>No comments.</p>
-      </section>
+      {!grantor && (
+        <section aria-labelledby="comment-h">
+          <h2 id="comment-h">Comment</h2>
+          <p>No comments.</p>
+        </section>
+      )}
       <section aria-labelledby="assign-h">
         <h2 id="assign-h">Primary Assignments</h2>
         <form method="get" action="/contact-detail" aria-label="Assignment scope">
           <input type="hidden" name="name" value={detail.name} />
           <input type="hidden" name="email" value={detail.email} />
+          {grantor && <input type="hidden" name="type" value="grantor" />}
           <fieldset>
             <legend>Show</legend>
             <label>

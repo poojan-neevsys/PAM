@@ -264,7 +264,8 @@ export class ContactStore {
     name: string,
     email: string,
     scope: 'active' | 'all' = 'active',
-    today: string = new Date().toISOString().slice(0, 10)
+    today: string = new Date().toISOString().slice(0, 10),
+    contactType: ContactType = 'Recipient'
   ): ContactDetail | undefined {
     const raw = this.db
       .prepare(
@@ -287,7 +288,8 @@ export class ContactStore {
       updatedAt?: string;
     }[];
     const recipientRows = raw
-      .filter((r) => RECIPIENT_ROLES.includes(r.role))
+      // ST-006 AC1: grantor detail uses the non-recipient roles.
+      .filter((r) => RECIPIENT_ROLES.includes(r.role) === (contactType === 'Recipient'))
       .sort((x, y) => (x.fain < y.fain ? -1 : x.fain > y.fain ? 1 : 0));
     if (recipientRows.length === 0) return undefined;
     const first = recipientRows[0];
