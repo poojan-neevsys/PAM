@@ -13,6 +13,7 @@ import type { EditRecipientContactProps } from './EditRecipientContact';
 import { ContactStore, validateContact, validateRecipientContact } from './contactStore';
 import { demoTablesEmpty, seedDemoData } from './seed';
 import { isContactEditEnabled } from './featureFlags';
+import { htmlPage, PAM_CSS } from './layout';
 
 function render(
   store: ContactStore,
@@ -21,7 +22,7 @@ function render(
   const page = renderToStaticMarkup(
     createElement(ContactsPage, { contacts: store.list(), ...props })
   );
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts</title></head><body>${page}</body></html>`;
+  return htmlPage('Contacts', page, '/');
 }
 
 // ST-007 AC1: type-ahead for step 1; builds the suggestion list with DOM text nodes (no raw HTML).
@@ -66,6 +67,11 @@ export function createServer(store: ContactStore): http.Server {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
 
+      // Shared stylesheet used by every page.
+      if (req.method === 'GET' && url.pathname === '/pam.css') {
+        return send(200, PAM_CSS, { 'Content-Type': 'text/css; charset=utf-8' });
+      }
+
       if (req.method === 'GET' && url.pathname === '/') {
         const mode = url.searchParams.get('mode');
         const id = Number(url.searchParams.get('id'));
@@ -102,10 +108,7 @@ export function createServer(store: ContactStore): http.Server {
             assignments: selected ? store.listAssignments(selected.id) : [],
           })
         );
-        return send(
-          200,
-          `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts By Grant</title></head><body>${page}</body></html>`
-        );
+        return send(200, htmlPage('Contacts By Grant', page, '/grants'));
       }
 
       // ST-003: read-only By Recipient view and Assignments panel.
@@ -131,10 +134,7 @@ export function createServer(store: ContactStore): http.Server {
             assignmentsByFain: selected ? store.listRecipientAssignments(selected) : [],
           })
         );
-        return send(
-          200,
-          `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts By Recipient</title></head><body>${page}</body></html>`
-        );
+        return send(200, htmlPage('Contacts By Recipient', page, '/recipients'));
       }
 
       // ST-004: read-only By Contact view with statistics.
@@ -154,10 +154,7 @@ export function createServer(store: ContactStore): http.Server {
         const page = renderToStaticMarkup(
           createElement(ContactsByContact, { result: store.listContacts(filters, scope), filters, scope })
         );
-        return send(
-          200,
-          `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts By Contact</title></head><body>${page}</body></html>`
-        );
+        return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
       }
 
       // ST-005: read-only recipient Contact Detail.
@@ -175,10 +172,7 @@ export function createServer(store: ContactStore): http.Server {
         );
         if (!detail) return send(404, 'Not found');
         const page = renderToStaticMarkup(createElement(ContactDetail, { detail, scope, grantor }));
-        return send(
-          200,
-          `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contact Detail</title></head><body>${page}</body></html>`
-        );
+        return send(200, htmlPage('Contact Detail', page, '/contacts-by-contact'));
       }
 
       // ST-007 AC1: type-ahead suggestions (JSON); same gate as the wizard.
@@ -194,9 +188,12 @@ export function createServer(store: ContactStore): http.Server {
         const wrap = (props: AddRecipientContactProps, status = 200) =>
           send(
             status,
-            `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Add Recipient Contact</title></head><body>${renderToStaticMarkup(
-              createElement(AddRecipientContact, props)
-            )}${props.step === 1 ? `<script>${TYPE_AHEAD_SCRIPT}</script>` : ''}</body></html>`
+            htmlPage(
+              'Add Recipient Contact',
+              renderToStaticMarkup(createElement(AddRecipientContact, props)),
+              '/',
+              props.step === 1 ? `<script>${TYPE_AHEAD_SCRIPT}</script>` : ''
+            )
           );
         const blank: WizardState = {
           start: '', q: '', existing: false, name: '', organization: '', jobTitle: '', department: '',
@@ -305,9 +302,7 @@ export function createServer(store: ContactStore): http.Server {
         const page = (props: EditRecipientContactProps, status = 200) =>
           send(
             status,
-            `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Edit Recipient Contact</title></head><body>${renderToStaticMarkup(
-              createElement(EditRecipientContact, props)
-            )}</body></html>`
+            htmlPage('Edit Recipient Contact', renderToStaticMarkup(createElement(EditRecipientContact, props)), '/')
           );
         if (req.method === 'GET') {
           const contact = store.getEditableContact(
