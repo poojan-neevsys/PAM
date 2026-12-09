@@ -1,4 +1,5 @@
 import { GRANT_ROLES } from './contactStore';
+import { isContactEditEnabled } from './featureFlags';
 import type { Assignment, GrantFilters, GrantRow } from './contactStore';
 
 export interface ContactsByGrantProps {
@@ -92,6 +93,9 @@ export function ContactsByGrant({
       {selected && (
         <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
           <h2 id="assignments-title">Assignments - {selected.fain}</h2>
+          {isContactEditEnabled() && (
+            <a href={`/recipient-contacts/new?grant=${selected.id}`}>Add Recipient Contact</a>
+          )}{' '}
           <a
             href={`/grants/${selected.id}/export`}
             aria-label="Export assignments"

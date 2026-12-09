@@ -3,6 +3,13 @@
  * off by default (matches Production); on by default in development and test.
  * Override with the PAM_FEATURE_CONTACTEDIT environment variable ("true"/"false").
  */
+export function isUpstreamWritebackEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  // ST-007 AC8: pam.feature.upstreamWriteback is off unless explicitly enabled.
+  return env.PAM_FEATURE_UPSTREAMWRITEBACK?.trim().toLowerCase() === 'true';
+}
+
 export function isContactEditEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
