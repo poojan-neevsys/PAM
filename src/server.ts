@@ -5,6 +5,7 @@ import { ContactsPage } from './ContactsPage';
 import { ContactsByGrant } from './ContactsByGrant';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
+import { ContactDetail } from './ContactDetail';
 import { ContactStore, validateContact } from './contactStore';
 import { demoTablesEmpty, seedDemoData } from './seed';
 import { isContactEditEnabled } from './featureFlags';
@@ -134,6 +135,20 @@ export function createServer(store: ContactStore): http.Server {
         return send(
           200,
           `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts By Contact</title></head><body>${page}</body></html>`
+        );
+      }
+
+      // ST-005: read-only recipient Contact Detail.
+      if (req.method === 'GET' && url.pathname === '/contact-detail') {
+        const name = (url.searchParams.get('name') ?? '').slice(0, 200);
+        const email = (url.searchParams.get('email') ?? '').slice(0, 254);
+        const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'active';
+        const detail = store.getContactDetail(name, email, scope);
+        if (!detail) return send(404, 'Not found');
+        const page = renderToStaticMarkup(createElement(ContactDetail, { detail, scope }));
+        return send(
+          200,
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contact Detail</title></head><body>${page}</body></html>`
         );
       }
 
