@@ -71,6 +71,48 @@ export interface RecipientRow {
   grants: GrantRow[];
 }
 
+export type ContactType = 'Grantor' | 'Recipient';
+// Assumption: recipient-side roles; all other roles are grantor staff.
+const RECIPIENT_ROLES: string[] = ['AO', 'PI/PD'];
+
+export interface ContactFilters {
+  portfolio?: string;
+  region?: string;
+  grantProgram?: string;
+  programOffice?: string;
+  contactType?: string;
+  recipient?: string;
+  organization?: string;
+  source?: string;
+}
+
+export interface ContactRow {
+  name: string;
+  phone: string;
+  email: string;
+  jobTitle: string;
+  contactType: ContactType;
+  organization: string;
+  source: string;
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  recipient: string;
+}
+
+export interface ContactStats {
+  totalGrantorContacts: number;
+  totalRecipientContacts: number;
+  averageContactsPerRecipient: number;
+}
+
+export interface ByContactResult {
+  rows: ContactRow[];
+  stats: ContactStats;
+  sourceBreakdown: { source: string; count: number }[];
+}
+
 // ST-002 AC4: alphabetical within a role; AC3: ordered GMS, GMO, PO, PAO, AO, PI/PD.
 export function sortAssignments(list: Assignment[]): Assignment[] {
   const rank = (r: string) => {
@@ -102,6 +144,91 @@ export class ContactStore {
     if (!cols.some((c) => c.name === 'recipient')) {
       this.db.exec("ALTER TABLE grant_record ADD COLUMN recipient TEXT NOT NULL DEFAULT ''");
     }
+    // ST-004: source on assignments and portfolio on grants, added for existing databases.
+    const acols = this.db.prepare('PRAGMA table_info(grant_assignment)').all() as unknown as { name: string }[];
+    if (!acols.some((c) => c.name === 'source')) {
+      this.db.exec("ALTER TABLE grant_assignment ADD COLUMN source TEXT NOT NULL DEFAULT 'PAM'");
+    }
+    const gcols = this.db.prepare('PRAGMA table_info(grant_record)').all() as unknown as { name: string }[];
+    if (!gcols.some((c) => c.name === 'portfolio')) {
+      this.db.exec("ALTER TABLE grant_record ADD COLUMN portfolio TEXT NOT NULL DEFAULT ''");
+    }
+  }
+
+  // ST-004 AC1-AC3: By Contact rows (toggle + filters) and right-rail statistics.
+  listContacts(
+    filters: ContactFilters = {},
+    scope: 'active' | 'all' = 'active',
+    today: string = new Date().toISOString().slice(0, 10)
+  ): ByContactResult {
+    const raw = this.db
+      .prepare(
+        `SELECT a.name AS name, a.phone AS phone, a.email AS email, a.role AS jobTitle, a.source AS source,
+                a.end_date AS endDate, a.start_date AS startDate, g.recipient AS recipient, g.program_office AS programOffice,
+                g.portfolio AS portfolio, g.region AS region, g.grant_program AS grantProgram
+         FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
+         ORDER BY a.name, a.id`
+      )
+      .all() as unknown as (Omit<ContactRow, 'contactType' | 'organization'> & { endDate: string; startDate: string })[];
+    const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
+    const seen = new Set<string>();
+    const rows: ContactRow[] = [];
+    for (const r of raw) {
+      // Active: started (no start date or not after today) and not ended.
+      if (scope === 'active' && ((r.endDate !== '' && r.endDate < today) || (r.startDate !== '' && r.startDate > today))) {
+        continue;
+      }
+      const contactType: ContactType = RECIPIENT_ROLES.includes(r.jobTitle) ? 'Recipient' : 'Grantor';
+      const organization = contactType === 'Recipient' ? r.recipient : r.programOffice;
+      const key = [r.email === '' ? r.name : r.email, r.jobTitle, organization, r.source].join('|');
+      if (seen.has(key)) continue;
+      if (
+        !(
+          has(r.portfolio, filters.portfolio) &&
+          has(r.region, filters.region) &&
+          has(r.grantProgram, filters.grantProgram) &&
+          has(r.programOffice, filters.programOffice) &&
+          (!filters.contactType || filters.contactType === contactType) &&
+          has(r.recipient, filters.recipient) &&
+          has(organization, filters.organization) &&
+          has(r.source, filters.source)
+        )
+      ) {
+        continue;
+      }
+      seen.add(key);
+      rows.push({
+        name: r.name,
+        phone: r.phone,
+        email: r.email,
+        jobTitle: r.jobTitle,
+        contactType,
+        organization,
+        source: r.source,
+        portfolio: r.portfolio,
+        region: r.region,
+        grantProgram: r.grantProgram,
+        programOffice: r.programOffice,
+        recipient: r.recipient,
+      });
+    }
+    const grantorContacts = rows.filter((c) => c.contactType === 'Grantor').length;
+    const recipientRows = rows.filter((c) => c.contactType === 'Recipient');
+    const recipients = new Set(recipientRows.map((c) => c.organization));
+    const bySource = new Map<string, number>();
+    for (const c of rows) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
+    return {
+      rows,
+      stats: {
+        totalGrantorContacts: grantorContacts,
+        totalRecipientContacts: recipientRows.length,
+        averageContactsPerRecipient:
+          recipients.size === 0 ? 0 : Math.round((recipientRows.length / recipients.size) * 100) / 100,
+      },
+      sourceBreakdown: [...bySource.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([source, count]) => ({ source, count })),
+    };
   }
 
   // ST-003 AC2: only recipients with at least one grant that is not CLOSED.

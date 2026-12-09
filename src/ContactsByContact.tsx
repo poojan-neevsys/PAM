@@ -1,0 +1,163 @@
+import type { ByContactResult, ContactFilters } from './contactStore';
+
+export interface ContactsByContactProps {
+  result?: ByContactResult;
+  filters?: ContactFilters;
+  scope?: 'active' | 'all';
+}
+
+const TEXT_FILTERS: { name: keyof ContactFilters; label: string }[] = [
+  { name: 'portfolio', label: 'Portfolio' },
+  { name: 'region', label: 'Region' },
+  { name: 'grantProgram', label: 'Grant Program' },
+  { name: 'programOffice', label: 'Program Office' },
+  { name: 'recipient', label: 'Recipient' },
+  { name: 'organization', label: 'Organization' },
+  { name: 'source', label: 'Source' },
+];
+
+const COLORS = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2'];
+
+// ST-004 AC3: donut drawn with SVG stroke segments; a table gives the same values as text.
+function Donut({ data }: { data: { source: string; count: number }[] }) {
+  const total = data.reduce((s, d) => s + d.count, 0);
+  const r = 40;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  return (
+    <>
+      <svg viewBox="0 0 100 100" width="160" height="160" role="img" aria-label="Source System Breakdown">
+        {total > 0 &&
+          data.map((d, i) => {
+            const len = (d.count / total) * c;
+            const el = (
+              <circle
+                key={d.source}
+                cx="50"
+                cy="50"
+                r={r}
+                fill="none"
+                stroke={COLORS[i % COLORS.length]}
+                strokeWidth="16"
+                strokeDasharray={`${len} ${c - len}`}
+                strokeDashoffset={-offset}
+                transform="rotate(-90 50 50)"
+              />
+            );
+            offset += len;
+            return el;
+          })}
+      </svg>
+      <table>
+        <caption>Source System Breakdown</caption>
+        <thead>
+          <tr>
+            <th scope="col">Source</th>
+            <th scope="col">Contacts</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((d, i) => (
+            <tr key={d.source}>
+              <th scope="row">
+                <span aria-hidden="true" style={{ color: COLORS[i % COLORS.length] }}>■</span> {d.source}
+              </th>
+              <td>{d.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+// ST-004 AC1-AC3: By Contact view with Active/All toggle, filters and right rail.
+export function ContactsByContact({
+  result = {
+    rows: [],
+    stats: { totalGrantorContacts: 0, totalRecipientContacts: 0, averageContactsPerRecipient: 0 },
+    sourceBreakdown: [],
+  },
+  filters = {},
+  scope = 'active',
+}: ContactsByContactProps) {
+  return (
+    <main>
+      <h1>Contacts - By Contact</h1>
+      <form method="get" action="/contacts-by-contact" aria-label="Filters">
+        <fieldset>
+          <legend>Show</legend>
+          <label>
+            <input type="radio" name="scope" value="active" defaultChecked={scope === 'active'} /> Active
+          </label>{' '}
+          <label>
+            <input type="radio" name="scope" value="all" defaultChecked={scope === 'all'} /> All
+          </label>
+        </fieldset>
+        {TEXT_FILTERS.slice(0, 4).map((f) => (
+          <p key={f.name}>
+            <label htmlFor={`filter-${f.name}`}>{f.label}</label>{' '}
+            <input id={`filter-${f.name}`} name={f.name} type="text" maxLength={100} defaultValue={filters[f.name] ?? ''} />
+          </p>
+        ))}
+        <p>
+          <label htmlFor="filter-contactType">Contact Type</label>{' '}
+          <select id="filter-contactType" name="contactType" defaultValue={filters.contactType ?? ''}>
+            <option value="">Any</option>
+            <option value="Grantor">Grantor</option>
+            <option value="Recipient">Recipient</option>
+          </select>
+        </p>
+        {TEXT_FILTERS.slice(4).map((f) => (
+          <p key={f.name}>
+            <label htmlFor={`filter-${f.name}`}>{f.label}</label>{' '}
+            <input id={`filter-${f.name}`} name={f.name} type="text" maxLength={100} defaultValue={filters[f.name] ?? ''} />
+          </p>
+        ))}
+        <button type="submit">Apply filters</button>
+      </form>
+      <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'flex-start', gap: '24px' }}>
+      <table style={{ flex: '1 1 auto' }}>
+        <caption>{scope === 'all' ? 'All contacts' : 'Active contacts'}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Phone</th>
+            <th scope="col">Email</th>
+            <th scope="col">Job Title</th>
+            <th scope="col">Contact Type</th>
+            <th scope="col">Organization</th>
+            <th scope="col">Source</th>
+          </tr>
+        </thead>
+        <tbody>
+          {result.rows.map((c, i) => (
+            <tr key={i}>
+              <td>{c.name}</td>
+              <td>{c.phone}</td>
+              <td>{c.email}</td>
+              <td>{c.jobTitle}</td>
+              <td>{c.contactType}</td>
+              <td>{c.organization}</td>
+              <td>{c.source}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <aside aria-label="Contact Stats" style={{ flex: '0 0 260px' }}>
+        <h2>Contact Stats</h2>
+        <dl>
+          <dt>Total Grantor Contacts</dt>
+          <dd>{result.stats.totalGrantorContacts}</dd>
+          <dt>Total Recipient Contacts</dt>
+          <dd>{result.stats.totalRecipientContacts}</dd>
+          <dt>Average Contacts per Recipient</dt>
+          <dd>{result.stats.averageContactsPerRecipient}</dd>
+        </dl>
+        <h2>Source System Breakdown</h2>
+        <Donut data={result.sourceBreakdown} />
+      </aside>
+      </div>
+    </main>
+  );
+}
