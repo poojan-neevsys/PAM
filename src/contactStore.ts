@@ -37,6 +37,7 @@ export interface Assignment {
 export interface GrantRow {
   id: number;
   fain: string;
+  recipient: string;
   region: string;
   grantProgram: string;
   programOffice: string;
@@ -54,6 +55,20 @@ export interface GrantFilters {
   pao?: string;
   ao?: string;
   pipd?: string;
+}
+
+export interface RecipientFilters {
+  recipient?: string;
+  region?: string;
+  grantProgram?: string;
+  programOffice?: string;
+}
+
+export interface RecipientRow {
+  name: string;
+  activeGrants: number;
+  people: Record<GrantRole, string[]>;
+  grants: GrantRow[];
 }
 
 // ST-002 AC4: alphabetical within a role; AC3: ordered GMS, GMO, PO, PAO, AO, PI/PD.
@@ -82,13 +97,52 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS grant_assignment (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT \'\', email TEXT NOT NULL DEFAULT \'\', start_date TEXT NOT NULL DEFAULT \'\', end_date TEXT NOT NULL DEFAULT \'\')'
     );
+    // ST-003: recipient column added for existing databases.
+    const cols = this.db.prepare('PRAGMA table_info(grant_record)').all() as unknown as { name: string }[];
+    if (!cols.some((c) => c.name === 'recipient')) {
+      this.db.exec("ALTER TABLE grant_record ADD COLUMN recipient TEXT NOT NULL DEFAULT ''");
+    }
+  }
+
+  // ST-003 AC2: only recipients with at least one grant that is not CLOSED.
+  listRecipients(filters: RecipientFilters = {}): RecipientRow[] {
+    const grants = this.listGrants({
+      region: filters.region,
+      grantProgram: filters.grantProgram,
+      programOffice: filters.programOffice,
+    });
+    const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
+    const byName = new Map<string, GrantRow[]>();
+    for (const g of grants) {
+      if (!has(g.recipient, filters.recipient)) continue;
+      const list = byName.get(g.recipient) ?? [];
+      list.push(g);
+      byName.set(g.recipient, list);
+    }
+    return [...byName.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, gs]) => {
+        const people = { GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>;
+        for (const r of GRANT_ROLES) {
+          // ST-003 AC3: unique names, alphabetical.
+          people[r] = [...new Set(gs.flatMap((g) => g.people[r]))].sort((x, y) => x.localeCompare(y));
+        }
+        return { name, activeGrants: gs.length, people, grants: gs };
+      });
+  }
+
+  // ST-003 AC5: assignments for every active grant of a recipient, grouped by FAIN.
+  listRecipientAssignments(recipient: string): { fain: string; assignments: Assignment[] }[] {
+    return this.listGrants()
+      .filter((g) => g.recipient === recipient)
+      .map((g) => ({ fain: g.fain, assignments: this.listAssignments(g.id) }));
   }
 
   // ST-002 AC1/AC2: By Grant rows, excluding CLOSED grants, with filters.
   listGrants(filters: GrantFilters = {}): GrantRow[] {
     const grants = this.db
       .prepare(
-        "SELECT id, fain, region, grant_program AS grantProgram, program_office AS programOffice FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED' ORDER BY fain, id"
+        "SELECT id, fain, recipient, region, grant_program AS grantProgram, program_office AS programOffice FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED' ORDER BY fain, id"
       )
       .all() as unknown as Omit<GrantRow, 'people'>[];
     const assignments = this.db
