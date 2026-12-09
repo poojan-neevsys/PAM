@@ -54,6 +54,7 @@ export function ContactsPage({
           onEditContact={onEditContact}
         />
       </form>
+      {enabled && <a href="/recipient-contacts/new">Add Recipient Contact (multi-step)</a>}
       {error && <p role="alert" id="contact-error">{error}</p>}
       {showForm && (
         <form method="post" action={formAction} aria-label={mode === 'edit' ? 'Edit Contact' : 'Add Recipient Contact'}>

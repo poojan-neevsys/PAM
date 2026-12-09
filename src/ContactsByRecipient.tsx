@@ -1,4 +1,5 @@
 import { GRANT_ROLES } from './contactStore';
+import { isContactEditEnabled } from './featureFlags';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 
 export interface ContactsByRecipientProps {
@@ -119,6 +120,9 @@ export function ContactsByRecipient({
       {selected !== undefined && (
         <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
           <h2 id="assignments-title">Assignments - {selected}</h2>
+          {isContactEditEnabled() && (
+            <a href={`/recipient-contacts/new?recipient=${encodeURIComponent(selected)}`}>Add Recipient Contact</a>
+          )}
           {assignmentsByFain.map((grp) => (
             <section key={grp.fain} aria-label={`FAIN ${grp.fain}`}>
               <h3>{grp.fain}</h3>

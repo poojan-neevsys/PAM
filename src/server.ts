@@ -6,7 +6,9 @@ import { ContactsByGrant } from './ContactsByGrant';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
 import { ContactDetail } from './ContactDetail';
-import { ContactStore, validateContact } from './contactStore';
+import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
+import type { AddRecipientContactProps, WizardState } from './AddRecipientContact';
+import { ContactStore, validateContact, validateRecipientContact } from './contactStore';
 import { demoTablesEmpty, seedDemoData } from './seed';
 import { isContactEditEnabled } from './featureFlags';
 
@@ -19,6 +21,24 @@ function render(
   );
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts</title></head><body>${page}</body></html>`;
 }
+
+// ST-007 AC1: type-ahead for step 1; builds the suggestion list with DOM text nodes (no raw HTML).
+const TYPE_AHEAD_SCRIPT = `(function(){
+var i=document.getElementById('f-q'),box=document.getElementById('suggestions'),s=document.querySelector('input[name=start]');
+if(!i||!box)return;var t,n=0;
+function hid(f,k,v){var e=document.createElement('input');e.type='hidden';e.name=k;e.value=v;f.appendChild(e);}
+function show(list){box.textContent='';
+if(!list.length){var p=document.createElement('p');p.textContent='No matching contacts found.';box.appendChild(p);return;}
+var ul=document.createElement('ul');ul.setAttribute('aria-label','Matching contacts');
+list.forEach(function(c){var li=document.createElement('li'),f=document.createElement('form');f.method='post';f.action='/recipient-contacts/new';
+hid(f,'step','1');hid(f,'action','choose');hid(f,'start',s?s.value:'');hid(f,'q',i.value);hid(f,'name',c.name);hid(f,'email',c.email);
+f.appendChild(document.createTextNode(c.name+' ('+c.email+') - Source: '+c.source+' '));
+var b=document.createElement('button');b.type='submit';b.textContent='Choose '+c.name;f.appendChild(b);li.appendChild(f);ul.appendChild(li);});
+box.appendChild(ul);}
+function go(){var q=i.value.trim(),k=++n;if(!q){box.textContent='';return;}
+fetch('/recipient-contacts/search?q='+encodeURIComponent(q)).then(function(r){return r.ok?r.json():[];}).then(function(l){if(k===n)show(l);}).catch(function(){});}
+i.addEventListener('input',function(){clearTimeout(t);t=setTimeout(go,200);});
+})();`;
 
 function readBody(req: http.IncomingMessage): Promise<URLSearchParams> {
   return new Promise((resolve, reject) => {
@@ -159,7 +179,125 @@ export function createServer(store: ContactStore): http.Server {
         );
       }
 
-      const exportMatch = /^\/grants\/(\d+)\/export$/.exec(url.pathname);
+      // ST-007 AC1: type-ahead suggestions (JSON); same gate as the wizard.
+      if (req.method === 'GET' && url.pathname === '/recipient-contacts/search') {
+        if (!isContactEditEnabled()) return send(404, 'Not found');
+        const q = (url.searchParams.get('q') ?? '').slice(0, 100);
+        return send(200, JSON.stringify(store.searchContacts(q)), { 'Content-Type': 'application/json; charset=utf-8' });
+      }
+
+      // ST-007: Add Recipient Contact wizard; refused while pam.feature.contactEdit is off.
+      if (url.pathname === '/recipient-contacts/new' && (req.method === 'GET' || req.method === 'POST')) {
+        if (!isContactEditEnabled()) return send(404, 'Not found');
+        const wrap = (props: AddRecipientContactProps, status = 200) =>
+          send(
+            status,
+            `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Add Recipient Contact</title></head><body>${renderToStaticMarkup(
+              createElement(AddRecipientContact, props)
+            )}${props.step === 1 ? `<script>${TYPE_AHEAD_SCRIPT}</script>` : ''}</body></html>`
+          );
+        const blank: WizardState = {
+          start: '', q: '', existing: false, name: '', organization: '', jobTitle: '', department: '',
+          email: '', phone: '', roles: [], portalAccess: false, comment: '', grants: [],
+        };
+        if (req.method === 'GET') {
+          const gid = Number(url.searchParams.get('grant'));
+          const grant = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
+          const org = (url.searchParams.get('recipient') ?? '').slice(0, 200);
+          return wrap({
+            step: 1,
+            state: {
+              ...blank,
+              start: grant ? String(grant.id) : '',
+              organization: grant ? grant.recipient : org,
+              grants: grant ? [grant.id] : [],
+            },
+          });
+        }
+        const body = await readBody(req);
+        // AC5: validated fields are not truncated here, so over-limit values get a validation message
+        // (the request body itself is capped by readBody).
+        const s = (k: string) => body.get(k) ?? '';
+        const state: WizardState = {
+          start: s('start').slice(0, 20),
+          q: s('q').slice(0, 100),
+          existing: body.get('existing') === '1',
+          name: s('name'),
+          organization: s('organization'),
+          jobTitle: s('jobTitle'),
+          department: s('department'),
+          email: s('email'),
+          phone: s('phone'),
+          roles: body.getAll('roles').slice(0, 10),
+          portalAccess: body.get('portalAccess') === '1',
+          comment: s('comment'),
+          grants: body.getAll('grants').map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500),
+        };
+        const startId = Number(state.start);
+        if (state.grants.length === 0 && Number.isInteger(startId) && startId > 0 && body.get('step') === '1') {
+          state.grants = [startId];
+          const g = store.getGrant(startId);
+          if (g && state.organization === '') state.organization = g.recipient;
+        }
+        const step = body.get('step');
+        const choicesFor = () =>
+          store.listGrantChoices(state.existing ? undefined : store.resolveRecipient(state.organization));
+        const toGrantsStep = (errors?: Record<string, string>) => {
+          const choices = choicesFor();
+          // AC4: the grant the user started from stays pre-selected when it is a valid choice.
+          state.grants = state.grants.filter((id) => choices.some((c) => c.id === id));
+          return wrap({ step: 3, state, grantChoices: choices, errors });
+        };
+        const input = () => ({ ...state });
+
+        if (step === '1') {
+          const action = body.get('action');
+          if (action === 'new') return wrap({ step: 2, state: { ...state, existing: false } });
+          if (action === 'choose') {
+            // AC1/AC2: only contacts created in PAM can be associated.
+            const found = store
+              .searchContacts(state.email !== '' ? state.email : state.name)
+              .find((c) => c.name === state.name && c.email === state.email);
+            if (!found) return wrap({ step: 1, state: { ...state, name: '', email: '' }, searched: true });
+            if (found.source !== 'PAM') {
+              return wrap({ step: 1, state, results: store.searchContacts(state.q), searched: true, notice: POP_11_MESSAGE });
+            }
+            state.existing = true;
+            return toGrantsStep();
+          }
+          return wrap({ step: 1, state, results: store.searchContacts(state.q), searched: true });
+        }
+        if (step === '2') {
+          const errors = validateRecipientContact(input());
+          if (!errors.organization && store.resolveRecipient(state.organization) === undefined) {
+            errors.organization = 'Enter a recipient name or UEI that exists.';
+          }
+          if (Object.keys(errors).length > 0) return wrap({ step: 2, state, errors }, 400);
+          return toGrantsStep();
+        }
+        if (step === '3') {
+          if (state.grants.length === 0) return toGrantsStep({ grants: 'Choose at least one grant.' });
+          return wrap({ step: 4, state, grantChoices: choicesFor() });
+        }
+        if (step === '4') {
+          // Upstream writeback (pam.feature.upstreamWriteback) is off: no upstream call is made on save.
+          if (state.existing) {
+            const r = store.associateExistingContact(state.name, state.email, state.grants);
+            if (r === 'notPam') return wrap({ step: 1, state, notice: POP_11_MESSAGE });
+            if (r === 'invalid') return wrap({ step: 4, state, grantChoices: choicesFor(), errors: { grants: 'Choose at least one valid grant.' } }, 400);
+          } else {
+            const r = store.addRecipientContact(input(), state.grants);
+            if (!r.ok) {
+              if (r.errors.grants) return wrap({ step: 4, state, grantChoices: choicesFor(), errors: r.errors }, 400);
+              return wrap({ step: 2, state, errors: r.errors }, 400);
+            }
+          }
+          return wrap({ step: 5, state, savedCount: new Set(state.grants).size });
+        }
+        return send(400, 'Bad request');
+      }
+
+      const exportMatch =/^\/grants\/(\d+)\/export$/.exec(url.pathname);
       if (req.method === 'GET' && exportMatch) {
         const grant = store.getGrant(Number(exportMatch[1]));
         if (!grant) return send(404, 'Not found');
