@@ -119,7 +119,22 @@ function Select({ name, label, value, options }: { name: string; label: string; 
   );
 }
 
-export function HomePage({ assignedCount, paymentRequests, noted, noteError, allGrants, grants, filters, sort, dir }: HomeProps) {
+const TOP_NAV: { href: string; label: string }[] = [
+  { href: '/home', label: 'Home' },
+  { href: '/grants', label: 'Grants' },
+  { href: '/recipients', label: 'Recipients' },
+  { href: '/', label: 'Contacts' },
+  { href: '/home', label: 'Reports' },
+];
+
+export function HomePage({
+  assignedCount, paymentRequests, noted, noteError, allGrants, grants, filters,
+  sort = 'projectPeriodEnd', dir = 'asc', showNav = true,
+}: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
+  // Most recent first by received date (ISO yyyy-mm-dd), then request number; show 3.
+  const recent = [...paymentRequests]
+    .sort((a, b) => b.receivedDate.localeCompare(a.receivedDate) || b.requestNumber.localeCompare(a.requestNumber))
+    .slice(0, 3);
   const sortAttr = (key: HomeSortKey) => (sort === key ? (dir === 'asc' ? 'ascending' : 'descending') : undefined);
   const sortHref = (key: HomeSortKey) => {
     const p = new URLSearchParams();
@@ -132,10 +147,17 @@ export function HomePage({ assignedCount, paymentRequests, noted, noteError, all
   const count = (type: string) => grants.filter((g) => g.alerts.includes(type)).length;
   return (
     <main className="home">
+      {showNav && (
+        <nav className="topnav" aria-label="Top">
+          {TOP_NAV.map((n) => (
+            <a key={n.label} href={n.href} aria-current={n.label === 'Home' ? 'page' : undefined}>{n.label}</a>
+          ))}
+        </nav>
+      )}
       <h1>Home</h1>
       <p>The metrics below are based on the {assignedCount} Grants that have been assigned to you.</p>
-      <div className="home-cols">
-        <div className="home-left">
+      <div className="home-cols" style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
+        <div className="home-left" style={{ flex: '3 1 0', minWidth: 0 }}>
           <section aria-labelledby="pr-h">
             <h2 id="pr-h">My Assigned Payment Requests ({paymentRequests.length})</h2>
             <table>
@@ -150,7 +172,7 @@ export function HomePage({ assignedCount, paymentRequests, noted, noteError, all
                 </tr>
               </thead>
               <tbody>
-                <PaymentRequestRows rows={paymentRequests.slice(0, 3)} />
+                <PaymentRequestRows rows={recent} />
               </tbody>
             </table>
             <a href="/payment-requests">See All</a>
@@ -175,7 +197,7 @@ export function HomePage({ assignedCount, paymentRequests, noted, noteError, all
               <Select name="alert" label="Alert" value={filters.alert} options={alertTypes} />
               <button type="submit" formAction="/home/export" className="btn-secondary" aria-label="Export" title="Export"><span aria-hidden="true">⤓</span></button>
               <button type="submit" className="btn-secondary" aria-label="Filter" title="Filter"><span aria-hidden="true">⏷</span></button>
-              <a className="btn btn-secondary" href="/home" aria-label="Refresh" title="Refresh"><span aria-hidden="true">⟳</span></a>
+              <button type="button" id="home-refresh" className="btn-secondary" aria-label="Refresh" title="Refresh"><span aria-hidden="true">⟳</span></button>
             </form>
             <div className="table-scroll">
               <table id="home-grants">
@@ -227,7 +249,7 @@ export function HomePage({ assignedCount, paymentRequests, noted, noteError, all
           </section>
         </div>
 
-        <aside className="home-right" aria-label="Links and metrics">
+        <aside className="home-right" aria-label="Links and metrics" style={{ flex: '1 1 0', minWidth: 220 }}>
           <section className="card" aria-labelledby="ql-h">
             <h2 id="ql-h">Quick Links</h2>
             <ul>
@@ -240,7 +262,13 @@ export function HomePage({ assignedCount, paymentRequests, noted, noteError, all
             const total = grants.filter((g) => g.alerts.some((a) => c.items.includes(a))).length;
             return (
               <section className="card" key={c.title} aria-label={c.title}>
-                <h2><span aria-hidden="true">{c.icon} </span>{c.title}</h2>
+                <h2>
+                  <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 20 20" style={{ verticalAlign: 'middle', marginRight: 8 }}>
+                    <circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                    <text x="10" y="14" textAnchor="middle" fontSize="11" fill="currentColor">{c.icon}</text>
+                  </svg>
+                  {c.title}
+                </h2>
                 <p><strong>{total}</strong> Grants with Alerts</p>
                 <ul>
                   {c.items.map((i) => (
@@ -257,6 +285,7 @@ export function HomePage({ assignedCount, paymentRequests, noted, noteError, all
 }
 
 export const HOME_SCRIPT = `(function(){
+var r=document.getElementById('home-refresh');if(r)r.addEventListener('click',function(){window.location.href='/home';});
 var t=document.getElementById('home-grants'),s=document.getElementById('home-selected'),b=document.getElementById('home-note');
 if(!t||!s||!b)return;
 t.addEventListener('change',function(){var n=t.querySelectorAll('tbody input[type=checkbox]:checked').length;s.textContent=n+' selected';b.disabled=n===0;});

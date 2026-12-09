@@ -159,7 +159,7 @@ export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): 
             paymentRequests: store.listAssignedPaymentRequests(user.email),
             noted: /^\d{1,6}$/.test(url.searchParams.get('noted') ?? '') ? Number(url.searchParams.get('noted')) : undefined,
             noteError: url.searchParams.get('noteError') === '1' ? 'Select at least one grant and enter a note of up to 2000 characters.' : undefined,
-            allGrants: all, grants, filters, sort, dir,
+            allGrants: all, grants, filters, sort, dir, showNav: false, // homeShell already renders the top nav
           })
         );
         return send(200, homeShell('Home', page, `<script>${HOME_SCRIPT}</script>`));
