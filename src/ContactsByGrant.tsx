@@ -96,6 +96,7 @@ export function ContactsByGrant({
           {isContactEditEnabled() && (
             <a href={`/recipient-contacts/new?grant=${selected.id}`}>Add Recipient Contact</a>
           )}{' '}
+          <a href={`/send-email?grant=${selected.id}`}>Send Email</a>{' '}
           <a
             href={`/grants/${selected.id}/export`}
             aria-label="Export assignments"

@@ -122,7 +122,8 @@ export function ContactsByRecipient({
           <h2 id="assignments-title">Assignments - {selected}</h2>
           {isContactEditEnabled() && (
             <a href={`/recipient-contacts/new?recipient=${encodeURIComponent(selected)}`}>Add Recipient Contact</a>
-          )}
+          )}{' '}
+          <a href={`/send-email?recipient=${encodeURIComponent(selected)}`}>Send Email</a>
           {assignmentsByFain.map((grp) => (
             <section key={grp.fain} aria-label={`FAIN ${grp.fain}`}>
               <h3>{grp.fain}</h3>

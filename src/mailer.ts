@@ -1,0 +1,83 @@
+import net from 'node:net';
+
+export interface OutgoingEmail {
+  from: { name: string; email: string };
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  // Plain-text body (alternative part).
+  text: string;
+  // Sanitized rich-text body (HTML part), including the bold signature.
+  html?: string;
+}
+
+const b64 = (s: string) => (Buffer.from(s, 'utf8').toString('base64').match(/.{1,76}/g) ?? ['']).join('\r\n');
+
+export type Mailer = (mail: OutgoingEmail) => Promise<void>;
+
+// Header values never contain line breaks (prevents header injection).
+const clean = (v: string) => v.replace(/[\r\n]+/g, ' ').trim();
+
+// ST-009 AC2: minimal SMTP client; relay is configured with PAM_SMTP_HOST / PAM_SMTP_PORT (no credentials in code).
+export const smtpMailer: Mailer = (mail) =>
+  new Promise<void>((resolve, reject) => {
+    const host = process.env.PAM_SMTP_HOST;
+    if (!host) return reject(new Error('mail relay not configured'));
+    const port = Number(process.env.PAM_SMTP_PORT ?? 25);
+    const sock = net.connect({ host, port });
+    sock.setTimeout(15_000, () => sock.destroy(new Error('timeout')));
+    const rcpts = [...mail.to, ...mail.cc, ...mail.bcc];
+    const data = [
+      `From: ${clean(mail.from.name).replace(/[<>"]/g, '')} <${clean(mail.from.email)}>`,
+      `To: ${mail.to.map(clean).join(', ')}`,
+      ...(mail.cc.length ? [`Cc: ${mail.cc.map(clean).join(', ')}`] : []),
+      `Subject: ${clean(mail.subject)}`,
+      'MIME-Version: 1.0',
+      ...(mail.html !== undefined
+        ? [
+            'Content-Type: multipart/alternative; boundary="pam-alt-boundary"',
+            '',
+            '--pam-alt-boundary',
+            'Content-Type: text/plain; charset=utf-8',
+            'Content-Transfer-Encoding: base64',
+            '',
+            b64(mail.text),
+            '--pam-alt-boundary',
+            'Content-Type: text/html; charset=utf-8',
+            'Content-Transfer-Encoding: base64',
+            '',
+            b64(mail.html),
+            '--pam-alt-boundary--',
+          ]
+        : [
+            'Content-Type: text/plain; charset=utf-8',
+            '',
+            mail.text.replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..'),
+          ]),
+    ].join('\r\n');
+    const steps = [
+      ...[`EHLO pam`, `MAIL FROM:<${clean(mail.from.email)}>`, ...rcpts.map((r) => `RCPT TO:<${clean(r)}>`), 'DATA'],
+      `${data}\r\n.`,
+      'QUIT',
+    ];
+    let i = -1;
+    let buf = '';
+    sock.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      // Wait for a complete final reply line ("NNN text").
+      const lines = buf.split('\r\n');
+      if (lines.length < 2) return;
+      const last = lines[lines.length - 2];
+      if (!/^\d{3} /.test(last)) return;
+      buf = '';
+      const code = Number(last.slice(0, 3));
+      if (code >= 400) return sock.destroy(new Error('smtp error'));
+      i += 1;
+      if (i >= steps.length) return sock.end();
+      sock.write(`${steps[i]}\r\n`);
+      if (steps[i] === 'QUIT') resolve();
+    });
+    sock.on('error', reject);
+    sock.on('close', () => reject(new Error('connection closed')));
+  });

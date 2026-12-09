@@ -86,6 +86,13 @@ export function validateRecipientContact(i: RecipientContactInput): Record<strin
   return e;
 }
 
+export interface EmailTemplate {
+  id: number;
+  name: string;
+  subject: string;
+  body: string;
+}
+
 export const GRANT_ROLES =['GMS', 'GMO', 'PO', 'PAO', 'AO', 'PI/PD'] as const;
 export type GrantRole = (typeof GRANT_ROLES)[number];
 
@@ -269,6 +276,68 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS contact_history (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, event TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
+    // ST-009: email templates (GMPA_EMAIL_TEMPLATE) and the alerts they match.
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS gmpa_email_template (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, alert_type TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1)"
+    );
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS grant_alert (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, alert_type TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)'
+    );
+    // ST-009 AC2: PAM_EMAIL_SENT log of sent emails (with template type).
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS pam_email_sent (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER, recipient TEXT NOT NULL DEFAULT '', sender_name TEXT NOT NULL, sender_email TEXT NOT NULL, to_addresses TEXT NOT NULL, cc_addresses TEXT NOT NULL DEFAULT '', bcc_addresses TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, template_type TEXT NOT NULL, test_mode INTEGER NOT NULL DEFAULT 0, sent_at TEXT NOT NULL)"
+    );
+  }
+
+  // ST-009 AC2: logs a sent email and adds a "Sent Email" history event on each grant of the record.
+  recordEmailSent(e: {
+    grantIds: number[];
+    recipient: string;
+    senderName: string;
+    senderEmail: string;
+    to: string;
+    cc: string;
+    bcc: string;
+    subject: string;
+    templateType: string;
+    testMode: boolean;
+  }): void {
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, template_type, test_mode, sent_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(e.grantIds.length === 1 ? e.grantIds[0] : null, e.recipient, e.senderName, e.senderEmail, e.to, e.cc, e.bcc,
+          e.subject, e.templateType, e.testMode ? 1 : 0, now);
+      const hist = this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)');
+      for (const id of e.grantIds) hist.run(id, `Sent Email: ${e.subject} (${e.templateType})`, now);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  listEmailsSent(): { grantId: number | null; subject: string; templateType: string; toAddresses: string; testMode: number }[] {
+    return this.db
+      .prepare('SELECT grant_id AS grantId, subject, template_type AS templateType, to_addresses AS toAddresses, test_mode AS testMode FROM pam_email_sent ORDER BY id')
+      .all() as unknown as { grantId: number | null; subject: string; templateType: string; toAddresses: string; testMode: number }[];
+  }
+
+  // ST-009 AC5: active templates whose alert type matches an active alert on the grant.
+  listEmailTemplates(grantId: number): EmailTemplate[] {
+    return this.db
+      .prepare(
+        `SELECT t.id AS id, t.name AS name, t.subject AS subject, t.body AS body
+         FROM gmpa_email_template t
+         WHERE t.active = 1 AND t.alert_type IN
+           (SELECT alert_type FROM grant_alert WHERE grant_id = ? AND active = 1)
+         ORDER BY t.name, t.id`
+      )
+      .all(grantId) as unknown as EmailTemplate[];
   }
 
   listContactHistory(email: string): { name: string; event: string; createdAt: string }[] {
