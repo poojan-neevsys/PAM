@@ -76,6 +76,47 @@ export function assignmentStatus(
   return 'Active';
 }
 
+// ST-025 / BR-ASG-03, criterion 1: roles that make an assignment primary.
+export const PRIMARY_ASSIGNMENT_ROLES = [
+  'GMS Assignment',
+  'GMO Assignment',
+  'PO Assignment',
+  'PAO Assignment',
+  'Grant PI/PD',
+  'Grant ADO',
+] as const;
+
+// Roles may be a list or a comma-separated string (a contact can hold several roles on a grant).
+export function parseRoles(roles: string | readonly string[] | null | undefined): string[] {
+  if (roles === null || roles === undefined) return [];
+  const list = typeof roles === 'string' ? roles.split(',') : roles;
+  return list.map((r) => r.trim()).filter((r) => r !== '');
+}
+
+// ST-025 criterion 2: multiple roles on one grant are stored comma-separated.
+export function joinRoles(roles: string | readonly string[] | null | undefined): string {
+  return parseRoles(roles).join(',');
+}
+
+// Reads: one stored row with comma-separated roles becomes one entry per role (empty role kept as is).
+function expandRoles<T extends { role: string }>(rows: T[]): T[] {
+  return rows.flatMap((r) => {
+    const list = parseRoles(r.role);
+    return list.length <= 1 ? [{ ...r, role: list[0] ?? '' }] : list.map((role) => ({ ...r, role }));
+  });
+}
+
+// ST-025 criterion 1: primary if any held role is a primary assignment role.
+export function isPrimaryAssignment(a: { role?: string | readonly string[] | null; roles?: string | readonly string[] | null } | string | readonly string[] | null | undefined): boolean {
+  const src = a !== null && typeof a === 'object' && !Array.isArray(a) ? ((a as { role?: unknown; roles?: unknown }).roles ?? (a as { role?: unknown }).role) : a;
+  return parseRoles(src as string | readonly string[] | null | undefined).some(
+    (r) => (PRIMARY_ASSIGNMENT_ROLES as readonly string[]).includes(r) || PRIMARY_ROLE_CODES.includes(r)
+  );
+}
+
+// Stored role values (GRANT_ROLES codes, plus ADO) of the primary assignment roles.
+const PRIMARY_ROLE_CODES: readonly string[] = ['GMS', 'GMO', 'PO', 'PAO', 'PI/PD', 'AO', 'ADO'];
+
 export interface ExistingContact {
   name: string;
   email: string;
@@ -538,7 +579,7 @@ export class ContactStore {
          ORDER BY g.fain, g.id`
       )
       .all(email) as unknown as Omit<AssignedGrantRow, 'gmo' | 'alerts' | 'noteTags'>[];
-    const gmoStmt = this.db.prepare("SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND role = 'GMO' ORDER BY name");
+    const gmoStmt = this.db.prepare("SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%' ORDER BY name");
     const alertStmt = this.db.prepare('SELECT DISTINCT alert_type AS t FROM grant_alert WHERE grant_id = ? AND active = 1 ORDER BY alert_type');
     const tagStmt = this.db.prepare("SELECT DISTINCT tag AS t FROM grant_note WHERE grant_id = ? AND tag <> '' ORDER BY tag");
     return rows.map((r) => ({
@@ -550,14 +591,21 @@ export class ContactStore {
   }
 
   // ST-011 AC2: grantor-side assignments of a grant, with ids, for the Edit Grantor Assignment form.
-  listGrantorAssignments(grantId: number): (Assignment & { id: number })[] {
+  listGrantorAssignments(grantId: number): (Assignment & { id: number; roles: string[] })[] {
     const rows = this.db
       .prepare(
         `SELECT id, role, name, phone, email, start_date AS startDate, end_date AS endDate
-         FROM grant_assignment WHERE grant_id = ? AND role IN ('GMS', 'GMO', 'PO', 'PAO') ORDER BY id`
+         FROM grant_assignment WHERE grant_id = ? ORDER BY id`
       )
       .all(grantId) as unknown as (Assignment & { id: number })[];
-    return rows;
+    // ST-025 criterion 2: roles may be comma-separated. Keep rows holding a grantor role;
+    // `role` is the first grantor role and `roles` lists every stored role.
+    const grantorRoles = ['GMS', 'GMO', 'PO', 'PAO'];
+    return rows.flatMap((r) => {
+      const roles = parseRoles(r.role);
+      const role = roles.find((x) => grantorRoles.includes(x));
+      return role === undefined ? [] : [{ ...r, role, roles }];
+    });
   }
 
   // ST-011 AC2: saves grantor assignment edits to the PAM database (no upstream call is made).
@@ -607,14 +655,16 @@ export class ContactStore {
         `${a.name}; ${a.phone}; ${a.email}; ${a.startDate} - ${a.endDate}`;
       for (const e of edits) {
         const old = before.get(e.id);
-        if (!old || (old.role !== 'GMS' && old.role !== 'GMO')) continue;
+        if (!old) continue;
         const next = { name: e.name.trim(), phone: e.phone.trim(), email: e.email.trim(), startDate: e.startDate.trim(), endDate: e.endDate.trim() };
         if (show(old) === show(next)) continue;
-        this.recordEvent({
-          recordType: 'grant', recordId: grantRecordId(grantId),
-          eventTypeId: old.role === 'GMS' ? EVENT_TYPE_EDIT_GMS : EVENT_TYPE_EDIT_GMO,
-          eventType: `Edit ${old.role} Assignment`, oldValue: show(old), newValue: show(next),
-        });
+        for (const role of old.roles.filter((x) => x === 'GMS' || x === 'GMO')) {
+          this.recordEvent({
+            recordType: 'grant', recordId: grantRecordId(grantId),
+            eventTypeId: role === 'GMS' ? EVENT_TYPE_EDIT_GMS : EVENT_TYPE_EDIT_GMO,
+            eventType: `Edit ${role} Assignment`, oldValue: show(old), newValue: show(next),
+          });
+        }
       }
       this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)').run(grantId, 'Grantor Assignment Edited', now);
       this.db.exec('COMMIT');
@@ -775,12 +825,11 @@ export class ContactStore {
             splitName(input.name).firstName, splitName(input.name).lastName);
       }
       // Roles are optional; a contact without roles is stored with an empty role.
-      const roleList = input.roles.length > 0 ? [...new Set(input.roles)] : [''];
+      // ST-025 criterion 2: all roles of the contact on one grant go into one comma-separated value.
+      const roleValue = joinRoles([...new Set(input.roles)]);
       for (const id of ids) {
-        for (const role of roleList) {
-          ins.run(id, role, input.name.trim(), input.phone.trim(), input.email.trim(), now, input.jobTitle.trim(),
-            input.department.trim(), input.comment.trim(), input.portalAccess ? 1 : 0);
-        }
+        ins.run(id, roleValue, input.name.trim(), input.phone.trim(), input.email.trim(), now, input.jobTitle.trim(),
+          input.department.trim(), input.comment.trim(), input.portalAccess ? 1 : 0);
         hist.run(id, `Contact added (Source = PAM): ${input.name.trim()}`, now);
       }
       this.db.exec('COMMIT');
@@ -804,20 +853,28 @@ export class ContactStore {
     const allowed = new Set(this.listGrantChoices().map((g) => g.id));
     const ids = [...new Set(grantIds)];
     if (ids.length === 0 || !ids.every((id) => allowed.has(id))) return 'invalid';
-    const roles = new Map(rows.map((r) => [r.role, r]));
+    const template = rows[0];
+    const roleList = [...new Set(rows.flatMap((r) => parseRoles(r.role)))];
     const now = new Date().toISOString();
     this.db.exec('BEGIN');
     try {
-      const has = this.db.prepare('SELECT 1 AS x FROM grant_assignment WHERE grant_id = ? AND name = ? AND email = ? AND role = ?');
+      const has = this.db.prepare('SELECT id, role FROM grant_assignment WHERE grant_id = ? AND name = ? AND email = ? ORDER BY id');
+      const upd = this.db.prepare('UPDATE grant_assignment SET role = ?, updated_at = ? WHERE id = ?');
+      const del = this.db.prepare('DELETE FROM grant_assignment WHERE id = ?');
       const ins = this.db.prepare(
         `INSERT INTO grant_assignment (grant_id, role, name, phone, email, source, updated_at, job_title, department, comment, portal_access)
          VALUES (?, ?, ?, ?, ?, 'PAM', ?, ?, ?, ?, ?)`
       );
       const hist = this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)');
       for (const id of ids) {
-        for (const [role, r] of roles) {
-          if (has.get(id, name, email, role)) continue;
-          ins.run(id, role, name, r.phone, email, now, r.jobTitle, r.department, r.comment, r.portal);
+        const existing = has.all(id, name, email) as unknown as { id: number; role: string }[];
+        if (existing.length === 0) {
+          ins.run(id, joinRoles(roleList), name, template.phone, email, now, template.jobTitle, template.department, template.comment, template.portal);
+        } else {
+          // ST-025 criterion 2: merge into the existing comma-separated roles of the contact on this grant.
+          const merged = joinRoles([...new Set([...existing.flatMap((x) => parseRoles(x.role)), ...roleList])]);
+          if (merged !== existing[0].role) upd.run(merged, now, existing[0].id);
+          for (const extra of existing.slice(1)) del.run(extra.id);
         }
         hist.run(id, `Contact associated (Source = PAM): ${name}`, now);
       }
@@ -841,9 +898,11 @@ export class ContactStore {
       | undefined;
     const pam = this.hasPamContactRow(name, email);
     if (!row && !pam) return undefined;
-    const roleRows = this.db
-      .prepare("SELECT DISTINCT role FROM grant_assignment WHERE name = ? AND email = ? AND role <> '' ORDER BY role")
-      .all(name, email) as unknown as { role: string }[];
+    const roleRows = [...new Set(
+      (this.db
+        .prepare("SELECT DISTINCT role FROM grant_assignment WHERE name = ? AND email = ? AND role <> ''")
+        .all(name, email) as unknown as { role: string }[]).flatMap((r) => parseRoles(r.role))
+    )].sort().map((role) => ({ role }));
     // Stored organization for PAM contacts; otherwise (or for legacy rows) the recipient of the first grant.
     const stored = this.db
       .prepare('SELECT organization FROM contact WHERE name = ? AND email = ? ORDER BY id LIMIT 1')
@@ -960,23 +1019,13 @@ export class ContactStore {
   private applyRoles(grantIds: number[], name: string, email: string, roles: string[], now: string): void {
     const sel = this.db.prepare("SELECT id, role FROM grant_assignment WHERE grant_id = ? AND name = ? AND email = ? AND source = 'PAM' ORDER BY id");
     const del = this.db.prepare('DELETE FROM grant_assignment WHERE id = ?');
-    const copy = this.db.prepare(
-      `INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date, source, updated_at, job_title, department, comment, portal_access)
-       SELECT grant_id, ?, name, phone, email, start_date, end_date, source, ?, job_title, department, comment, portal_access
-       FROM grant_assignment WHERE id = ?`
-    );
+    const upd = this.db.prepare('UPDATE grant_assignment SET role = ?, updated_at = ? WHERE id = ?');
     for (const g of grantIds) {
       const rows = sel.all(g, name, email) as unknown as { id: number; role: string }[];
       if (rows.length === 0) continue;
-      const template = rows[0].id;
-      if (roles.length === 0) {
-        copy.run('', now, template);
-        for (const r of rows) del.run(r.id);
-        continue;
-      }
-      const have = new Set(rows.map((r) => r.role));
-      for (const r of roles) if (!have.has(r)) copy.run(r, now, template);
-      for (const r of rows) if (!roles.includes(r.role)) del.run(r.id);
+      // ST-025 criterion 2: one row per grant holding the comma-separated roles.
+      upd.run(joinRoles(roles), now, rows[0].id);
+      for (const r of rows.slice(1)) del.run(r.id);
     }
   }
 
@@ -1015,7 +1064,8 @@ export class ContactStore {
     const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
     const seen = new Set<string>();
     const rows: ContactRow[] = [];
-    for (const r of raw) {
+    for (const r of expandRoles(raw.map((x) => ({ ...x, role: x.jobTitle })))) {
+      r.jobTitle = r.role;
       // Active: started (no start date or not after today) and not ended.
       if (scope === 'active' && ((r.endDate !== '' && r.endDate < today) || (r.startDate !== '' && r.startDate > today))) {
         continue;
@@ -1105,7 +1155,7 @@ export class ContactStore {
       programOffice: string;
       updatedAt?: string;
     }[];
-    const recipientRows = raw
+    const recipientRows = expandRoles(raw)
       // ST-006 AC1: grantor detail uses the non-recipient roles.
       .filter((r) => RECIPIENT_ROLES.includes(r.role) === (contactType === 'Recipient'))
       .sort((x, y) => (x.fain < y.fain ? -1 : x.fain > y.fain ? 1 : 0));
@@ -1197,7 +1247,7 @@ export class ContactStore {
     const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
     const rows: GrantRow[] = grants.map((g) => {
       const people = { GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>;
-      for (const a of assignments) {
+      for (const a of expandRoles(assignments)) {
         if (a.grantId === g.id && a.role in people) people[a.role as GrantRole].push(a.name);
       }
       for (const r of GRANT_ROLES) people[r].sort((x, y) => x.localeCompare(y));
@@ -1230,7 +1280,12 @@ export class ContactStore {
         'SELECT role, name, phone, email, start_date AS startDate, end_date AS endDate FROM grant_assignment WHERE grant_id = ?'
       )
       .all(grantId) as unknown as Assignment[];
-    return sortAssignments(rows);
+    return sortAssignments(expandRoles(rows));
+  }
+
+  // ST-025 criterion 1: assignments of a grant whose role is a primary assignment role.
+  listPrimaryAssignments(grantId: number): Assignment[] {
+    return this.listAssignments(grantId).filter((a) => isPrimaryAssignment(a.role));
   }
 
   // Persists the split for rows written without first/last name (e.g. seeded after construction).
