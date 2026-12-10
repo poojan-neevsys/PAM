@@ -117,8 +117,12 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/home\/note$/, groups: ['ALL_USERS'] },
   { method: 'GET', path: /^\/send-email$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/send-email$/, groups: ['ALL_USERS'] },
-  { method: 'GET', path: /^\/recipient-contacts\/(new|edit|search)$/, groups: OGM_EDIT_GROUPS },
-  { method: 'POST', path: /^\/recipient-contacts\/(new|edit)$/, groups: OGM_EDIT_GROUPS },
+  // ST-020 (PERM-14): Add Recipient Contact (wizard and its type-ahead search) is open to ALL_USERS;
+  // the route handlers additionally refuse it while pam.feature.contactEdit is off.
+  { method: 'GET', path: /^\/recipient-contacts\/(new|search)$/, groups: ['ALL_USERS'] },
+  { method: 'POST', path: /^\/recipient-contacts\/new$/, groups: ['ALL_USERS'] },
+  { method: 'GET', path: /^\/recipient-contacts\/edit$/, groups: OGM_EDIT_GROUPS },
+  { method: 'POST', path: /^\/recipient-contacts\/edit$/, groups: OGM_EDIT_GROUPS },
   { method: 'GET', path: /^\/grants\/\d+\/edit-assignment$/, groups: OGM_EDIT_GROUPS },
   { method: 'POST', path: /^\/grants\/\d+\/edit-assignment$/, groups: OGM_EDIT_GROUPS },
   { method: 'POST', path: /^\/contacts(\/\d+)?$/, groups: OGM_EDIT_GROUPS },
