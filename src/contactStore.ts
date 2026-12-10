@@ -486,6 +486,17 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS pam_email_sent (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER, recipient TEXT NOT NULL DEFAULT '', sender_name TEXT NOT NULL, sender_email TEXT NOT NULL, to_addresses TEXT NOT NULL, cc_addresses TEXT NOT NULL DEFAULT '', bcc_addresses TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, template_type TEXT NOT NULL, test_mode INTEGER NOT NULL DEFAULT 0, sent_at TEXT NOT NULL)"
     );
+    // ST-028 / BR-EML-03: the sent body is logged too (column added for existing databases).
+    const ecols = this.db.prepare('PRAGMA table_info(pam_email_sent)').all() as unknown as { name: string }[];
+    if (!ecols.some((c) => c.name === 'body')) {
+      this.db.exec("ALTER TABLE pam_email_sent ADD COLUMN body TEXT NOT NULL DEFAULT ''");
+    }
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS pam_email_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)"
+    );
+    // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
+    // only rows marked 'sent' whose log write did not finish are completed now.
+    this.flushEmailAudits();
   }
 
   // ST-017 AC1: stores one event for a grant, recipient or payment request.
@@ -552,19 +563,98 @@ export class ContactStore {
     cc: string;
     bcc: string;
     subject: string;
+    body?: string;
     templateType: string;
     testMode: boolean;
+    sentAt?: string;
   }): void {
-    const now = new Date().toISOString();
     this.db.exec('BEGIN');
     try {
+      this.writeEmailAudit(e);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  // ST-028 / BR-EML-03, criterion 1: durable outbox so a sent email is never left without its log and history.
+  // The payload is stored before sending; it is completed (logged, history event, outbox row removed) after sending.
+  beginEmailAudit(e: Parameters<ContactStore['recordEmailSent']>[0]): number {
+    const r = this.db
+      .prepare("INSERT INTO pam_email_outbox (payload, state, created_at) VALUES (?, 'pending', ?)")
+      .run(JSON.stringify({ ...e, sentAt: e.sentAt ?? new Date().toISOString() }), new Date().toISOString());
+    return Number(r.lastInsertRowid);
+  }
+
+  // The send failed: nothing was sent, so nothing is audited.
+  abandonEmailAudit(id: number): void {
+    this.db.prepare("DELETE FROM pam_email_outbox WHERE id = ? AND state = 'pending'").run(id);
+  }
+
+  // The send succeeded: from now on the entry must end up in the log, even if completing fails and is retried.
+  markEmailSent(id: number): void {
+    this.db
+      .prepare("UPDATE pam_email_outbox SET state = 'sent', payload = json_set(payload, '$.sentAt', ?) WHERE id = ?")
+      .run(new Date().toISOString(), id);
+  }
+
+  completeEmailAudit(id: number): void {
+    this.db.exec('BEGIN');
+    try {
+      const row = this.db.prepare("SELECT payload FROM pam_email_outbox WHERE id = ? AND state = 'sent'").get(id) as
+        | { payload: string }
+        | undefined;
+      if (row) {
+        this.writeEmailAudit(JSON.parse(row.payload));
+        this.db.prepare('DELETE FROM pam_email_outbox WHERE id = ?').run(id);
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  // Retries every sent email whose log/history write did not complete; returns the number completed.
+  flushEmailAudits(): number {
+    const rows = this.db.prepare("SELECT id FROM pam_email_outbox WHERE state = 'sent' ORDER BY id").all() as unknown as { id: number }[];
+    let done = 0;
+    for (const r of rows) {
+      try {
+        this.completeEmailAudit(r.id);
+        done += 1;
+      } catch {
+        // stays in the outbox for the next retry
+      }
+    }
+    return done;
+  }
+
+  private writeEmailAudit(e: {
+    grantIds: number[];
+    recipient: string;
+    senderName: string;
+    senderEmail: string;
+    to: string;
+    cc: string;
+    bcc: string;
+    subject: string;
+    body?: string;
+    templateType: string;
+    testMode: boolean;
+    sentAt?: string;
+  }): void {
+    const now = e.sentAt ?? new Date().toISOString();
+    {
+      // ST-028 / BR-EML-03, criterion 1: sender, to, cc, bcc, subject, body, time, grant/recipient, template type.
       this.db
         .prepare(
-          `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, template_type, test_mode, sent_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, template_type, test_mode, sent_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(e.grantIds.length === 1 ? e.grantIds[0] : null, e.recipient, e.senderName, e.senderEmail, e.to, e.cc, e.bcc,
-          e.subject, e.templateType, e.testMode ? 1 : 0, now);
+          e.subject, e.body ?? '', e.templateType, e.testMode ? 1 : 0, now);
       // ST-017 AC1: Sent Email is stored in the event log for each grant (and its recipient).
       const who = e.senderEmail || e.senderName;
       for (const id of e.grantIds) {
@@ -575,10 +665,6 @@ export class ContactStore {
         this.recordEvent({ recordType: 'recipient', recordId: e.recipient, eventTypeId: EVENT_TYPE_SENT_EMAIL,
           eventType: 'Sent Email', user: who, newValue: e.subject, comment: e.templateType });
       }
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
     }
   }
 
