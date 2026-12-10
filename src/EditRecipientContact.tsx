@@ -72,6 +72,9 @@ export function EditRecipientContact({ contact, errors = {}, saved = false }: Ed
           ))}
           {errors.roles && <span role="alert"> {errors.roles}</span>}
         </fieldset>
+        {/* Disabled controls are not submitted; send the stored values so the server can verify they are unchanged. */}
+        {locked && contact.roles.map((r) => <input key={r} type="hidden" name="roles" value={r} />)}
+        {locked && contact.portalAccess && <input type="hidden" name="portalAccess" value="1" />}
         <p>
           <input id="f-portalAccess" name="portalAccess" type="checkbox" value="1" defaultChecked={contact.portalAccess} disabled={locked} />{' '}
           <label htmlFor="f-portalAccess">Recipient Portal access</label>
