@@ -122,6 +122,8 @@ export interface GrantRow {
   region: string;
   grantProgram: string;
   programOffice: string;
+  // GrantSolutions module: "GMM" or "MGM".
+  gsModule: string;
   // Names per role, alphabetical.
   people: Record<GrantRole, string[]>;
 }
@@ -313,6 +315,10 @@ export class ContactStore {
     const gcols =this.db.prepare('PRAGMA table_info(grant_record)').all() as unknown as { name: string }[];
     if (!gcols.some((c) => c.name === 'portfolio')) {
       this.db.exec("ALTER TABLE grant_record ADD COLUMN portfolio TEXT NOT NULL DEFAULT ''");
+    }
+    // ST-022: GrantSolutions module of the grant, "GMM" or "MGM".
+    if (!gcols.some((c) => c.name === 'gs_module')) {
+      this.db.exec("ALTER TABLE grant_record ADD COLUMN gs_module TEXT NOT NULL DEFAULT 'GMM'");
     }
     // ST-007: recipient UEI, extra contact fields and per-grant history.
     if (!gcols.some((c) => c.name === 'uei')) {
@@ -1129,7 +1135,7 @@ export class ContactStore {
   listGrants(filters: GrantFilters = {}): GrantRow[] {
     const grants = this.db
       .prepare(
-        "SELECT id, fain, recipient, region, grant_program AS grantProgram, program_office AS programOffice FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED' ORDER BY fain, id"
+        "SELECT id, fain, recipient, region, grant_program AS grantProgram, program_office AS programOffice, gs_module AS gsModule FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED' ORDER BY fain, id"
       )
       .all() as unknown as Omit<GrantRow, 'people'>[];
     const assignments = this.db

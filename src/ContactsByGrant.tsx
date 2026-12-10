@@ -96,7 +96,7 @@ export function ContactsByGrant({
           {isContactEditEnabled() && (
             <a href={`/recipient-contacts/new?grant=${selected.id}`}>Add Recipient Contact</a>
           )}{' '}
-          {isAssignmentEditEnabled() && (
+          {isAssignmentEditEnabled() && selected.gsModule === 'MGM' && (
             <>
               <a href={`/grants/${selected.id}/edit-assignment`}>Edit Grantor Assignment</a>{' '}
             </>

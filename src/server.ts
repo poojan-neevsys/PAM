@@ -125,8 +125,10 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // pam.feature.contactEdit is off and limits non-PAM contacts to the Comment field.
   { method: 'GET', path: /^\/recipient-contacts\/edit$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/recipient-contacts\/edit$/, groups: ['ALL_USERS'] },
-  { method: 'GET', path: /^\/grants\/\d+\/edit-assignment$/, groups: OGM_EDIT_GROUPS },
-  { method: 'POST', path: /^\/grants\/\d+\/edit-assignment$/, groups: OGM_EDIT_GROUPS },
+  // ST-022 (PERM-16): Edit Grantor Assignment is open to ALL_USERS; the handler refuses it while
+  // pam.feature.assignmentEdit is off and for grants that are not MGM grants.
+  { method: 'GET', path: /^\/grants\/\d+\/edit-assignment$/, groups: ['ALL_USERS'] },
+  { method: 'POST', path: /^\/grants\/\d+\/edit-assignment$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/contacts(\/\d+)?$/, groups: OGM_EDIT_GROUPS },
 ];
 
@@ -811,6 +813,10 @@ export function createServer(
         }
         const grant = store.getGrant(Number(editAsg[1]));
         if (!grant) return send(404, 'Not found');
+        // ST-022 AC3 (PERM-16): only MGM grants may have their grantor assignment edited.
+        if (grant.gsModule !== 'MGM') {
+          return send(403, 'Grantor assignments can be edited only for MGM grants.');
+        }
         const show = (errors?: Record<string, string>, saved = false, status = 200, values?: Record<string, { name: string; phone: string; email: string; startDate: string; endDate: string }>) =>
           send(status, htmlPage('Edit Grantor Assignment',
             renderToStaticMarkup(createElement(EditGrantorAssignment, { grant, assignments: store.listGrantorAssignments(grant.id), errors, saved, values })),
