@@ -188,6 +188,9 @@ export interface EmailTemplate {
   body: string;
 }
 
+// ST-027 / BR-EML-02: GMPA_EMAIL_TEMPLATE id of Custom Email.
+const CUSTOM_EMAIL_TEMPLATE_ID = 9;
+
 export const GRANT_ROLES =['GMS', 'GMO', 'PO', 'PAO', 'AO', 'PI/PD'] as const;
 export type GrantRole = (typeof GRANT_ROLES)[number];
 
@@ -807,16 +810,35 @@ export class ContactStore {
   }
 
   // ST-009 AC5: active templates whose alert type matches an active alert on the grant.
+  // ST-027 / BR-EML-02: only active templates, offered by the record's active alerts (Custom Email is
+  // always offered by the form). A template with a known name is matched by the alerts listed for it;
+  // other templates fall back to their stored alert type.
   listEmailTemplates(grantId: number): EmailTemplate[] {
-    return this.db
+    const alerts = (this.db
+      .prepare('SELECT DISTINCT alert_type AS t FROM grant_alert WHERE grant_id = ? AND active = 1')
+      .all(grantId) as unknown as { t: string }[]).map((a) => a.t.trim().toLowerCase());
+    const rows = this.db
       .prepare(
-        `SELECT t.id AS id, t.name AS name, t.subject AS subject, t.body AS body
-         FROM gmpa_email_template t
-         WHERE t.active = 1 AND t.alert_type IN
-           (SELECT alert_type FROM grant_alert WHERE grant_id = ? AND active = 1)
-         ORDER BY t.name, t.id`
+        `SELECT t.id AS id, t.name AS name, t.subject AS subject, t.body AS body, t.alert_type AS alertType
+         FROM gmpa_email_template t WHERE t.active = 1 ORDER BY t.name, t.id`
       )
-      .all(grantId) as unknown as EmailTemplate[];
+      .all() as unknown as (EmailTemplate & { alertType: string })[];
+    const rules: Record<string, (a: string) => boolean> = {
+      'uei 30 day reminder': (a) => a === 'uei exp 30 days',
+      'uei 60 day reminder': (a) => a === 'uei exp 60 days',
+      'uei expired reminder': (a) => a === 'uei expired',
+      'sf-425 submission overdue': (a) => a === 'sf-425 delinquent' || a === 'delinquent 14+ days',
+      'no drawdown': (a) => a.startsWith('no drawdown'),
+      'full drawdown': (a) => a === 'full drawdown 120 days',
+    };
+    return rows
+      .filter((t) => {
+        // ST-027 criterion 4: Custom Email (ID 9) is always offered, whatever the alerts.
+        if (t.id === CUSTOM_EMAIL_TEMPLATE_ID) return true;
+        const rule = rules[t.name.trim().toLowerCase()];
+        return rule ? alerts.some(rule) : alerts.includes(t.alertType.trim().toLowerCase());
+      })
+      .map(({ id, name, subject, body }) => ({ id, name, subject, body }));
   }
 
   listContactHistory(email: string): { name: string; event: string; createdAt: string }[] {
