@@ -50,6 +50,56 @@ export function fillPlaceholders(text: string, values: Record<string, string>): 
   return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k: string) => (k in values ? values[k] : m));
 }
 
+// ST-026 / BR-EML-01: values for the ###Placeholder### tokens of an email template.
+export interface TemplateContext {
+  fain?: string;
+  // Name of the chosen template; the No Drawdown fallback (AC3) applies only to that template.
+  templateName?: string;
+  recipientName?: string;
+  ueiNumber?: string;
+  numOfDays?: string;
+  expirationDate?: string;
+  // Document number the alert is on.
+  documentNumber?: string;
+  // Budget start/end dates (yyyy-mm-dd) of that document number.
+  budgetStarts?: string[];
+  budgetEnds?: string[];
+  // Overdue SF-425 reports of the grant.
+  ffrItems?: { awardNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string }[];
+}
+
+// ST-026 AC1: "<minimum budget start> to <maximum budget end>"; empty when there are no dates.
+export function obligationPeriod(c: TemplateContext): string {
+  const starts = (c.budgetStarts ?? []).filter((d) => d !== '').sort();
+  const ends = (c.budgetEnds ?? []).filter((d) => d !== '').sort();
+  if (starts.length === 0 || ends.length === 0) return '';
+  return `${starts[0]} to ${ends[ends.length - 1]}`;
+}
+
+// ST-026 AC1-AC3 (BR-EML-01): replaces the ###...### placeholders; values are plain text.
+export function convertEmailTemplateToEmailText(text: string, c: TemplateContext): string {
+  const items = c.ffrItems ?? [];
+  const values: Record<string, string> = {
+    FAIN: c.fain ?? '',
+    RecipientName: c.recipientName ?? '',
+    UEINumber: c.ueiNumber ?? '',
+    NumOfDays: c.numOfDays ?? '',
+    ExpirationDate: c.expirationDate ?? '',
+    DocumentNumber: c.documentNumber ?? '',
+    // AC3 (known defect): when the period would be empty, fall back to the current document number.
+    ObligationPeriod: obligationPeriod(c) || (/no\s*drawdown/i.test(c.templateName ?? '') ? (c.documentNumber ?? '') : ''),
+    // AC2: bulleted list "FAIN \" and a table of the overdue SF-425 reports.
+    DueDate: items.length === 0 ? `• FAIN \\ ${c.fain ?? ''}` : items
+      .map((i) => `• FAIN \\ ${c.fain ?? ''} - ${i.awardNumber} - ${i.reportingPeriod} - Due ${i.dueDate}`)
+      .join('\n'),
+    FFRItems: items.length === 0 ? '' : [
+      'Award Number | Reporting Period | Reporting Frequency | Report Due Date',
+      ...items.map((i) => `${i.awardNumber} | ${i.reportingPeriod} | ${i.reportingFrequency} | ${i.dueDate}`),
+    ].join('\n'),
+  };
+  return text.replace(/###(\w+)###/g, (m, k: string) => (k in values ? values[k] : m));
+}
+
 // ST-009 AC6: rich-text body is kept as HTML but reduced to a small formatting whitelist without attributes.
 const ALLOWED_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 'br', 'p', 'div', 'span', 'ul', 'ol', 'li']);
 export function sanitizeHtml(input: string): string {
