@@ -128,6 +128,7 @@ export function ContactsByContact({
             <th scope="col">Contact Type</th>
             <th scope="col">Organization</th>
             <th scope="col">Source</th>
+            <th scope="col">Status</th>
           </tr>
         </thead>
         <tbody>
@@ -148,6 +149,9 @@ export function ContactsByContact({
               <td>{c.contactType}</td>
               <td>{c.organization}</td>
               <td>{c.source}</td>
+              <td>
+                <span aria-hidden="true" style={{ color: c.statusColor }}>●</span> {c.status}
+              </td>
             </tr>
           ))}
         </tbody>

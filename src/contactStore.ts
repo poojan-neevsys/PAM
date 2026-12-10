@@ -54,6 +54,28 @@ export function isActiveAssignment(
   return end !== null && end >= t;
 }
 
+export type AssignmentStatus = 'Upcoming' | 'Expired' | 'Active';
+export const ASSIGNMENT_STATUS_COLORS: Record<AssignmentStatus, string> = {
+  Active: '#82C272',
+  Upcoming: '#005FAA',
+  Expired: '#9D9D9D',
+};
+
+// ST-024 / BR-ASG-02: Upcoming if start > today and grant not CLOSED; Expired if end < today or grant CLOSED; else Active.
+export function assignmentStatus(
+  a: { startDate?: string | Date | null; endDate?: string | Date | null },
+  grantStatus: string,
+  today: string | Date = new Date()
+): AssignmentStatus {
+  const t = dayKey(today);
+  const start = dayKey(a.startDate);
+  const end = dayKey(a.endDate);
+  const closed = grantStatus.trim().toUpperCase() === 'CLOSED';
+  if (closed || (t !== null && end !== null && end < t)) return 'Expired';
+  if (t !== null && start !== null && start > t) return 'Upcoming';
+  return 'Active';
+}
+
 export interface ExistingContact {
   name: string;
   email: string;
@@ -229,6 +251,8 @@ export interface ContactRow {
   grantProgram: string;
   programOffice: string;
   recipient: string;
+  status: AssignmentStatus;
+  statusColor: string;
 }
 
 export interface ContactStats {
@@ -251,6 +275,7 @@ export interface ContactDetailAssignment {
   startDate: string;
   endDate: string;
   status: string;
+  statusColor: string;
   source: string;
 }
 
@@ -982,11 +1007,11 @@ export class ContactStore {
       .prepare(
         `SELECT a.name AS name, a.phone AS phone, a.email AS email, a.role AS jobTitle, a.source AS source,
                 a.end_date AS endDate, a.start_date AS startDate, g.recipient AS recipient, g.program_office AS programOffice,
-                g.portfolio AS portfolio, g.region AS region, g.grant_program AS grantProgram
+                g.portfolio AS portfolio, g.region AS region, g.grant_program AS grantProgram, g.status AS grantStatus
          FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
          ORDER BY a.name, a.id`
       )
-      .all() as unknown as (Omit<ContactRow, 'contactType' | 'organization'> & { endDate: string; startDate: string })[];
+      .all() as unknown as (Omit<ContactRow, 'contactType' | 'organization' | 'status' | 'statusColor'> & { endDate: string; startDate: string; grantStatus: string })[];
     const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
     const seen = new Set<string>();
     const rows: ContactRow[] = [];
@@ -997,7 +1022,9 @@ export class ContactStore {
       }
       const contactType: ContactType = RECIPIENT_ROLES.includes(r.jobTitle) ? 'Recipient' : 'Grantor';
       const organization = contactType === 'Recipient' ? r.recipient : r.programOffice;
-      const key = [r.email === '' ? r.name : r.email, r.jobTitle, organization, r.source].join('|');
+      const status = assignmentStatus(r, r.grantStatus, today);
+      // ST-024: assignments with different statuses stay separate rows so each keeps its own status.
+      const key = [r.email === '' ? r.name : r.email, r.jobTitle, organization, r.source, status].join('|');
       if (seen.has(key)) continue;
       if (
         !(
@@ -1015,6 +1042,8 @@ export class ContactStore {
       }
       seen.add(key);
       rows.push({
+        status,
+        statusColor: ASSIGNMENT_STATUS_COLORS[status],
         name: r.name,
         phone: r.phone,
         email: r.email,
@@ -1085,20 +1114,22 @@ export class ContactStore {
     const uniq = (v: string[]) => [...new Set(v.filter((x) => x !== ''))].sort((x, y) => x.localeCompare(y));
     const period = (r: { startDate: string; endDate: string }) =>
       r.startDate === '' && r.endDate === '' ? '' : `${r.startDate} - ${r.endDate}`;
-    const statusOf = (r: { startDate: string; endDate: string }) =>
-      r.endDate !== '' && r.endDate < today ? 'Ended' : r.startDate !== '' && r.startDate > today ? 'Future' : 'Active';
     const assignments = recipientRows
-      .map((r) => ({
-        role: r.role,
-        fain: r.fain,
-        projectPeriod: period(r),
-        pmsStatus: r.pmsStatus,
-        startDate: r.startDate,
-        endDate: r.endDate,
-        status: statusOf(r),
-        source: r.source,
-      }))
-      .filter((a) => scope === 'all' || a.status === 'Active');
+      .filter((r) => scope === 'all' || !((r.endDate !== '' && r.endDate < today) || (r.startDate !== '' && r.startDate > today)))
+      .map((r) => {
+        const status = assignmentStatus(r, r.pmsStatus, today);
+        return {
+          role: r.role,
+          fain: r.fain,
+          projectPeriod: period(r),
+          pmsStatus: r.pmsStatus,
+          startDate: r.startDate,
+          endDate: r.endDate,
+          status,
+          statusColor: ASSIGNMENT_STATUS_COLORS[status],
+          source: r.source,
+        };
+      });
     return {
       name,
       email,
