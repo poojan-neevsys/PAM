@@ -16,7 +16,9 @@ import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
 import { demoTablesEmpty, seedDemoData } from './seed';
-import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
+import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled } from './featureFlags';
+import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
+import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment } from './EditGrantorAssignment';
 import { htmlPage, homeShell, PAM_CSS } from './layout';
 import { HomePage, PaymentRequestsPage, HOME_SCRIPT } from './Home';
@@ -98,7 +100,11 @@ function readBody(req: http.IncomingMessage, limit = 10_000): Promise<URLSearchP
   });
 }
 
-export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): http.Server {
+export function createServer(
+  store: ContactStore,
+  mailer: Mailer = smtpMailer,
+  upstream: UpstreamClient = unconfiguredUpstreamClient
+): http.Server {
   return http.createServer(async (req, res) => {
     const send = (status: number, body: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers });
@@ -659,6 +665,17 @@ export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): 
           }));
         const errors = store.updateGrantorAssignments(grant.id, edits);
         if (errors) return show(errors, false, 400, Object.fromEntries(edits.map((e) => [String(e.id), e])));
+        // ST-016 AC1: with the writeback switch on, retry a failing upstream call, log it, and do not report success.
+        if (isUpstreamWritebackEnabled()) {
+          const ok = await writebackWithRetry(
+            upstream,
+            { grantId: grant.id, fain: grant.fain, assignments: store.listGrantorAssignments(grant.id) },
+            (attempt, message) => store.logWritebackError(grant.id, attempt, message)
+          );
+          if (!ok) {
+            return show({ form: 'The assignment could not be sent to the upstream system. The failure has been logged.' }, false, 502);
+          }
+        }
         return show(undefined, true);
       }
 
