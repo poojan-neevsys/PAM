@@ -16,7 +16,8 @@ import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
 import { demoTablesEmpty, seedDemoData } from './seed';
-import { isContactEditEnabled } from './featureFlags';
+import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
+import { EditGrantorAssignment } from './EditGrantorAssignment';
 import { htmlPage, homeShell, PAM_CSS } from './layout';
 import { HomePage, PaymentRequestsPage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
@@ -616,6 +617,49 @@ export function createServer(store: ContactStore, mailer: Mailer = smtpMailer): 
           })
         );
         return send(200, htmlPage('Send Email', page, '/grants', `<script>${SEND_EMAIL_SCRIPT}</script>`));
+      }
+
+      // ST-011: Edit Grantor Assignment; refused while pam.feature.assignmentEdit is off.
+      const editAsg = /^\/grants\/(\d+)\/edit-assignment$/.exec(url.pathname);
+      if (editAsg && (req.method === 'GET' || req.method === 'POST')) {
+        if (!isAssignmentEditEnabled()) return send(404, 'Not found');
+        // Authenticated principal required (same mechanism as the other write routes).
+        if (!currentUser(req)) return send(401, 'Sign in required.');
+        if (req.method === 'POST') {
+          const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+          let sameSite = false;
+          if (src) {
+            try {
+              sameSite = new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
+            } catch {
+              sameSite = false;
+            }
+          } else {
+            sameSite = req.headers['sec-fetch-site'] === 'same-origin';
+          }
+          if (!sameSite) return send(403, 'Forbidden');
+        }
+        const grant = store.getGrant(Number(editAsg[1]));
+        if (!grant) return send(404, 'Not found');
+        const show = (errors?: Record<string, string>, saved = false, status = 200, values?: Record<string, { name: string; phone: string; email: string; startDate: string; endDate: string }>) =>
+          send(status, htmlPage('Edit Grantor Assignment',
+            renderToStaticMarkup(createElement(EditGrantorAssignment, { grant, assignments: store.listGrantorAssignments(grant.id), errors, saved, values })),
+            '/grants'));
+        if (req.method === 'GET') return show();
+        const body = await readBody(req, 100_000);
+        const edits = [...new Set(body.getAll('id').map(Number))]
+          .filter((n) => Number.isInteger(n) && n > 0)
+          .map((id) => ({
+            id,
+            name: body.get(`name-${id}`) ?? '',
+            phone: body.get(`phone-${id}`) ?? '',
+            email: body.get(`email-${id}`) ?? '',
+            startDate: body.get(`start-${id}`) ?? '',
+            endDate: body.get(`end-${id}`) ?? '',
+          }));
+        const errors = store.updateGrantorAssignments(grant.id, edits);
+        if (errors) return show(errors, false, 400, Object.fromEntries(edits.map((e) => [String(e.id), e])));
+        return show(undefined, true);
       }
 
       const exportMatch =/^\/grants\/(\d+)\/export$/.exec(url.pathname);

@@ -10,6 +10,13 @@ export function isUpstreamWritebackEnabled(
   return env.PAM_FEATURE_UPSTREAMWRITEBACK?.trim().toLowerCase() === 'true';
 }
 
+export function isAssignmentEditEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  // ST-011 AC1/AC2: pam.feature.assignmentEdit is off unless explicitly enabled (matches Production).
+  return env.PAM_FEATURE_ASSIGNMENTEDIT?.trim().toLowerCase() === 'true';
+}
+
 export function isContactEditEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
