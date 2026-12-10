@@ -337,10 +337,26 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS grant_alert (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, alert_type TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)'
     );
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS writeback_error_log (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, attempt INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)'
+    );
     // ST-009 AC2: PAM_EMAIL_SENT log of sent emails (with template type).
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS pam_email_sent (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER, recipient TEXT NOT NULL DEFAULT '', sender_name TEXT NOT NULL, sender_email TEXT NOT NULL, to_addresses TEXT NOT NULL, cc_addresses TEXT NOT NULL DEFAULT '', bcc_addresses TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, template_type TEXT NOT NULL, test_mode INTEGER NOT NULL DEFAULT 0, sent_at TEXT NOT NULL)"
     );
+  }
+
+  // ST-016 AC1: writeback error log entry for one failed upstream attempt.
+  logWritebackError(grantId: number, attempt: number, message: string): void {
+    this.db
+      .prepare('INSERT INTO writeback_error_log (grant_id, attempt, message, created_at) VALUES (?, ?, ?, ?)')
+      .run(grantId, attempt, message, new Date().toISOString());
+  }
+
+  listWritebackErrors(): { grantId: number; attempt: number; message: string }[] {
+    return this.db
+      .prepare('SELECT grant_id AS grantId, attempt, message FROM writeback_error_log ORDER BY id')
+      .all() as unknown as { grantId: number; attempt: number; message: string }[];
   }
 
   // ST-009 AC2: logs a sent email and adds a "Sent Email" history event on each grant of the record.
