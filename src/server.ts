@@ -765,13 +765,11 @@ export function createServer(
                 text: `${formState.body}\n\n${sender.name}\n${sender.email}`,
                 html: `${bodyHtml}<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>`,
               };
+              // ST-028 / BR-EML-03, criterion 1: the audit entry is stored durably before sending, so a
+              // sent email is always logged with its history event (completed or retried afterwards).
+              let auditId: number | undefined;
               try {
-                await mailer(mail);
-              } catch {
-                formError = 'The email could not be sent. Try again later.';
-              }
-              if (!formError) {
-                store.recordEmailSent({
+                auditId = store.beginEmailAudit({
                   grantIds: grants.map((g) => g.id),
                   recipient: grants[0].recipient,
                   senderName: sender.name,
@@ -780,9 +778,37 @@ export function createServer(
                   cc: mail.cc.join('; '),
                   bcc: mail.bcc.join('; '),
                   subject: mail.subject,
+                  body: mail.text,
                   templateType: tpl ? tpl.name : 'Custom Email',
                   testMode,
                 });
+              } catch {
+                formError = 'The email could not be sent. Try again later.';
+              }
+              if (!formError && auditId !== undefined) {
+                try {
+                  await mailer(mail);
+                } catch {
+                  formError = 'The email could not be sent. Try again later.';
+                  try {
+                    store.abandonEmailAudit(auditId);
+                  } catch {
+                    // an unconfirmed entry is never logged as sent
+                  }
+                }
+              }
+              if (!formError && auditId !== undefined) {
+                try {
+                  store.markEmailSent(auditId);
+                  store.completeEmailAudit(auditId);
+                } catch {
+                  // The email is sent; the entry stays in the outbox and is completed on a later retry.
+                  try {
+                    store.flushEmailAudits();
+                  } catch {
+                    // retried again on the next send or restart
+                  }
+                }
                 const done = createElement('main', null,
                   createElement('h1', null, 'Email sent'),
                   createElement('p', { role: 'status' }, `Your email "${mail.subject}" was sent${testMode ? ' (test mode: system administrators only)' : ''}.`),
