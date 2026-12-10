@@ -121,8 +121,10 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // the route handlers additionally refuse it while pam.feature.contactEdit is off.
   { method: 'GET', path: /^\/recipient-contacts\/(new|search)$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/recipient-contacts\/new$/, groups: ['ALL_USERS'] },
-  { method: 'GET', path: /^\/recipient-contacts\/edit$/, groups: OGM_EDIT_GROUPS },
-  { method: 'POST', path: /^\/recipient-contacts\/edit$/, groups: OGM_EDIT_GROUPS },
+  // ST-021 (PERM-15): Edit Recipient Contact is open to ALL_USERS; the handler refuses it while
+  // pam.feature.contactEdit is off and limits non-PAM contacts to the Comment field.
+  { method: 'GET', path: /^\/recipient-contacts\/edit$/, groups: ['ALL_USERS'] },
+  { method: 'POST', path: /^\/recipient-contacts\/edit$/, groups: ['ALL_USERS'] },
   { method: 'GET', path: /^\/grants\/\d+\/edit-assignment$/, groups: OGM_EDIT_GROUPS },
   { method: 'POST', path: /^\/grants\/\d+\/edit-assignment$/, groups: OGM_EDIT_GROUPS },
   { method: 'POST', path: /^\/contacts(\/\d+)?$/, groups: OGM_EDIT_GROUPS },
@@ -561,22 +563,72 @@ export function createServer(
           if (!contact) return send(404, 'Not found');
           return page({ contact });
         }
+        // CSRF: a POST must come from this site (Origin/Referer host matches, or Sec-Fetch-Site says same-origin).
+        {
+          const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+          let sameSite = false;
+          if (src) {
+            try {
+              sameSite = new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
+            } catch {
+              sameSite = false;
+            }
+          } else {
+            sameSite = req.headers['sec-fetch-site'] === 'same-origin';
+          }
+          if (!sameSite) return send(403, 'Forbidden');
+        }
         const body = await readBody(req);
         const name = body.get('origName') ?? '';
         const email = body.get('origEmail') ?? '';
         const current = store.getEditableContact(name, email);
         if (!current) return send(404, 'Not found');
+        // ST-021 AC2 (PERM-15): a non-PAM contact accepts a Comment change only; any submitted
+        // value for another field that differs from the stored one is rejected.
+        if (!current.pamCreated) {
+          const differs = (k: string, cur: string) => body.has(k) && (body.get(k) ?? '') !== cur;
+          const rolesSent = body.getAll('roles');
+          // Unchecked checkboxes are omitted from a form post, so omitted roles/portalAccess count as
+          // empty/false and are compared with the stored values.
+          const rolesChanged =
+            [...new Set(rolesSent)].sort().join('|') !== [...current.roles].sort().join('|');
+          if (
+            differs('name', current.name) ||
+            differs('email', current.email) ||
+            differs('organization', current.organization) ||
+            differs('jobTitle', current.jobTitle) ||
+            differs('department', current.department) ||
+            differs('phone', current.phone) ||
+            rolesChanged ||
+            (body.get('portalAccess') === '1') !== current.portalAccess
+          ) {
+            return send(403, 'Forbidden');
+          }
+        }
         // Fields a non-PAM contact may not change are ignored by the store.
-        const input = {
-          name: body.get('name') ?? current.name,
-          phone: body.get('phone') ?? '',
-          jobTitle: body.get('jobTitle') ?? '',
-          department: body.get('department') ?? '',
-          portalAccess: body.get('portalAccess') === '1',
-          comment: body.get('comment') ?? '',
-          roles: body.getAll('roles').slice(0, 10),
-          organization: body.get('organization') ?? undefined,
-        };
+        // For non-PAM contacts every non-comment field is taken from the stored record, so omitted
+        // fields can never turn into a change.
+        const input = current.pamCreated
+          ? {
+              name: body.get('name') ?? current.name,
+              phone: body.get('phone') ?? '',
+              jobTitle: body.get('jobTitle') ?? '',
+              department: body.get('department') ?? '',
+              portalAccess: body.get('portalAccess') === '1',
+              comment: body.get('comment') ?? '',
+              roles: body.getAll('roles').slice(0, 10),
+              organization: body.get('organization') ?? undefined,
+            }
+          : {
+              name: current.name,
+              phone: current.phone,
+              jobTitle: current.jobTitle,
+              department: current.department,
+              portalAccess: current.portalAccess,
+              comment: body.get('comment') ?? '',
+              roles: [...current.roles],
+              organization: current.organization as string | undefined,
+            };
         const r = store.updateRecipientContact(name, email, input);
         if (!r.ok) {
           if (r.notFound) return send(404, 'Not found');
