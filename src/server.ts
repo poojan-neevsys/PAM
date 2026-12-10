@@ -82,7 +82,59 @@ function currentUser(req: http.IncomingMessage): { name: string; email: string }
   return { name, email };
 }
 
-const escHtml = (s: string) =>
+// ST-018: group membership comes from the same trusted proxy as the identity (comma-separated header).
+function currentGroups(req: http.IncomingMessage): Set<string> {
+  if (!currentUser(req)) return new Set();
+  const v = req.headers['x-pam-user-groups'];
+  const raw = (Array.isArray(v) ? v.join(',') : v ?? '').slice(0, 2000);
+  return new Set(raw.split(',').map((g) => g.trim()).filter((g) => g !== ''));
+}
+
+// ST-018 AC1/AC2: group policy per route. PERM-01 makes only the read-only pages below visible to
+// ALL_USERS. Everything else (write actions, edit forms, search) has no permitted group defined in
+// PERM-01 yet, so it is refused for everyone (empty list) rather than defaulting open. When a
+// group is defined for an action, add it to the groups list of that rule.
+const ALL_USERS_PAGES: RegExp[] = [
+  /^\/home$/,
+  /^\/home\/export$/,
+  /^\/payment-requests$/,
+  /^\/$/,
+  /^\/grants$/,
+  /^\/grants\/\d+$/,
+  /^\/grants\/\d+\/export$/,
+  /^\/recipients$/,
+  /^\/contacts-by-contact$/,
+  /^\/contact-detail$/,
+  /^\/grant-programs$/,
+  /^\/program-offices$/,
+  /^\/portfolios$/,
+];
+
+// Assumption: PERM-01 does not map write actions to groups. Notes and email act on the user's own
+// work and are open to ALL_USERS; contact and assignment editing is limited to the OGM role groups.
+const OGM_EDIT_GROUPS = ['ROLE_GMS', 'ROLE_GMO', 'ROLE_PORTFOLIO_DIRECTOR', 'ROLE_GRANT_STAFF'];
+const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> = [
+  { method: 'POST', path: /^\/home\/note$/, groups: ['ALL_USERS'] },
+  { method: 'GET', path: /^\/send-email$/, groups: ['ALL_USERS'] },
+  { method: 'POST', path: /^\/send-email$/, groups: ['ALL_USERS'] },
+  { method: 'GET', path: /^\/recipient-contacts\/(new|edit|search)$/, groups: OGM_EDIT_GROUPS },
+  { method: 'POST', path: /^\/recipient-contacts\/(new|edit)$/, groups: OGM_EDIT_GROUPS },
+  { method: 'GET', path: /^\/grants\/\d+\/edit-assignment$/, groups: OGM_EDIT_GROUPS },
+  { method: 'POST', path: /^\/grants\/\d+\/edit-assignment$/, groups: OGM_EDIT_GROUPS },
+  { method: 'POST', path: /^\/contacts(\/\d+)?$/, groups: OGM_EDIT_GROUPS },
+];
+
+function allowedGroups(method: string, pathname: string): string[] {
+  // PERM-01: Payment Requests belong to FEATURE_MPA, not ALL_USERS.
+  if ((method === 'GET' || method === 'HEAD') && pathname === '/payment-requests') return ['FEATURE_MPA'];
+  if ((method === 'GET' || method === 'HEAD') && ALL_USERS_PAGES.some((p) => p.test(pathname))) {
+    return ['ALL_USERS'];
+  }
+  const rule = ACTION_POLICY.find((r) => r.method === method && r.path.test(pathname));
+  return rule ? rule.groups : [];
+}
+
+const escHtml =(s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 function readBody(req: http.IncomingMessage, limit = 10_000): Promise<URLSearchParams> {
@@ -116,6 +168,16 @@ export function createServer(
       // Shared stylesheet used by every page.
       if (req.method === 'GET' && url.pathname === '/pam.css') {
         return send(200, PAM_CSS, { 'Content-Type': 'text/css; charset=utf-8' });
+      }
+
+      // ST-018 AC1/AC2: server-side group check for every page and action (hiding UI is not enough).
+      // Fails closed: a trusted identity is always required (pages and actions alike), and the
+      // caller must belong to a group the route's policy allows.
+      {
+        if (!currentUser(req)) return send(401, 'Sign in required.');
+        const allowed = allowedGroups(req.method ?? 'GET', url.pathname);
+        const groups = currentGroups(req);
+        if (!allowed.some((g) => groups.has(g))) return send(403, 'Forbidden');
       }
 
       // Home dashboard: every list and count is limited to grants assigned to the signed-in user.
@@ -163,7 +225,8 @@ export function createServer(
         const page = renderToStaticMarkup(
           createElement(HomePage, {
             assignedCount: all.length,
-            paymentRequests: store.listAssignedPaymentRequests(user.email),
+            // PERM-01: only FEATURE_MPA members receive payment-request data.
+            paymentRequests: currentGroups(req).has('FEATURE_MPA') ? store.listAssignedPaymentRequests(user.email) : [],
             noted: /^\d{1,6}$/.test(url.searchParams.get('noted') ?? '') ? Number(url.searchParams.get('noted')) : undefined,
             noteError: url.searchParams.get('noteError') === '1' ? 'Select at least one grant and enter a note of up to 2000 characters.' : undefined,
             allGrants: all, grants, filters, sort, dir, showNav: false, // homeShell already renders the top nav
@@ -247,6 +310,50 @@ export function createServer(
           })
         );
         return send(200, htmlPage('Contacts By Grant', page, '/grants'));
+      }
+
+      // ST-018 AC1: Grant Detail (read-only) is the By Grant view with the grant selected.
+      const grantDetail = /^\/grants\/(\d+)$/.exec(url.pathname);
+      if (req.method === 'GET' && grantDetail) {
+        const selected = store.getGrant(Number(grantDetail[1]));
+        if (!selected) return send(404, 'Not found');
+        const page = renderToStaticMarkup(
+          createElement(ContactsByGrant, {
+            grants: store.listGrants({}),
+            filters: { region: '', grantProgram: '', programOffice: '', gms: '', gmo: '', po: '', pao: '', ao: '', pipd: '' },
+            selected,
+            assignments: store.listAssignments(selected.id),
+          })
+        );
+        return send(200, htmlPage('Grant Detail', page, '/grants'));
+      }
+
+      // ST-018 AC1: read-only Grant Program / Program Office / Portfolio pages (grant counts per value).
+      const groupPage = /^\/(grant-programs|program-offices|portfolios)$/.exec(url.pathname);
+      if (req.method === 'GET' && groupPage) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const kind = groupPage[1];
+        const values: string[] =
+          kind === 'portfolios'
+            ? store.listAssignedGrants(user.email).map((g) => g.portfolio)
+            : store.listGrants({}).map((g) => (kind === 'grant-programs' ? g.grantProgram : g.programOffice));
+        const counts = new Map<string, number>();
+        for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+        const title = kind === 'grant-programs' ? 'Grant Programs' : kind === 'program-offices' ? 'Program Offices' : 'Portfolios';
+        const rows = [...counts.entries()]
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([v, n]) => createElement('tr', { key: v }, createElement('td', null, v === '' ? '(none)' : v), createElement('td', null, String(n))));
+        const page = renderToStaticMarkup(
+          createElement('main', null,
+            createElement('h1', null, title),
+            createElement('table', null,
+              createElement('thead', null, createElement('tr', null,
+                createElement('th', { scope: 'col' }, title.replace(/s$/, '')),
+                createElement('th', { scope: 'col' }, 'Grants'))),
+              createElement('tbody', null, ...rows)))
+        );
+        return send(200, htmlPage(title, page, '/grants'));
       }
 
       // ST-003: read-only By Recipient view and Assignments panel.
