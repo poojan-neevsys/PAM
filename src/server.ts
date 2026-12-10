@@ -637,7 +637,8 @@ export function createServer(
         ];
         const chosen = param('template') ?? 'custom';
         const tpl = templates.find((t) => String(t.id) === chosen);
-        const testMode = process.env.PAM_EMAIL_TESTMODE?.trim().toLowerCase() === 'true' && process.env.NODE_ENV !== 'production';
+        // ST-019 AC2 (PERM-13): outside Production, test mode always applies (mail goes to administrators only).
+        const testMode = process.env.NODE_ENV?.trim().toLowerCase() !== 'production';
         const bccAddress = (process.env.PAM_EMAIL_BCC ?? '').trim();
         const values = {
           GrantNumber: grants.map((g) => g.fain).join(', '),
