@@ -50,6 +50,9 @@ const GRANTS: SeedGrant[] = [
     people: [['GMS', P.jones], ['GMO', P.khan], ['PO', P.moore], ['AO', P.nguyen]] },
 ];
 
+// ST-022: some open grants are MGM, the rest GMM.
+const MGM_FAINS = new Set(['25-EAST-0001', '25-WEST-0003', '25-CENT-0005']);
+
 function emailFor(name: string): string {
   return name.toLowerCase().replace(/[^a-z]+/g, '.') + '@example.org';
 }
@@ -61,7 +64,7 @@ export function seedDemoData(path: string): void {
     db.exec('BEGIN');
     const findGrant = db.prepare('SELECT id FROM grant_record WHERE fain = ?');
     const addGrant = db.prepare(
-      'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office, gs_module) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
     const findContact = db.prepare('SELECT id FROM contact WHERE email = ?');
     const addContact = db.prepare('INSERT INTO contact (name, email, first_name, last_name) VALUES (?, ?, ?, ?)');
@@ -73,7 +76,7 @@ export function seedDemoData(path: string): void {
     for (const g of GRANTS) {
       let row = findGrant.get(g.fain) as { id: number } | undefined;
       if (!row) {
-        const r = addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice);
+        const r = addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, MGM_FAINS.has(g.fain) ? 'MGM' : 'GMM');
         row = { id: Number(r.lastInsertRowid) };
       }
       for (const [role, name] of g.people) {
