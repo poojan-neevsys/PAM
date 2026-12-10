@@ -1,5 +1,5 @@
 import { GRANT_ROLES } from './contactStore';
-import { isContactEditEnabled } from './featureFlags';
+import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import type { Assignment, GrantFilters, GrantRow } from './contactStore';
 
 export interface ContactsByGrantProps {
@@ -96,6 +96,11 @@ export function ContactsByGrant({
           {isContactEditEnabled() && (
             <a href={`/recipient-contacts/new?grant=${selected.id}`}>Add Recipient Contact</a>
           )}{' '}
+          {isAssignmentEditEnabled() && (
+            <>
+              <a href={`/grants/${selected.id}/edit-assignment`}>Edit Grantor Assignment</a>{' '}
+            </>
+          )}
           <a href={`/send-email?grant=${selected.id}`}>Send Email</a>{' '}
           <a
             href={`/grants/${selected.id}/export`}

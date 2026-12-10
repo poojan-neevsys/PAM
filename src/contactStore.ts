@@ -400,6 +400,67 @@ export class ContactStore {
     }));
   }
 
+  // ST-011 AC2: grantor-side assignments of a grant, with ids, for the Edit Grantor Assignment form.
+  listGrantorAssignments(grantId: number): (Assignment & { id: number })[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, role, name, phone, email, start_date AS startDate, end_date AS endDate
+         FROM grant_assignment WHERE grant_id = ? AND role IN ('GMS', 'GMO', 'PO', 'PAO') ORDER BY id`
+      )
+      .all(grantId) as unknown as (Assignment & { id: number })[];
+    return rows;
+  }
+
+  // ST-011 AC2: saves grantor assignment edits to the PAM database (no upstream call is made).
+  // Returns errors keyed by "<id>" or null when saved.
+  updateGrantorAssignments(
+    grantId: number,
+    edits: { id: number; name: string; phone: string; email: string; startDate: string; endDate: string }[]
+  ): Record<string, string> | null {
+    const valid = new Set(this.listGrantorAssignments(grantId).map((a) => a.id));
+    const errors: Record<string, string> = {};
+    // Empty string or a real calendar date in yyyy-mm-dd.
+    const date = { test: (s: string) => {
+      if (s === '') return true;
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+      if (!m) return false;
+      const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+      return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+    } };
+    if (edits.length === 0) return { form: 'Nothing to save.' };
+    for (const e of edits) {
+      const name = e.name.trim();
+      const email = e.email.trim();
+      // "<id>" holds the message; "<id>.<field>" names the field it belongs to (for the form).
+      const fail = (field: string, msg: string) => {
+        errors[String(e.id)] = msg;
+        errors[`${e.id}.${field}`] = msg;
+      };
+      if (!valid.has(e.id)) errors[String(e.id)] = 'Assignment not found.';
+      else if (name === '' || name.length > 200) fail('name', 'Enter a name of up to 200 characters.');
+      else if (email !== '' && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) fail('email', 'Enter a valid email address.');
+      else if (e.phone.trim().length > 30 || !/^[0-9+()\-.\sx]*$/.test(e.phone.trim())) fail('phone', 'Enter a valid phone number.');
+      else if (!date.test(e.startDate.trim())) fail('start', 'Enter dates as yyyy-mm-dd.');
+      else if (!date.test(e.endDate.trim())) fail('end', 'Enter dates as yyyy-mm-dd.');
+      else if (e.startDate.trim() !== '' && e.endDate.trim() !== '' && e.endDate.trim() < e.startDate.trim()) fail('end', 'End date must not be before start date.');
+    }
+    if (Object.keys(errors).length > 0) return errors;
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      const upd = this.db.prepare(
+        'UPDATE grant_assignment SET name = ?, phone = ?, email = ?, start_date = ?, end_date = ?, updated_at = ? WHERE id = ? AND grant_id = ?'
+      );
+      for (const e of edits) upd.run(e.name.trim(), e.phone.trim(), e.email.trim(), e.startDate.trim(), e.endDate.trim(), now, e.id, grantId);
+      this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)').run(grantId, 'Grantor Assignment Edited', now);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return null;
+  }
+
   // Home dashboard: payment requests on grants assigned to the user, most recently received first.
   listAssignedPaymentRequests(userEmail: string): PaymentRequestRow[] {
     const email = userEmail.trim().toLowerCase();
