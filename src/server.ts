@@ -10,7 +10,7 @@ import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardState } from './AddRecipientContact';
 import { EditRecipientContact } from './EditRecipientContact';
 import type { EditRecipientContactProps } from './EditRecipientContact';
-import { SendEmail, SEND_EMAIL_SCRIPT, fillPlaceholders, parseAddresses, isValidAddress, sanitizeHtml, htmlToText } from './SendEmail';
+import { SendEmail, SEND_EMAIL_SCRIPT, fillPlaceholders, convertEmailTemplateToEmailText, parseAddresses, isValidAddress, sanitizeHtml, htmlToText } from './SendEmail';
 import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
@@ -704,6 +704,30 @@ export function createServer(
           SenderName: sender.name,
           SenderEmail: sender.email,
         };
+        // ST-026 / BR-EML-01 (AC1-AC3): ###...### placeholders filled from the alert's document and the grants' data.
+        const today = new Date().toISOString().slice(0, 10);
+        const alertGrant = tpl ? grants.find((g) => store.getAlertDocumentNumber(g.id, tpl.id) !== '') : undefined;
+        // The grant whose alert supplies the document number; otherwise the first grant of the record.
+        const ctxGrant = alertGrant ?? grants[0];
+        const ueiExpiration = store.getGrantUeiExpiration(ctxGrant.id);
+        const daysLeft = /^\d{4}-\d{2}-\d{2}$/.test(ueiExpiration)
+          ? Math.round((Date.parse(ueiExpiration) - Date.parse(today)) / 86_400_000)
+          : undefined;
+        const documentNumber = tpl && alertGrant ? store.getAlertDocumentNumber(alertGrant.id, tpl.id) : '';
+        const budgets = alertGrant && documentNumber !== '' ? store.listDocumentBudgets(alertGrant.id, documentNumber) : { starts: [], ends: [] };
+        const tplContext = {
+          fain: ctxGrant.fain,
+          recipientName: ctxGrant.recipient,
+          ueiNumber: store.getGrantUei(ctxGrant.id),
+          numOfDays: daysLeft === undefined ? '' : String(daysLeft),
+          expirationDate: ueiExpiration,
+          documentNumber,
+          budgetStarts: budgets.starts,
+          budgetEnds: budgets.ends,
+          ffrItems: store.listOverdueFfrReports(ctxGrant.id, today),
+          templateName: tpl?.name,
+        };
+        const fill = (t: string) => convertEmailTemplateToEmailText(fillPlaceholders(t, values), tplContext);
         // ST-009 AC2/AC3: server-side validation, test-mode routing, send, log, history and confirmation.
         let formState: { to: string; cc: string; subject: string; body: string } | undefined;
         let formError: string | undefined;
@@ -780,8 +804,8 @@ export function createServer(
             template: tpl ? String(tpl.id) : 'custom',
             to: formState ? formState.to : recipientContacts.map((c) => c.email).join('; '),
             cc: formState ? formState.cc : '',
-            subject: formState ? formState.subject : tpl ? fillPlaceholders(tpl.subject, values) : '',
-            body: formState ? formState.body : tpl ? fillPlaceholders(tpl.body, values) : '',
+            subject: formState ? formState.subject : tpl ? fill(tpl.subject) : '',
+            body: formState ? formState.body : tpl ? fill(tpl.body) : '',
             signed: !!formState,
             bodyHtml,
             bcc: bccAddress,

@@ -458,6 +458,20 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS grant_alert (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, alert_type TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)'
     );
+    // ST-026 / BR-EML-01: data behind the ###...### template placeholders.
+    if (!gcols.some((c) => c.name === 'uei_expiration_date')) {
+      this.db.exec("ALTER TABLE grant_record ADD COLUMN uei_expiration_date TEXT NOT NULL DEFAULT ''");
+    }
+    const alcols = this.db.prepare('PRAGMA table_info(grant_alert)').all() as unknown as { name: string }[];
+    if (!alcols.some((c) => c.name === 'document_number')) {
+      this.db.exec("ALTER TABLE grant_alert ADD COLUMN document_number TEXT NOT NULL DEFAULT ''");
+    }
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_document_budget (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL, budget_start TEXT NOT NULL DEFAULT '', budget_end TEXT NOT NULL DEFAULT '')"
+    );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_ffr_report (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL, reporting_period TEXT NOT NULL DEFAULT '', reporting_frequency TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL DEFAULT '', submitted INTEGER NOT NULL DEFAULT 0)"
+    );
     // ST-017 AC1: event log for grants, recipients and payment requests.
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, record_type TEXT NOT NULL, record_id TEXT NOT NULL, event_type_id INTEGER NOT NULL, event_type TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT 'System', old_value TEXT NOT NULL DEFAULT '', new_value TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
@@ -658,7 +672,7 @@ export class ContactStore {
         if (!old) continue;
         const next = { name: e.name.trim(), phone: e.phone.trim(), email: e.email.trim(), startDate: e.startDate.trim(), endDate: e.endDate.trim() };
         if (show(old) === show(next)) continue;
-        for (const role of old.roles.filter((x) => x === 'GMS' || x === 'GMO')) {
+        for (const role of (old.roles ?? parseRoles(old.role)).filter((x) => x === 'GMS' || x === 'GMO')) {
           this.recordEvent({
             recordType: 'grant', recordId: grantRecordId(grantId),
             eventTypeId: role === 'GMS' ? EVENT_TYPE_EDIT_GMS : EVENT_TYPE_EDIT_GMO,
@@ -717,6 +731,79 @@ export class ContactStore {
     return this.db
       .prepare('SELECT grant_id AS grantId, subject, template_type AS templateType, to_addresses AS toAddresses, test_mode AS testMode FROM pam_email_sent ORDER BY id')
       .all() as unknown as { grantId: number | null; subject: string; templateType: string; toAddresses: string; testMode: number }[];
+  }
+
+  // ST-026: recipient UEI of a grant (empty when unknown).
+  getGrantUei(grantId: number): string {
+    const row = this.db.prepare('SELECT uei FROM grant_record WHERE id = ?').get(grantId) as unknown as { uei: string } | undefined;
+    return row?.uei ?? '';
+  }
+
+  // ST-026 AC1: UEI registration expiration date (yyyy-mm-dd, empty when unknown).
+  getGrantUeiExpiration(grantId: number): string {
+    const row = this.db.prepare('SELECT uei_expiration_date AS d FROM grant_record WHERE id = ?').get(grantId) as unknown as { d: string } | undefined;
+    return row?.d ?? '';
+  }
+
+  // ST-026 AC1: document number of the active alert that the template (by id) matches on the grant.
+  getAlertDocumentNumber(grantId: number, templateId: number): string {
+    const row = this.db
+      .prepare(
+        `SELECT a.document_number AS d FROM grant_alert a
+         JOIN gmpa_email_template t ON t.alert_type = a.alert_type
+         WHERE a.grant_id = ? AND t.id = ? AND a.active = 1 AND a.document_number <> ''
+         ORDER BY a.id LIMIT 1`
+      )
+      .get(grantId, templateId) as unknown as { d: string } | undefined;
+    return row?.d ?? '';
+  }
+
+  // ST-026 AC1: budget start/end dates of a document number on the grant.
+  listDocumentBudgets(grantId: number, documentNumber: string): { starts: string[]; ends: string[] } {
+    const rows = this.db
+      .prepare('SELECT budget_start AS s, budget_end AS e FROM grant_document_budget WHERE grant_id = ? AND document_number = ?')
+      .all(grantId, documentNumber) as unknown as { s: string; e: string }[];
+    return { starts: rows.map((r) => r.s), ends: rows.map((r) => r.e) };
+  }
+
+  // ST-026 AC2: overdue SF-425 reports of the grant (not submitted, due before today).
+  listOverdueFfrReports(grantId: number, today: string): { awardNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string }[] {
+    return this.db
+      .prepare(
+        `SELECT document_number AS awardNumber, reporting_period AS reportingPeriod, reporting_frequency AS reportingFrequency, due_date AS dueDate
+         FROM grant_ffr_report WHERE grant_id = ? AND submitted = 0 AND due_date <> '' AND due_date < ? ORDER BY due_date, id`
+      )
+      .all(grantId, today) as unknown as { awardNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string }[];
+  }
+
+  // ST-026 data ingestion: write paths for the values behind the ###...### placeholders.
+  // The upstream sources (SAM.gov UEI, document budgets, SF-425 reports) call these; all use parameterized queries.
+  setGrantUei(grantId: number, uei: string, expirationDate: string): boolean {
+    const exp = expirationDate.trim();
+    if (exp !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(exp)) throw new Error('Invalid expiration date.');
+    return Number(this.db.prepare('UPDATE grant_record SET uei = ?, uei_expiration_date = ? WHERE id = ?').run(uei.trim(), exp, grantId).changes) > 0;
+  }
+
+  // Records (or updates) the active alert of the grant with the document number it is on.
+  setAlertDocument(grantId: number, alertType: string, documentNumber: string): void {
+    const row = this.db.prepare('SELECT id FROM grant_alert WHERE grant_id = ? AND alert_type = ? ORDER BY id LIMIT 1').get(grantId, alertType) as unknown as { id: number } | undefined;
+    if (row) {
+      this.db.prepare('UPDATE grant_alert SET document_number = ?, active = 1 WHERE id = ?').run(documentNumber.trim(), row.id);
+    } else {
+      this.db.prepare('INSERT INTO grant_alert (grant_id, alert_type, document_number) VALUES (?, ?, ?)').run(grantId, alertType, documentNumber.trim());
+    }
+  }
+
+  addDocumentBudget(grantId: number, documentNumber: string, budgetStart: string, budgetEnd: string): void {
+    this.db
+      .prepare('INSERT INTO grant_document_budget (grant_id, document_number, budget_start, budget_end) VALUES (?, ?, ?, ?)')
+      .run(grantId, documentNumber.trim(), budgetStart.trim(), budgetEnd.trim());
+  }
+
+  addFfrReport(grantId: number, r: { documentNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string; submitted?: boolean }): void {
+    this.db
+      .prepare('INSERT INTO grant_ffr_report (grant_id, document_number, reporting_period, reporting_frequency, due_date, submitted) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(grantId, r.documentNumber.trim(), r.reportingPeriod.trim(), r.reportingFrequency.trim(), r.dueDate.trim(), r.submitted ? 1 : 0);
   }
 
   // ST-009 AC5: active templates whose alert type matches an active alert on the grant.
