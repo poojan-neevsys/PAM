@@ -32,6 +32,28 @@ export function validateContact(input: ContactInput): string | null {
   return null;
 }
 
+// Dates are ISO strings (YYYY-MM-DD, optionally with a time part) or Date objects; compared by day.
+function dayKey(d: string | Date | null | undefined): string | null {
+  if (d === null || d === undefined || d === '') return null;
+  if (d instanceof Date) return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  return d.trim().slice(0, 10) || null;
+}
+
+// ST-023 / BR-ASG-01: active when flagged active and
+// (start <= today and (no end or end >= today)) or (no start and end >= today).
+export function isActiveAssignment(
+  a: { active: boolean; startDate?: string | Date | null; endDate?: string | Date | null },
+  today: string | Date = new Date()
+): boolean {
+  if (a.active !== true) return false;
+  const t = dayKey(today);
+  if (t === null) return false;
+  const start = dayKey(a.startDate);
+  const end = dayKey(a.endDate);
+  if (start !== null) return start <= t && (end === null || end >= t);
+  return end !== null && end >= t;
+}
+
 export interface ExistingContact {
   name: string;
   email: string;
