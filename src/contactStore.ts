@@ -254,6 +254,33 @@ export function sortAssignments(list: Assignment[]): Assignment[] {
   );
 }
 
+export const EVENT_RECORD_TYPES = ['grant', 'recipient', 'paymentRequest'] as const;
+export type EventRecordType = (typeof EVENT_RECORD_TYPES)[number];
+
+export interface EventLogEntry {
+  recordType: EventRecordType;
+  recordId: string;
+  eventTypeId: number;
+  eventType: string;
+  user: string;
+  oldValue: string;
+  newValue: string;
+  comment: string;
+  createdAt: string;
+}
+
+// Event type ids follow the GMPA_EVENT_TYPE order in FR-HIS-01 (Add/Edit/Delete Note = 1-3, Sent Email = 4).
+export const EVENT_TYPE_ADD_NOTE = 1;
+export const EVENT_TYPE_SENT_EMAIL = 4;
+export const EVENT_TYPE_EDIT_GMS = 6;
+export const EVENT_TYPE_EDIT_GMO = 7;
+// Grant records in the event log are keyed "g-<id>"; ids written as the bare number are still read.
+export const grantRecordId = (id: number): string => `g-${id}`;
+
+// ST-017 AC2: pam.history.excludedGrantEvents and pam.history.excludedRecipientEvents.
+export const EXCLUDED_GRANT_EVENTS: readonly number[] = [1, 2, 3, 13];
+export const EXCLUDED_RECIPIENT_EVENTS: readonly number[] = [1, 2, 3, 6, 7, 9];
+
 // Contacts are saved to the PAM database (sqlite) with parameterized queries.
 export class ContactStore {
   private db: DatabaseSync;
@@ -337,13 +364,58 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS grant_alert (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, alert_type TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)'
     );
+    // ST-017 AC1: event log for grants, recipients and payment requests.
     this.db.exec(
-      'CREATE TABLE IF NOT EXISTS writeback_error_log (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, attempt INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)'
+      "CREATE TABLE IF NOT EXISTS event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, record_type TEXT NOT NULL, record_id TEXT NOT NULL, event_type_id INTEGER NOT NULL, event_type TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT 'System', old_value TEXT NOT NULL DEFAULT '', new_value TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
+    );
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS writeback_error_log(id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, attempt INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
     // ST-009 AC2: PAM_EMAIL_SENT log of sent emails (with template type).
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS pam_email_sent (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER, recipient TEXT NOT NULL DEFAULT '', sender_name TEXT NOT NULL, sender_email TEXT NOT NULL, to_addresses TEXT NOT NULL, cc_addresses TEXT NOT NULL DEFAULT '', bcc_addresses TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, template_type TEXT NOT NULL, test_mode INTEGER NOT NULL DEFAULT 0, sent_at TEXT NOT NULL)"
     );
+  }
+
+  // ST-017 AC1: stores one event for a grant, recipient or payment request.
+  // user is the acting user; when empty the event is an automation event and is stored as "System".
+  recordEvent(e: {
+    recordType: EventRecordType;
+    recordId: string;
+    eventTypeId: number;
+    eventType: string;
+    user?: string;
+    oldValue?: string;
+    newValue?: string;
+    comment?: string;
+  }): void {
+    if (!(EVENT_RECORD_TYPES as readonly string[]).includes(e.recordType)) throw new Error('Invalid record type.');
+    if (!Number.isInteger(e.eventTypeId) || e.eventType.trim() === '') throw new Error('Invalid event type.');
+    this.db
+      .prepare(
+        'INSERT INTO event_log (record_type, record_id, event_type_id, event_type, user_name, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(e.recordType, e.recordId, e.eventTypeId, e.eventType.trim(), e.user?.trim() || 'System',
+        e.oldValue ?? '', e.newValue ?? '', e.comment ?? '', new Date().toISOString());
+  }
+
+  // ST-017 AC2: events of a record for its History tab; excluded event type ids are left out.
+  // Grants and recipients default to the pam.history.* settings; payment requests show everything.
+  listEvents(
+    recordType: EventRecordType,
+    recordId: string,
+    excludedTypeIds?: readonly number[]
+  ): EventLogEntry[] {
+    const excluded = excludedTypeIds ??
+      (recordType === 'grant' ? EXCLUDED_GRANT_EVENTS : recordType === 'recipient' ? EXCLUDED_RECIPIENT_EVENTS : []);
+    const rows = this.db
+      .prepare(
+        `SELECT record_type AS recordType, record_id AS recordId, event_type_id AS eventTypeId, event_type AS eventType,
+                user_name AS user, old_value AS oldValue, new_value AS newValue, comment, created_at AS createdAt
+         FROM event_log WHERE record_type = ? AND record_id = ? ORDER BY id`
+      )
+      .all(recordType, recordId) as unknown as EventLogEntry[];
+    return rows.filter((r) => !excluded.includes(r.eventTypeId));
   }
 
   // ST-016 AC1: writeback error log entry for one failed upstream attempt.
@@ -382,8 +454,16 @@ export class ContactStore {
         )
         .run(e.grantIds.length === 1 ? e.grantIds[0] : null, e.recipient, e.senderName, e.senderEmail, e.to, e.cc, e.bcc,
           e.subject, e.templateType, e.testMode ? 1 : 0, now);
-      const hist = this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)');
-      for (const id of e.grantIds) hist.run(id, 'Sent Email', now);
+      // ST-017 AC1: Sent Email is stored in the event log for each grant (and its recipient).
+      const who = e.senderEmail || e.senderName;
+      for (const id of e.grantIds) {
+        this.recordEvent({ recordType: 'grant', recordId: grantRecordId(id), eventTypeId: EVENT_TYPE_SENT_EMAIL,
+          eventType: 'Sent Email', user: who, newValue: e.subject, comment: e.templateType });
+      }
+      if (e.recipient.trim() !== '') {
+        this.recordEvent({ recordType: 'recipient', recordId: e.recipient, eventTypeId: EVENT_TYPE_SENT_EMAIL,
+          eventType: 'Sent Email', user: who, newValue: e.subject, comment: e.templateType });
+      }
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -467,7 +547,22 @@ export class ContactStore {
       const upd = this.db.prepare(
         'UPDATE grant_assignment SET name = ?, phone = ?, email = ?, start_date = ?, end_date = ?, updated_at = ? WHERE id = ? AND grant_id = ?'
       );
+      const before = new Map(this.listGrantorAssignments(grantId).map((a) => [a.id, a]));
       for (const e of edits) upd.run(e.name.trim(), e.phone.trim(), e.email.trim(), e.startDate.trim(), e.endDate.trim(), now, e.id, grantId);
+      // ST-017 AC1: Edit GMS / GMO Assignment events carry old and new values.
+      const show = (a: { name: string; phone: string; email: string; startDate: string; endDate: string }) =>
+        `${a.name}; ${a.phone}; ${a.email}; ${a.startDate} - ${a.endDate}`;
+      for (const e of edits) {
+        const old = before.get(e.id);
+        if (!old || (old.role !== 'GMS' && old.role !== 'GMO')) continue;
+        const next = { name: e.name.trim(), phone: e.phone.trim(), email: e.email.trim(), startDate: e.startDate.trim(), endDate: e.endDate.trim() };
+        if (show(old) === show(next)) continue;
+        this.recordEvent({
+          recordType: 'grant', recordId: grantRecordId(grantId),
+          eventTypeId: old.role === 'GMS' ? EVENT_TYPE_EDIT_GMS : EVENT_TYPE_EDIT_GMO,
+          eventType: `Edit ${old.role} Assignment`, oldValue: show(old), newValue: show(next),
+        });
+      }
       this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)').run(grantId, 'Grantor Assignment Edited', now);
       this.db.exec('COMMIT');
     } catch (err) {
@@ -501,10 +596,11 @@ export class ContactStore {
     this.db.exec('BEGIN');
     try {
       const ins = this.db.prepare('INSERT INTO grant_note (grant_id, note, tag, created_by, created_at) VALUES (?, ?, ?, ?, ?)');
-      const hist = this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)');
       for (const id of ids) {
         ins.run(id, note, tag, userEmail.trim().toLowerCase(), now);
-        hist.run(id, 'PAM Note Added', now);
+        // ST-017 AC1: note events go to the event log (type 1, hidden from the grant History tab by AC2).
+        this.recordEvent({ recordType: 'grant', recordId: grantRecordId(id), eventTypeId: EVENT_TYPE_ADD_NOTE,
+          eventType: 'Add Note', user: userEmail.trim().toLowerCase(), newValue: note, comment: tag });
       }
       this.db.exec('COMMIT');
     } catch (err) {
@@ -831,10 +927,21 @@ export class ContactStore {
     }
   }
 
+  // ST-017 AC2: History tab of a grant = legacy history rows plus event-log events, minus excluded event types.
   listGrantHistory(grantId: number): { event: string; createdAt: string }[] {
-    return this.db
+    // Legacy rows written before the event log for note events (types 1-3, excluded by AC2) stay hidden.
+    const legacyNote = /^(PAM Note Added|Note Added|Note Edited|Note Deleted|Add Note|Edit Note|Delete Note)\b/i;
+    const legacy = (this.db
       .prepare('SELECT event, created_at AS createdAt FROM grant_history WHERE grant_id = ? ORDER BY id')
-      .all(grantId) as unknown as { event: string; createdAt: string }[];
+      .all(grantId) as unknown as { event: string; createdAt: string }[])
+      .filter((r) => !legacyNote.test(r.event.trim()));
+    const events = [...this.listEvents('grant', String(grantId)), ...this.listEvents('grant', grantRecordId(grantId))].map((e) => ({ event: e.eventType, createdAt: e.createdAt }));
+    return [...legacy, ...events].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  }
+
+  // ST-017 AC2: History tab of a recipient (keyed by recipient name), minus excluded event types.
+  listRecipientHistory(recipient: string): { event: string; createdAt: string }[] {
+    return this.listEvents('recipient', recipient).map((e) => ({ event: e.eventType, createdAt: e.createdAt }));
   }
 
   // ST-004 AC1-AC3: By Contact rows (toggle + filters) and right-rail statistics.
