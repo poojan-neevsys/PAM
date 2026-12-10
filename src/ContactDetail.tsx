@@ -98,7 +98,9 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
                 <td>{a.pmsStatus}</td>
                 <td>{a.startDate}</td>
                 <td>{a.endDate}</td>
-                <td>{a.status}</td>
+                <td>
+                  <span aria-hidden="true" style={{ color: a.statusColor }}>●</span> {a.status}
+                </td>
                 <td>{a.source}</td>
               </tr>
             ))}
