@@ -24,6 +24,8 @@ export interface SendEmailProps {
   testMode: boolean;
   // Message shown after a failed send / validation (announced to assistive tech).
   error?: string;
+  // ST-036: per-field messages for To, Subject and Body.
+  fieldErrors?: { to?: string; subject?: string; body?: string };
   // True when body already ends with the signature (re-rendered after a post).
   signed?: boolean;
   // Sanitized HTML of the edited body (re-rendered after a post); body is then ignored by the editor.
@@ -34,6 +36,9 @@ export const CUSTOM_TEMPLATE_MESSAGE =
   'You have selected the Custom Email template. Review and fill in the message body before sending.';
 
 export const ADDRESS_HINT = 'Separate each email address with a semi-colon (;)';
+// ST-036 (VAL-13, VAL-14)
+export const TO_INVALID_MESSAGE = 'Email must be a valid email address';
+export const REQUIRED_MESSAGE = 'A value is required';
 
 // ST-035 / TPL-06: every template, Custom Email included, ends with this closing before the signature.
 export const CUSTOM_CLOSING = 'If you have any questions, please contact your Grants Management Team. Thank you,';
@@ -144,6 +149,13 @@ function sync(){var to=document.getElementById('email-to'),sub=document.getEleme
 if(ed&&h)h.value=ed.innerHTML;
 var tl=list(to.value);var ok=tl.length>0&&tl.every(function(a){return a.length<=254&&/^[^\\s@;]+@[^\\s@;]+\\.[^\\s@;]+$/.test(a);})&&sub.value.trim()!==''&&ed&&ed.innerText.trim()!=='';
 b.disabled=!ok;}
+function show(id,msg,el){var e=document.getElementById(id);if(e)e.textContent=msg;if(el){if(msg)el.setAttribute('aria-invalid','true');else el.removeAttribute('aria-invalid');}}
+function checkTo(){var to=document.getElementById('email-to'),tl=list(to.value);show('email-to-error',tl.length>0&&tl.every(function(a){return a.length<=254&&/^[^\\s@;]+@[^\\s@;]+\\.[^\\s@;]+$/.test(a);})?'':'${TO_INVALID_MESSAGE}',to);}
+function checkSub(){var s=document.getElementById('email-subject');show('email-subject-error',s.value.trim()===''?'${REQUIRED_MESSAGE}':'',s);}
+function checkBody(){var ed=document.getElementById('email-body-editor');if(ed)show('email-body-error',ed.innerText.trim()===''?'${REQUIRED_MESSAGE}':'',ed);}
+document.getElementById('email-to').addEventListener('blur',checkTo);
+document.getElementById('email-subject').addEventListener('blur',checkSub);
+(function(){var ed=document.getElementById('email-body-editor');if(ed)ed.addEventListener('blur',checkBody);})();
 document.querySelectorAll('input[data-target]').forEach(function(c){c.addEventListener('change',function(){
 var f=document.getElementById(c.getAttribute('data-target')),e=c.value,l=list(f.value).filter(function(a){return a.toLowerCase()!==e.toLowerCase();});
 if(c.checked)l.push(e);f.value=l.join('; ');sync();});});
@@ -190,6 +202,7 @@ function Checklist({ legend, name, target, contacts, checked, emptyLink }: {
 
 // ST-009: Send Email form for a grant or recipient. Sending itself is not available yet (see server).
 export function SendEmail(p: SendEmailProps) {
+  const fe = p.fieldErrors ?? {};
   const toList = parseAddresses(p.to);
   const initiallyValid =
     toList.length > 0 && toList.every(isValidAddress) && p.subject.trim() !== '' && p.body.trim() !== '';
@@ -226,8 +239,9 @@ export function SendEmail(p: SendEmailProps) {
         </p>
         <p>
           <label htmlFor="email-to">To</label>
-          <input id="email-to" name="to" type="text" maxLength={2000} defaultValue={p.to} aria-describedby="email-to-hint" />
+          <input id="email-to" name="to" type="text" maxLength={2000} defaultValue={p.to} aria-describedby="email-to-hint email-to-error" aria-invalid={fe.to ? true : undefined} />
           <span id="email-to-hint">{ADDRESS_HINT}</span>
+          <span id="email-to-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.to}</span>
         </p>
         <Checklist
           legend="Select Recipient Contacts (On Grant)"
@@ -255,7 +269,8 @@ export function SendEmail(p: SendEmailProps) {
         </p>
         <p>
           <label htmlFor="email-subject">Subject</label>
-          <input id="email-subject" name="subject" type="text" maxLength={500} defaultValue={p.subject} />
+          <input id="email-subject" name="subject" type="text" maxLength={500} defaultValue={p.subject} aria-describedby="email-subject-error" aria-invalid={fe.subject ? true : undefined} />
+          <span id="email-subject-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.subject}</span>
         </p>
         <p>
           <span id="email-body-label"><strong>Body</strong></span>
@@ -266,6 +281,8 @@ export function SendEmail(p: SendEmailProps) {
             role="textbox"
             aria-multiline="true"
             aria-labelledby="email-body-label"
+            aria-describedby="email-body-error"
+            aria-invalid={fe.body ? true : undefined}
             tabIndex={0}
             style={{ display: 'block', minHeight: 160, padding: 8, border: '1px solid var(--muted)', borderRadius: 8, background: '#fff' }}
             {...(p.bodyHtml !== undefined ? { dangerouslySetInnerHTML: { __html: p.bodyHtml } } : {})}
@@ -274,6 +291,7 @@ export function SendEmail(p: SendEmailProps) {
               <span key={i} style={{ display: 'block', minHeight: '1.5em' }}>{l}</span>
             ))}
           </span>
+          <span id="email-body-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.body}</span>
           {/* Signature is shown outside the editor and appended by the server; it is not message content. */}
           {!p.body.includes(CUSTOM_CLOSING) && (
             <span id="email-closing" style={{ display: 'block', marginTop: 8 }}>{CUSTOM_CLOSING}</span>
