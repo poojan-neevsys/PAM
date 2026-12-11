@@ -158,14 +158,27 @@ export const NO_DRAWDOWN_TEMPLATE = {
     'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
 };
 
+// ST-034 / TPL-05, criterion 1: body of the 'Full Drawdown' template. Stored with the ###...### tokens,
+// replaced when the template is chosen; the sender's signature follows "Thank you,".
+export const FULL_DRAWDOWN_TEMPLATE = {
+  name: 'Full Drawdown',
+  alertType: 'Full Drawdown 120 Days',
+  subject: 'Full Drawdown',
+  body:
+    'This is a notice that there has been a full drawdown of funds for Grant ###FAIN### and Document Number ###DocumentNumber### with Obligation Period from ###ObligationPeriod###. ' +
+    'No additional funds will be available for the remainder of the obligation period. ' +
+    'We may choose to review transactions and reach back if any questions or concerns arise.\n\n' +
+    'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
+};
+
 // Idempotent: adds the email templates when no template has that name.
 export function seedEmailTemplates(path: string): void {
   const db = new DatabaseSync(path);
   try {
-    for (const t of [UEI_REMINDER_TEMPLATE, UEI_EXPIRED_TEMPLATE, SF425_OVERDUE_TEMPLATE, NO_DRAWDOWN_TEMPLATE]) {
+    for (const t of [UEI_REMINDER_TEMPLATE, UEI_EXPIRED_TEMPLATE, SF425_OVERDUE_TEMPLATE, NO_DRAWDOWN_TEMPLATE, FULL_DRAWDOWN_TEMPLATE]) {
       if (!db.prepare('SELECT id FROM gmpa_email_template WHERE name = ?').get(t.name)) {
-        db.prepare('INSERT INTO gmpa_email_template (name, alert_type, subject, body, active) VALUES (?, ?, ?, ?, 1)')
-          .run(t.name, t.alertType, t.subject, t.body);
+        db.prepare('INSERT INTO gmpa_email_template (name, alert_type, subject, body, active) VALUES (?, ?, ?, ?, ?)')
+          .run(t.name, t.alertType, t.subject, t.body, 1);
       }
     }
   } finally {
