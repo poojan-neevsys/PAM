@@ -11,6 +11,40 @@ export interface EditGrantorAssignmentProps {
 
 export const ASSIGNMENT_ACTIONS = ['Change', 'Keep', 'Remove'] as const;
 
+// ST-041 (POP-16), criterion 1: on save, list changed, removed and kept assignments for the grant
+// in a Confirmation dialog. Back returns to the form; Save submits it (the server validates again).
+// Built with text nodes only (no raw HTML).
+export const CONFIRM_ASSIGNMENT_SCRIPT = `(function(){
+var d=document.getElementById('confirm-assignment'),f=document.querySelector('form[action$="/edit-assignment"]');
+if(!d||!f)return;
+var modal=typeof d.showModal==='function';
+if(!modal)d.style.display='none';
+function openD(){if(modal)d.showModal();else{d.style.display='block';d.setAttribute('open','');}}
+function closeD(){if(modal)d.close();else{d.style.display='none';d.removeAttribute('open');}}
+var body=document.getElementById('confirm-assignment-body');
+function groupList(title,items){var h=document.createElement('h3');h.textContent=title;body.appendChild(h);
+if(!items.length){var p=document.createElement('p');p.textContent='None';body.appendChild(p);return;}
+var ul=document.createElement('ul');items.forEach(function(t){var li=document.createElement('li');li.textContent=t;ul.appendChild(li);});body.appendChild(ul);}
+f.addEventListener('submit',function(e){
+body.textContent='';var miss=false;
+var g=document.createElement('p');g.textContent='Grant '+d.getAttribute('data-grant');body.appendChild(g);
+var c=[],r=[],k=[];
+f.querySelectorAll('fieldset > legend').forEach(function(l){var fs=l.parentNode;if(!fs.querySelector('input[type=hidden][name=id]'))return;
+var id=fs.querySelector('input[type=hidden][name=id]').value,sel=f.querySelector('input[name="action-'+id+'"]:checked'),
+label=l.textContent;
+function v(k){var i=f.querySelector('input[name="'+k+'-'+id+'"]');return i?i.value:'';}
+var desc=label+' - Name: '+v('name')+'; Phone: '+v('phone')+'; Email: '+v('email')+'; Start Date: '+v('start')+'; End Date: '+v('end');
+if(!sel){miss=true;return;}
+if(sel.value==='Change')c.push(desc);
+else if(sel.value==='Remove')r.push(label);
+else k.push(desc);});
+if(miss)return;e.preventDefault();
+groupList('Changed',c);groupList('Removed',r);groupList('Kept',k);
+openD();document.getElementById('confirm-assignment-save').focus();});
+document.getElementById('confirm-assignment-back').addEventListener('click',function(){closeD();});
+document.getElementById('confirm-assignment-save').addEventListener('click',function(){f.submit();});
+})();`;
+
 // ST-038 (VAL-19, VAL-20, VAL-21): server-side checks; messages are keyed "<id>.<field>".
 export function validateAssignmentChoices(
   edits: { id: number; name: string; endDate: string; action: string }[],
@@ -86,6 +120,13 @@ export function EditGrantorAssignment({ grant, assignments, errors = {}, saved =
         })}
         <button type="submit">Save</button>
       </form>
+      {/* ST-041 (POP-16), criterion 1: Confirmation pop-up shown by CONFIRM_ASSIGNMENT_SCRIPT on save. */}
+      <dialog id="confirm-assignment" aria-labelledby="confirm-assignment-title" data-grant={grant.fain}>
+        <h2 id="confirm-assignment-title">Confirmation</h2>
+        <div id="confirm-assignment-body"></div>
+        <button type="button" id="confirm-assignment-back">Back</button>{' '}
+        <button type="button" id="confirm-assignment-save">Save</button>
+      </dialog>
       <a href={`/grants?grant=${grant.id}`}>Back to assignments</a>
     </main>
   );
