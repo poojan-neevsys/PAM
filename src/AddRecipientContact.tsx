@@ -163,7 +163,7 @@ export function AddRecipientContact({
           <Field id="organization" label="Organization (recipient name or UEI)" value={state.organization} errors={errors} required max={200} />
           <Field id="jobTitle" label="Job Title" value={state.jobTitle} errors={errors} max={200} />
           <Field id="department" label="Department" value={state.department} errors={errors} max={200} />
-          <Field id="email" label="Email" type="email" value={state.email} errors={errors} required max={254} />
+          <Field id="email" label="Email" type="email" value={state.email} errors={errors} required max={255} />
           <Field id="phone" label="Phone" type="tel" value={state.phone} errors={errors} max={30} />
           <p>
             <label htmlFor="f-roles">Role(s)</label>{' '}
