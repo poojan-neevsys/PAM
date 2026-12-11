@@ -52,8 +52,14 @@ export function ContactsByRecipient({
   assignmentsByFain = [],
 }: ContactsByRecipientProps) {
   return (
-    <main>
-      <h1>Contacts - By Recipient</h1>
+    <main className="recipients-page">
+      <h1>Contacts</h1>
+      <nav className="view-tabs" aria-label="Contacts views">
+        <a href="/grants">By Grant</a>
+        <a href="/recipients" className="active" aria-current="page">By Recipient</a>
+        <a href="/contacts-by-contact">By Contact</a>
+      </nav>
+      <h2 className="list-title">Contacts List by Recipients</h2>
       <form method="get" action="/recipients" aria-label="Filters">
         {FILTER_FIELDS.map((f) => (
           <p key={f.name}>
