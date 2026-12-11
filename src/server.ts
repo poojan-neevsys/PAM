@@ -15,7 +15,7 @@ import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
-import { demoTablesEmpty, seedDemoData } from './seed';
+import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
 import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled } from './featureFlags';
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
@@ -754,6 +754,8 @@ export function createServer(
             if (testMode && admins.length === 0) {
               formError = 'Test mode is on but no system administrator address is configured.';
             } else {
+              // ST-030 AC1: a body that already ends with the signature (template) is not signed twice.
+              const alreadySigned = formState.body.trimEnd().endsWith(`${sender.name}\n${sender.email}`);
               const mail = {
                 from: sender,
                 to: testMode ? admins : toList,
@@ -762,8 +764,8 @@ export function createServer(
                 bcc: testMode ? [] : [bccAddress],
                 subject: formState.subject.trim(),
                 // The bold signature is appended here; it is not part of the validated message content.
-                text: `${formState.body}\n\n${sender.name}\n${sender.email}`,
-                html: `${bodyHtml}<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>`,
+                text: alreadySigned ? formState.body : `${formState.body}\n\n${sender.name}\n${sender.email}`,
+                html: alreadySigned ? `${bodyHtml}` : `${bodyHtml}<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>`,
               };
               // ST-028 / BR-EML-03, criterion 1: the audit entry is stored durably before sending, so a
               // sent email is always logged with its history event (completed or retried afterwards).
@@ -831,7 +833,8 @@ export function createServer(
             to: formState ? formState.to : recipientContacts.map((c) => c.email).join('; '),
             cc: formState ? formState.cc : '',
             subject: formState ? formState.subject : tpl ? fill(tpl.subject) : '',
-            body: formState ? formState.body : tpl ? fill(tpl.body) : '',
+            // ST-030 AC1: a template's filled Body ends with the sender's signature line.
+            body: formState ? formState.body : tpl ? `${fill(tpl.body)}\n\n${sender.name}\n${sender.email}` : '',
             signed: !!formState,
             bodyHtml,
             bcc: bccAddress,
@@ -946,6 +949,7 @@ if (require.main === module) {
   const dbPath = process.env.PAM_DB_PATH ?? 'pam.db';
   const store = new ContactStore(dbPath);
   if (demoTablesEmpty(dbPath)) seedDemoData(dbPath);
+  seedEmailTemplates(dbPath);
   const port = Number(process.env.PORT ?? 3000);
   createServer(store).listen(port);
 }
