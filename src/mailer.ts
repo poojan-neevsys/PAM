@@ -24,10 +24,15 @@ export const smtpMailer: Mailer = (mail) =>
   new Promise<void>((resolve, reject) => {
     const host = process.env.PAM_SMTP_HOST;
     if (!host) return reject(new Error('mail relay not configured'));
+    // ST-029 AC1 (BR-EML-04): the PAM shared mailbox is always BCC'd (envelope only, no Bcc header).
+    // Refuse to send when it is not configured, so no email goes out without the BCC.
+    const shared = clean(process.env.PAM_EMAIL_BCC ?? '');
+    if (!shared) return reject(new Error('shared mailbox not configured'));
     const port = Number(process.env.PAM_SMTP_PORT ?? 25);
     const sock = net.connect({ host, port });
     sock.setTimeout(15_000, () => sock.destroy(new Error('timeout')));
-    const rcpts = [...mail.to, ...mail.cc, ...mail.bcc];
+    const bcc = mail.bcc.some((b) => clean(b).toLowerCase() === shared.toLowerCase()) ? mail.bcc : [...mail.bcc, shared];
+    const rcpts = [...mail.to, ...mail.cc, ...bcc];
     const data = [
       `From: ${clean(mail.from.name).replace(/[<>"]/g, '')} <${clean(mail.from.email)}>`,
       `To: ${mail.to.map(clean).join(', ')}`,
