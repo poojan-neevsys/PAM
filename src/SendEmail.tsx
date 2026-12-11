@@ -167,6 +167,14 @@ if(c.checked)l.push(e);f.value=l.join('; ');sync();});});
 var ed=document.getElementById('email-body-editor');if(ed)ed.addEventListener('input',sync);
 document.getElementById('email-form').addEventListener('submit',sync);
 var nc=document.getElementById('no-contacts-close');if(nc)nc.addEventListener('click',function(){var d=document.getElementById('no-contacts-dialog');if(d)d.style.display='none';var t=document.getElementById('email-to');if(t)t.focus();});
+var cd=document.getElementById('custom-template-dialog'),cc=document.getElementById('custom-template-close'),ts=document.getElementById('email-template');
+function bg(on){['template-form','email-form'].forEach(function(id){var f=document.getElementById(id);if(f){if(on)f.setAttribute('inert','');else f.removeAttribute('inert');}});}
+function openC(){if(!cd)return;cd.style.display='flex';bg(true);if(cc)cc.focus();}
+function closeC(){if(!cd)return;cd.style.display='none';bg(false);var t=document.getElementById('email-to');if(t)t.focus();}
+if(cc)cc.addEventListener('click',closeC);
+if(cd)cd.addEventListener('keydown',function(e){if(e.key==='Escape')closeC();else if(e.key==='Tab'){e.preventDefault();if(cc)cc.focus();}});
+if(ts)ts.addEventListener('change',function(){if(ts.value==='custom')openC();});
+if(cd&&cd.style.display!=='none')bg(true);
 sync();})();`;
 
 function Checklist({ legend, name, target, contacts, checked, emptyLink }: {
@@ -230,7 +238,7 @@ export function SendEmail(p: SendEmailProps) {
           </div>
         </div>
       )}
-      <form method="get" action="/send-email" aria-label="Template">
+      <form method="get" action="/send-email" id="template-form" aria-label="Template">
         <input type="hidden" name={p.recordQuery.key} value={p.recordQuery.value} />
         <p>
           <label htmlFor="email-template">Template</label>
@@ -243,7 +251,15 @@ export function SendEmail(p: SendEmailProps) {
         </p>
         <button type="submit" className="btn-secondary">Apply template</button>
       </form>
-      {p.template === 'custom' && <p role="status">{CUSTOM_TEMPLATE_MESSAGE}</p>}
+      {/* ST-040 AC1 (POP-10): pop-up when the Custom Email template is chosen (on select change, or shown on load when already custom). */}
+      <div id="custom-template-dialog"
+        style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: p.template === 'custom' ? 'flex' : 'none', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+        <div role="alertdialog" aria-modal="true" aria-labelledby="custom-template-message" aria-describedby="custom-template-message"
+          style={{ border: '1px solid var(--muted)', borderRadius: 8, padding: 16, background: '#fff', maxWidth: 480 }}>
+          <p id="custom-template-message">{CUSTOM_TEMPLATE_MESSAGE}</p>
+          <button type="button" id="custom-template-close" autoFocus={p.template === 'custom'}>OK</button>
+        </div>
+      </div>
       <form method="post" action="/send-email" id="email-form" aria-label="Send Email">
         {p.error && <p role="alert">{p.error}</p>}
         <input type="hidden" name={p.recordQuery.key} value={p.recordQuery.value} />
