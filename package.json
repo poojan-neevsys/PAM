@@ -5,7 +5,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "seed": "node dist/seed.js",
-    "start":"node dist/server.js"
+    "start":"node dist/server.js",
+    "mpa-intake": "node dist/mpaIntakeCli.js"
   },
   "dependencies": {
     "react": "^18.3.1",
