@@ -272,11 +272,13 @@ export function SendEmail(p: SendEmailProps) {
             ))}
           </span>
           {/* Signature is shown outside the editor and appended by the server; it is not message content. */}
-          <span id="email-signature" style={{ display: 'block', marginTop: 8 }}>
-            <strong>{p.sender.name}</strong>
-            <br />
-            <strong>{p.sender.email}</strong>
-          </span>
+          {!p.body.trimEnd().endsWith(`${p.sender.name}\n${p.sender.email}`) && (
+            <span id="email-signature" style={{ display: 'block', marginTop: 8 }}>
+              <strong>{p.sender.name}</strong>
+              <br />
+              <strong>{p.sender.email}</strong>
+            </span>
+          )}
           <input type="hidden" id="email-body" name="body" defaultValue={p.body} />
         </p>
         <button type="submit" id="email-send" disabled={!initiallyValid}>Send</button>

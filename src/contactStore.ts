@@ -913,6 +913,8 @@ export class ContactStore {
       'uei 30 day reminder': (a) => a === 'uei exp 30 days',
       'uei 60 day reminder': (a) => a === 'uei exp 60 days',
       'uei expired reminder': (a) => a === 'uei expired',
+      // ST-030 / TPL-01: offered by the 120, 60 and 30 day UEI expiration alerts.
+      'uei 120 / 60 / 30 day reminder': (a) => a === 'uei exp 120 days' || a === 'uei exp 60 days' || a === 'uei exp 30 days',
       'sf-425 submission overdue': (a) => a === 'sf-425 delinquent' || a === 'delinquent 14+ days',
       'no drawdown': (a) => a.startsWith('no drawdown'),
       'full drawdown': (a) => a === 'full drawdown 120 days',

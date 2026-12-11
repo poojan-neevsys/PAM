@@ -101,6 +101,33 @@ export function seedDemoData(path: string): void {
   }
 }
 
+// ST-030 / TPL-01, criterion 1: body of the 'UEI 120 / 60 / 30 Day Reminder' template. The sender's
+// signature line is appended by the Send Email form after the closing "Thank you,".
+export const UEI_REMINDER_TEMPLATE = {
+  name: 'UEI 120 / 60 / 30 Day Reminder',
+  alertType: 'UEI Exp 120 Days',
+  subject: 'UEI 120 / 60 / 30 Day Reminder',
+  body:
+    'This is a courtesy message to inform you that the SAM.gov registration for ###RecipientName### with UEI ###UEINumber### is set to expire on ###ExpirationDate###. ' +
+    'This is your [120 / 60 / 30]-day reminder to renew your registration at SAM.gov to avoid any delays with accessing your grant. ' +
+    "Be sure to verify that your organization's information is up to date and accurate.\n\n" +
+    'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
+};
+
+// Idempotent: adds the UEI 120 / 60 / 30 Day Reminder template when no template has that name.
+export function seedEmailTemplates(path: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    const t = UEI_REMINDER_TEMPLATE;
+    if (!db.prepare('SELECT id FROM gmpa_email_template WHERE name = ?').get(t.name)) {
+      db.prepare('INSERT INTO gmpa_email_template (name, alert_type, subject, body, active) VALUES (?, ?, ?, ?, 1)')
+        .run(t.name, t.alertType, t.subject, t.body);
+    }
+  } finally {
+    db.close();
+  }
+}
+
 // True when grant_record and grant_assignment both have no rows.
 export function demoTablesEmpty(path: string): boolean {
   const db = new DatabaseSync(path);
@@ -117,5 +144,6 @@ if (require.main === module) {
   const path = process.env.PAM_DB_PATH ?? 'pam.db';
   new ContactStore(path); // creates tables if missing
   seedDemoData(path);
+  seedEmailTemplates(path);
   console.log('Demo data seeded.');
 }
