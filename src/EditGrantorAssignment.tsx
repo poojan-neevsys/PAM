@@ -6,7 +6,31 @@ export interface EditGrantorAssignmentProps {
   errors?: Record<string, string>;
   saved?: boolean;
   // Submitted values by assignment id, redisplayed after a validation error.
-  values?: Record<string, { name: string; phone: string; email: string; startDate: string; endDate: string }>;
+  values?: Record<string, { name: string; phone: string; email: string; startDate: string; endDate: string; action?: string }>;
+}
+
+export const ASSIGNMENT_ACTIONS = ['Change', 'Keep', 'Remove'] as const;
+
+// ST-038 (VAL-19, VAL-20, VAL-21): server-side checks; messages are keyed "<id>.<field>".
+export function validateAssignmentChoices(
+  edits: { id: number; name: string; endDate: string; action: string }[],
+  today: string = new Date().toISOString().slice(0, 10)
+): Record<string, string> {
+  const e: Record<string, string> = {};
+  for (const x of edits) {
+    // VAL-19 / ST-038-AC1: an action is required for each role.
+    if (!(ASSIGNMENT_ACTIONS as readonly string[]).includes(x.action)) e[`${x.id}.action`] = 'A value is required';
+    // VAL-20 / ST-038-AC2: assignee required when Change.
+    else if (x.action === 'Change' && x.name.trim() === '') e[`${x.id}.name`] = 'A value is required';
+    // VAL-21 / ST-038-AC3, AC4: optional; when given it must be after today.
+    const end = x.endDate.trim();
+    if (end !== '') {
+      const parsed = new Date(`${end}T00:00:00Z`);
+      const real = /^\d{4}-\d{2}-\d{2}$/.test(end) && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === end;
+      if (!real || end <= today) e[`${x.id}.end`] = 'End date must be in the future';
+    }
+  }
+  return e;
 }
 
 // ST-011 AC2: edit form for grantor assignments; the server validates again on save.
@@ -26,11 +50,21 @@ export function EditGrantorAssignment({ grant, assignments, errors = {}, saved =
           const fe = (k: string) => errors[`${a.id}.${k}`];
           const fieldErr = (k: string) => fe(k) ? <p id={`e-${f(k)}`} role="alert">{fe(k)}</p> : null;
           const aria = (k: string) => ({ 'aria-invalid': fe(k) ? true : undefined, 'aria-describedby': fe(k) ? `e-${f(k)}` : undefined });
-          const rowOnly = err && !['name', 'phone', 'email', 'start', 'end'].some((k) => fe(k));
+          const rowOnly = err && !['action', 'name', 'phone', 'email', 'start', 'end'].some((k) => fe(k));
           return (
             <fieldset key={a.id} aria-describedby={rowOnly ? `e-${a.id}` : undefined}>
               <legend>{a.role}</legend>
               <input type="hidden" name="id" value={a.id} />
+              <fieldset {...aria('action')}>
+                <legend>Action</legend>
+                {ASSIGNMENT_ACTIONS.map((act) => (
+                  <span key={act}>
+                    <input type="radio" id={f(`action-${act}`)} name={`action-${a.id}`} value={act} defaultChecked={v && 'action' in v && v.action === act} />{' '}
+                    <label htmlFor={f(`action-${act}`)}>{act}</label>{' '}
+                  </span>
+                ))}
+              </fieldset>
+              {fieldErr('action')}
               <p><label htmlFor={f('name')}>Name</label>{' '}
                 <input id={f('name')} name={`name-${a.id}`} maxLength={200} defaultValue={v.name} {...aria('name')} /></p>
               {fieldErr('name')}

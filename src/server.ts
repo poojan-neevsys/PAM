@@ -19,7 +19,7 @@ import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
 import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled } from './featureFlags';
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
-import { EditGrantorAssignment } from './EditGrantorAssignment';
+import { EditGrantorAssignment, validateAssignmentChoices } from './EditGrantorAssignment';
 import { htmlPage, homeShell, PAM_CSS } from './layout';
 import { HomePage, PaymentRequestsPage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
@@ -890,14 +890,15 @@ export function createServer(
         if (grant.gsModule !== 'MGM') {
           return send(403, 'Grantor assignments can be edited only for MGM grants.');
         }
-        const show = (errors?: Record<string, string>, saved = false, status = 200, values?: Record<string, { name: string; phone: string; email: string; startDate: string; endDate: string }>) =>
+        const show = (errors?: Record<string, string>, saved = false, status = 200, values?: Record<string, { name: string; phone: string; email: string; startDate: string; endDate: string; action?: string }>) =>
           send(status, htmlPage('Edit Grantor Assignment',
             renderToStaticMarkup(createElement(EditGrantorAssignment, { grant, assignments: store.listGrantorAssignments(grant.id), errors, saved, values })),
             '/grants'));
         if (req.method === 'GET') return show();
         const body = await readBody(req, 100_000);
-        const edits = [...new Set(body.getAll('id').map(Number))]
-          .filter((n) => Number.isInteger(n) && n > 0)
+        // ST-038-AC1: every existing role is validated, whether or not the client submitted its id.
+        const edits = store.listGrantorAssignments(grant.id)
+          .map((a) => a.id)
           .map((id) => ({
             id,
             name: body.get(`name-${id}`) ?? '',
@@ -905,9 +906,15 @@ export function createServer(
             email: body.get(`email-${id}`) ?? '',
             startDate: body.get(`start-${id}`) ?? '',
             endDate: body.get(`end-${id}`) ?? '',
+            action: body.get(`action-${id}`) ?? '',
           }));
-        const errors = store.updateGrantorAssignments(grant.id, edits);
-        if (errors) return show(errors, false, 400, Object.fromEntries(edits.map((e) => [String(e.id), e])));
+        const redisplay = Object.fromEntries(edits.map((e) => [String(e.id), e]));
+        // ST-038 (VAL-19 to VAL-21), criteria 1-4.
+        const choiceErrors = validateAssignmentChoices(edits);
+        if (Object.keys(choiceErrors).length > 0) return show(choiceErrors, false, 400, redisplay);
+        // The chosen action is validated only; saving keeps the existing behaviour (submitted values are stored).
+        const errors = store.updateGrantorAssignments(grant.id, edits.map(({ action: _a, ...rest }) => rest));
+        if (errors) return show(errors, false, 400, redisplay);
         // ST-016 AC1: with the writeback switch on, retry a failing upstream call, log it, and do not report success.
         if (isUpstreamWritebackEnabled()) {
           const ok = await writebackWithRetry(
