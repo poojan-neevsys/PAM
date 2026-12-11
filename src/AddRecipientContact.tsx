@@ -249,7 +249,19 @@ export function AddRecipientContact({
           Contact {state.name} saved and associated with {savedCount} grant(s).
         </p>
       )}
-      {step === 5 && <a href="/">Back to Contacts</a>}
+      {step === 5 && (
+        <>
+          <h2>Contact created</h2>
+          <dl>
+            <dt>Contact name</dt>
+            <dd>{state.name}</dd>
+            <dt>Grants</dt>
+            <dd>{grantChoices.filter((g) => state.grants.includes(g.id)).map((g) => g.fain).join(', ')}</dd>
+          </dl>
+          <a href="/" role="button">Confirm</a>{' '}
+          <a href="/">Back to Contacts</a>
+        </>
+      )}
     </main>
   );
 }

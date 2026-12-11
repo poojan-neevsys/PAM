@@ -544,7 +544,8 @@ export function createServer(
               return wrap({ step: 2, state, errors: r.errors }, 400);
             }
           }
-          return wrap({ step: 5, state, savedCount: new Set(state.grants).size });
+          // ST-043 (MSG-02), criterion 1: the confirmation screen lists the saved grants.
+          return wrap({ step: 5, state, grantChoices: choicesFor(), savedCount: new Set(state.grants).size });
         }
         return send(400, 'Bad request');
       }
