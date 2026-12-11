@@ -1,5 +1,10 @@
 import { DatabaseSync } from 'node:sqlite';
-import { ContactStore, GrantRole, splitName } from './contactStore';
+import type { GrantRole } from './contactStore';
+
+// contactStore is loaded lazily so the template constants below can be imported on their own.
+function loadStore(): typeof import('./contactStore') {
+  return require('./contactStore');
+}
 
 interface SeedGrant {
   fain: string;
@@ -59,6 +64,7 @@ function emailFor(name: string): string {
 
 // Idempotent: existing grants (by FAIN), contacts (by email) and assignments are skipped.
 export function seedDemoData(path: string): void {
+  const { splitName } = loadStore();
   const db = new DatabaseSync(path);
   try {
     db.exec('BEGIN');
@@ -127,11 +133,24 @@ export const UEI_EXPIRED_TEMPLATE = {
     'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
 };
 
-// Idempotent: adds the UEI email templates when no template has that name.
+// ST-032 / TPL-03, criterion 1: body of the 'SF-425 Submission Overdue' template. Stored with the
+// ###...### tokens, replaced when the template is chosen; the sender's signature follows "Thank you,".
+export const SF425_OVERDUE_TEMPLATE = {
+  name: 'SF-425 Submission Overdue',
+  alertType: 'SF-425 Delinquent',
+  subject: 'SF-425 Submission Overdue',
+  body:
+    'This is a notice that your Federal Financial Report (FFR) SF-425 for grant ###FAIN### is overdue. ' +
+    'Please submit your financial report as soon as possible through Payment Management Services (PMS) to resolve compliance issues. ' +
+    'The following FFR SF-425 submission(s) is/are overdue: ###FFRItems###\n\n' +
+    'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
+};
+
+// Idempotent: adds the email templates when no template has that name.
 export function seedEmailTemplates(path: string): void {
   const db = new DatabaseSync(path);
   try {
-    for (const t of [UEI_REMINDER_TEMPLATE, UEI_EXPIRED_TEMPLATE]) {
+    for (const t of [UEI_REMINDER_TEMPLATE, UEI_EXPIRED_TEMPLATE, SF425_OVERDUE_TEMPLATE]) {
       if (!db.prepare('SELECT id FROM gmpa_email_template WHERE name = ?').get(t.name)) {
         db.prepare('INSERT INTO gmpa_email_template (name, alert_type, subject, body, active) VALUES (?, ?, ?, ?, 1)')
           .run(t.name, t.alertType, t.subject, t.body);
@@ -155,8 +174,9 @@ export function demoTablesEmpty(path: string): boolean {
   }
 }
 
-if (require.main === module) {
+if (typeof require !== 'undefined' && require.main === module) {
   const path = process.env.PAM_DB_PATH ?? 'pam.db';
+  const { ContactStore } = loadStore();
   new ContactStore(path); // creates tables if missing
   seedDemoData(path);
   seedEmailTemplates(path);
