@@ -20,7 +20,7 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, PAM_CSS } from './layout';
+import { htmlPage, homeShell, contactsShell, PAM_CSS } from './layout';
 import { HomePage, PaymentRequestsPage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
 
@@ -387,7 +387,7 @@ export function createServer(
             assignmentsByFain: selected ? store.listRecipientAssignments(selected) : [],
           })
         );
-        return send(200, htmlPage('Contacts By Recipient', page, '/recipients'));
+        return send(200, contactsShell('Contacts By Recipient', page));
       }
 
       // ST-004: read-only By Contact view with statistics.

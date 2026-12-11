@@ -36,6 +36,22 @@ export function homeShell(title: string, body: string, extraBody = ''): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a><nav class="topnav" aria-label="Main">${links}</nav></header><div class="content">${body}</div>${extraBody}</body></html>`;
 }
 
+// Contacts shell (matches 12_Contacts_By_Recipient.png): dark top navigation bar, no sidebar.
+const CONTACTS_NAV: { href: string; label: string }[] = [
+  { href: '/home', label: 'Home' },
+  { href: '/grants', label: 'Grants' },
+  { href: '/recipients', label: 'Recipients' },
+  { href: '/', label: 'Contacts' },
+  { href: '/home', label: 'Reports' },
+];
+
+export function contactsShell(title: string, body: string, extraBody = ''): string {
+  const links = CONTACTS_NAV.map(
+    (n) => `<a href="${n.href}"${n.label === 'Contacts' ? ' aria-current="page" class="active"' : ''}>${n.label}</a>`
+  ).join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a><nav class="topnav" aria-label="Main">${links}</nav><span class="avatar" aria-hidden="true">AG</span></header><div class="content">${body}</div>${extraBody}</body></html>`;
+}
+
 export const PAM_CSS = `
 .topnav{display:flex;gap:var(--s2);margin-left:var(--s3)}
 .topnav a{color:#fff;text-decoration:none;padding:var(--s1)}
@@ -105,4 +121,36 @@ div[role=group]{display:flex;gap:var(--s1);margin:var(--s2) 0}
 aside[role=dialog]{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);z-index:20;background:#fff;padding:var(--s3);overflow:auto;display:flex;flex-direction:column;align-items:flex-start;box-shadow:0 0 0 100vmax rgba(0,0,0,.45),-4px 0 16px rgba(0,0,0,.2)}
 aside[role=dialog]>a:last-child{order:-1;align-self:flex-end}
 aside[role=dialog] table,aside[role=dialog] section{width:100%}
+body:has(main.recipients-page){background:#F0F0F0}
+body:has(main.recipients-page) .topbar{background:#264A67}
+main.recipients-page{background:#fff;border-radius:0;box-shadow:none;padding:var(--s2) var(--s3);font-size:12px;color:#222}
+main.recipients-page h1{font-size:20px;font-weight:700;margin:0 0 var(--s2)}
+main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1px solid var(--border);padding-bottom:var(--s1)}
+.view-tabs{display:flex;gap:var(--s1);margin-bottom:var(--s2)}
+.view-tabs a{padding:6px 8px;font-size:11px;font-weight:600;text-transform:uppercase;color:#264A67;text-decoration:none;border-radius:3px}
+.view-tabs a.active{background:#264A67;color:#fff}
+main.recipients-page form[aria-label=Filters] label{font-size:10px;font-weight:700;text-transform:uppercase}
+main.recipients-page form[aria-label=Filters] input{border-radius:2px;border-color:#ccc;padding:4px 6px;font-size:12px}
+main.recipients-page button,main.recipients-page form button{background:#fff;color:#264A67;border:1px solid #264A67;border-radius:3px;font-size:11px;font-weight:600;text-transform:uppercase;padding:4px 8px}
+main.recipients-page caption{display:none}
+main.recipients-page thead th{background:#fff;color:#222;font-weight:700;font-size:12px;border-bottom:1px solid #ccc}
+main.recipients-page th,main.recipients-page td{padding:8px 8px;font-size:12px;border-bottom:1px solid #e5e5e5}
+main.recipients-page tbody tr:nth-child(even){background:#fff}
+main.recipients-page tbody th[scope=row]{font-weight:400}
+main.recipients-page tbody th[scope=row] a{color:#1F5C99;text-decoration:none}
+main.recipients-page thead th{border-top:1px solid #e5e5e5}
+body.contacts-shell .topbar{height:47px;background:#264A67;padding:0 var(--s1)}
+body.contacts-shell .topnav{margin-left:var(--s2);gap:var(--s1)}
+body.contacts-shell .topnav a{font-size:12px;text-transform:uppercase;padding:4px 8px}
+body.contacts-shell .topnav a.active{border-bottom:2px solid #fff}
+body.contacts-shell .avatar{margin-left:auto;width:28px;height:28px;border-radius:50%;background:#ddd;color:#264A67;font-size:11px;display:flex;align-items:center;justify-content:center}
+body.contacts-shell .content{padding:0}
+body.contacts-shell main.recipients-page{margin:0;padding:var(--s2) 4px;background:#F0F0F0}
+body.contacts-shell main.recipients-page h1{margin:0 0 var(--s3)}
+body.contacts-shell main.recipients-page .list-title,body.contacts-shell main.recipients-page form[aria-label=Filters],body.contacts-shell main.recipients-page table{background:#fff}
+body.contacts-shell main.recipients-page .list-title{margin:0;padding:var(--s2) var(--s2) var(--s1)}
+body.contacts-shell main.recipients-page form[aria-label=Filters]{flex-wrap:nowrap;align-items:center;margin:0;padding:var(--s1) var(--s2);gap:var(--s1)}
+body.contacts-shell main.recipients-page form[aria-label=Filters] p{flex-direction:row;align-items:center;gap:6px;border:1px solid #ccc;border-radius:2px;padding:0 6px;flex:1}
+body.contacts-shell main.recipients-page form[aria-label=Filters] p input{border:0;flex:1;min-width:0}
+body.contacts-shell main.recipients-page table{margin:0}
 `;
