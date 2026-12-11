@@ -10,7 +10,7 @@ import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardState } from './AddRecipientContact';
 import { EditRecipientContact } from './EditRecipientContact';
 import type { EditRecipientContactProps } from './EditRecipientContact';
-import { SendEmail, SEND_EMAIL_SCRIPT, fillPlaceholders, convertEmailTemplateToEmailText, parseAddresses, isValidAddress, sanitizeHtml, htmlToText } from './SendEmail';
+import { SendEmail, CUSTOM_CLOSING, SEND_EMAIL_SCRIPT, fillPlaceholders, convertEmailTemplateToEmailText, parseAddresses, isValidAddress, sanitizeHtml, htmlToText } from './SendEmail';
 import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
@@ -728,6 +728,11 @@ export function createServer(
           templateName: tpl?.name,
         };
         const fill = (t: string) => convertEmailTemplateToEmailText(fillPlaceholders(t, values), tplContext);
+        // TPL-06: every template body ends with the closing (once) before the signature.
+        const withClosing = (t: string) => {
+          const b = t.trimEnd();
+          return b.endsWith(CUSTOM_CLOSING) ? b : b === '' ? CUSTOM_CLOSING : `${b}\n\n${CUSTOM_CLOSING}`;
+        };
         // ST-009 AC2/AC3: server-side validation, test-mode routing, send, log, history and confirmation.
         let formState: { to: string; cc: string; subject: string; body: string } | undefined;
         let formError: string | undefined;
@@ -755,7 +760,17 @@ export function createServer(
               formError = 'Test mode is on but no system administrator address is configured.';
             } else {
               // ST-030 AC1: a body that already ends with the signature (template) is not signed twice.
-              const alreadySigned = formState.body.trimEnd().endsWith(`${sender.name}\n${sender.email}`);
+              const signature = `${sender.name}\n${sender.email}`;
+              const endsSigned = formState.body.trimEnd().endsWith(signature);
+              // ST-035: a Custom Email always gets the closing right before the signature, even when the
+              // typed body already carries the signature; that signature is removed and re-added after it.
+              // TPL-06: named templates get the same closing; it is not added twice when already present.
+              const customBody = endsSigned ? formState.body.trimEnd().slice(0, -signature.length).trimEnd() : formState.body;
+              const hasClosing = customBody.trimEnd().endsWith(CUSTOM_CLOSING);
+              const alreadySigned = endsSigned && hasClosing;
+              const customHtml = endsSigned
+                ? customBody.split(/\n{2,}/).map((p) => `<p>${escHtml(p).replace(/\n/g, '<br>')}</p>`).join('')
+                : `${bodyHtml}`;
               const mail = {
                 from: sender,
                 to: testMode ? admins : toList,
@@ -764,8 +779,9 @@ export function createServer(
                 bcc: testMode ? [] : [bccAddress],
                 subject: formState.subject.trim(),
                 // The bold signature is appended here; it is not part of the validated message content.
-                text: alreadySigned ? formState.body : `${formState.body}\n\n${sender.name}\n${sender.email}`,
-                html: alreadySigned ? `${bodyHtml}` : `${bodyHtml}<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>`,
+                // ST-035: Custom Email gets the standard closing line before the signature.
+                text: alreadySigned ? formState.body : `${customBody}\n\n${hasClosing ? '' : `${CUSTOM_CLOSING}\n\n`}${sender.name}\n${sender.email}`,
+                html: alreadySigned ? `${bodyHtml}` : `${customHtml}${hasClosing ? '' : `<p>${escHtml(CUSTOM_CLOSING)}</p>`}<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>`,
               };
               // ST-028 / BR-EML-03, criterion 1: the audit entry is stored durably before sending, so a
               // sent email is always logged with its history event (completed or retried afterwards).
@@ -834,7 +850,7 @@ export function createServer(
             cc: formState ? formState.cc : '',
             subject: formState ? formState.subject : tpl ? fill(tpl.subject) : '',
             // ST-030 AC1: a template's filled Body ends with the sender's signature line.
-            body: formState ? formState.body : tpl ? `${fill(tpl.body)}\n\n${sender.name}\n${sender.email}` : '',
+            body: formState ? formState.body : tpl ? `${withClosing(fill(tpl.body))}\n\n${sender.name}\n${sender.email}` : '',
             signed: !!formState,
             bodyHtml,
             bcc: bccAddress,

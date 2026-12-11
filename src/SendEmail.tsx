@@ -35,6 +35,9 @@ export const CUSTOM_TEMPLATE_MESSAGE =
 
 export const ADDRESS_HINT = 'Separate each email address with a semi-colon (;)';
 
+// ST-035 / TPL-06: every template, Custom Email included, ends with this closing before the signature.
+export const CUSTOM_CLOSING = 'If you have any questions, please contact your Grants Management Team. Thank you,';
+
 // Plain-text email check used for the Send button state (server must re-check on send).
 export function parseAddresses(value: string): string[] {
   return value.split(';').map((a) => a.trim()).filter((a) => a !== '');
@@ -272,6 +275,9 @@ export function SendEmail(p: SendEmailProps) {
             ))}
           </span>
           {/* Signature is shown outside the editor and appended by the server; it is not message content. */}
+          {!p.body.includes(CUSTOM_CLOSING) && (
+            <span id="email-closing" style={{ display: 'block', marginTop: 8 }}>{CUSTOM_CLOSING}</span>
+          )}
           {!p.body.trimEnd().endsWith(`${p.sender.name}\n${p.sender.email}`) && (
             <span id="email-signature" style={{ display: 'block', marginTop: 8 }}>
               <strong>{p.sender.name}</strong>
