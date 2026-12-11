@@ -10,7 +10,7 @@ import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardState } from './AddRecipientContact';
 import { EditRecipientContact } from './EditRecipientContact';
 import type { EditRecipientContactProps } from './EditRecipientContact';
-import { SendEmail, CUSTOM_CLOSING, SEND_EMAIL_SCRIPT, fillPlaceholders, convertEmailTemplateToEmailText, parseAddresses, isValidAddress, sanitizeHtml, htmlToText } from './SendEmail';
+import { SendEmail, TO_INVALID_MESSAGE, REQUIRED_MESSAGE, CUSTOM_CLOSING, SEND_EMAIL_SCRIPT, fillPlaceholders, convertEmailTemplateToEmailText, parseAddresses, isValidAddress, sanitizeHtml, htmlToText } from './SendEmail';
 import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
@@ -737,6 +737,7 @@ export function createServer(
         let formState: { to: string; cc: string; subject: string; body: string } | undefined;
         let formError: string | undefined;
         let bodyHtml: string | undefined;
+        const fieldErrors: { to?: string; subject?: string; body?: string } = {};
         if (posted) {
           // Rich-text body: sanitized to a formatting whitelist; plain text derived for validation.
           bodyHtml = sanitizeHtml((posted.get('body') ?? '').slice(0, 100_000));
@@ -748,10 +749,12 @@ export function createServer(
           };
           const toList = parseAddresses(formState.to);
           const ccList = parseAddresses(formState.cc);
-          if (toList.length === 0 || !toList.every(isValidAddress)) formError = 'Enter at least one valid To address.';
+          // ST-036 (VAL-13, VAL-14), criteria 2 and 3: field messages shown next to To, Subject and Body.
+          if (toList.length === 0 || !toList.every(isValidAddress)) fieldErrors.to = TO_INVALID_MESSAGE;
+          if (formState.subject.trim() === '') fieldErrors.subject = REQUIRED_MESSAGE;
+          if (formState.body === '') fieldErrors.body = REQUIRED_MESSAGE;
+          if (Object.keys(fieldErrors).length > 0) formError = 'Correct the errors below and try again.';
           else if (!ccList.every(isValidAddress)) formError = 'Enter valid CC addresses.';
-          else if (formState.subject.trim() === '') formError = 'Enter a subject.';
-          else if (formState.body === '') formError = 'Enter a message body.';
           // The PAM shared mailbox is always BCC'd, so sending requires it to be configured.
           else if (!testMode && !isValidAddress(bccAddress)) formError = 'The email could not be sent because the shared mailbox is not configured.';
           if (!formError) {
@@ -839,6 +842,7 @@ export function createServer(
         const page = renderToStaticMarkup(
           createElement(SendEmail, {
             error: formError,
+            fieldErrors,
             sender,
             recordQuery: byGrant ? { key: 'grant', value: String(grants[0].id) } : { key: 'recipient', value: recipientName },
             recordLabel: byGrant ? grants[0].fain : grants[0].recipient,
