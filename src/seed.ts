@@ -146,11 +146,23 @@ export const SF425_OVERDUE_TEMPLATE = {
     'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
 };
 
+// ST-033 / TPL-04, criterion 1: body of the 'No Drawdown' template. Stored with the ###...### tokens,
+// replaced when the template is chosen; the sender's signature follows "Thank you,".
+export const NO_DRAWDOWN_TEMPLATE = {
+  name: 'No Drawdown',
+  alertType: 'No Drawdown - 30 Days',
+  subject: 'No Drawdown',
+  body:
+    'This is a notice that there has been no drawdown of funds for Grant ###FAIN### and Document Number ###DocumentNumber### with Obligation Period from ###ObligationPeriod###. ' +
+    'All funds should be utilized within the obligation period.\n\n' +
+    'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
+};
+
 // Idempotent: adds the email templates when no template has that name.
 export function seedEmailTemplates(path: string): void {
   const db = new DatabaseSync(path);
   try {
-    for (const t of [UEI_REMINDER_TEMPLATE, UEI_EXPIRED_TEMPLATE, SF425_OVERDUE_TEMPLATE]) {
+    for (const t of [UEI_REMINDER_TEMPLATE, UEI_EXPIRED_TEMPLATE, SF425_OVERDUE_TEMPLATE, NO_DRAWDOWN_TEMPLATE]) {
       if (!db.prepare('SELECT id FROM gmpa_email_template WHERE name = ?').get(t.name)) {
         db.prepare('INSERT INTO gmpa_email_template (name, alert_type, subject, body, active) VALUES (?, ?, ?, ?, 1)')
           .run(t.name, t.alertType, t.subject, t.body);
