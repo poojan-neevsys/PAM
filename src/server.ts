@@ -833,7 +833,9 @@ export function createServer(
                 const done = createElement('main', null,
                   createElement('h1', null, 'Email sent'),
                   createElement('p', { role: 'status' }, `Your email "${mail.subject}" was sent${testMode ? ' (test mode: system administrators only)' : ''}.`),
-                  createElement('a', { href: byGrant ? '/grants' : '/recipients' }, 'Back'));
+                  // ST-042 AC1 (MSG-01): confirmation names the addresses the email was sent to.
+                  createElement('p', { id: 'email-sent-addresses' }, `Email sent to ${[...mail.to, ...mail.cc].join('; ')}`),
+                  createElement('a', { href: byGrant ? '/grants' : '/recipients', id: 'email-sent-confirm', role: 'button' }, 'Confirm'));
                 return send(200, htmlPage('Email sent', renderToStaticMarkup(done), '/grants'));
               }
             }
