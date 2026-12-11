@@ -35,6 +35,10 @@ export interface SendEmailProps {
 export const CUSTOM_TEMPLATE_MESSAGE =
   'You have selected the Custom Email template. Review and fill in the message body before sending.';
 
+// ST-039 AC1 (POP-09)
+export const NO_RECIPIENT_CONTACTS_MESSAGE =
+  'There are no recipient contacts on this grant. Add a recipient contact before sending an email.';
+
 export const ADDRESS_HINT = 'Separate each email address with a semi-colon (;)';
 // ST-036 (VAL-13, VAL-14)
 export const TO_INVALID_MESSAGE = 'Email must be a valid email address';
@@ -162,6 +166,7 @@ if(c.checked)l.push(e);f.value=l.join('; ');sync();});});
 ['email-to','email-subject'].forEach(function(id){document.getElementById(id).addEventListener('input',sync);});
 var ed=document.getElementById('email-body-editor');if(ed)ed.addEventListener('input',sync);
 document.getElementById('email-form').addEventListener('submit',sync);
+var nc=document.getElementById('no-contacts-close');if(nc)nc.addEventListener('click',function(){var d=document.getElementById('no-contacts-dialog');if(d)d.style.display='none';var t=document.getElementById('email-to');if(t)t.focus();});
 sync();})();`;
 
 function Checklist({ legend, name, target, contacts, checked, emptyLink }: {
@@ -210,6 +215,21 @@ export function SendEmail(p: SendEmailProps) {
   return (
     <main>
       <h1>Send Email - {p.recordLabel}</h1>
+      {p.recipientContacts.length === 0 && (
+        // ST-039 AC1 (POP-09): pop-up when Send Email has no recipient contacts.
+        <div id="no-contacts-dialog"
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="no-contacts-message" aria-describedby="no-contacts-message"
+            style={{ border: '1px solid var(--muted)', borderRadius: 8, padding: 16, background: '#fff', maxWidth: 480 }}>
+            <p id="no-contacts-message">{NO_RECIPIENT_CONTACTS_MESSAGE}</p>
+            <form method="get" action="/recipient-contacts/new" style={{ display: 'flex', gap: 8 }}>
+              <input type="hidden" name={p.recordQuery.key} value={p.recordQuery.value} />
+              <button type="button" id="no-contacts-close" className="btn-secondary" autoFocus>Close</button>
+              <button type="submit" id="no-contacts-add">Add Recipient Contact</button>
+            </form>
+          </div>
+        </div>
+      )}
       <form method="get" action="/send-email" aria-label="Template">
         <input type="hidden" name={p.recordQuery.key} value={p.recordQuery.value} />
         <p>
