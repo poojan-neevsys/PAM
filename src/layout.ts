@@ -45,6 +45,12 @@ export const PAM_CSS = `
 .home-right{flex:1;min-width:220px}
 .card{border:1px solid var(--border);border-radius:8px;padding:var(--s2);margin-bottom:var(--s2)}
 .badge{display:inline-block;background:var(--danger);color:#fff;border-radius:8px;padding:0 var(--s1);margin-right:4px;font-size:12px}
+.home-left section{background:#fff;border:1px solid var(--border);border-radius:8px;padding:var(--s2);margin-bottom:var(--s2)}
+.home-left section h2{font-size:18px;color:var(--primary)}
+.home-right .card{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.home-right .card h2{font-size:16px;color:var(--primary);border-bottom:1px solid var(--border);padding-bottom:var(--s1)}
+.home-right .card ul{list-style:none;padding-left:0;margin:0}
+.home-right .card li{padding:4px 0}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 thead th a{color:inherit}
 :root{--primary:#005FAA;--success:#82C272;--muted:#9D9D9D;--bg:#F5F7FA;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--danger:#C62828;--text:#1F2933;--border:#DDE3EA}
