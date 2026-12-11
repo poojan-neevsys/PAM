@@ -114,19 +114,34 @@ export const UEI_REMINDER_TEMPLATE = {
     'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
 };
 
-// Idempotent: adds the UEI 120 / 60 / 30 Day Reminder template when no template has that name.
+// ST-031 / TPL-02, criterion 1: body of the 'UEI Expired Reminder' template. It is stored with the
+// ###...### tokens; GET /send-email (server.ts) replaces them via convertEmailTemplateToEmailText and
+// appends "\n\n<sender name>\n<sender email>" when the template is chosen.
+export const UEI_EXPIRED_TEMPLATE = {
+  name: 'UEI Expired Reminder',
+  alertType: 'UEI Expired',
+  subject: 'UEI Expired Reminder',
+  body:
+    'This is a notice that the SAM.gov registration for ###RecipientName### with UEI ###UEINumber### has expired on ###ExpirationDate###. ' +
+    'Please start the renewal process for your UEI registration at SAM.gov to access your grant.\n\n' +
+    'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
+};
+
+// Idempotent: adds the UEI email templates when no template has that name.
 export function seedEmailTemplates(path: string): void {
   const db = new DatabaseSync(path);
   try {
-    const t = UEI_REMINDER_TEMPLATE;
-    if (!db.prepare('SELECT id FROM gmpa_email_template WHERE name = ?').get(t.name)) {
-      db.prepare('INSERT INTO gmpa_email_template (name, alert_type, subject, body, active) VALUES (?, ?, ?, ?, 1)')
-        .run(t.name, t.alertType, t.subject, t.body);
+    for (const t of [UEI_REMINDER_TEMPLATE, UEI_EXPIRED_TEMPLATE]) {
+      if (!db.prepare('SELECT id FROM gmpa_email_template WHERE name = ?').get(t.name)) {
+        db.prepare('INSERT INTO gmpa_email_template (name, alert_type, subject, body, active) VALUES (?, ?, ?, ?, 1)')
+          .run(t.name, t.alertType, t.subject, t.body);
+      }
     }
   } finally {
     db.close();
   }
 }
+
 
 // True when grant_record and grant_assignment both have no rows.
 export function demoTablesEmpty(path: string): boolean {
