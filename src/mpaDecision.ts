@@ -14,7 +14,13 @@ import {
 } from './mpaIntake';
 import { findGrantIdByDocumentNumber, mailTargets, parseAssignedEmails, readMpaRoutingSettings, uniqueEmails } from './mpaRouting';
 import type { MpaRoutingSettings } from './mpaRouting';
-import { assertStoredRequestStatus } from './paymentRequestAlerts';
+import {
+  assertStoredRequestStatus,
+  isReturnOfFundsRequestReason,
+  RETURN_OF_FUNDS_OPTIONS,
+  RETURN_OF_FUNDS_REMAINING_STEPS,
+  RETURN_OF_FUNDS_REOPEN_OPTION,
+} from './paymentRequestAlerts';
 
 // ST-017 (FR-MPA-08, BR-MPA-28, N-04): a decision on a payment request is saved and, for Approve and Reject, emailed
 // to PMS: To = the PMS requester (original sender), CC = all owners. Cancel sends no email to PMS.
@@ -417,17 +423,139 @@ export async function retryPendingDecisionEmails(
   return failed;
 }
 
+// AB#ST-020, criteria 2-7 (FR-MPA-11, BR-MPA-24, BR-MPA-25): the Response to Request must be one of the two options,
+// with their exact wording. Anything else (including no choice) is refused.
+function parseReturnOfFundsResponse(raw: unknown): string {
+  const value = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).responseToRequest : undefined;
+  if (typeof value !== 'string' || !RETURN_OF_FUNDS_OPTIONS.includes(value)) throw new Error('A value is required.');
+  return value;
+}
+
+// AB#ST-020, criterion 7 (BAN-08): the response stored with the Return of Funds (History event "Response to Request").
+// Returns '' when no response is stored for the request.
+export function readReturnOfFundsResponse(dbPath: string, requestRef: string): string {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(db);
+    const row = db
+      .prepare(
+        `SELECT h.NEW_VALUE AS response
+         FROM PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY h
+         JOIN PAM_WF_PAYMENT_REQUEST r ON r.ID = h.REQUEST_ID
+         WHERE r.REQUEST_REF = ? AND h.FIELD = 'Response to Request'
+         ORDER BY h.ID DESC
+         LIMIT 1`
+      )
+      .get(requestRef) as unknown as { response: string } | undefined;
+    return row?.response ?? '';
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-020, criterion 6 (N-04b, BR-MPA-26): the Return of Funds email to PMS. To = the PMS requester, CC = every owner.
+// The body carries the chosen option's exact wording and, for reopen only, the GrantSolutions steps that remain.
+function buildReturnOfFundsEmail(
+  requestRef: string,
+  documentNumber: string,
+  response: string,
+  decisionUser: string,
+  decisionDate: string,
+  row: DecisionRequestRow,
+  to: string[],
+  cc: string[],
+  settings: MpaRoutingSettings
+): OutgoingEmail {
+  const originalFields: [string, string][] = [
+    ['From', row.fromAddress],
+    ['Sent', row.sentAt],
+    ['To', row.toAddresses],
+    ['CC', row.ccAddresses],
+    ['Subject', row.subject],
+  ];
+  const reopen = response === RETURN_OF_FUNDS_REOPEN_OPTION;
+  const text = [
+    'Hello,',
+    '',
+    `A Return of Funds decision has been made on your Request ${requestRef}.`,
+    response,
+    `Document #: ${documentNumber}`,
+    `Decision User: ${decisionUser}`,
+    `Decision Date: ${decisionDate}`,
+    '',
+    ...(reopen
+      ? ['Remaining steps:', ...RETURN_OF_FUNDS_REMAINING_STEPS.map((step, i) => `${i + 1}. ${step}`), '']
+      : []),
+    'Thank you!',
+    '',
+    '----- Original email -----',
+    ...originalFields.map(([k, v]) => `${k}: ${v}`),
+    '',
+    row.bodyText,
+  ].join('\n');
+  return {
+    from: { name: 'No Reply', email: settings.noReplyAddress },
+    to,
+    cc,
+    bcc: [],
+    subject: `RE: ${row.subject}`,
+    text,
+    attachments: [],
+  };
+}
+
+// AB#ST-020, criterion 6: builds the Return of Funds email before any write, so a refused email changes nothing.
+function prepareReturnOfFundsEmail(
+  dbPath: string,
+  requestRef: string,
+  response: string,
+  decisionUser: string,
+  nowIso: string,
+  env: Record<string, string | undefined>
+): { email: OutgoingEmail; testMode: boolean } {
+  const settings = readMpaRoutingSettings(env);
+  const db = new DatabaseSync(dbPath);
+  let row: DecisionRequestRow | undefined;
+  try {
+    ensureMpaIntakeSchema(db);
+    row = loadDecisionRequest(db, requestRef);
+  } finally {
+    db.close();
+  }
+  if (!row) throw new Error('Payment request not found.');
+  // The same checks as a decision email (N-04): a requester address and the no-reply address are required.
+  const requester = extractAddress(row.fromAddress);
+  if (requester === '') throw new Error('PMS requester address is missing.');
+  if (settings.noReplyAddress === '') throw new Error('MPA no-reply address is not configured.');
+  // Refused when test mode has no test list; the real recipients are queued and routed at send time (AB#ST-026).
+  mailTargets([requester], settings);
+  const owners = uniqueEmails(parseAssignedEmails(row.assigned));
+  const email = buildReturnOfFundsEmail(
+    requestRef,
+    (row.documentNumber ?? '').trim(),
+    response,
+    decisionUser,
+    nowIso.slice(0, 10),
+    row,
+    uniqueEmails([requester]),
+    owners,
+    settings
+  );
+  return { email, testMode: settings.testMode };
+}
+
 // AB#ST-029, criterion 3 (BR-MPA-05, PF-08): Confirm Return of Funds is a terminal decision. In one transaction (the
 // caller's) it stores the status Return of Funds with its source, user, time and the grant's PMS amounts, writes the
-// Archive decision values on the grant-level request rows, and records the status change in the request history.
-// No email is sent for it (none is specified).
+// Archive decision values on the grant-level request rows, and records the status change and the chosen response in
+// the request history. The PMS email is queued by the caller in the same transaction (AB#ST-020, criterion 6).
 function recordReturnOfFunds(
   db: DatabaseSync,
   requestId: number,
   requestRef: string,
   user: string,
   nowIso: string,
-  source: string
+  source: string,
+  response: string
 ): void {
   const status = assertStoredRequestStatus('Return of Funds');
   const previous = db
@@ -447,6 +575,10 @@ function recordReturnOfFunds(
   db.prepare(
     'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(requestId, 'Request Changed', nowIso, user, 'Status', previous.status, status);
+  // AB#ST-020, criterion 7: the chosen Response to Request, read back for the Return of Funds banner.
+  db.prepare(
+    'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(requestId, 'Action Taken', nowIso, user, 'Response to Request', '', response);
 }
 
 // Records a decision (Approve, Reject or Cancel) on a payment request and emails PMS for Approve and Reject.
@@ -659,12 +791,17 @@ export async function recordPaymentRequestUpdate(
   // ST-028 AC1-AC3: the group is checked by the route; the request state is checked here, before any write.
   // AB#ST-028, PERM-17 (criterion 1): Confirm Return of Funds is owners-only, so the actor must be one of the
   // request's owners (ASSIGNED_EMAILS, case-insensitive). Other visible users are refused as not allowed.
+  // AB#ST-020, criterion 6 (BR-MPA-22, BR-MPA-24): Confirm Return of Funds is refused unless the stored Request Reason
+  // is the Return of Funds reason, so a request POSTed for another reason is never changed. The check runs on the
+  // stored value, here and inside the transaction, before any write.
   const guard = (db: DatabaseSync, id: number): void => {
-    if (!requestActionAllowed(requestAction, readRequestActionFacts(db, id, decision, now.getTime()))) {
+    const facts = readRequestActionFacts(db, id, decision, now.getTime());
+    if (!requestActionAllowed(requestAction, facts)) {
       throw new Error('Action not allowed.');
     }
-    if (requestAction === 'Confirm Return of Funds' && !isRequestOwner(db, id, actorEmail)) {
-      throw new Error('Action not allowed.');
+    if (requestAction === 'Confirm Return of Funds') {
+      if (!isRequestOwner(db, id, actorEmail)) throw new Error('Action not allowed.');
+      if (!isReturnOfFundsRequestReason(facts.requestReason)) throw new Error('Action not allowed.');
     }
   };
 
@@ -683,6 +820,17 @@ export async function recordPaymentRequestUpdate(
     return;
   }
 
+  // AB#ST-020, criteria 3, 6 (FR-MPA-11, BR-MPA-24, BR-MPA-25): Confirm Return of Funds needs one of the two responses.
+  // The PMS email is prepared before any write, so a refused email changes nothing.
+  let response = '';
+  let returnEmail: { email: OutgoingEmail; testMode: boolean } | undefined;
+  if (requestAction === 'Confirm Return of Funds') {
+    response = parseReturnOfFundsResponse(raw);
+    // Opening the store creates the PAM email tables (outbox and log) when they are missing.
+    new ContactStore(dbPath).close();
+    returnEmail = prepareReturnOfFundsEmail(dbPath, requestRef, response, user, nowIso, env);
+  }
+  let outboxRowId: number | undefined;
   const db = new DatabaseSync(dbPath);
   try {
     db.exec('BEGIN');
@@ -702,7 +850,17 @@ export async function recordPaymentRequestUpdate(
           'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
         ).run(requestId, 'Action Taken', nowIso, user, 'Action', '', requestAction);
         // AB#ST-029, criterion 3: the request becomes Return of Funds (terminal, Archive) in the same transaction.
-        recordReturnOfFunds(db, requestId, requestRef, user, nowIso, DECISION_SOURCE_IN_APP);
+        recordReturnOfFunds(db, requestId, requestRef, user, nowIso, DECISION_SOURCE_IN_APP, response);
+        if (returnEmail) {
+          // AB#ST-020, criterion 6: the email is queued in the same transaction as the status change.
+          const queued = db
+            .prepare("INSERT INTO pam_email_outbox (payload, state, created_at) VALUES (?, 'pending', ?)")
+            .run(
+              JSON.stringify(decisionOutboxPayload(requestId, requestRef, returnEmail.email, returnEmail.testMode, nowIso)),
+              nowIso
+            );
+          outboxRowId = Number(queued.lastInsertRowid);
+        }
       }
       db.exec('COMMIT');
     } catch (err) {
@@ -711,5 +869,21 @@ export async function recordPaymentRequestUpdate(
     }
   } finally {
     db.close();
+  }
+
+  // AB#ST-020, criterion 6: after the commit the email is sent (earlier pending emails are retried too). A send that
+  // fails stays in the outbox and is retried; the response is then reported as not completed.
+  if (outboxRowId !== undefined) {
+    await retryPendingDecisionEmails(dbPath, mailer, env);
+    const check = new DatabaseSync(dbPath);
+    let stillPending = false;
+    try {
+      stillPending = check.prepare('SELECT 1 AS x FROM pam_email_outbox WHERE id = ?').get(outboxRowId) !== undefined;
+    } finally {
+      check.close();
+    }
+    if (stillPending) {
+      throw new Error('The decision was saved, but the email to PMS could not be sent. It will be retried.');
+    }
   }
 }

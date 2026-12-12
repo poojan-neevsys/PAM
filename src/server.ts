@@ -26,7 +26,11 @@ import type { HomeFilters, HomeSortKey } from './Home';
 import { PaymentRequestsQueue, QUEUE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
 import type { QueueFilters } from './PaymentRequestsQueue';
 import { PaymentRequestDetail, parseDetailTab } from './PaymentRequestDetail';
-import { recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
+import { readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
+import { isDecidedRequest, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE } from './paymentRequestAlerts';
+import { ReturnOfFundsDialog, RETURN_OF_FUNDS_SCRIPT } from './ReturnOfFundsDialog';
+import type { ReturnOfFundsDialogProps, ReturnOfFundsValues } from './ReturnOfFundsDialog';
+import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -138,6 +142,9 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/decision$/, groups: ['FEATURE_MPA'] },
   // ST-028 (PERM-17, PERM-18): Confirm Return of Funds, Update Request and Update Routing belong to FEATURE_MPA too.
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/actions$/, groups: ['FEATURE_MPA'] },
+  // ST-020 (FR-MPA-11): the Confirm Return of Funds pop-ups (GET shows them, POST submits them) belong to FEATURE_MPA.
+  { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/confirm-return-of-funds$/, groups: ['FEATURE_MPA'] },
+  { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/confirm-return-of-funds$/, groups: ['FEATURE_MPA'] },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -158,6 +165,17 @@ function allowedGroups(method: string, pathname: string): string[] {
 
 const escHtml =(s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+// CSRF (AB#ST-020): a POST must come from this site (Origin/Referer host matches, or Sec-Fetch-Site says same-origin).
+function isSameSiteRequest(req: http.IncomingMessage): boolean {
+  const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+  if (!src) return req.headers['sec-fetch-site'] === 'same-origin';
+  try {
+    return new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
+  } catch {
+    return false;
+  }
+}
 
 function readBody(req: http.IncomingMessage, limit = 10_000): Promise<URLSearchParams> {
   return new Promise((resolve, reject) => {
@@ -315,6 +333,11 @@ export function createServer(
             subaccountNumber: workflow?.subaccountNumber ?? '',
             payeeAccountNumber: workflow?.payeeAccountNumber ?? '',
             originalEmail: store.getPaymentRequestOriginalEmail(row.requestNumber),
+            // AB#ST-020, criterion 7: the chosen response, read only for a Return of Funds request.
+            returnOfFundsResponse:
+              (workflow?.status ?? '').trim().toLowerCase() === 'return of funds'
+                ? readReturnOfFundsResponse(store.path, row.requestNumber)
+                : '',
           })
         );
         return send(200, homeShell(`Payment Request ${row.requestNumber}`, page));
@@ -404,6 +427,142 @@ export function createServer(
           return send(502, 'The request could not be updated. Try again later.');
         }
         return send(303, '', { Location: `/payment-requests/${prUpdate[1]}` });
+      }
+
+      // AB#ST-020 (FR-MPA-11, POP-04, POP-05, VAL-06, BR-MPA-22 to BR-MPA-26): the Confirm Return of Funds pop-ups.
+      // The Update Request form comes first when the Request Reason or Requested Amount is empty; then the Return of
+      // Funds pop-up; the reopen option shows the Action Required notice first. The response is recorded by
+      // recordPaymentRequestUpdate, which checks the request state and the owners again on the server.
+      const prConfirm = /^\/payment-requests\/(PA-\d{8}-\d{8})\/confirm-return-of-funds$/.exec(url.pathname);
+      if (prConfirm && (req.method === 'GET' || req.method === 'POST')) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const requestRef = prConfirm[1];
+        const row = store.listPaymentRequestQueue(user.email).find((r) => r.requestNumber === requestRef);
+        if (!row) return send(404, 'Not found');
+        const workflow = store.getPaymentRequestWorkflow(requestRef);
+        // ST-028 AC4: a decided request takes no further action.
+        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) return send(403, 'Forbidden');
+        const actor = { name: user.name, email: user.email };
+        const showPage = (props: ReturnOfFundsDialogProps, code = 200) =>
+          send(
+            code,
+            htmlPage(
+              'Confirm Return of Funds',
+              renderToStaticMarkup(createElement(ReturnOfFundsDialog, props)),
+              `/payment-requests/${requestRef}`,
+              props.view === 'confirm' ? `<script>${RETURN_OF_FUNDS_SCRIPT}</script>` : ''
+            )
+          );
+        // AB#ST-020, criterion 1 (VAL-06): the Request Reason and Requested Amount are required before Confirm.
+        const missingValues = (v: ReturnOfFundsValues): Record<string, string> => {
+          const errors: Record<string, string> = {};
+          if (v.requestReason.trim() === '') errors.requestReason = RETURN_OF_FUNDS_REQUIRED_MESSAGE;
+          if (v.requestedAmount.trim() === '') errors.requestedAmount = RETURN_OF_FUNDS_REQUIRED_MESSAGE;
+          return errors;
+        };
+        const sendUpdateFailure = (err: unknown) => {
+          // Fixed messages only: database and mail details are not shown to the user.
+          const message = err instanceof Error ? err.message : '';
+          if (message === 'Payment request not found.') return send(404, 'Not found');
+          if (message === 'Action not allowed.') return send(403, 'Forbidden');
+          if (
+            message === 'Invalid action.' ||
+            message === 'Invalid payment request.' ||
+            message === 'Invalid intake message.' ||
+            message === 'A value is required.'
+          ) {
+            return send(400, 'Bad request');
+          }
+          return send(502, 'The request could not be updated. Try again later.');
+        };
+
+        if (req.method === 'GET') {
+          const stored: ReturnOfFundsValues = {
+            requestedAmount: workflow?.requestedAmount ?? '',
+            requestReason: workflow?.requestReason ?? '',
+            otherDetail: workflow?.otherDetail ?? '',
+            subaccountNumber: workflow?.subaccountNumber ?? '',
+            payeeAccountNumber: workflow?.payeeAccountNumber ?? '',
+          };
+          const missing = missingValues(stored);
+          if (Object.keys(missing).length > 0) return showPage({ requestRef, view: 'update', values: stored, errors: missing });
+          // AB#ST-020, criterion 4 (POP-05): choosing the reopen option (GET ?choice=reopen) shows the Action Required
+          // notice first. Its OK returns here with ack=1, and the confirm view keeps the reopen option selected.
+          // AB#ST-020, criterion 4: the OK of the notice must carry a token the server issued for this request and user.
+          const reopenChosen = url.searchParams.get('choice') === 'reopen';
+          const ackParam = (url.searchParams.get('ack') ?? '').slice(0, 100);
+          const ackValid = reopenChosen && verifyReopenAck(ackParam, requestRef, user.email);
+          if (reopenChosen && !ackValid) {
+            return showPage({ requestRef, view: 'action-required', ackToken: issueReopenAck(requestRef, user.email) });
+          }
+          return showPage({
+            requestRef,
+            view: 'confirm',
+            selected: reopenChosen ? RETURN_OF_FUNDS_REOPEN_OPTION : '',
+            ackToken: ackValid ? ackParam : '',
+          });
+        }
+
+        // CSRF: a POST must come from this site.
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req, 20_000);
+        const step = body.get('step') ?? '';
+        if (step === 'update') {
+          const submitted: ReturnOfFundsValues = {
+            requestedAmount: body.get('requestedAmount') ?? '',
+            requestReason: body.get('requestReason') ?? '',
+            otherDetail: body.get('otherDetail') ?? '',
+            subaccountNumber: body.get('subaccountNumber') ?? '',
+            payeeAccountNumber: body.get('payeeAccountNumber') ?? '',
+          };
+          const missing = missingValues(submitted);
+          if (Object.keys(missing).length > 0) return showPage({ requestRef, view: 'update', values: submitted, errors: missing }, 400);
+          try {
+            await recordPaymentRequestUpdate(
+              store.path,
+              requestRef,
+              'Update Request',
+              actor,
+              Object.fromEntries(body.entries()),
+              process.env,
+              mailer
+            );
+          } catch (err) {
+            return sendUpdateFailure(err);
+          }
+          return send(303, '', { Location: `/payment-requests/${requestRef}/confirm-return-of-funds` });
+        }
+        if (step === 'confirm') {
+          // AB#ST-020, criterion 3 (BR-MPA-25): exactly one Response to Request is required; duplicate fields are refused.
+          const responses = body.getAll('responseToRequest');
+          const response = responses.length === 1 ? (responses[0] ?? '') : '';
+          const ackValid = verifyReopenAck(body.get('ack') ?? '', requestRef, user.email);
+          if (!RETURN_OF_FUNDS_OPTIONS.includes(response)) {
+            return showPage({ requestRef, view: 'confirm', errors: { responseToRequest: RETURN_OF_FUNDS_REQUIRED_MESSAGE } }, 400);
+          }
+          // AB#ST-020, criterion 4 (POP-05): the reopen option is recorded only with a server-issued acknowledgement of the
+          // Action Required notice; otherwise the notice is shown again.
+          if (response === RETURN_OF_FUNDS_REOPEN_OPTION && !ackValid) {
+            return showPage({ requestRef, view: 'action-required', ackToken: issueReopenAck(requestRef, user.email) });
+          }
+          try {
+            // Only the validated option is passed on, never the raw form.
+            await recordPaymentRequestUpdate(
+              store.path,
+              requestRef,
+              'Confirm Return of Funds',
+              actor,
+              { responseToRequest: response },
+              process.env,
+              mailer
+            );
+          } catch (err) {
+            return sendUpdateFailure(err);
+          }
+          return send(303, '', { Location: `/payment-requests/${requestRef}` });
+        }
+        return send(400, 'Bad request');
       }
 
       // Add PAM Note to Selected Grants; only grants assigned to the user are noted.

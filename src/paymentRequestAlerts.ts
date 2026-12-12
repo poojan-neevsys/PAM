@@ -104,6 +104,32 @@ export function displayRequestStatus(
   return status;
 }
 
+// AB#ST-020 (FR-MPA-11, BR-MPA-24, BR-MPA-26, POP-04, POP-05, BAN-08, VAL-06, N-04b): Return of Funds wording.
+// The two Response to Request options are the only ones offered; the wording is exact and is also used in the PMS email.
+export const RETURN_OF_FUNDS_OPTIONS: readonly string[] = [
+  'ACF will not reopen the document number. Please process funds as miscellaneous receipts.',
+  'ACF will work to reopen the document number so the funds can be credited to the appropriate grant.',
+];
+export const RETURN_OF_FUNDS_REOPEN_OPTION = 'ACF will work to reopen the document number so the funds can be credited to the appropriate grant.';
+export const RETURN_OF_FUNDS_REQUIRED_MESSAGE = 'A value is required';
+// AB#ST-020, criterion 6 (server guard): the Request Reason a request must carry before Confirm Return of Funds is
+// recorded. Assumption: the BR-MPA-30 reason list is not in the repository, so this reason is named here; the
+// comparison ignores case and surrounding spaces.
+export const RETURN_OF_FUNDS_REQUEST_REASON = 'Return of Funds';
+export function isReturnOfFundsRequestReason(reason: string): boolean {
+  return reason.trim().toLowerCase() === RETURN_OF_FUNDS_REQUEST_REASON.toLowerCase();
+}
+export const RETURN_OF_FUNDS_TEXT = 'PMS will be notified once the decision is made.';
+export const RETURN_OF_FUNDS_ACTION_REQUIRED_TEXT =
+  'Since you have selected the Re-Open option, you will need to take action in GrantSolutions to re-open the document number and then eventually re-close once the processing has been completed.';
+export const RETURN_OF_FUNDS_BANNER_TITLE = 'Return of Funds Selected';
+// BR-MPA-26: the steps that remain after a reopen. PAM does not reopen the document number itself.
+export const RETURN_OF_FUNDS_REMAINING_STEPS: readonly string[] = [
+  'In GrantSolutions, the GMS or GMO re-opens the document number.',
+  'PMS reapplies the funds to the document number.',
+  'In GrantSolutions, the GMS or GMO re-closes the document number once the processing has been completed.',
+];
+
 // Every alert shown for a payment request: the stored alert first, then its computed tags.
 export function paymentRequestAlertList(r: { alert: string; alertTags?: string[] }): string[] {
   return [...(r.alert.trim() !== '' ? [r.alert] : []), ...(r.alertTags ?? [])];
