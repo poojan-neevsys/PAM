@@ -510,10 +510,11 @@ export function routePaymentRequest(
   };
 
   if (!routable) {
-    // ST-009 AC1 (N-03): dead-letter email with the N-03 body and the original email. It goes to the mailbox
-    // in pam.mpa.deadLetterMailbox itself; the test-mode redirect (mailTargets) applies only to owner emails.
+    // ST-009 AC1 (N-03): dead-letter email with the N-03 body and the original email. It goes to the mailbox in
+    // pam.mpa.deadLetterMailbox; AB#ST-026, criterion 1 (FR-MPA-16): in test mode only to the test list (mailTargets).
     const original: DeadLetterOriginal = { ...originalEmail, attachments };
-    const emails = [buildDeadLetterEmail(paymentRequestId, settings, settings.deadLetterMailbox, original)];
+    const targets = mailTargets([settings.deadLetterMailbox], settings);
+    const emails = targets.map((to) => buildDeadLetterEmail(paymentRequestId, settings, to, original));
     return { status: 'Needs Routing', recipients: [], emails };
   }
 
