@@ -1,6 +1,13 @@
 import type { EventLogEntry, PaymentQueueRow, PaymentRequestEmail, PaymentRequestGrantLine } from './contactStore';
 import { formatEtDateTime } from './PaymentRequestsQueue';
-import { displayRequestStatus, isDecidedRequest, paymentRequestAlertList } from './paymentRequestAlerts';
+import {
+  displayRequestStatus,
+  isDecidedRequest,
+  paymentRequestAlertList,
+  RETURN_OF_FUNDS_ACTION_REQUIRED_TEXT,
+  RETURN_OF_FUNDS_BANNER_TITLE,
+  RETURN_OF_FUNDS_REOPEN_OPTION,
+} from './paymentRequestAlerts';
 
 // ST-012 (FR-MPA-04): Payment Request Detail. Tabs: Request Information (default), Emails, History.
 // The Notes tab is out of scope.
@@ -93,7 +100,10 @@ export function requestActions(s: RequestActionState): string[] {
   // AC1: Needs Routing (not overdue).
   if (status === 'needs routing') return ['Update Routing', 'Update Request', 'Cancel'];
   // AC3: Open / In Review with reason Return of Funds.
-  if (s.requestReason.trim().toLowerCase() === 'return of funds') {
+  // AB#ST-020, criterion 1: an empty Request Reason also offers Confirm Return of Funds, so the Update Request form
+  // (with "A value is required") is reachable. Approve and Reject need the reason (BR-MPA-22), so they are not offered.
+  const reason = s.requestReason.trim().toLowerCase();
+  if (reason === '' || reason === 'return of funds') {
     return ['Confirm Return of Funds', 'Update Routing', 'Update Request', 'Cancel'];
   }
   // AC2: Open / In Review with any other reason.
@@ -107,7 +117,7 @@ const fromOf = (e: PaymentRequestEmail): string => (e.senderName !== '' ? `${e.s
 
 export function PaymentRequestDetail({
   row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
-  requestReason = '', otherDetail = '', subaccountNumber = '', payeeAccountNumber = '', nowMs,
+  requestReason = '', otherDetail = '', subaccountNumber = '', payeeAccountNumber = '', nowMs, returnOfFundsResponse = '',
 }: {
   row: PaymentQueueRow;
   grants: PaymentRequestGrantLine[];
@@ -129,6 +139,8 @@ export function PaymentRequestDetail({
   originalEmail?: PaymentRequestEmail;
   // ST-013: current time for the Overdue rule (defaults to now).
   nowMs?: number;
+  // AB#ST-020, criterion 7: the Response to Request stored with the Return of Funds ('' when none).
+  returnOfFundsResponse?: string;
 }) {
   const base = `/payment-requests/${row.id}`;
   // AB#ST-025, criterion 1-5 (FR-MPA-15): alerts of the request, shown in the banner and on its related grant.
@@ -153,6 +165,18 @@ export function PaymentRequestDetail({
         {alerts.length > 0 && (
           <p role="status">{alerts.map((a) => <span key={a} className="badge">{a}</span>)}</p>
         )}
+        {/* AB#ST-020, criterion 7 (BAN-08, BR-MPA-27): blue banner for Return of Funds; reopen adds the GrantSolutions reminder. */}
+        {status.trim().toLowerCase() === 'return of funds' && (
+          <div
+            role="status"
+            className="return-of-funds-banner"
+            style={{ background: '#dbeafe', borderLeft: '4px solid #1d4ed8', padding: '0.75rem', marginBottom: '0.75rem' }}
+          >
+            <p><strong>{RETURN_OF_FUNDS_BANNER_TITLE}</strong></p>
+            {returnOfFundsResponse !== '' && <p>{returnOfFundsResponse}</p>}
+            {returnOfFundsResponse === RETURN_OF_FUNDS_REOPEN_OPTION && <p>{RETURN_OF_FUNDS_ACTION_REQUIRED_TEXT}</p>}
+          </div>
+        )}
       </section>
       <nav aria-label="Status Tracker" id="pr-tracker">
         <ol className="tracker">
@@ -176,15 +200,22 @@ export function PaymentRequestDetail({
           id="pr-actions"
           style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}
         >
-          {actions.map((a) => (
-            <button
-              key={a}
-              type="button"
-              style={a === 'Cancel' ? { marginLeft: 'auto' } : undefined}
-            >
-              {a}
-            </button>
-          ))}
+          {actions.map((a) =>
+            a === 'Confirm Return of Funds' ? (
+              // AB#ST-020, criterion 1: opens the Confirm Return of Funds pop-ups (server-rendered).
+              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/confirm-return-of-funds`}>
+                {a}
+              </a>
+            ) : (
+              <button
+                key={a}
+                type="button"
+                style={a === 'Cancel' ? { marginLeft: 'auto' } : undefined}
+              >
+                {a}
+              </button>
+            )
+          )}
         </div>
       )}
       <nav className="view-tabs" aria-label="Payment request sections">
