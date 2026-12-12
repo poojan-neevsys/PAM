@@ -139,6 +139,20 @@ export function ensureMpaIntakeSchema(db: DatabaseSync): void {
       db.exec(`ALTER TABLE PAM_WF_PAYMENT_REQUEST ADD COLUMN ${col} TEXT NULL`);
     }
   }
+  // ST-017 AC1: decision source, decision user and time, and the grant's PMS amounts at the decision.
+  for (const col of [
+    'DECISION_SOURCE',
+    'DECISION_USER',
+    'DECISION_AT',
+    'PMS_AUTHORIZED_AMOUNT',
+    'PMS_CHARGED_AMOUNT',
+    'PMS_DISBURSED_AMOUNT',
+    'PMS_EXPIRED_AMOUNT',
+  ]) {
+    if (!columns.some((c) => c.name === col)) {
+      db.exec(`ALTER TABLE PAM_WF_PAYMENT_REQUEST ADD COLUMN ${col} TEXT NULL`);
+    }
+  }
   // ST-012 criterion 5 (History): the actor, changed field, old value and new value of each workflow event.
   const eventColumns = db.prepare('PRAGMA table_info(PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY)').all() as { name: string }[];
   for (const col of ['ACTOR', 'FIELD', 'OLD_VALUE', 'NEW_VALUE']) {

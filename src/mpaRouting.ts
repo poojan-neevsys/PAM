@@ -39,7 +39,7 @@ export function readMpaRoutingSettings(
 
 // N-01 test mode: returns the addresses that receive a mail built for `list`. With test mode on, that is the
 // test list only. Refuses (throws) when test mode is on without a test list, so no MPA mail reaches real owners.
-function mailTargets(list: readonly string[], settings: MpaRoutingSettings): string[] {
+export function mailTargets(list: readonly string[], settings: MpaRoutingSettings): string[] {
   if (!settings.testMode) return uniqueEmails(list);
   if (settings.testRecipients.length === 0) {
     throw new Error('Test mode is on but no test address is configured.');
