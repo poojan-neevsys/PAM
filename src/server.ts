@@ -31,6 +31,8 @@ import { isDecidedRequest, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTIO
 import { ReturnOfFundsDialog, RETURN_OF_FUNDS_SCRIPT } from './ReturnOfFundsDialog';
 import type { ReturnOfFundsDialogProps, ReturnOfFundsValues } from './ReturnOfFundsDialog';
 import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
+import { PaymentReviewInboxes } from './PaymentReviewInboxes';
+import { addPaymentReviewInbox, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxes, removePaymentReviewInbox } from './paymentReviewInbox';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -145,6 +147,9 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // ST-020 (FR-MPA-11): the Confirm Return of Funds pop-ups (GET shows them, POST submits them) belong to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/confirm-return-of-funds$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/confirm-return-of-funds$/, groups: ['FEATURE_MPA'] },
+  // ST-031 (BR-MPA-80): Payment Review Inboxes (list, Add pop-up, add and remove) belong to FEATURE_MPA.
+  { method: 'GET', path: /^\/payment-review-inboxes(\/add)?$/, groups: ['FEATURE_MPA'] },
+  { method: 'POST', path: /^\/payment-review-inboxes\/(add|remove)$/, groups: ['FEATURE_MPA'] },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -292,6 +297,83 @@ export function createServer(
         const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(rows, filters, nowMs);
         const page = renderToStaticMarkup(createElement(PaymentRequestsQueue, { rows, tab, filters, nowMs }));
         return send(200, homeShell('Payment Requests Queue', page, `<script>${QUEUE_SCRIPT}</script>`));
+      }
+
+      // AB#ST-031 (BR-MPA-80): Payment Review Inboxes. The group check is in ACTION_POLICY (FEATURE_MPA); each POST is
+      // same-site checked and validated again in paymentReviewInbox.ts (program eligibility, email and domain).
+      // AB#ST-031, criterion 3: the list page; ?add=1 opens the Add pop-up over it.
+      const inboxesPage = (notice: string, add?: { values: { grantProgram: string; email: string }; errors: Record<string, string> }) =>
+        homeShell(
+          'Payment Review Inboxes',
+          renderToStaticMarkup(
+            createElement(PaymentReviewInboxes, {
+              inboxes: readPaymentReviewInboxes(store.path),
+              notice,
+              add: add
+                ? {
+                    programs: listAddableGrantPrograms(store.path),
+                    values: add.values,
+                    errors: add.errors,
+                    domain: readInboxEmailDomain(),
+                  }
+                : undefined,
+            })
+          ),
+          ''
+        );
+
+      if (req.method === 'GET' && url.pathname === '/payment-review-inboxes') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const notice = url.searchParams.get('notice');
+        const statusNotice = notice === 'added' ? 'Payment Review Inbox added.' : notice === 'removed' ? 'Payment Review Inbox removed.' : '';
+        const addOpen = url.searchParams.get('add') === '1';
+        return send(
+          200,
+          inboxesPage(statusNotice, addOpen ? { values: { grantProgram: '', email: '' }, errors: {} } : undefined)
+        );
+      }
+
+      // The former standalone Add page now opens the pop-up on the list.
+      if (req.method === 'GET' && url.pathname === '/payment-review-inboxes/add') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        return send(303, '', { Location: '/payment-review-inboxes?add=1' });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/payment-review-inboxes/add') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        // AB#ST-031, criterion 2: the values are not truncated, so an overlong email is refused by validation
+        // rather than accepted as a valid prefix (the body itself is capped by readBody).
+        const values = {
+          grantProgram: body.get('grantProgram') ?? '',
+          email: body.get('email') ?? '',
+        };
+        const domain = readInboxEmailDomain();
+        const result = addPaymentReviewInbox(store.path, values, { name: user.name, email: user.email }, domain, new Date());
+        if (!result.ok) {
+          // The list stays behind the pop-up, which shows the field errors again.
+          return send(400, inboxesPage('', { values, errors: result.errors }));
+        }
+        return send(303, '', { Location: '/payment-review-inboxes?notice=added' });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/payment-review-inboxes/remove') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        const result = removePaymentReviewInbox(
+          store.path,
+          (body.get('id') ?? '').slice(0, 500),
+          { name: user.name, email: user.email },
+          new Date()
+        );
+        if (!result.ok) return send(400, 'The inbox could not be removed.');
+        return send(303, '', { Location: '/payment-review-inboxes?notice=removed' });
       }
 
       // ST-012 (FR-MPA-04): Payment Request Detail (read-only). Only requests on the user's grants are found,
