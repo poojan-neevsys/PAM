@@ -466,8 +466,11 @@ export const EXCLUDED_RECIPIENT_EVENTS: readonly number[] = [1, 2, 3, 6, 7, 9];
 // Contacts are saved to the PAM database (sqlite) with parameterized queries.
 export class ContactStore {
   private db: DatabaseSync;
+  // Database file of this store; the payment request decision opens its own handle on it (ST-017).
+  readonly path: string;
 
   constructor(path: string) {
+    this.path = path;
     this.db = new DatabaseSync(path);
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS contact (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL)'
@@ -750,17 +753,19 @@ export class ContactStore {
     templateType: string;
     testMode: boolean;
     sentAt?: string;
+    // ST-012 AC4 / ST-017 AC1: Request ID of a payment request email (empty for other emails).
+    paymentRequestRef?: string;
   }): void {
     const now = e.sentAt ?? new Date().toISOString();
     {
       // ST-028 / BR-EML-03, criterion 1: sender, to, cc, bcc, subject, body, time, grant/recipient, template type.
       this.db
         .prepare(
-          `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, template_type, test_mode, sent_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, template_type, test_mode, sent_at, payment_request_ref)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(e.grantIds.length === 1 ? e.grantIds[0] : null, e.recipient, e.senderName, e.senderEmail, e.to, e.cc, e.bcc,
-          e.subject, e.body ?? '', e.templateType, e.testMode ? 1 : 0, now);
+          e.subject, e.body ?? '', e.templateType, e.testMode ? 1 : 0, now, e.paymentRequestRef ?? '');
       // ST-017 AC1: Sent Email is stored in the event log for each grant (and its recipient).
       const who = e.senderEmail || e.senderName;
       for (const id of e.grantIds) {
