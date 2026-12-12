@@ -9,6 +9,8 @@ import { isActiveAssignment, isPrimaryAssignment, parseRoles } from './contactSt
 export interface MpaRoutingSettings {
   // pam.mpa.deadLetterMailbox (PAM_MPA_DEAD_LETTER_MAILBOX): receives "Unable to Process" emails.
   deadLetterMailbox: string;
+  // PAM_SUPPORT_MAILBOX (ST-009 / N-03): <PAM_SUPPORT_MAILBOX> in the dead-letter email. Required for that email.
+  supportMailbox: string;
   // PAM_MPA_NO_REPLY_ADDRESS: From address of every MPA email (display name "No Reply").
   noReplyAddress: string;
   // PAM_MPA_DECISION_ADDRESS: target of the Approve / Reject / Cancel links (N-02).
@@ -26,6 +28,7 @@ export function readMpaRoutingSettings(
 ): MpaRoutingSettings {
   return {
     deadLetterMailbox: (env.PAM_MPA_DEAD_LETTER_MAILBOX ?? '').trim(),
+    supportMailbox: (env.PAM_SUPPORT_MAILBOX ?? '').trim(),
     noReplyAddress: (env.PAM_MPA_NO_REPLY_ADDRESS ?? '').trim(),
     decisionAddress: (env.PAM_MPA_DECISION_ADDRESS ?? '').trim(),
     baseUrl: (env.PAM_BASE_URL ?? '').trim().replace(/\/+$/, ''),
@@ -227,16 +230,71 @@ export function buildAssignmentEmail(
   };
 }
 
-// Dead-letter email (AC3): "[Action Required] Unable to Process Payment Request [ID]".
+// ST-009 AC1 (N-03): the original PMS email and its attachments, shown in the dead-letter email.
+export interface DeadLetterOriginal {
+  from: string;
+  sent: string;
+  to: string;
+  cc: string;
+  subject: string;
+  text: string;
+  attachments: OutgoingAttachment[];
+}
+
+// AC3 (FR-MPA-02) / ST-009 AC1 (N-03): "[Action Required] Unable to Process Payment Request [ID]" to the dead-letter
+// mailbox. The body is the N-03 text followed by the original email. The support sentence always carries
+// PAM_SUPPORT_MAILBOX, so the email is refused (throws) when that setting is empty instead of omitting the sentence.
 export function buildDeadLetterEmail(
   paymentRequestId: string,
   settings: MpaRoutingSettings,
-  to: string = settings.deadLetterMailbox
+  to: string = settings.deadLetterMailbox,
+  original?: DeadLetterOriginal
 ): OutgoingEmail {
+  if (settings.supportMailbox === '') {
+    throw new Error('PAM support mailbox is not configured.');
+  }
+  const support = ` If you have any questions, please contact ${settings.supportMailbox}.`;
+  const introSentence = [
+    'We received a Payment Request, but were unable to identify an associated GMO, GMS, or Payment Review Inbox for routing.',
+    `Please update the routing information for Payment Request ${paymentRequestId}.`,
+    'Please note that the Payment Request will expire in three (3) business days from the original received date, regardless of its routing status.',
+    'Cancel if this request was created (1) erroneously, (2) for an account in Payment Restriction, or (3) for an account on Do Not Pay status.',
+    'Once a request is cancelled, no further email correspondence will be sent out.',
+    'Please continue to handle the request outside of PAM until further notice.',
+  ].join(' ') + support;
+  const originalFields: [string, string][] = original
+    ? [
+        ['From', original.from],
+        ['Sent', original.sent],
+        ['To', original.to],
+        ['CC', original.cc],
+        ['Subject', original.subject],
+      ]
+    : [];
   const text = [
-    `Payment request ${paymentRequestId} could not be routed because no grant or no owner was found.`,
-    'Its status is Needs Routing. Please review the request in PAM.',
+    'Hello,',
+    '',
+    introSentence,
+    '',
+    'Thank you,',
+    'PAM Support Team',
+    ...(original
+      ? ['', '----- Original email -----', ...originalFields.map(([k, v]) => `${k}: ${v}`), '', original.text]
+      : []),
   ].join('\n');
+  const html = [
+    '<p>Hello,</p>',
+    `<p>${escapeHtml(introSentence)}</p>`,
+    '<p>Thank you,<br>PAM Support Team</p>',
+    ...(original
+      ? [
+          '<hr>',
+          '<p><b>Original email</b></p>',
+          `<p>${originalFields.map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(v)}`).join('<br>')}</p>`,
+          `<p>${escapeHtml(original.text).replace(/\n/g, '<br>')}</p>`,
+        ]
+      : []),
+  ].join('');
   return {
     from: { name: 'No Reply', email: settings.noReplyAddress },
     to: [to],
@@ -244,7 +302,8 @@ export function buildDeadLetterEmail(
     bcc: [],
     subject: `[Action Required] Unable to Process Payment Request ${paymentRequestId}`,
     text,
-    html: `<p>${escapeHtml(text).replace(/\n/g, '<br>')}</p>`,
+    html,
+    attachments: (original?.attachments ?? []).map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content })),
   };
 }
 
@@ -416,6 +475,10 @@ export function routePaymentRequest(
   if (!routable && settings.deadLetterMailbox === '') {
     throw new Error('MPA dead-letter mailbox is not configured.');
   }
+  // ST-009 AC1 (N-03): the dead-letter email carries <PAM_SUPPORT_MAILBOX>, so it must be configured before the status changes.
+  if (!routable && settings.supportMailbox === '') {
+    throw new Error('PAM support mailbox is not configured.');
+  }
 
   db.prepare(
     'UPDATE PAM_WF_PAYMENT_REQUEST SET STATUS = ?, ASSIGNED_EMAILS = ?, ROUTED_DOCUMENT_NUMBER = ?, DUE_AT = ? WHERE ID = ?'
@@ -427,10 +490,30 @@ export function routePaymentRequest(
     requestId
   );
 
+  // ST-001 AC2 / ST-008 N-01 / ST-009 N-03: the attachments of the original PMS email kept with this request.
+  const attachments = db
+    .prepare(
+      `SELECT a.FILE_NAME AS filename, a.CONTENT_TYPE AS contentType, a.CONTENT AS content
+       FROM PAM_WF_PAYMENT_REQUEST_ATTACHMENT l
+       JOIN PAM_EMAIL_RECEIVED_ATTACHMENT a ON a.ID = l.EMAIL_RECEIVED_ATTACHMENT_ID
+       WHERE l.REQUEST_ID = ?
+       ORDER BY a.ID`
+    )
+    .all(requestId) as unknown as { filename: string; contentType: string; content: Uint8Array }[];
+  const originalEmail = {
+    from: row.fromAddress,
+    sent: row.sentAt,
+    to: row.toAddresses,
+    cc: row.ccAddresses,
+    subject: row.subject,
+    text: row.bodyText,
+  };
+
   if (!routable) {
-    const emails = mailTargets([settings.deadLetterMailbox], settings).map((to) =>
-      buildDeadLetterEmail(paymentRequestId, settings, to)
-    );
+    // ST-009 AC1 (N-03): dead-letter email with the N-03 body and the original email. It goes to the mailbox
+    // in pam.mpa.deadLetterMailbox itself; the test-mode redirect (mailTargets) applies only to owner emails.
+    const original: DeadLetterOriginal = { ...originalEmail, attachments };
+    const emails = [buildDeadLetterEmail(paymentRequestId, settings, settings.deadLetterMailbox, original)];
     return { status: 'Needs Routing', recipients: [], emails };
   }
 
@@ -444,16 +527,6 @@ export function routePaymentRequest(
     { owners: parseAssignedEmails(row.assigned), documentNumber: row.routedDocument ?? '' },
     { owners, documentNumber }
   );
-  // ST-001 AC2 / ST-008 N-01: the attachments of the original PMS email kept with this request.
-  const attachments = db
-    .prepare(
-      `SELECT a.FILE_NAME AS filename, a.CONTENT_TYPE AS contentType, a.CONTENT AS content
-       FROM PAM_WF_PAYMENT_REQUEST_ATTACHMENT l
-       JOIN PAM_EMAIL_RECEIVED_ATTACHMENT a ON a.ID = l.EMAIL_RECEIVED_ATTACHMENT_ID
-       WHERE l.REQUEST_ID = ?
-       ORDER BY a.ID`
-    )
-    .all(requestId) as unknown as { filename: string; contentType: string; content: Uint8Array }[];
   const details: AssignmentEmailDetails = {
     paymentRequestId,
     receivedDate: row.receivedAt.slice(0, 10),
@@ -462,14 +535,7 @@ export function routePaymentRequest(
     documentNumber,
     recipientName: input.recipientName,
     requestedAmount: input.requestedAmount,
-    original: {
-      from: row.fromAddress,
-      sent: row.sentAt,
-      to: row.toAddresses,
-      cc: row.ccAddresses,
-      subject: row.subject,
-      text: row.bodyText,
-    },
+    original: originalEmail,
     attachments,
   };
   // N-01: no email when there is nobody new to notify; otherwise one email per target (the test list in test mode).
