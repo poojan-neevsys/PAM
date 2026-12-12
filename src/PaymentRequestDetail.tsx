@@ -71,6 +71,13 @@ function historyValue(e: EventLogEntry, value: string): string {
   return isAmountField(e.field) ? formatAmountValue(value) : value;
 }
 
+// AB#ST-014, criterion 5: a field change is logged as "<Field> changed from X to Y" (for example "Request Reason changed
+// from X to Y"). An event with its own comment keeps the comment.
+export function historyComment(e: EventLogEntry): string {
+  if ((e.comment ?? '').trim() !== '' || e.eventType !== 'Request Changed' || !e.field) return e.comment;
+  return `${e.field} changed from ${historyValue(e, e.oldValue)} to ${historyValue(e, e.newValue)}`;
+}
+
 // ST-013 (FR-MPA-05, BR-MPA-03): actions offered by request state, in display order. Cancel is always last
 // (AC6). Open decisions D-002 (who may decide) and D-009 (exact deadline) are not decided here; see the summary.
 export interface RequestActionState {
@@ -204,6 +211,11 @@ export function PaymentRequestDetail({
             a === 'Confirm Return of Funds' ? (
               // AB#ST-020, criterion 1: opens the Confirm Return of Funds pop-ups (server-rendered).
               <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/confirm-return-of-funds`}>
+                {a}
+              </a>
+            ) : a === 'Update Request' ? (
+              // AB#ST-014, POP-08: opens the Update Request pop-up (server-rendered).
+              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/update-request`}>
                 {a}
               </a>
             ) : (
@@ -448,7 +460,7 @@ export function PaymentRequestDetail({
                       <td>{e.field ?? ''}</td>
                       <td>{historyValue(e, e.oldValue)}</td>
                       <td>{historyValue(e, e.newValue)}</td>
-                      <td>{e.comment}</td>
+                      <td>{historyComment(e)}</td>
                     </tr>
                   ))}
                 </tbody>
