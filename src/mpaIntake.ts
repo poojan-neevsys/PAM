@@ -164,13 +164,13 @@ export function ensureMpaIntakeSchema(db: DatabaseSync): void {
 
 // ST-012 (Request Summary): keeps the requested amount of the intake details with the request. Runs inside the
 // creation or re-routing transaction.
-function storeRequestedAmount(db: DatabaseSync, requestId: number, requestedAmount: string): void {
+export function storeRequestedAmount(db: DatabaseSync, requestId: number, requestedAmount: string): void {
   db.prepare('UPDATE PAM_WF_PAYMENT_REQUEST SET REQUESTED_AMOUNT = ? WHERE ID = ?').run(requestedAmount, requestId);
 }
 
 // ST-012 criterion 3: request reason, other detail, subaccount and payee account numbers of the intake details.
 // Runs inside the creation transaction.
-function storeRequestDetails(db: DatabaseSync, requestId: number, d: MpaRequestDetails): void {
+export function storeRequestDetails(db: DatabaseSync, requestId: number, d: MpaRequestDetails): void {
   db.prepare(
     'UPDATE PAM_WF_PAYMENT_REQUEST SET REQUEST_REASON = ?, OTHER_DETAIL = ?, SUBACCOUNT_NUMBER = ?, PAYEE_ACCOUNT_NUMBER = ? WHERE ID = ?'
   ).run(d.requestReason, d.otherDetail, d.subaccountNumber, d.payeeAccountNumber, requestId);
@@ -250,7 +250,7 @@ function recordRequestChanges(
 
 // ST-012 criterion 5 (AC5): runs a change of the request and records one history event per field it changed.
 // Runs inside the caller's transaction, so a failed change leaves no history behind.
-function withRequestChanges<T>(
+export function withRequestChanges<T>(
   db: DatabaseSync,
   requestId: number,
   actor: string,
@@ -658,7 +658,9 @@ export async function rerouteMpaPaymentRequest(
   raw: unknown,
   env: Record<string, string | undefined> = process.env,
   mailer: Mailer = smtpMailer,
-  actor: string = 'System'
+  actor: string = 'System',
+  // ST-028 (PERM-18), criterion 2: optional check run inside the transaction before any change; it throws to refuse.
+  guard?: (db: DatabaseSync, requestId: number) => void
 ): Promise<{ status: 'Open' | 'Needs Routing'; recipients: string[] }> {
   if (!Number.isInteger(requestId) || requestId < 1) throw new Error('Invalid payment request.');
   const routingSettings = readMpaRoutingSettings(env);
@@ -670,6 +672,7 @@ export async function rerouteMpaPaymentRequest(
     ensureMpaIntakeSchema(db);
     db.exec('BEGIN');
     try {
+      guard?.(db, requestId);
       const routing = withRequestChanges(db, requestId, actor, new Date().toISOString(), () => {
         storeRequestedAmount(db, requestId, details.requestedAmount);
         return routePaymentRequest(db, requestId, resolveRoutingInput(db, details, new Date()), routingSettings);

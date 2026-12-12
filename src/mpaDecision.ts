@@ -2,7 +2,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { smtpMailer } from './mailer';
 import type { Mailer, OutgoingAttachment, OutgoingEmail } from './mailer';
 import { ContactStore } from './contactStore';
-import { ensureMpaIntakeSchema, extractAddress } from './mpaIntake';
+import {
+  ensureMpaIntakeSchema,
+  extractAddress,
+  parseMpaRequestDetails,
+  parseMpaRoutingDetails,
+  rerouteMpaPaymentRequest,
+  storeRequestDetails,
+  storeRequestedAmount,
+  withRequestChanges,
+} from './mpaIntake';
 import { findGrantIdByDocumentNumber, mailTargets, parseAssignedEmails, readMpaRoutingSettings, uniqueEmails } from './mpaRouting';
 import type { MpaRoutingSettings } from './mpaRouting';
 
@@ -23,6 +32,66 @@ export const DECISION_SOURCE_IN_APP = 'In App';
 
 // Request ID of a payment request (PA-NNNNNNNN-YYYYMMDD, BR-MPA-66).
 const REQUEST_ID_PATTERN = /^PA-\d{8}-\d{8}$/;
+
+// ST-028 (PERM-17 to PERM-19), criteria 1-4: the request actions and the request state they need. The server checks
+// both the group (FEATURE_MPA, in server.ts) and this state for every action, so a hidden button is not the only guard.
+export type RequestActionName =
+  | 'Approve'
+  | 'Reject'
+  | 'Confirm Return of Funds'
+  | 'Update Request'
+  | 'Update Routing'
+  | 'Cancel';
+
+export interface RequestActionFacts {
+  // Stored STATUS (PAM_WF_PAYMENT_REQUEST.STATUS).
+  status: string;
+  // Recorded decision (payment_request.decision); non-empty when the request is decided.
+  decision: string;
+  requestReason: string;
+  requestedAmount: string;
+  // DUE_AT of the request; an unparseable value means no due time is known (the request is not overdue).
+  dueAt: string;
+  nowMs: number;
+}
+
+// A decided request is Approved, Rejected or Cancelled (ST-017 decision statuses).
+const DECIDED_STATUSES = ['approved', 'rejected', 'cancelled'];
+
+export function isRequestDecided(f: RequestActionFacts): boolean {
+  return f.decision.trim() !== '' || DECIDED_STATUSES.includes(f.status.trim().toLowerCase());
+}
+
+// Overdue (BR-MPA-03): the request is past its due time. Same rule as requestActions in PaymentRequestDetail.tsx.
+export function isRequestOverdue(f: RequestActionFacts): boolean {
+  const dueMs = Date.parse(f.dueAt);
+  return !Number.isNaN(dueMs) && f.nowMs > dueMs;
+}
+
+// PERM-17 to PERM-19, criteria 1-3. Returns true only when the action is allowed for the request state:
+// - Approve, Reject, Confirm Return of Funds: not overdue, not decided, reason and amount set.
+// - Update Request, Update Routing: not overdue, not decided.
+// - Cancel: not decided (also allowed when overdue).
+export function requestActionAllowed(action: RequestActionName, f: RequestActionFacts): boolean {
+  if (isRequestDecided(f)) return false;
+  if (action === 'Cancel') return true;
+  if (isRequestOverdue(f)) return false;
+  if (action === 'Update Request' || action === 'Update Routing') return true;
+  return f.requestReason.trim() !== '' && f.requestedAmount.trim() !== '';
+}
+
+// Reads the state the request action rules need. Runs inside the caller's transaction.
+function readRequestActionFacts(db: DatabaseSync, requestId: number, decision: string, nowMs: number): RequestActionFacts {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(STATUS, '') AS status, COALESCE(REQUEST_REASON, '') AS requestReason,
+              COALESCE(REQUESTED_AMOUNT, '') AS requestedAmount, COALESCE(DUE_AT, '') AS dueAt
+       FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?`
+    )
+    .get(requestId) as unknown as { status: string; requestReason: string; requestedAmount: string; dueAt: string } | undefined;
+  if (!row) throw new Error('Payment request not found.');
+  return { ...row, decision, nowMs };
+}
 
 // The signed-in user who decides. The caller takes it from the authenticated request, never from the request body.
 export interface MpaDecisionActor {
@@ -346,12 +415,17 @@ export async function recordPaymentRequestDecision(
   try {
     // ST-017 (authorization): only a request on one of the actor's grants can be decided. Other requests are reported as
     // not found, so their existence is not revealed.
-    const visible = store.listPaymentRequestQueue(actorEmail).some((r) => r.requestNumber === requestRef);
-    if (!visible) throw new Error('Payment request not found.');
+    const visibleRow = store.listPaymentRequestQueue(actorEmail).find((r) => r.requestNumber === requestRef);
+    if (!visibleRow) throw new Error('Payment request not found.');
     ensureMpaIntakeSchema(db);
     const row = loadDecisionRequest(db, requestRef);
     const requestId = row.id;
     let email: OutgoingEmail | undefined;
+    // ST-028 AC1-AC4 (PERM-17 to PERM-19): the request state is refused before any email is prepared, so a refused
+    // decision is always reported as not allowed (the same check runs again inside the transaction below).
+    if (!requestActionAllowed(decision, readRequestActionFacts(db, requestId, visibleRow.decision, now.getTime()))) {
+      throw new Error('Action not allowed.');
+    }
 
     if (decision !== 'Cancel') {
       // ST-017 AC1 / N-04: the PMS requester is the original sender of the PMS email.
@@ -386,6 +460,10 @@ export async function recordPaymentRequestDecision(
     let outboxRowId: number | undefined;
     db.exec('BEGIN');
     try {
+      // ST-028 (PERM-17 to PERM-19), criteria 1-4: the state is checked on the server inside the transaction, before any
+      // write. A refused action changes nothing and is rolled back.
+      const facts = readRequestActionFacts(db, requestId, visibleRow.decision, now.getTime());
+      if (!requestActionAllowed(decision, facts)) throw new Error('Action not allowed.');
       const previous = (db.prepare('SELECT COALESCE(STATUS, \'\') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?').get(requestId) as unknown as { status: string } | undefined)?.status ?? '';
       const amounts = readGrantPmsAmounts(db, (row.documentNumber ?? '').trim());
       db.prepare(
@@ -437,4 +515,115 @@ export async function recordPaymentRequestDecision(
     throw new Error('The decision was saved, but the email to PMS could not be sent. It will be retried.');
   }
   return outcome;
+}
+
+// ST-028 (PERM-17, PERM-18), criteria 1-2: the request actions that are not decisions. Confirm Return of Funds is
+// recorded in the request history; Update Request stores the amount and detail fields; Update Routing re-routes the
+// request. Each one checks the request state on the server inside its transaction, before any write.
+export type RequestUpdateAction = 'Confirm Return of Funds' | 'Update Request' | 'Update Routing';
+const REQUEST_UPDATE_ACTIONS: readonly string[] = ['Confirm Return of Funds', 'Update Request', 'Update Routing'];
+
+// The request must be on one of the actor's grants (the same scope as the Payment Request Detail). Returns its
+// database ID and its recorded decision.
+function findVisibleRequest(dbPath: string, requestRef: string, actorEmail: string): { id: number; decision: string } {
+  const store = new ContactStore(dbPath);
+  let visibleRow: { decision: string } | undefined;
+  try {
+    visibleRow = store.listPaymentRequestQueue(actorEmail).find((r) => r.requestNumber === requestRef);
+  } finally {
+    store.close();
+  }
+  if (!visibleRow) throw new Error('Payment request not found.');
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(db);
+    return { id: loadDecisionRequest(db, requestRef).id, decision: visibleRow.decision };
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-028, PERM-17: true when the actor's email is one of the request's owners (ASSIGNED_EMAILS, semicolon list).
+function isRequestOwner(db: DatabaseSync, requestId: number, actorEmail: string): boolean {
+  const row = db
+    .prepare("SELECT COALESCE(ASSIGNED_EMAILS, '') AS assigned FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?")
+    .get(requestId) as unknown as { assigned: string } | undefined;
+  if (!row) return false;
+  const actor = actorEmail.trim().toLowerCase();
+  return actor !== '' && parseAssignedEmails(row.assigned).some((owner) => owner.toLowerCase() === actor);
+}
+
+export async function recordPaymentRequestUpdate(
+  dbPath: string,
+  requestRef: string,
+  action: string,
+  actor: MpaDecisionActor,
+  raw: unknown,
+  env: Record<string, string | undefined> = process.env,
+  mailer: Mailer = smtpMailer,
+  now: Date = new Date()
+): Promise<void> {
+  if (typeof requestRef !== 'string' || !REQUEST_ID_PATTERN.test(requestRef)) throw new Error('Invalid payment request.');
+  if (!REQUEST_UPDATE_ACTIONS.includes(action)) throw new Error('Invalid action.');
+  const requestAction = action as RequestUpdateAction;
+  const user = String(actor.name).trim();
+  const actorEmail = String(actor.email).trim();
+  if (user === '' || user.length > 254 || actorEmail === '') throw new Error('Decision user is required.');
+  const nowIso = now.toISOString();
+
+  const { id: requestId, decision } = findVisibleRequest(dbPath, requestRef, actorEmail);
+  // ST-028 AC1-AC3: the group is checked by the route; the request state is checked here, before any write.
+  // AB#ST-028, PERM-17 (criterion 1): Confirm Return of Funds is owners-only, so the actor must be one of the
+  // request's owners (ASSIGNED_EMAILS, case-insensitive). Other visible users are refused as not allowed.
+  const guard = (db: DatabaseSync, id: number): void => {
+    if (!requestActionAllowed(requestAction, readRequestActionFacts(db, id, decision, now.getTime()))) {
+      throw new Error('Action not allowed.');
+    }
+    if (requestAction === 'Confirm Return of Funds' && !isRequestOwner(db, id, actorEmail)) {
+      throw new Error('Action not allowed.');
+    }
+  };
+
+  // ST-028 AC1-AC4: the state is refused before the body is parsed or any email is prepared.
+  const precheck = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(precheck);
+    guard(precheck, requestId);
+  } finally {
+    precheck.close();
+  }
+
+  if (requestAction === 'Update Routing') {
+    // ST-028 (PERM-18): the re-route (ST-008) runs the guard inside its own transaction.
+    await rerouteMpaPaymentRequest(dbPath, requestId, raw, env, mailer, user, guard);
+    return;
+  }
+
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('BEGIN');
+    try {
+      guard(db, requestId);
+      if (requestAction === 'Update Request') {
+        // ST-028 (PERM-18), criterion 2: the requested amount and detail fields are stored with their history.
+        const amount = parseMpaRoutingDetails(raw).requestedAmount;
+        const details = parseMpaRequestDetails(raw);
+        withRequestChanges(db, requestId, user, nowIso, () => {
+          storeRequestedAmount(db, requestId, amount);
+          storeRequestDetails(db, requestId, details);
+        });
+      } else {
+        // ST-028 (PERM-17), criterion 1: Confirm Return of Funds is recorded as a history event with its user and time.
+        db.prepare(
+          'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).run(requestId, 'Action Taken', nowIso, user, 'Action', '', requestAction);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  } finally {
+    db.close();
+  }
 }

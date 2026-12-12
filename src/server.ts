@@ -26,7 +26,7 @@ import type { HomeFilters, HomeSortKey } from './Home';
 import { PaymentRequestsQueue, QUEUE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
 import type { QueueFilters } from './PaymentRequestsQueue';
 import { PaymentRequestDetail, parseDetailTab } from './PaymentRequestDetail';
-import { recordPaymentRequestDecision } from './mpaDecision';
+import { recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -136,6 +136,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/contacts(\/\d+)?$/, groups: OGM_EDIT_GROUPS },
   // ST-017 (FR-MPA-08): Approve / Reject / Cancel of a payment request belong to FEATURE_MPA, like its detail page.
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/decision$/, groups: ['FEATURE_MPA'] },
+  // ST-028 (PERM-17, PERM-18): Confirm Return of Funds, Update Request and Update Routing belong to FEATURE_MPA too.
+  { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/actions$/, groups: ['FEATURE_MPA'] },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -351,10 +353,57 @@ export function createServer(
           // Fixed messages only: database and mail details are not shown to the user.
           const message = err instanceof Error ? err.message : '';
           if (message === 'Payment request not found.') return send(404, 'Not found');
+          // ST-028 AC4: an action the request state does not allow is refused (the button being hidden is not enough).
+          if (message === 'Action not allowed.') return send(403, 'Forbidden');
           if (message === 'Invalid decision.' || message === 'Invalid payment request.') return send(400, 'Bad request');
           return send(502, 'The decision could not be completed. Try again later.');
         }
         return send(303, '', { Location: `/payment-requests/${prDecision[1]}` });
+      }
+
+      // ST-028 (PERM-17, PERM-18), criteria 1-2: Confirm Return of Funds, Update Request or Update Routing of a payment
+      // request. The actor is the signed-in user; the request must be on one of that user's grants, and the request
+      // state is checked in recordPaymentRequestUpdate before any write.
+      const prUpdate = /^\/payment-requests\/(PA-\d{8}-\d{8})\/actions$/.exec(url.pathname);
+      if (req.method === 'POST' && prUpdate) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        // CSRF: a POST must come from this site (Origin/Referer host matches, or Sec-Fetch-Site says same-origin).
+        const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+        let sameSite = false;
+        if (src) {
+          try {
+            sameSite = new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
+          } catch {
+            sameSite = false;
+          }
+        } else {
+          sameSite = req.headers['sec-fetch-site'] === 'same-origin';
+        }
+        if (!sameSite) return send(403, 'Forbidden');
+        const body = await readBody(req, 20_000);
+        try {
+          await recordPaymentRequestUpdate(
+            store.path,
+            prUpdate[1],
+            body.get('action') ?? '',
+            { name: user.name, email: user.email },
+            Object.fromEntries(body.entries()),
+            process.env,
+            mailer
+          );
+        } catch (err) {
+          // Fixed messages only: database and mail details are not shown to the user.
+          const message = err instanceof Error ? err.message : '';
+          if (message === 'Payment request not found.') return send(404, 'Not found');
+          // ST-028 AC4: an action the request state does not allow is refused (the button being hidden is not enough).
+          if (message === 'Action not allowed.') return send(403, 'Forbidden');
+          if (message === 'Invalid action.' || message === 'Invalid payment request.' || message === 'Invalid intake message.') {
+            return send(400, 'Bad request');
+          }
+          return send(502, 'The request could not be updated. Try again later.');
+        }
+        return send(303, '', { Location: `/payment-requests/${prUpdate[1]}` });
       }
 
       // Add PAM Note to Selected Grants; only grants assigned to the user are noted.
