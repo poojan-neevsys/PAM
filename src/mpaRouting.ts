@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Mailer, OutgoingAttachment, OutgoingEmail } from './mailer';
 import { isActiveAssignment, isPrimaryAssignment, parseRoles } from './contactStore';
+import { assertStoredRequestStatus } from './paymentRequestAlerts';
 
 // ST-008 (FR-MPA-02, PF-02, BR-MPA-10 to 14, N-01): routing of a payment request to its owners and the
 // "You Have a Payment Request Assignment" email. The routing is run by the caller; this module does not
@@ -480,10 +481,13 @@ export function routePaymentRequest(
     throw new Error('PAM support mailbox is not configured.');
   }
 
+  // AB#ST-029, criterion 2: a Needs Routing request that matches a grant with owners returns to Open; without a match
+  // it stays Needs Routing. Only a stored status is written (criterion 1).
+  const status = assertStoredRequestStatus(routable ? 'Open' : 'Needs Routing');
   db.prepare(
     'UPDATE PAM_WF_PAYMENT_REQUEST SET STATUS = ?, ASSIGNED_EMAILS = ?, ROUTED_DOCUMENT_NUMBER = ?, DUE_AT = ? WHERE ID = ?'
   ).run(
-    routable ? 'Open' : 'Needs Routing',
+    status,
     routable ? joinAssignedEmails(owners) : '',
     documentNumber,
     dueAt,
