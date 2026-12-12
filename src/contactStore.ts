@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { paymentRequestAlertTags } from './paymentRequestAlerts';
 
 export interface Contact {
   id: number;
@@ -250,6 +251,8 @@ export interface PaymentRequestRow {
   id: number;
   requestNumber: string;
   alert: string;
+  // AB#ST-025 / BR-MPA-70: computed alert tags (PmtReq ...) of an undecided request; empty when none.
+  alertTags?: string[];
   fain: string;
   recipient: string;
   receivedDate: string;
@@ -890,22 +893,51 @@ export class ContactStore {
   }
 
   // Home dashboard: payment requests on grants assigned to the user, most recently received first.
-  listAssignedPaymentRequests(userEmail: string): PaymentRequestRow[] {
+  listAssignedPaymentRequests(userEmail: string, now: Date = new Date()): PaymentRequestRow[] {
     const email = userEmail.trim().toLowerCase();
     if (email === '') return [];
-    return this.db
+    const rows = this.db
       .prepare(
-        `SELECT p.id AS id, p.request_number AS requestNumber, p.alert AS alert, g.fain AS fain, g.recipient AS recipient,
+        `SELECT p.id AS id, p.request_number AS requestNumber, p.alert AS alert, p.decision AS decision, g.fain AS fain, g.recipient AS recipient,
                 p.received_date AS receivedDate, p.due_date AS dueDate
          FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
          WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
          ORDER BY p.received_date DESC, p.id DESC`
       )
-      .all(email) as unknown as PaymentRequestRow[];
+      .all(email) as unknown as (PaymentRequestRow & { decision: string })[];
+    // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on Home.
+    return rows.map((r) => ({
+      id: r.id,
+      requestNumber: r.requestNumber,
+      alert: r.alert,
+      fain: r.fain,
+      recipient: r.recipient,
+      receivedDate: r.receivedDate,
+      dueDate: r.dueDate,
+      alertTags: this.paymentRequestAlertTagsFor(r.requestNumber, r.decision, r.dueDate, now),
+    }));
+  }
+
+  // AB#ST-025 / BR-MPA-70: alert tags of one payment request. The status and due time come from the MPA workflow
+  // record (PAM_WF_PAYMENT_REQUEST) when it holds the request; otherwise the grant-level row values are used.
+  private paymentRequestAlertTagsFor(requestRef: string, decision: string, dueDate: string, now: Date): string[] {
+    let status = '';
+    let dueAt = dueDate;
+    if (this.hasTable('PAM_WF_PAYMENT_REQUEST')) {
+      // The DUE_AT column is read only when the deployed table has it (older tables fall back to the grant-level due date).
+      const wf = this.db
+        .prepare(`SELECT COALESCE(STATUS, '') AS status, ${this.blankIfMissing('PAM_WF_PAYMENT_REQUEST', 'DUE_AT')} AS dueAt FROM PAM_WF_PAYMENT_REQUEST WHERE REQUEST_REF = ? ORDER BY ID LIMIT 1`)
+        .get(requestRef) as unknown as { status: string; dueAt: string } | undefined;
+      if (wf) {
+        status = wf.status;
+        dueAt = wf.dueAt !== '' ? wf.dueAt : dueDate;
+      }
+    }
+    return paymentRequestAlertTags({ status, decision: decision ?? '', dueAt }, now);
   }
 
   // ST-010: payment requests of the user's grants for the Payment Requests Queue, most recently received first.
-  listPaymentRequestQueue(userEmail: string): PaymentQueueRow[] {
+  listPaymentRequestQueue(userEmail: string, now: Date = new Date()): PaymentQueueRow[] {
     const email = userEmail.trim().toLowerCase();
     if (email === '') return [];
     const rows = this.db
@@ -919,7 +951,7 @@ export class ContactStore {
          WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
          ORDER BY p.received_date DESC, p.id DESC`
       )
-      .all(email) as unknown as (Omit<PaymentQueueRow, 'gms' | 'gmo' | 'owners'> & { grantId: number })[];
+      .all(email) as unknown as (Omit<PaymentQueueRow, 'gms' | 'gmo' | 'owners' | 'alertTags'> & { grantId: number })[];
     const namesStmt = this.db.prepare(
       "SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE ? ORDER BY name"
     );
@@ -927,7 +959,7 @@ export class ContactStore {
       (namesStmt.all(grantId, `%,${role},%`) as unknown as { name: string }[]).map((x) => x.name);
     // ST-010 AC2/AC5: a Request ID can carry more than one FAIN (one payment_request row per grant).
     // Rows with the same Request ID become one row; FAINs, recipients and owners are joined.
-    type Group = { row: Omit<PaymentQueueRow, 'fain' | 'recipient' | 'gms' | 'gmo' | 'owners'>; fains: string[]; recipients: string[]; gms: string[]; gmo: string[] };
+    type Group = { row: Omit<PaymentQueueRow, 'fain' | 'recipient' | 'gms' | 'gmo' | 'owners' | 'alertTags'>; fains: string[]; recipients: string[]; gms: string[]; gmo: string[] };
     const byRequest = new Map<string, Group>();
     for (const { grantId, fain, recipient, ...r } of rows) {
       const gms = namesFor(grantId, 'GMS');
@@ -953,6 +985,8 @@ export class ContactStore {
         gms: gmsNames,
         gmo: gmoNames,
         owners: [gmsNames, gmoNames].filter((n) => n !== '').join(', '),
+        // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on the queue.
+        alertTags: this.paymentRequestAlertTagsFor(row.requestNumber, row.decision, row.dueDate, now),
       };
     });
   }

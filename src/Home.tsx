@@ -1,4 +1,5 @@
 import type { AssignedGrantRow, PaymentRequestRow } from './contactStore';
+import { paymentRequestAlertList } from './paymentRequestAlerts';
 
 export type HomeSortKey =
   | 'fain' | 'alerts' | 'recipient' | 'grantProgram' | 'programOffice' | 'gmo' | 'budgetPeriodEnd' | 'projectPeriodEnd';
@@ -66,7 +67,7 @@ export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
         rows.map((r) => (
           <tr key={r.id}>
             <td><a href={`/payment-requests?id=${r.id}`}>{r.requestNumber}</a></td>
-            <td>{r.alert !== '' && <span className="badge">{r.alert}</span>}</td>
+            <td>{paymentRequestAlertList(r).map((a) => <span key={a} className="badge">{a}</span>)}</td>
             <td>{r.fain}</td>
             <td>{r.recipient}</td>
             <td>{r.receivedDate}</td>

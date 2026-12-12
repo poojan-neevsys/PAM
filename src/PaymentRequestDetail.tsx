@@ -1,5 +1,6 @@
 import type { EventLogEntry, PaymentQueueRow, PaymentRequestEmail, PaymentRequestGrantLine } from './contactStore';
 import { formatEtDateTime } from './PaymentRequestsQueue';
+import { paymentRequestAlertList } from './paymentRequestAlerts';
 
 // ST-012 (FR-MPA-04): Payment Request Detail. Tabs: Request Information (default), Emails, History.
 // The Notes tab is out of scope.
@@ -126,6 +127,8 @@ export function PaymentRequestDetail({
   nowMs?: number;
 }) {
   const base = `/payment-requests/${row.id}`;
+  // AB#ST-025, criterion 1-5 (FR-MPA-15): alerts of the request, shown in the banner and on its related grant.
+  const alerts = paymentRequestAlertList(row);
   const owners = ownerEmails.length > 0 ? ownerEmails : [...new Set(grants.flatMap((g) => g.ownerEmails))];
   const { currentIndex, cancelled } = trackerPosition(status, row.decision);
   const actions = requestActions({
@@ -140,8 +143,8 @@ export function PaymentRequestDetail({
       <h1>{`Payment Request ${row.requestNumber}`}</h1>
       {/* FR-MPA-12: banners at the top of the page. */}
       <section aria-label="Banners" id="pr-banners">
-        {row.alert !== '' && (
-          <p role="status"><span className="badge">{row.alert}</span></p>
+        {alerts.length > 0 && (
+          <p role="status">{alerts.map((a) => <span key={a} className="badge">{a}</span>)}</p>
         )}
       </section>
       <nav aria-label="Status Tracker" id="pr-tracker">
@@ -223,6 +226,12 @@ export function PaymentRequestDetail({
 
           <section aria-labelledby="pr-grant">
             <h2 id="pr-grant">Grant Summary</h2>
+            {alerts.length > 0 && (
+              <p>
+                <span>Alerts: </span>
+                {alerts.map((a) => <span key={a} className="badge">{a}</span>)}
+              </p>
+            )}
             <div className="table-scroll">
               <table aria-label="Grant Summary">
                 <thead>
