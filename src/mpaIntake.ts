@@ -53,6 +53,8 @@ export interface MpaIntakeResult {
   outcome: MpaIntakeOutcome;
   // Payment request created for a processed email; null for ignored emails.
   requestId: number | null;
+  // Request ID in the PA-NNNNNNNN-YYYYMMDD format (BR-MPA-66); null for ignored emails.
+  paymentRequestId: string | null;
 }
 
 // Creates the intake tables if they do not exist yet.
@@ -84,7 +86,8 @@ export function ensureMpaIntakeSchema(db: DatabaseSync): void {
       RECEIVED_AT TEXT NOT NULL,
       DUE_AT TEXT NULL,
       DECISION_KEY TEXT NOT NULL,
-      STATUS TEXT NOT NULL
+      STATUS TEXT NOT NULL,
+      REQUEST_REF TEXT NULL
     );
     CREATE TABLE IF NOT EXISTS PAM_WF_PAYMENT_REQUEST_ATTACHMENT (
       REQUEST_ID INTEGER NOT NULL REFERENCES PAM_WF_PAYMENT_REQUEST(ID),
@@ -98,6 +101,30 @@ export function ensureMpaIntakeSchema(db: DatabaseSync): void {
       EVENT_AT TEXT NOT NULL
     );
   `);
+  // ST-003 AC3: databases created before REQUEST_REF existed get the column added.
+  const columns = db.prepare('PRAGMA table_info(PAM_WF_PAYMENT_REQUEST)').all() as { name: string }[];
+  if (!columns.some((c) => c.name === 'REQUEST_REF')) {
+    db.exec('ALTER TABLE PAM_WF_PAYMENT_REQUEST ADD COLUMN REQUEST_REF TEXT NULL');
+  }
+}
+
+// ST-003 AC3 (BR-MPA-66): Request ID "PA-NNNNNNNN-YYYYMMDD" = 8-digit zero-padded database ID
+// followed by the received date (UTC, YYYYMMDD).
+// The ID segment is exactly 8 digits, so database IDs above 99999999 cannot be formatted.
+export const MAX_PAYMENT_REQUEST_DATABASE_ID = 99_999_999;
+
+export function formatPaymentRequestId(databaseId: number, receivedAt: Date): string {
+  // ST-003 AC3: exhausted range throws instead of producing a malformed Request ID.
+  // Inside receiveMpaEmail the throw rolls back the whole creation.
+  if (
+    !Number.isInteger(databaseId) ||
+    databaseId < 1 ||
+    databaseId > MAX_PAYMENT_REQUEST_DATABASE_ID
+  ) {
+    throw new Error('Payment request ID range is exhausted.');
+  }
+  const yyyymmdd = receivedAt.toISOString().slice(0, 10).replace(/-/g, '');
+  return `PA-${String(databaseId).padStart(8, '0')}-${yyyymmdd}`;
 }
 
 // Extracts the bare address from "Name <user@domain>" or "user@domain".
@@ -143,11 +170,18 @@ export function decideMpaIntake(
 // AC1-AC3: every email is stored in PAM_EMAIL_RECEIVED with its attachments.
 // Only emails that pass BR-MPA-60 are marked processed, create one payment request
 // and keep their attachments with that request. Ignored emails create no payment request.
+// grantFound: whether the parsed grant is already in PAM (BR-MPA-63). Grant matching is not
+// implemented in this module yet, so callers default to false and the request is Needs Routing.
+// routeRequest (ST-003 AC4, FR-MPA-02): called after "Request Created" is written, inside the same
+// transaction, so a routing failure rolls the creation back. No routing flow exists in this
+// repository yet, so callers that have none pass nothing.
 export function receiveMpaEmail(
   db: DatabaseSync,
   settings: MpaIntakeSettings,
   email: MpaInboundEmail,
-  receivedAt: Date = new Date()
+  receivedAt: Date = new Date(),
+  grantFound: boolean = false,
+  routeRequest?: (requestId: number, status: string) => void
 ): MpaIntakeResult {
   const outcome = decideMpaIntake(email, settings);
   const processed = outcome === 'processed';
@@ -192,24 +226,34 @@ export function receiveMpaEmail(
     }
 
     let requestId: number | null = null;
+    let paymentRequestId: string | null = null;
     if (processed) {
-      // AC4 (ST-001): request gets a random decision key and status. Grant matching (BR-MPA-63)
-      // is not part of this change, so the status is Needs Routing.
+      // ST-003 AC1/AC2: status Open when the grant was found, otherwise Needs Routing.
+      // ST-003 AC1: the decision key is a random UUID.
+      const status = grantFound ? 'Open' : 'Needs Routing';
+      // ST-003 AC1: DUE_AT stays NULL (blocked): the due-time rule (BR-MPA-01/02) is not defined
+      // in this repository, so no due time is calculated.
       const request = db
         .prepare(
           `INSERT INTO PAM_WF_PAYMENT_REQUEST
             (EMAIL_RECEIVED_ID, RECEIVED_AT, DUE_AT, DECISION_KEY, STATUS)
            VALUES (?, ?, NULL, ?, ?)`
         )
-        .run(emailId, receivedAtIso, randomUUID(), 'Needs Routing');
+        .run(emailId, receivedAtIso, randomUUID(), status);
       requestId = Number(request.lastInsertRowid);
 
-      // AC5 (ST-001): history event "Request Created".
+      // ST-003 AC3: Request ID is built from the database ID and the received date.
+      paymentRequestId = formatPaymentRequestId(requestId, receivedAt);
+      db.prepare('UPDATE PAM_WF_PAYMENT_REQUEST SET REQUEST_REF = ? WHERE ID = ?').run(
+        paymentRequestId,
+        requestId
+      );
+
+      // ST-003 AC4 / ST-001 AC5: history event "Request Created".
       db.prepare(
         `INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT)
          VALUES (?, ?, ?)`
       ).run(requestId, 'Request Created', receivedAtIso);
-
       // AC2/AC3 (ST-001): attachments are kept with the request.
       const linkAttachment = db.prepare(
         `INSERT INTO PAM_WF_PAYMENT_REQUEST_ATTACHMENT
@@ -219,10 +263,15 @@ export function receiveMpaEmail(
       for (const attachmentId of attachmentIds) {
         linkAttachment.run(requestId, attachmentId);
       }
+
+      // ST-003 AC4 (FR-MPA-02): PAM then routes the request. Runs only when a routing flow is supplied.
+      if (routeRequest) {
+        routeRequest(requestId, status);
+      }
     }
 
     db.exec('COMMIT');
-    return { emailId, processed, outcome, requestId };
+    return { emailId, processed, outcome, requestId, paymentRequestId };
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
@@ -280,8 +329,17 @@ export function parseMpaIntakeMessage(raw: unknown): MpaInboundEmail {
   };
 }
 
+// ST-003 AC1/AC2 (BR-MPA-61 to 64, AC6): grant matching for an intake email. Parsing the document
+// number, subaccount and payee account from the text and looking the grant up in PAM (or loading it
+// from Upstream) is not specified in this repository, so no grant is matched yet and every request
+// is created as Needs Routing. Replace this function once the parsing and grant lookup rules exist.
+export function matchGrantFound(_email: MpaInboundEmail): boolean {
+  return false;
+}
+
 // AC1 (ST-001): intake boundary. Loads the pam.mpa.* settings, ensures the intake tables and
 // hands one email to receiveMpaEmail. Used by the mail-transport entry point (mpaIntakeCli.ts).
+// ST-003 AC5 (FR-MPA-02): no routing flow exists in this repository, so no routeRequest is passed.
 export function processMpaIntakeMessage(
   dbPath: string,
   raw: unknown,
@@ -292,7 +350,7 @@ export function processMpaIntakeMessage(
   const db = new DatabaseSync(dbPath);
   try {
     ensureMpaIntakeSchema(db);
-    return receiveMpaEmail(db, settings, email);
+    return receiveMpaEmail(db, settings, email, new Date(), matchGrantFound(email));
   } finally {
     db.close();
   }
