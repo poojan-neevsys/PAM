@@ -1,7 +1,19 @@
 import type { PaymentQueueRow } from './contactStore';
-import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
 
 // ST-010 (FR-MPA-03): Payment Requests Queue at Home -> Payment Requests.
+
+// AB#ST-025 tags, mirrored from PMT_REQ_TAGS in paymentRequestAlerts.ts. They are kept here so this module does not
+// require a .ts file at run time (the queue module is also loaded by a plain CommonJS test harness).
+const PMT_REQ_TAGS = {
+  needsRouting: 'PmtReq Needs Routing',
+  overdue: 'PmtReq Overdue',
+  dueSoon: 'PmtReq Due Soon',
+} as const;
+
+// Same rule as paymentRequestAlertList in paymentRequestAlerts.ts: the stored alert first, then the computed tags.
+function paymentRequestAlertList(r: { alert: string; alertTags?: string[] }): string[] {
+  return [...(r.alert.trim() !== '' ? [r.alert] : []), ...(r.alertTags ?? [])];
+}
 
 export type QueueTab = 'active' | 'needsRouting' | 'overdue' | 'dueSoon' | 'archive';
 
@@ -171,7 +183,7 @@ export function PaymentRequestsQueue({
           </a>
         ))}
       </nav>
-      <form method="get" action="/payment-requests" aria-label="Filters">
+      <form id="pr-filters" method="get" action="/payment-requests" aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
         <FilterSelect name="portfolio" label="Portfolio" value={filters.portfolio} items={options(rows.map((r) => r.portfolio))} />
         <FilterSelect name="region" label="Region" value={filters.region} items={options(rows.map((r) => r.region))} />
@@ -195,9 +207,9 @@ export function PaymentRequestsQueue({
           </>
         )}
         <button type="submit">Filter</button>
-        <a href={`/payment-requests?tab=${tab}`}>Clear Filters</a>
+        <a id="pr-clear" href={`/payment-requests?tab=${tab}`}>Clear Filters</a>
       </form>
-      <div className="table-scroll">
+      <div className="table-scroll" id="pr-list">
         <table aria-label={tabLabel}>
           <thead>
             <tr>
@@ -236,14 +248,62 @@ export function PaymentRequestsQueue({
   );
 }
 
-// ST-010 AC1: live counts refresh about every 30 seconds (BR-MPA-41). The page is re-read and only the
-// tab bar (with its counts) is replaced, so filter inputs keep what the user typed.
+// The key of the cross-tab signal written by the Payment Request Detail page (see QUEUE_CHANGE_SCRIPT).
+export const QUEUE_CHANGED_KEY = 'pam:queue-changed';
+
+// ST-011 AC1-AC3 (BR-MPA-40, BR-MPA-41): counts and lists refresh without a browser refresh.
+// - AC2: a queue action (filter submit, tab or Clear Filters click, Back/Forward) loads its page in the background and
+//   replaces the tab bar (with its counts), the list and the filter form, so the form matches the new URL. Every PAM
+//   action ends on the Payment Request Detail page (QUEUE_CHANGE_SCRIPT): the queue refreshes when it is shown again
+//   (pageshow, focus, visibility), when another tab signals a change (storage event), or on pam:action.
+// - AC3: the page is also re-read every 30 seconds.
+// Periodic and focus refreshes keep the filter inputs, so what the user typed is kept. A response for an older
+// request is dropped; a pending form update is kept until a response is applied.
 export const QUEUE_SCRIPT = `(function(){
-var box=document.getElementById('pr-tabs');if(!box||!window.fetch||!window.DOMParser)return;
-setInterval(function(){
-fetch(window.location.href,{credentials:'same-origin',headers:{'Accept':'text/html'}}).then(function(r){return r.ok?r.text():null;}).then(function(html){
-if(html===null)return;var doc=new DOMParser().parseFromString(html,'text/html');var fresh=doc.getElementById('pr-tabs');var cur=document.getElementById('pr-tabs');
-if(fresh&&cur)cur.replaceWith(document.importNode(fresh,true));
+var seq=0,needForm=false,KEY='pam:queue-changed';
+function current(id){return document.getElementById(id);}
+if(!current('pr-tabs')||!current('pr-list')||!window.fetch||!window.DOMParser)return;
+function load(url,full){
+if(full)needForm=true;
+var mine=++seq;
+fetch(url,{credentials:'same-origin',headers:{'Accept':'text/html'}}).then(function(r){return r.ok?r.text():null;}).then(function(html){
+if(html===null||mine!==seq)return;var doc=new DOMParser().parseFromString(html,'text/html');
+var ids=needForm?['pr-tabs','pr-list','pr-filters']:['pr-tabs','pr-list'];
+needForm=false;
+ids.forEach(function(id){var fresh=doc.getElementById(id),cur=current(id);if(fresh&&cur)cur.replaceWith(document.importNode(fresh,true));});
 }).catch(function(){});
-},30000);
+}
+function refresh(){load(window.location.href,false);}
+function go(url){
+if(window.history&&window.history.pushState)window.history.pushState(null,'',url);
+load(url,true);
+}
+setInterval(refresh,30000);
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')refresh();});
+document.addEventListener('pam:action',function(){refresh();});
+document.addEventListener('submit',function(e){
+var f=e.target;if(!f||f.id!=='pr-filters')return;
+e.preventDefault();
+var u=new URL(f.getAttribute('action')||window.location.href,window.location.href);
+u.search=new URLSearchParams(new FormData(f)).toString();
+go(u.href);
+});
+document.addEventListener('click',function(e){
+var a=e.target&&e.target.closest?e.target.closest('a'):null;
+if(!a||e.defaultPrevented||e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+var t=current('pr-tabs');
+if(!((t&&t.contains(a))||a.id==='pr-clear'))return;
+e.preventDefault();go(a.href);
+});
+if(window.addEventListener){
+window.addEventListener('popstate',function(){load(window.location.href,true);});
+window.addEventListener('pageshow',function(){refresh();});
+window.addEventListener('focus',function(){refresh();});
+window.addEventListener('storage',function(e){if(e.key===KEY)refresh();});
+}
 })();`;
+
+// ST-011 AC2: runs on the Payment Request Detail page. Every action (Approve, Reject, Cancel, Update Routing,
+// Confirm Return of Funds) ends on that page after its redirect, so writing the signal here tells any open queue
+// to refresh its counts and lists. Storage errors (for example, storage disabled) are ignored.
+export const QUEUE_CHANGE_SCRIPT = `(function(){try{window.localStorage.setItem('pam:queue-changed',String(Date.now()));}catch(e){}})();`;
