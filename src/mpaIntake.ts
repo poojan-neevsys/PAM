@@ -4,12 +4,15 @@ import { smtpMailer } from './mailer';
 import type { Mailer, OutgoingEmail } from './mailer';
 import { ContactStore } from './contactStore';
 import {
+  fetchMissingGrant,
   readMpaRoutingSettings,
   resolveRoutingInput,
   routePaymentRequest,
   sendRoutingEmails,
+  storeUpstreamGrant,
 } from './mpaRouting';
-import type { MpaRoutingDetails } from './mpaRouting';
+import type { MpaRoutingDetails, UpstreamGrantSource } from './mpaRouting';
+import { createUpstreamGrantSource } from './upstreamGrantSource';
 import { assertStoredRequestStatus, isDecidedRequest } from './paymentRequestAlerts';
 
 // ST-001 (FR-MPA-01, BR-MPA-60): MPA intake email storage, accept/ignore decision and request creation.
@@ -696,7 +699,10 @@ export async function processMpaIntakeMessage(
   dbPath: string,
   raw: unknown,
   env: Record<string, string | undefined> = process.env,
-  mailer: Mailer = smtpMailer
+  mailer: Mailer = smtpMailer,
+  // AB#ST-005, criterion 1: Upstream source for a grant that is not in PAM yet; configured from PAM_UPSTREAM_INGEST_URL
+  // (null when no endpoint is configured; routing then fails when a grant must be loaded).
+  upstream: UpstreamGrantSource | null = createUpstreamGrantSource(env)
 ): Promise<MpaIntakeResult> {
   const settings = readMpaIntakeSettings(env);
   const routingSettings = readMpaRoutingSettings(env);
@@ -724,15 +730,23 @@ export async function processMpaIntakeMessage(
   let result: MpaIntakeResult;
   try {
     ensureMpaIntakeSchema(db);
+    // AB#ST-005, criterion 1 (BR-MPA-64): only an email that will be processed asks Upstream, and only for a grant
+    // that is not in PAM. The Upstream grant is fetched before the transaction and loaded inside it, before routing.
+    const upstreamGrant =
+      decideMpaIntake(email, settings) === 'processed'
+        ? await fetchMissingGrant(db, details.documentNumber, upstream)
+        : null;
     result = receiveMpaEmail(db, settings, email, new Date(), matchGrantFound(email), (requestId) => {
       // ST-012 criterion 5: the intake details and the initial routing are recorded as field changes.
       const routing = withRequestChanges(db, requestId, 'System', new Date().toISOString(), () => {
         storeRequestedAmount(db, requestId, details.requestedAmount);
         storeRequestDetails(db, requestId, requestDetails);
+        // AB#ST-005, criterion 1: the grant is loaded first, then the request is routed.
+        const loadedGrantId = upstreamGrant ? storeUpstreamGrant(db, upstreamGrant, details.documentNumber) : null;
         return routePaymentRequest(
           db,
           requestId,
-          resolveRoutingInput(db, details, new Date()),
+          resolveRoutingInput(db, details, new Date(), loadedGrantId),
           routingSettings
         );
       });
@@ -745,6 +759,16 @@ export async function processMpaIntakeMessage(
   await sendRoutingEmails(pending, mailer);
   if (result.requestId !== null) logRoutingEmails(dbPath, result.requestId, pending, routingSettings.testMode);
   return result;
+}
+
+// ST-028 (PERM-18) guard and AB#ST-029, criterion 3 (BR-MPA-05): refuses a reroute before any change or Upstream call.
+// A decided request (Approved, Rejected, Cancelled, Return of Funds) is read-only, whether or not a guard was passed.
+function assertRerouteAllowed(db: DatabaseSync, requestId: number, guard?: (db: DatabaseSync, requestId: number) => void): void {
+  guard?.(db, requestId);
+  const stored = db
+    .prepare("SELECT COALESCE(STATUS, '') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?")
+    .get(requestId) as unknown as { status: string } | undefined;
+  if (stored && isDecidedRequest({ status: stored.status, decision: '' })) throw new Error('Action not allowed.');
 }
 
 // ST-008 AC2/AC3 (FR-MPA-02, PF-02, BR-MPA-14): routes an existing request again (routing change). The
@@ -760,7 +784,10 @@ export async function rerouteMpaPaymentRequest(
   mailer: Mailer = smtpMailer,
   actor: string = 'System',
   // ST-028 (PERM-18), criterion 2: optional check run inside the transaction before any change; it throws to refuse.
-  guard?: (db: DatabaseSync, requestId: number) => void
+  guard?: (db: DatabaseSync, requestId: number) => void,
+  // AB#ST-005, criterion 1: Upstream source for a grant that is not in PAM yet; configured from PAM_UPSTREAM_INGEST_URL
+  // (null when no endpoint is configured; routing then fails when a grant must be loaded).
+  upstream: UpstreamGrantSource | null = createUpstreamGrantSource(env)
 ): Promise<{ status: 'Open' | 'Needs Routing'; recipients: string[] }> {
   if (!Number.isInteger(requestId) || requestId < 1) throw new Error('Invalid payment request.');
   const routingSettings = readMpaRoutingSettings(env);
@@ -770,18 +797,26 @@ export async function rerouteMpaPaymentRequest(
   const db = new DatabaseSync(dbPath);
   try {
     ensureMpaIntakeSchema(db);
+    // Authorization (guard) and the decided-status check run before the Upstream call, so a refused reroute does not
+    // send the document number to Upstream.
+    assertRerouteAllowed(db, requestId, guard);
+    // AB#ST-005, criterion 1 (BR-MPA-64): the grant is requested from Upstream before the transaction starts; it is loaded
+    // inside the transaction, before the request is routed.
+    const upstreamGrant = await fetchMissingGrant(db, details.documentNumber, upstream);
     db.exec('BEGIN');
     try {
-      guard?.(db, requestId);
-      // AB#ST-029, criterion 3 (BR-MPA-05): a decided request (Approved, Rejected, Cancelled, Return of Funds) is
-      // read-only, so the stored status is checked here whether or not a guard was passed. Refused before any write.
-      const stored = db
-        .prepare("SELECT COALESCE(STATUS, '') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?")
-        .get(requestId) as unknown as { status: string } | undefined;
-      if (stored && isDecidedRequest({ status: stored.status, decision: '' })) throw new Error('Action not allowed.');
+      // The check is repeated inside the transaction, before any write.
+      assertRerouteAllowed(db, requestId, guard);
       const routing = withRequestChanges(db, requestId, actor, new Date().toISOString(), () => {
         storeRequestedAmount(db, requestId, details.requestedAmount);
-        return routePaymentRequest(db, requestId, resolveRoutingInput(db, details, new Date()), routingSettings);
+        // AB#ST-005, criterion 1: the grant is loaded first, then the request is routed.
+        const loadedGrantId = upstreamGrant ? storeUpstreamGrant(db, upstreamGrant, details.documentNumber) : null;
+        return routePaymentRequest(
+          db,
+          requestId,
+          resolveRoutingInput(db, details, new Date(), loadedGrantId),
+          routingSettings
+        );
       });
       db.exec('COMMIT');
       emails = routing.emails;
