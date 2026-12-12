@@ -6,7 +6,8 @@
     "build": "tsc -p tsconfig.json",
     "seed": "node dist/seed.js",
     "start":"node dist/server.js",
-    "mpa-intake": "node dist/mpaIntakeCli.js"
+    "mpa-intake": "node dist/mpaIntakeCli.js",
+    "mpa-daily-notifications": "node dist/mpaDailyNotificationsCli.js"
   },
   "dependencies": {
     "react": "^18.3.1",
