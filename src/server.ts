@@ -33,6 +33,10 @@ import { ReturnOfFundsDialog, RETURN_OF_FUNDS_SCRIPT } from './ReturnOfFundsDial
 import type { ReturnOfFundsDialogProps, ReturnOfFundsValues } from './ReturnOfFundsDialog';
 import { UpdateRequestDialog, UPDATE_REQUEST_SCRIPT } from './UpdateRequestDialog';
 import type { UpdateRequestDialogProps } from './UpdateRequestDialog';
+import { UpdateRoutingDialog } from './UpdateRoutingDialog';
+import type { UpdateRoutingDialogProps } from './UpdateRoutingDialog';
+import { matchUpdateRouting, readUpdateRoutingStored, validateUpdateRoutingValues } from './mpaUpdateRouting';
+import type { UpdateRoutingValues } from './mpaUpdateRouting';
 import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
 import { PaymentReviewInboxes } from './PaymentReviewInboxes';
 import { addPaymentReviewInbox, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxes, removePaymentReviewInbox } from './paymentReviewInbox';
@@ -153,6 +157,9 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // ST-014 (FR-MPA-06): the Update Request pop-up (GET shows it, POST saves it) belongs to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-request$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-request$/, groups: ['FEATURE_MPA'] },
+  // ST-015 (FR-MPA-07): the Update Routing Info pop-up (GET shows it, POST steps through it and saves) belongs to FEATURE_MPA.
+  { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-routing$/, groups: ['FEATURE_MPA'] },
+  { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-routing$/, groups: ['FEATURE_MPA'] },
   // ST-031 (BR-MPA-80): Payment Review Inboxes (list, Add pop-up, add and remove) belong to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-review-inboxes(\/add)?$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-review-inboxes\/(add|remove)$/, groups: ['FEATURE_MPA'] },
@@ -596,6 +603,95 @@ export function createServer(
           return send(502, 'The request could not be updated. Try again later.');
         }
         return send(303, '', { Location: `/payment-requests/${requestRef}` });
+      }
+
+      // AB#ST-015 (FR-MPA-07, PF-05, POP-06, POP-07, VAL-07 to VAL-10, BR-MPA-65): the Update Routing Info pop-up. GET shows
+      // the choice. POST steps: add-owner and remove:<row> change the owners list, back returns to the choice, next validates
+      // the values and shows the match, confirm matches them again on the server and saves them through
+      // recordPaymentRequestUpdate (routing re-run, In Review, history and owner emails).
+      const prUpdateRouting = /^\/payment-requests\/(PA-\d{8}-\d{8})\/update-routing$/.exec(url.pathname);
+      if (prUpdateRouting && (req.method === 'GET' || req.method === 'POST')) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const requestRef = prUpdateRouting[1];
+        const row = store.listPaymentRequestQueue(user.email).find((r) => r.requestNumber === requestRef);
+        if (!row) return send(404, 'Not found');
+        const workflow = store.getPaymentRequestWorkflow(requestRef);
+        // ST-028 AC4: a decided request takes no further action.
+        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) return send(403, 'Forbidden');
+        const stored = readUpdateRoutingStored(store.path, requestRef);
+        const showRouting = (props: UpdateRoutingDialogProps, code = 200) =>
+          send(code, htmlPage('Update Routing Info', renderToStaticMarkup(createElement(UpdateRoutingDialog, props)), `/payment-requests/${requestRef}`));
+        if (req.method === 'GET') {
+          // Both options start unselected; the owners list starts with the owners stored on the request.
+          return showRouting({
+            requestRef,
+            view: 'choose',
+            values: { routingOption: '', documentNumber: '', subaccountNumber: '', payeeAccountNumber: '', owners: stored.owners },
+          });
+        }
+        // CSRF: a POST must come from this site.
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        const option = body.get('routingOption') ?? '';
+        const submitted: UpdateRoutingValues = {
+          routingOption: option === 'documentNumber' || option === 'subaccount' ? option : '',
+          documentNumber: (body.get('documentNumber') ?? '').trim(),
+          subaccountNumber: (body.get('subaccountNumber') ?? '').trim(),
+          payeeAccountNumber: (body.get('payeeAccountNumber') ?? '').trim(),
+          owners: body.getAll('owner').map((o) => o.trim()),
+        };
+        const showChoice = (values: UpdateRoutingValues, errors: Record<string, string> = {}, code = 200) =>
+          showRouting({ requestRef, view: 'choose', values, errors }, code);
+        const step = body.get('step') ?? '';
+        if (step === 'add-owner') return showChoice({ ...submitted, owners: [...submitted.owners, ''] });
+        const removeRow = /^remove:(\d{1,3})$/.exec(step);
+        if (removeRow) {
+          const index = Number(removeRow[1]);
+          return showChoice({ ...submitted, owners: submitted.owners.filter((_, i) => i !== index) });
+        }
+        if (step === 'back') return showChoice(submitted);
+        if (step === 'next' || step === 'confirm') {
+          // AB#ST-015, criteria 1-4 (VAL-07 to VAL-10): the values are validated on the server before any match or write.
+          const { errors, values } = validateUpdateRoutingValues(submitted);
+          if (Object.keys(errors).length > 0) return showChoice(submitted, errors, 400);
+          // AB#ST-015, criteria 2 and 5: no match gives blank details and a disabled Confirm.
+          const match = matchUpdateRouting(store.path, values);
+          if (step === 'next') return showRouting({ requestRef, view: 'confirm', values, match });
+          // AB#ST-015, criterion 5: Confirm is refused without a match.
+          if (match === null) return send(400, 'Bad request');
+          try {
+            await recordPaymentRequestUpdate(
+              store.path,
+              requestRef,
+              'Update Routing',
+              { name: user.name, email: user.email },
+              {
+                documentNumber: match.documentNumber,
+                recipientName: [...new Set(match.grants.map((g) => g.recipient).filter((r) => r !== ''))].join(', '),
+                // The amount is kept as stored; the routing does not change it.
+                requestedAmount: stored.requestedAmount,
+                // The subaccount and payee account numbers change only for the subaccount option.
+                subaccountNumber: values.routingOption === 'subaccount' ? values.subaccountNumber : stored.subaccountNumber,
+                payeeAccountNumber: values.routingOption === 'subaccount' ? values.payeeAccountNumber : stored.payeeAccountNumber,
+                ownerEmails: values.owners,
+              },
+              process.env,
+              mailer
+            );
+          } catch (err) {
+            // Fixed messages only: database and mail details are not shown to the user.
+            const message = err instanceof Error ? err.message : '';
+            if (message === 'Payment request not found.') return send(404, 'Not found');
+            if (message === 'Action not allowed.') return send(403, 'Forbidden');
+            if (message === 'Invalid action.' || message === 'Invalid payment request.' || message === 'Invalid intake message.') {
+              return send(400, 'Bad request');
+            }
+            return send(502, 'The request could not be updated. Try again later.');
+          }
+          return send(303, '', { Location: `/payment-requests/${requestRef}` });
+        }
+        return send(400, 'Bad request');
       }
 
       // AB#ST-020 (FR-MPA-11, POP-04, POP-05, VAL-06, BR-MPA-22 to BR-MPA-26): the Confirm Return of Funds pop-ups.
