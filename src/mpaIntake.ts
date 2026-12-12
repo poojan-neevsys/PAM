@@ -560,6 +560,88 @@ export function matchGrantFound(_email: MpaInboundEmail): boolean {
   return false;
 }
 
+// AB#ST-002, criteria 1-4 (FR-MPA-01, BR-MPA-61, BR-MPA-62): the request details read from a PMS email. The
+// subject and plain-text body are joined with " | " and searched in this order: discretionary document number,
+// then (only if none) non-discretionary document number, subaccount, payee account, requested amount and reason.
+// Patterns are the Appian constants of BR-MPA-62, used as-is.
+const DISCRETIONARY_DOCUMENT_NUMBER_PATTERN = /(?<![@%])\b\d{2}([A-Z]{2,3})(?:\d{4,10})(?:C3|C5|C6)?/;
+const NON_DISCRETIONARY_DOCUMENT_NUMBER_PATTERN = /\s\b\d{2,4}[A-Z]{2,4}([A-Z0-9]{4})/;
+const SUBACCOUNT_PATTERN =
+  /(?<![\w@.%])[A-Z]{4}\d{2}(?![\w@%])|(?<![\w@.%])\d{2,4}[A-Z]{2,4}([A-Z0-9]{4})(?![\w@%])|(?<![\w@.%])[A-Z]{3}\d{3}(?![\w@%])/;
+const PAYEE_ACCOUNT_PATTERN = /(?<![\w@.%\/])(?=.*\d)(?=.*[a-zA-Z])[a-zA-Z\d]{4,5}[G|P|B|V|D|A|F][1-9]?(?![\w@%>])/;
+const AMOUNT_PATTERN = /\$[0-9.,]*/;
+
+// BR-MPA-30 request reasons, in list order. BLOCKED (AB#ST-002, criterion 3): the BR-MPA-30 values are not in this
+// repository or in the story, so they are not invented here. Until they are supplied, no reason is found by default.
+// processMpaIntakeMessage reads the ordered list from configuration (readMpaRequestReasons); callers may pass a list
+// to parseMpaEmailDetails.
+export const MPA_REQUEST_REASONS: readonly string[] = [];
+
+// AB#ST-002, criterion 3: the BR-MPA-30 list is supplied by configuration (PAM_MPA_REQUEST_REASONS, reasons separated
+// by ";", in list order). Unset means no list is supplied, so no reason is found. The list text is not invented here.
+export function readMpaRequestReasons(env: Record<string, string | undefined> = process.env): readonly string[] {
+  return (env.PAM_MPA_REQUEST_REASONS ?? '')
+    .split(';')
+    .map((r) => r.trim())
+    .filter((r) => r !== '');
+}
+
+export interface ParsedMpaEmailDetails {
+  documentNumber: string;
+  subaccountNumber: string;
+  payeeAccountNumber: string;
+  requestedAmount: string;
+  requestReason: string;
+}
+
+// AB#ST-002, criterion 1: the HTML body is reduced to plain text when no plain-text body was sent, so details that
+// are only in the HTML body are still searched. Only text is kept; no markup is returned or rendered.
+export function htmlBodyToText(html: string): string {
+  const decode = (s: string): string =>
+    s
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&amp;/gi, '&');
+  return decode(
+    html
+      .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+      .replace(/<br\s*\/?>|<\/(p|div|tr|li|h[1-6])\s*>/gi, '\n')
+      .replace(/<[^>]*>/g, ' ')
+  )
+    .replace(/[ \t\r\f\v]+/g, ' ')
+    .trim();
+}
+
+// AB#ST-002, criteria 1-4: parses the request details from the subject and body together.
+// The first match of each pattern is taken; no match gives an empty value.
+export function parseMpaEmailDetails(
+  subject: string,
+  body: string,
+  reasons: readonly string[] = MPA_REQUEST_REASONS
+): ParsedMpaEmailDetails {
+  // Criterion 1: subject and body joined with " | ", then searched.
+  const text = `${subject} | ${body}`;
+  const first = (pattern: RegExp): string => (text.match(pattern)?.[0] ?? '').trim();
+  // Criterion 4: the non-discretionary document number is used only when there is no discretionary one.
+  const documentNumber =
+    first(DISCRETIONARY_DOCUMENT_NUMBER_PATTERN) || first(NON_DISCRETIONARY_DOCUMENT_NUMBER_PATTERN);
+  // Criterion 2: the first "$" amount is the requested amount.
+  const requestedAmount = first(AMOUNT_PATTERN);
+  // Criterion 3: the first reason from the list, in list order, that is found in the text.
+  const lowerText = text.toLowerCase();
+  const requestReason = reasons.find((reason) => reason.trim() !== '' && lowerText.includes(reason.toLowerCase())) ?? '';
+  return {
+    documentNumber,
+    subaccountNumber: first(SUBACCOUNT_PATTERN),
+    payeeAccountNumber: first(PAYEE_ACCOUNT_PATTERN),
+    requestedAmount,
+    requestReason,
+  };
+}
+
 // ST-008 (FR-MPA-02, PF-02): the routing details that come with an intake message. They are optional
 // strings from the transport: documentNumber finds the grant and its owners; recipientName and
 // requestedAmount are shown in the assignment email. Missing values are empty.
@@ -619,8 +701,24 @@ export async function processMpaIntakeMessage(
   const settings = readMpaIntakeSettings(env);
   const routingSettings = readMpaRoutingSettings(env);
   const email = parseMpaIntakeMessage(raw);
-  const details = parseMpaRoutingDetails(raw);
-  const requestDetails = parseMpaRequestDetails(raw);
+  // AB#ST-002, criteria 1-4: the values parsed from the subject and body are the source of truth for this
+  // intake flow. Transport values are used only when parsing finds no value.
+  // AB#ST-002, criterion 1: the plain-text body is searched; when it is empty the HTML body's text is searched instead.
+  const searchBody = email.textBody.trim() !== '' ? email.textBody : htmlBodyToText(email.htmlBody);
+  const parsed = parseMpaEmailDetails(email.subject, searchBody, readMpaRequestReasons(env));
+  const transportDetails = parseMpaRoutingDetails(raw);
+  const details = {
+    ...transportDetails,
+    documentNumber: parsed.documentNumber || transportDetails.documentNumber,
+    requestedAmount: parsed.requestedAmount || transportDetails.requestedAmount,
+  };
+  const transportRequestDetails = parseMpaRequestDetails(raw);
+  const requestDetails = {
+    ...transportRequestDetails,
+    requestReason: parsed.requestReason || transportRequestDetails.requestReason,
+    subaccountNumber: parsed.subaccountNumber || transportRequestDetails.subaccountNumber,
+    payeeAccountNumber: parsed.payeeAccountNumber || transportRequestDetails.payeeAccountNumber,
+  };
   const pending: OutgoingEmail[] = [];
   const db = new DatabaseSync(dbPath);
   let result: MpaIntakeResult;
