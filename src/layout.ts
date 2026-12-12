@@ -153,4 +153,11 @@ body.contacts-shell main.recipients-page form[aria-label=Filters]{flex-wrap:nowr
 body.contacts-shell main.recipients-page form[aria-label=Filters] p{flex-direction:row;align-items:center;gap:6px;border:1px solid #ccc;border-radius:2px;padding:0 6px;flex:1}
 body.contacts-shell main.recipients-page form[aria-label=Filters] p input{border:0;flex:1;min-width:0}
 body.contacts-shell main.recipients-page table{margin:0}
+.tracker{display:flex;flex-wrap:wrap;gap:var(--s1);list-style:none;padding:0;margin:0 0 var(--s2)}
+.tracker-step{flex:1;min-width:160px;padding:var(--s1) var(--s2);border-radius:8px;color:#fff;font-weight:600;background:var(--muted)}
+.tracker-completed{background:var(--success);color:var(--text)}
+.tracker-current{background:var(--primary);font-weight:700}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:var(--s1) var(--s2);margin:0 0 var(--s2)}
+dt{font-weight:600}
+dd{margin:0}
 `;

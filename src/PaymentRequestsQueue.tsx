@@ -198,7 +198,7 @@ export function PaymentRequestsQueue({
             ) : (
               shown.map((r) => (
                 <tr key={r.id}>
-                  <td><a href={`/payment-requests?id=${r.id}`}>{r.requestNumber}</a></td>
+                  <td><a href={`/payment-requests/${r.id}`}>{r.requestNumber}</a></td>
                   <td>{r.alert !== '' && <span className="badge">{r.alert}</span>}</td>
                   <td>{r.fain}</td>
                   <td>{r.recipient}</td>

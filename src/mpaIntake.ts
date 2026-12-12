@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { smtpMailer } from './mailer';
 import type { Mailer, OutgoingEmail } from './mailer';
+import { ContactStore } from './contactStore';
 import {
   readMpaRoutingSettings,
   resolveRoutingInput,
@@ -103,6 +104,11 @@ export function ensureMpaIntakeSchema(db: DatabaseSync): void {
       EMAIL_RECEIVED_ATTACHMENT_ID INTEGER NOT NULL REFERENCES PAM_EMAIL_RECEIVED_ATTACHMENT(ID),
       PRIMARY KEY (REQUEST_ID, EMAIL_RECEIVED_ATTACHMENT_ID)
     );
+    CREATE TABLE IF NOT EXISTS PAM_WF_PAYMENT_REQUEST_EMAIL_RECEIVED (
+      REQUEST_ID INTEGER NOT NULL REFERENCES PAM_WF_PAYMENT_REQUEST(ID),
+      EMAIL_RECEIVED_ID INTEGER NOT NULL REFERENCES PAM_EMAIL_RECEIVED(ID),
+      PRIMARY KEY (REQUEST_ID, EMAIL_RECEIVED_ID)
+    );
     CREATE TABLE IF NOT EXISTS PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (
       ID INTEGER PRIMARY KEY AUTOINCREMENT,
       REQUEST_ID INTEGER NOT NULL REFERENCES PAM_WF_PAYMENT_REQUEST(ID),
@@ -122,6 +128,206 @@ export function ensureMpaIntakeSchema(db: DatabaseSync): void {
   }
   if (!columns.some((c) => c.name === 'ROUTED_DOCUMENT_NUMBER')) {
     db.exec('ALTER TABLE PAM_WF_PAYMENT_REQUEST ADD COLUMN ROUTED_DOCUMENT_NUMBER TEXT NULL');
+  }
+  // ST-012 (Request Summary, Requested Amount): the requested amount from the intake details.
+  if (!columns.some((c) => c.name === 'REQUESTED_AMOUNT')) {
+    db.exec('ALTER TABLE PAM_WF_PAYMENT_REQUEST ADD COLUMN REQUESTED_AMOUNT TEXT NULL');
+  }
+  // ST-012 criterion 3 (Request Summary, Grant Summary): request reason, other detail, subaccount and payee account.
+  for (const col of ['REQUEST_REASON', 'OTHER_DETAIL', 'SUBACCOUNT_NUMBER', 'PAYEE_ACCOUNT_NUMBER']) {
+    if (!columns.some((c) => c.name === col)) {
+      db.exec(`ALTER TABLE PAM_WF_PAYMENT_REQUEST ADD COLUMN ${col} TEXT NULL`);
+    }
+  }
+  // ST-012 criterion 5 (History): the actor, changed field, old value and new value of each workflow event.
+  const eventColumns = db.prepare('PRAGMA table_info(PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY)').all() as { name: string }[];
+  for (const col of ['ACTOR', 'FIELD', 'OLD_VALUE', 'NEW_VALUE']) {
+    if (!eventColumns.some((c) => c.name === col)) {
+      db.exec(`ALTER TABLE PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+    }
+  }
+}
+
+// ST-012 (Request Summary): keeps the requested amount of the intake details with the request. Runs inside the
+// creation or re-routing transaction.
+function storeRequestedAmount(db: DatabaseSync, requestId: number, requestedAmount: string): void {
+  db.prepare('UPDATE PAM_WF_PAYMENT_REQUEST SET REQUESTED_AMOUNT = ? WHERE ID = ?').run(requestedAmount, requestId);
+}
+
+// ST-012 criterion 3: request reason, other detail, subaccount and payee account numbers of the intake details.
+// Runs inside the creation transaction.
+function storeRequestDetails(db: DatabaseSync, requestId: number, d: MpaRequestDetails): void {
+  db.prepare(
+    'UPDATE PAM_WF_PAYMENT_REQUEST SET REQUEST_REASON = ?, OTHER_DETAIL = ?, SUBACCOUNT_NUMBER = ?, PAYEE_ACCOUNT_NUMBER = ? WHERE ID = ?'
+  ).run(d.requestReason, d.otherDetail, d.subaccountNumber, d.payeeAccountNumber, requestId);
+}
+
+// ST-012 criterion 5: the request values a change is recorded for (History tab: field, old value, new value, user).
+// AB#ST-012, criterion 5: every stored request field is covered, so creation, routing and re-routing all record changes.
+interface RequestChangeState {
+  status: string;
+  requestedAmount: string;
+  documentNumber: string;
+  owners: string;
+  dueDate: string;
+  requestReason: string;
+  otherDetail: string;
+  subaccountNumber: string;
+  payeeAccountNumber: string;
+}
+
+const REQUEST_CHANGE_FIELDS: [keyof RequestChangeState, string][] = [
+  ['status', 'Status'],
+  ['requestedAmount', 'Requested Amount'],
+  ['documentNumber', 'Document Number'],
+  ['owners', 'Owners'],
+  ['dueDate', 'Due Date'],
+  ['requestReason', 'Request Reason'],
+  ['otherDetail', 'Other Detail'],
+  ['subaccountNumber', 'Subaccount Number'],
+  ['payeeAccountNumber', 'Payee Account Number'],
+];
+
+// The values of a request that does not exist yet (every field has no value).
+const EMPTY_REQUEST_CHANGE_STATE: RequestChangeState = {
+  status: '',
+  requestedAmount: '',
+  documentNumber: '',
+  owners: '',
+  dueDate: '',
+  requestReason: '',
+  otherDetail: '',
+  subaccountNumber: '',
+  payeeAccountNumber: '',
+};
+
+function readRequestChangeState(db: DatabaseSync, requestId: number): RequestChangeState {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(STATUS, '') AS status, COALESCE(REQUESTED_AMOUNT, '') AS requestedAmount,
+              COALESCE(ROUTED_DOCUMENT_NUMBER, '') AS documentNumber, COALESCE(ASSIGNED_EMAILS, '') AS owners,
+              COALESCE(DUE_AT, '') AS dueDate, COALESCE(REQUEST_REASON, '') AS requestReason,
+              COALESCE(OTHER_DETAIL, '') AS otherDetail, COALESCE(SUBACCOUNT_NUMBER, '') AS subaccountNumber,
+              COALESCE(PAYEE_ACCOUNT_NUMBER, '') AS payeeAccountNumber
+       FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?`
+    )
+    .get(requestId) as unknown as RequestChangeState | undefined;
+  return row ? { ...EMPTY_REQUEST_CHANGE_STATE, ...row } : { ...EMPTY_REQUEST_CHANGE_STATE };
+}
+
+// ST-012 criterion 5: one "Request Changed" event per changed field, with the field name, old and new value and the actor.
+function recordRequestChanges(
+  db: DatabaseSync,
+  requestId: number,
+  before: RequestChangeState,
+  after: RequestChangeState,
+  actor: string,
+  at: string
+): void {
+  const who = actor.trim() === '' ? 'System' : actor.trim();
+  const insert = db.prepare(
+    'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  for (const [key, label] of REQUEST_CHANGE_FIELDS) {
+    if (before[key] === after[key]) continue;
+    insert.run(requestId, 'Request Changed', at, who, label, before[key], after[key]);
+  }
+}
+
+// ST-012 criterion 5 (AC5): runs a change of the request and records one history event per field it changed.
+// Runs inside the caller's transaction, so a failed change leaves no history behind.
+function withRequestChanges<T>(
+  db: DatabaseSync,
+  requestId: number,
+  actor: string,
+  at: string,
+  change: () => T
+): T {
+  const before = readRequestChangeState(db, requestId);
+  const result = change();
+  recordRequestChanges(db, requestId, before, readRequestChangeState(db, requestId), actor, at);
+  return result;
+}
+
+// Inserts one received email and its attachments. Runs inside the caller's transaction.
+function insertReceivedEmail(
+  db: DatabaseSync,
+  email: MpaInboundEmail,
+  receivedAtIso: string,
+  processed: boolean,
+  outcome: string
+): { emailId: number; attachmentIds: number[] } {
+  const row = db
+    .prepare(
+      `INSERT INTO PAM_EMAIL_RECEIVED
+        (FROM_ADDRESS, TO_ADDRESSES, CC_ADDRESSES, SUBJECT, BODY_TEXT, BODY_HTML, RECEIVED_AT, PROCESSED, OUTCOME)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      email.from,
+      email.to.join(', '),
+      email.cc.join(', '),
+      email.subject,
+      email.textBody,
+      email.htmlBody,
+      receivedAtIso,
+      processed ? 1 : 0,
+      outcome
+    );
+  const emailId = Number(row.lastInsertRowid);
+  const insertAttachment = db.prepare(
+    `INSERT INTO PAM_EMAIL_RECEIVED_ATTACHMENT
+      (EMAIL_RECEIVED_ID, FILE_NAME, CONTENT_TYPE, SIZE_BYTES, CONTENT)
+     VALUES (?, ?, ?, ?, ?)`
+  );
+  const attachmentIds: number[] = [];
+  for (const a of email.attachments) {
+    const inserted = insertAttachment.run(emailId, a.filename, a.contentType, a.content.byteLength, a.content);
+    attachmentIds.push(Number(inserted.lastInsertRowid));
+  }
+  return { emailId, attachmentIds };
+}
+
+// ST-012 AC4: stores an email received in reply to a payment request (for example an already-decided reply) and
+// associates it with that request explicitly, so the request's Emails tab lists it. The caller runs it inside a
+// transaction and makes sure the intake schema exists.
+export function recordPaymentRequestReply(
+  db: DatabaseSync,
+  requestId: number,
+  email: MpaInboundEmail,
+  receivedAt: Date = new Date()
+): number {
+  const exists = db.prepare('SELECT 1 AS x FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?').get(requestId);
+  if (!exists) throw new Error('Payment request not found.');
+  // The reply is not a payment request of its own, so it is stored as not processed.
+  const { emailId } = insertReceivedEmail(db, email, receivedAt.toISOString(), false, 'reply-to-request');
+  db.prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST_EMAIL_RECEIVED (REQUEST_ID, EMAIL_RECEIVED_ID) VALUES (?, ?)').run(
+    requestId,
+    emailId
+  );
+  return emailId;
+}
+
+// ST-012 (Emails tab, AC4): the routing emails that were sent are logged against the payment request. Runs after
+// the emails were sent; the log is written with its own store handle.
+function logRoutingEmails(dbPath: string, requestId: number, emails: OutgoingEmail[], testMode: boolean): void {
+  if (emails.length === 0) return;
+  const store = new ContactStore(dbPath);
+  try {
+    for (const e of emails) {
+      store.recordPaymentRequestEmailSent(requestId, {
+        senderName: e.from.name,
+        senderEmail: e.from.email,
+        to: e.to,
+        cc: e.cc,
+        subject: e.subject,
+        body: e.text,
+        templateType: e.subject.startsWith('[Action Required]') ? 'Unable to Process Payment Request' : 'Payment Request Assignment',
+        testMode,
+      });
+    }
+  } finally {
+    store.close();
   }
 }
 
@@ -205,41 +411,7 @@ export function receiveMpaEmail(
 
   db.exec('BEGIN');
   try {
-    const row = db
-      .prepare(
-        `INSERT INTO PAM_EMAIL_RECEIVED
-          (FROM_ADDRESS, TO_ADDRESSES, CC_ADDRESSES, SUBJECT, BODY_TEXT, BODY_HTML, RECEIVED_AT, PROCESSED, OUTCOME)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        email.from,
-        email.to.join(', '),
-        email.cc.join(', '),
-        email.subject,
-        email.textBody,
-        email.htmlBody,
-        receivedAtIso,
-        processed ? 1 : 0,
-        outcome
-      );
-    const emailId = Number(row.lastInsertRowid);
-
-    const insertAttachment = db.prepare(
-      `INSERT INTO PAM_EMAIL_RECEIVED_ATTACHMENT
-        (EMAIL_RECEIVED_ID, FILE_NAME, CONTENT_TYPE, SIZE_BYTES, CONTENT)
-       VALUES (?, ?, ?, ?, ?)`
-    );
-    const attachmentIds: number[] = [];
-    for (const a of email.attachments) {
-      const inserted = insertAttachment.run(
-        emailId,
-        a.filename,
-        a.contentType,
-        a.content.byteLength,
-        a.content
-      );
-      attachmentIds.push(Number(inserted.lastInsertRowid));
-    }
+    const { emailId, attachmentIds } = insertReceivedEmail(db, email, receivedAtIso, processed, outcome);
 
     let requestId: number | null = null;
     let paymentRequestId: string | null = null;
@@ -265,10 +437,20 @@ export function receiveMpaEmail(
       );
 
       // ST-003 AC4 / ST-001 AC5: history event "Request Created".
+      // ST-012 criterion 5: the actor is the sender of the PMS email that created the request.
       db.prepare(
-        `INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT)
-         VALUES (?, ?, ?)`
-      ).run(requestId, 'Request Created', receivedAtIso);
+        `INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR)
+         VALUES (?, ?, ?, ?)`
+      ).run(requestId, 'Request Created', receivedAtIso, extractAddress(email.from));
+      // ST-012 criterion 5: the status the request was created with is a recorded change, made by the sender.
+      recordRequestChanges(
+        db,
+        requestId,
+        EMPTY_REQUEST_CHANGE_STATE,
+        readRequestChangeState(db, requestId),
+        extractAddress(email.from),
+        receivedAtIso
+      );
       // AC2/AC3 (ST-001): attachments are kept with the request.
       const linkAttachment = db.prepare(
         `INSERT INTO PAM_WF_PAYMENT_REQUEST_ATTACHMENT
@@ -278,6 +460,11 @@ export function receiveMpaEmail(
       for (const attachmentId of attachmentIds) {
         linkAttachment.run(requestId, attachmentId);
       }
+      // ST-012 AC4: the PMS email the request was created from is associated with the request (Emails tab).
+      db.prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST_EMAIL_RECEIVED (REQUEST_ID, EMAIL_RECEIVED_ID) VALUES (?, ?)').run(
+        requestId,
+        emailId
+      );
 
       // ST-003 AC4 (FR-MPA-02): PAM then routes the request. Runs only when a routing flow is supplied.
       if (routeRequest) {
@@ -375,6 +562,32 @@ export function parseMpaRoutingDetails(raw: unknown): MpaRoutingDetails {
   };
 }
 
+// ST-012 criterion 3: request details of the PMS request shown on the Payment Request Detail. They are optional
+// strings from the transport; missing values are empty. Assumption: the transport names them requestReason,
+// otherDetail, subaccountNumber and payeeAccountNumber.
+export interface MpaRequestDetails {
+  requestReason: string;
+  otherDetail: string;
+  subaccountNumber: string;
+  payeeAccountNumber: string;
+}
+
+export function parseMpaRequestDetails(raw: unknown): MpaRequestDetails {
+  const m = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const field = (key: string, max: number): string => {
+    const v = m[key];
+    if (v === undefined || v === null) return '';
+    if (typeof v !== 'string' || v.length > max) throw new Error('Invalid intake message.');
+    return v.trim();
+  };
+  return {
+    requestReason: field('requestReason', 2000),
+    otherDetail: field('otherDetail', 2000),
+    subaccountNumber: field('subaccountNumber', 100),
+    payeeAccountNumber: field('payeeAccountNumber', 100),
+  };
+}
+
 // AC1 (ST-001): intake boundary. Loads the pam.mpa.* settings, ensures the intake tables and
 // hands one email to receiveMpaEmail. Used by the mail-transport entry point (mpaIntakeCli.ts).
 // ST-003 AC4/AC5 (FR-MPA-02, PF-02, ST-008): the request is routed inside the creation transaction
@@ -391,18 +604,24 @@ export async function processMpaIntakeMessage(
   const routingSettings = readMpaRoutingSettings(env);
   const email = parseMpaIntakeMessage(raw);
   const details = parseMpaRoutingDetails(raw);
+  const requestDetails = parseMpaRequestDetails(raw);
   const pending: OutgoingEmail[] = [];
   const db = new DatabaseSync(dbPath);
   let result: MpaIntakeResult;
   try {
     ensureMpaIntakeSchema(db);
     result = receiveMpaEmail(db, settings, email, new Date(), matchGrantFound(email), (requestId) => {
-      const routing = routePaymentRequest(
-        db,
-        requestId,
-        resolveRoutingInput(db, details, new Date()),
-        routingSettings
-      );
+      // ST-012 criterion 5: the intake details and the initial routing are recorded as field changes.
+      const routing = withRequestChanges(db, requestId, 'System', new Date().toISOString(), () => {
+        storeRequestedAmount(db, requestId, details.requestedAmount);
+        storeRequestDetails(db, requestId, requestDetails);
+        return routePaymentRequest(
+          db,
+          requestId,
+          resolveRoutingInput(db, details, new Date()),
+          routingSettings
+        );
+      });
       pending.push(...routing.emails);
     });
   } finally {
@@ -410,18 +629,22 @@ export async function processMpaIntakeMessage(
   }
   // The transaction has committed; only now are the routing emails sent (PF-02, N-01).
   await sendRoutingEmails(pending, mailer);
+  if (result.requestId !== null) logRoutingEmails(dbPath, result.requestId, pending, routingSettings.testMode);
   return result;
 }
 
 // ST-008 AC2/AC3 (FR-MPA-02, PF-02, BR-MPA-14): routes an existing request again (routing change). The
 // previous owners and document number stored on the request decide who is emailed. The routing is
 // committed before the emails are sent. Returns the routing status and the addresses that were notified.
+// ST-012 criterion 5: the changed fields (status, requested amount, document number, owners) are recorded in the
+// request history with the actor (automation when none is given, stored as "System").
 export async function rerouteMpaPaymentRequest(
   dbPath: string,
   requestId: number,
   raw: unknown,
   env: Record<string, string | undefined> = process.env,
-  mailer: Mailer = smtpMailer
+  mailer: Mailer = smtpMailer,
+  actor: string = 'System'
 ): Promise<{ status: 'Open' | 'Needs Routing'; recipients: string[] }> {
   if (!Number.isInteger(requestId) || requestId < 1) throw new Error('Invalid payment request.');
   const routingSettings = readMpaRoutingSettings(env);
@@ -433,7 +656,10 @@ export async function rerouteMpaPaymentRequest(
     ensureMpaIntakeSchema(db);
     db.exec('BEGIN');
     try {
-      const routing = routePaymentRequest(db, requestId, resolveRoutingInput(db, details, new Date()), routingSettings);
+      const routing = withRequestChanges(db, requestId, actor, new Date().toISOString(), () => {
+        storeRequestedAmount(db, requestId, details.requestedAmount);
+        return routePaymentRequest(db, requestId, resolveRoutingInput(db, details, new Date()), routingSettings);
+      });
       db.exec('COMMIT');
       emails = routing.emails;
       outcome = { status: routing.status, recipients: routing.recipients };
@@ -445,5 +671,6 @@ export async function rerouteMpaPaymentRequest(
     db.close();
   }
   await sendRoutingEmails(emails, mailer);
+  logRoutingEmails(dbPath, requestId, emails, routingSettings.testMode);
   return outcome;
 }

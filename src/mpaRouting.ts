@@ -517,10 +517,12 @@ export function routePaymentRequest(
     return { status: 'Needs Routing', recipients: [], emails };
   }
 
-  db.prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT) VALUES (?, ?, ?)').run(
+  // ST-012 criterion 5: routing is an automation step, so its actor is stored as "System".
+  db.prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR) VALUES (?, ?, ?, ?)').run(
     requestId,
     'Request is Routed',
-    nowIso
+    nowIso,
+    'System'
   );
 
   const recipients = selectAssignmentRecipients(
