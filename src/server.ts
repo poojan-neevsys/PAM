@@ -23,7 +23,7 @@ import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SC
 import { htmlPage, homeShell, contactsShell, PAM_CSS } from './layout';
 import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
-import { PaymentRequestsQueue, QUEUE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
+import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
 import type { QueueFilters } from './PaymentRequestsQueue';
 import { PaymentRequestDetail, parseDetailTab } from './PaymentRequestDetail';
 import { readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
@@ -340,7 +340,8 @@ export function createServer(
                 : '',
           })
         );
-        return send(200, homeShell(`Payment Request ${row.requestNumber}`, page));
+        // ST-011 AC2: every action ends on this page, so it also tells open queues to refresh.
+        return send(200, homeShell(`Payment Request ${row.requestNumber}`, page, `<script>${QUEUE_CHANGE_SCRIPT}</script>`));
       }
 
       // ST-017 (FR-MPA-08, N-04): Approve, Reject or Cancel a payment request. The actor is the signed-in user; the
