@@ -1,4 +1,5 @@
 import type { PaymentQueueRow } from './contactStore';
+import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
 
 // ST-010 (FR-MPA-03): Payment Requests Queue at Home -> Payment Requests.
 
@@ -52,16 +53,29 @@ export function formatEtDateTime(value: string): string {
   return `${part('month')}/${part('day')}/${part('year')} ${part('hour')}:${part('minute')} ${part('dayPeriod').toUpperCase()} ET`;
 }
 
-// ST-010 AC1 / BR-MPA-40: tab membership. The approved queue-status (membership) rules for Active, Needs
-// Routing, Overdue, Due in 1 Day and Archive were not supplied with the story, so no request is placed in a tab
-// yet. Until the approved rules are added here, every tab count is 0, tabs are hidden and no rows are listed.
-// Do not add heuristic classifications here.
-// Blocked: approved tab-membership rules are missing (AB#ST-010, criterion 1).
+// ST-010 AC1 / BR-MPA-40: tab membership. The approved queue-status rules were not supplied with the story, so these
+// are the plainest rules the stored data gives (AB#ST-010 criterion 1; assumption, to be confirmed by the BA):
+// - Archive: a decision is recorded (Decision columns are filled).
+// - Active: undecided (no decision recorded).
+// - Needs Routing, Overdue, Due in 1 Day: undecided and carrying the matching BR-MPA-70 tag (AB#ST-025 criteria 1-3).
 export function inQueueTab(tab: QueueTab, r: PaymentQueueRow, nowMs: number): boolean {
-  void tab;
-  void r;
   void nowMs;
-  return false;
+  const decided = r.decision.trim() !== '';
+  const tags = r.alertTags ?? [];
+  switch (tab) {
+    case 'archive':
+      return decided;
+    case 'active':
+      return !decided;
+    case 'needsRouting':
+      return !decided && tags.includes(PMT_REQ_TAGS.needsRouting);
+    case 'overdue':
+      return !decided && tags.includes(PMT_REQ_TAGS.overdue);
+    case 'dueSoon':
+      return !decided && tags.includes(PMT_REQ_TAGS.dueSoon);
+    default:
+      return false;
+  }
 }
 
 // ST-010 AC4: filters. The Archive-only decision filters apply to the Archive tab only.
@@ -75,7 +89,7 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
     (f.gsModule === '' || r.gsModule === f.gsModule) &&
     (f.gms === '' || r.gms.split(', ').includes(f.gms)) &&
     (f.gmo === '' || r.gmo.split(', ').includes(f.gmo)) &&
-    (f.alert === '' || r.alert === f.alert) &&
+    (f.alert === '' || r.alert === f.alert || (r.alertTags ?? []).includes(f.alert)) &&
     (tab !== 'archive' ||
       ((f.decision === '' || r.decision === f.decision) &&
         (f.decisionBy === '' || r.decisionBy === f.decisionBy) &&
@@ -167,7 +181,7 @@ export function PaymentRequestsQueue({
         <FilterSelect name="gsModule" label="GMM/MGM" value={filters.gsModule} items={options(rows.map((r) => r.gsModule))} />
         <FilterSelect name="gms" label="GMS" value={filters.gms} items={options(rows.flatMap((r) => r.gms.split(', ')))} />
         <FilterSelect name="gmo" label="GMO" value={filters.gmo} items={options(rows.flatMap((r) => r.gmo.split(', ')))} />
-        <FilterSelect name="alert" label="Alert" value={filters.alert} items={options(rows.map((r) => r.alert))} />
+        <FilterSelect name="alert" label="Alert" value={filters.alert} items={options(rows.flatMap((r) => paymentRequestAlertList(r)))} />
         {archive && (
           <>
             <FilterSelect name="decision" label="Decision" value={filters.decision} items={options(rows.map((r) => r.decision))} />
@@ -199,7 +213,7 @@ export function PaymentRequestsQueue({
               shown.map((r) => (
                 <tr key={r.id}>
                   <td><a href={`/payment-requests/${r.id}`}>{r.requestNumber}</a></td>
-                  <td>{r.alert !== '' && <span className="badge">{r.alert}</span>}</td>
+                  <td>{paymentRequestAlertList(r).map((a) => <span key={a} className="badge">{a}</span>)}</td>
                   <td>{r.fain}</td>
                   <td>{r.recipient}</td>
                   <td>{formatEtDateTime(r.receivedDate)}</td>
