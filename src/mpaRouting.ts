@@ -55,7 +55,12 @@ export interface RoutingAssignment {
   endDate: string;
   // ST-025 / BR-MPA-10: true when the assignment is a primary assignment (isPrimaryAssignment in contactStore).
   primary: boolean;
+  // grant_assignment.source: only "GMM User Primary Assignment" or "PAM" can make an owner (BR-MPA-11).
+  source: string;
 }
+
+// AB#ST-007, criterion 1 (BR-MPA-11): the assignment sources that can make an owner.
+export const OWNER_ASSIGNMENT_SOURCES: readonly string[] = ['GMM User Primary Assignment', 'PAM'];
 
 const normalizeEmail = (e: string): string => e.trim().toLowerCase();
 
@@ -92,6 +97,8 @@ export function computeOwnerEmails(
   const grantOwners = assignments
     // BR-MPA-10: only primary GMS / GMO assignments are owners.
     .filter((a) => a.primary === true)
+    // AB#ST-007, criterion 1 (BR-MPA-11): only GrantSolutions primary assignments or PAM assignments.
+    .filter((a) => OWNER_ASSIGNMENT_SOURCES.includes((a.source ?? '').trim()))
     .filter((a) => parseRoles(a.role).some((r) => r === 'GMS' || r === 'GMO'))
     .filter((a) => a.email.trim() !== '' && isActiveAssignment({ active: true, startDate: a.startDate, endDate: a.endDate }, today))
     .map((a) => a.email);
@@ -429,34 +436,91 @@ export function findGrantIdByDocumentNumber(db: DatabaseSync, documentNumber: st
   return row ? Number(row.grantId) : null;
 }
 
+// AB#ST-007, criteria 1 and 3 (BR-MPA-10, split FAIN): the PMS document number summary of a parsed document number.
+// Each row is a grant of the summary (grant_record: FAIN and grant program). The summary is the document number ->
+// grant mapping PAM holds (budgets, alerts, FFR reports and grants loaded from Upstream). A split FAIN gives two (or
+// more) rows; their owners are combined by the caller. Rows come in grant ID order.
+export interface DocumentNumberSummaryGrant {
+  grantId: number;
+  fain: string;
+  grantProgram: string;
+}
+
+export function findDocumentNumberSummary(db: DatabaseSync, documentNumber: string): DocumentNumberSummaryGrant[] {
+  const doc = documentNumber.trim();
+  if (doc === '') return [];
+  const tables = ['grant_document_budget', 'grant_alert', 'grant_ffr_report', 'grant_upstream_document'].filter((t) =>
+    tableExists(db, t)
+  );
+  if (tables.length === 0 || !tableExists(db, 'grant_record')) return [];
+  const sql = tables
+    .map((t) => `SELECT grant_id AS grantId FROM ${t} WHERE document_number = ?`)
+    .join(' UNION ');
+  const rows = db
+    .prepare(
+      `SELECT id AS grantId, fain AS fain, grant_program AS grantProgram FROM grant_record WHERE id IN (${sql}) ORDER BY id`
+    )
+    .all(...tables.map(() => doc)) as unknown as { grantId: number; fain: string; grantProgram: string | null }[];
+  return rows.map((r) => ({ grantId: Number(r.grantId), fain: r.fain, grantProgram: r.grantProgram ?? '' }));
+}
+
+// AB#ST-007, criterion 3 (BR-MPA-10, split FAIN): every grant of the document number summary, in grant ID order.
+export function findGrantIdsByDocumentNumber(db: DatabaseSync, documentNumber: string): number[] {
+  return findDocumentNumberSummary(db, documentNumber).map((g) => g.grantId);
+}
+
+function tableColumns(db: DatabaseSync, table: string): Set<string> {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+  return new Set(rows.map((r) => r.name));
+}
+
 // BR-MPA-10 (FR-MPA-02): the grant's assignments with the primary flag, as computeOwnerEmails expects them.
+// grant_assignment.source is read when the column exists (ContactStore adds it); when it is absent the source is
+// empty, so the assignment is not an owner (BR-MPA-11 accepts only GrantSolutions primary or PAM sources).
 export function loadGrantOwnerAssignments(db: DatabaseSync, grantId: number): RoutingAssignment[] {
   if (!tableExists(db, 'grant_assignment')) return [];
+  const sourceSql = tableColumns(db, 'grant_assignment').has('source') ? 'source' : "'' AS source";
   const rows = db
-    .prepare('SELECT role, email, start_date AS startDate, end_date AS endDate FROM grant_assignment WHERE grant_id = ? ORDER BY id')
-    .all(grantId) as unknown as { role: string; email: string; startDate: string; endDate: string }[];
+    .prepare(
+      `SELECT role, email, start_date AS startDate, end_date AS endDate, ${sourceSql} FROM grant_assignment WHERE grant_id = ? ORDER BY id`
+    )
+    .all(grantId) as unknown as { role: string; email: string; startDate: string; endDate: string; source: string | null }[];
   return rows.map((r) => ({
     role: r.role,
     email: r.email,
     startDate: r.startDate,
     endDate: r.endDate,
     primary: isPrimaryAssignment(r.role),
+    source: r.source ?? '',
   }));
 }
 
-// BR-MPA-10 (FR-MPA-02): the active Payment Review Inboxes of a grant program, read from the
-// payment_review_inbox table (grant_program, email, start_date, end_date) when that table exists.
+// BR-MPA-12 (FR-MPA-02, R20.1): reads the active flag of a payment review inbox. Accepts 1/true/Y/Yes/Active.
+function isFlagOn(value: unknown): boolean {
+  if (typeof value === 'number' || typeof value === 'bigint') return Number(value) === 1;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') return ['1', 'true', 'y', 'yes', 'active'].includes(value.trim().toLowerCase());
+  return false;
+}
+
+// BR-MPA-10 / BR-MPA-12 (FR-MPA-02): the active Payment Review Inboxes of a grant program, read from the
+// payment_review_inbox table (grant_program, email, start_date, end_date and, when present, active).
+// An inbox is used only when its active flag is on (when the table has one) and its dates include today.
 // Without a grant program, or without the table, no inbox is added.
 export function loadProgramInboxEmails(db: DatabaseSync, grantProgram: string, today: Date): string[] {
   const program = grantProgram.trim();
   if (program === '' || !tableExists(db, 'payment_review_inbox')) return [];
+  const hasActive = tableColumns(db, 'payment_review_inbox').has('active');
+  const activeSql = hasActive ? ', active AS active' : '';
   const rows = db
     .prepare(
-      'SELECT email, start_date AS startDate, end_date AS endDate FROM payment_review_inbox WHERE grant_program = ? ORDER BY rowid'
+      `SELECT email, start_date AS startDate, end_date AS endDate${activeSql} FROM payment_review_inbox WHERE grant_program = ? ORDER BY rowid`
     )
-    .all(program) as unknown as { email: string; startDate: string; endDate: string }[];
+    .all(program) as unknown as { email: string; startDate: string; endDate: string; active?: unknown }[];
   return rows
-    .filter((r) => r.email.trim() !== '' && isActiveAssignment({ active: true, startDate: r.startDate, endDate: r.endDate }, today))
+    .filter((r) => r.email.trim() !== '')
+    // BR-MPA-12: an inbox whose active flag is off is never used. Without an active column, dates alone decide.
+    .filter((r) => isActiveAssignment({ active: hasActive ? isFlagOn(r.active) : true, startDate: r.startDate, endDate: r.endDate }, today))
     .map((r) => r.email);
 }
 
@@ -524,12 +588,24 @@ export function storeUpstreamGrant(db: DatabaseSync, grant: UpstreamGrant, docum
     grantId = Number(inserted.lastInsertRowid);
   }
   const findAssignment = db.prepare('SELECT id FROM grant_assignment WHERE grant_id = ? AND role = ? AND name = ?');
-  const addAssignment = db.prepare(
-    'INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  // AB#ST-007, criterion 1 (BR-MPA-11): assignments loaded from Upstream are GrantSolutions assignments, so their source is
+  // stored as "GMM User Primary Assignment" (the only source that makes an owner from GrantSolutions). The column is set
+  // only when grant_assignment has it.
+  const hasSource = (db.prepare('PRAGMA table_info(grant_assignment)').all() as unknown as { name: string }[]).some(
+    (c) => c.name === 'source'
   );
+  const addAssignment = hasSource
+    ? db.prepare(
+        'INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+    : db.prepare('INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?)');
   for (const a of grant.assignments) {
     if (findAssignment.get(grantId, a.role, a.name)) continue;
-    addAssignment.run(grantId, a.role, a.name, '', a.email, a.startDate, a.endDate);
+    if (hasSource) {
+      addAssignment.run(grantId, a.role, a.name, '', a.email, a.startDate, a.endDate, 'GMM User Primary Assignment');
+    } else {
+      addAssignment.run(grantId, a.role, a.name, '', a.email, a.startDate, a.endDate);
+    }
   }
   // AB#ST-005, criterion 1: the document number the grant was loaded for, so the next lookup finds the grant in PAM.
   db.exec(
@@ -561,16 +637,29 @@ export function resolveRoutingInput(
     recipientName: details.recipientName,
     requestedAmount: details.requestedAmount,
   };
-  const grantId = loadedGrantId ?? findGrantIdByDocumentNumber(db, details.documentNumber);
-  if (grantId === null) return { ...base, grantNumber: null, owners: [] };
-  const grant = db
-    .prepare('SELECT fain, grant_program AS grantProgram FROM grant_record WHERE id = ?')
-    .get(grantId) as unknown as { fain: string; grantProgram: string | null } | undefined;
-  if (!grant) return { ...base, grantNumber: null, owners: [] };
+  // AB#ST-007, criterion 1 (BR-MPA-10): parsed document number -> PMS document number summary -> grant -> grant program.
+  const summary = findDocumentNumberSummary(db, details.documentNumber);
+  // AB#ST-007, criterion 3 (BR-MPA-11, split FAIN): the owners of every grant of the summary are combined.
+  // The loaded grant (if any) is added to the summary grants; duplicates are removed.
+  const grantIds = [...new Set([...(loadedGrantId !== null ? [loadedGrantId] : []), ...summary.map((g) => g.grantId)])];
+  const fains: string[] = [];
+  const owners: string[] = [];
+  for (const grantId of grantIds) {
+    const grant = db
+      .prepare('SELECT fain, grant_program AS grantProgram FROM grant_record WHERE id = ?')
+      .get(grantId) as unknown as { fain: string; grantProgram: string | null } | undefined;
+    if (!grant) continue;
+    fains.push(grant.fain);
+    // AB#ST-007, criterion 1 (BR-MPA-11): owners = primary GMS/GMO assignments of the grant + active inboxes of its program.
+    owners.push(
+      ...computeOwnerEmails(loadGrantOwnerAssignments(db, grantId), loadProgramInboxEmails(db, grant.grantProgram ?? '', now), now)
+    );
+  }
+  if (fains.length === 0) return { ...base, grantNumber: null, owners: [] };
   return {
     ...base,
-    grantNumber: grant.fain,
-    owners: computeOwnerEmails(loadGrantOwnerAssignments(db, grantId), loadProgramInboxEmails(db, grant.grantProgram ?? '', now), now),
+    grantNumber: fains.join(', '),
+    owners: uniqueEmails(owners),
   };
 }
 
