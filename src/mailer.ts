@@ -1,5 +1,12 @@
 import net from 'node:net';
 
+// ST-008 (N-01): file attached to an outgoing email (the original PMS email attachments).
+export interface OutgoingAttachment {
+  filename: string;
+  contentType: string;
+  content: Uint8Array;
+}
+
 export interface OutgoingEmail {
   from: { name: string; email: string };
   to: string[];
@@ -10,9 +17,14 @@ export interface OutgoingEmail {
   text: string;
   // Sanitized rich-text body (HTML part), including the bold signature.
   html?: string;
+  attachments?: OutgoingAttachment[];
 }
 
 const b64 = (s: string) => (Buffer.from(s, 'utf8').toString('base64').match(/.{1,76}/g) ?? ['']).join('\r\n');
+const b64Bytes = (bytes: Uint8Array) =>
+  (Buffer.from(bytes).toString('base64').match(/.{1,76}/g) ?? ['']).join('\r\n');
+// Header parameter values: no quotes or line breaks.
+const cleanParam = (v: string) => clean(v).replace(/"/g, '');
 
 export type Mailer = (mail: OutgoingEmail) => Promise<void>;
 
@@ -33,16 +45,14 @@ export const smtpMailer: Mailer = (mail) =>
     sock.setTimeout(15_000, () => sock.destroy(new Error('timeout')));
     const bcc = mail.bcc.some((b) => clean(b).toLowerCase() === shared.toLowerCase()) ? mail.bcc : [...mail.bcc, shared];
     const rcpts = [...mail.to, ...mail.cc, ...bcc];
-    const data = [
-      `From: ${clean(mail.from.name).replace(/[<>"]/g, '')} <${clean(mail.from.email)}>`,
-      `To: ${mail.to.map(clean).join(', ')}`,
-      ...(mail.cc.length ? [`Cc: ${mail.cc.map(clean).join(', ')}`] : []),
-      `Subject: ${clean(mail.subject)}`,
-      'MIME-Version: 1.0',
-      ...(mail.html !== undefined
+    // Body: text/plain, or multipart/alternative when HTML is present (N-01: HTML with plain-text alternative).
+    const bodyType =
+      mail.html !== undefined
+        ? 'multipart/alternative; boundary="pam-alt-boundary"'
+        : 'text/plain; charset=utf-8';
+    const bodyLines =
+      mail.html !== undefined
         ? [
-            'Content-Type: multipart/alternative; boundary="pam-alt-boundary"',
-            '',
             '--pam-alt-boundary',
             'Content-Type: text/plain; charset=utf-8',
             'Content-Transfer-Encoding: base64',
@@ -55,11 +65,37 @@ export const smtpMailer: Mailer = (mail) =>
             b64(mail.html),
             '--pam-alt-boundary--',
           ]
+        : [mail.text.replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..')];
+    // ST-008 (N-01): attachments make the message multipart/mixed; the body becomes its first part.
+    const attachments = mail.attachments ?? [];
+    const attachmentLines = attachments.flatMap((a) => [
+      '--pam-mixed-boundary',
+      `Content-Type: ${cleanParam(a.contentType) || 'application/octet-stream'}; name="${cleanParam(a.filename)}"`,
+      `Content-Disposition: attachment; filename="${cleanParam(a.filename)}"`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      b64Bytes(a.content),
+    ]);
+    const messageLines =
+      attachments.length === 0
+        ? [`Content-Type: ${bodyType}`, '', ...bodyLines]
         : [
-            'Content-Type: text/plain; charset=utf-8',
+            'Content-Type: multipart/mixed; boundary="pam-mixed-boundary"',
             '',
-            mail.text.replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..'),
-          ]),
+            '--pam-mixed-boundary',
+            `Content-Type: ${bodyType}`,
+            '',
+            ...bodyLines,
+            ...attachmentLines,
+            '--pam-mixed-boundary--',
+          ];
+    const data = [
+      `From: ${clean(mail.from.name).replace(/[<>"]/g, '')} <${clean(mail.from.email)}>`,
+      `To: ${mail.to.map(clean).join(', ')}`,
+      ...(mail.cc.length ? [`Cc: ${mail.cc.map(clean).join(', ')}`] : []),
+      `Subject: ${clean(mail.subject)}`,
+      'MIME-Version: 1.0',
+      ...messageLines,
     ].join('\r\n');
     const steps = [
       ...[`EHLO pam`, `MAIL FROM:<${clean(mail.from.email)}>`, ...rcpts.map((r) => `RCPT TO:<${clean(r)}>`), 'DATA'],

@@ -1,0 +1,489 @@
+import { DatabaseSync } from 'node:sqlite';
+import type { Mailer, OutgoingAttachment, OutgoingEmail } from './mailer';
+import { isActiveAssignment, isPrimaryAssignment, parseRoles } from './contactStore';
+
+// ST-008 (FR-MPA-02, PF-02, BR-MPA-10 to 14, N-01): routing of a payment request to its owners and the
+// "You Have a Payment Request Assignment" email. The routing is run by the caller; this module does not
+// open a transaction, so it can run inside the caller's transaction.
+
+export interface MpaRoutingSettings {
+  // pam.mpa.deadLetterMailbox (PAM_MPA_DEAD_LETTER_MAILBOX): receives "Unable to Process" emails.
+  deadLetterMailbox: string;
+  // PAM_MPA_NO_REPLY_ADDRESS: From address of every MPA email (display name "No Reply").
+  noReplyAddress: string;
+  // PAM_MPA_DECISION_ADDRESS: target of the Approve / Reject / Cancel links (N-02).
+  decisionAddress: string;
+  // PAM_BASE_URL: base of the link that lets the owner view the request (no trailing slash).
+  baseUrl: string;
+  // N-01 test mode: on outside production (NODE_ENV), the same rule as the other PAM emails (ST-019 AC2).
+  testMode: boolean;
+  // PAM_EMAIL_ADMINS: the test list. While test mode is on, every MPA email goes only to these addresses.
+  testRecipients: string[];
+}
+
+export function readMpaRoutingSettings(
+  env: Record<string, string | undefined> = process.env
+): MpaRoutingSettings {
+  return {
+    deadLetterMailbox: (env.PAM_MPA_DEAD_LETTER_MAILBOX ?? '').trim(),
+    noReplyAddress: (env.PAM_MPA_NO_REPLY_ADDRESS ?? '').trim(),
+    decisionAddress: (env.PAM_MPA_DECISION_ADDRESS ?? '').trim(),
+    baseUrl: (env.PAM_BASE_URL ?? '').trim().replace(/\/+$/, ''),
+    testMode: (env.NODE_ENV ?? '').trim().toLowerCase() !== 'production',
+    testRecipients: uniqueEmails((env.PAM_EMAIL_ADMINS ?? '').split(/[;,]/)),
+  };
+}
+
+// N-01 test mode: returns the addresses that receive a mail built for `list`. With test mode on, that is the
+// test list only. Refuses (throws) when test mode is on without a test list, so no MPA mail reaches real owners.
+function mailTargets(list: readonly string[], settings: MpaRoutingSettings): string[] {
+  if (!settings.testMode) return uniqueEmails(list);
+  if (settings.testRecipients.length === 0) {
+    throw new Error('Test mode is on but no test address is configured.');
+  }
+  return uniqueEmails(settings.testRecipients);
+}
+
+// A grant assignment as stored in grant_assignment (GrantSolutions or PAM source).
+export interface RoutingAssignment {
+  role: string;
+  email: string;
+  startDate: string;
+  endDate: string;
+  // ST-025 / BR-MPA-10: true when the assignment is a primary assignment (isPrimaryAssignment in contactStore).
+  primary: boolean;
+}
+
+const normalizeEmail = (e: string): string => e.trim().toLowerCase();
+
+// Trimmed, case-insensitive unique addresses in their first-seen order; empty entries are dropped.
+export function uniqueEmails(list: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const email = raw.trim();
+    const key = normalizeEmail(email);
+    if (key === '' || seen.has(key)) continue;
+    seen.add(key);
+    out.push(email);
+  }
+  return out;
+}
+
+// ASSIGNED_EMAILS is stored as a semicolon list.
+export function parseAssignedEmails(stored: string | null | undefined): string[] {
+  return uniqueEmails((stored ?? '').split(';'));
+}
+
+export function joinAssignedEmails(emails: readonly string[]): string {
+  return uniqueEmails(emails).join(';');
+}
+
+// BR-MPA-10/11 (FR-MPA-02): owners = active primary GMS and GMO assignments of the grant
+// plus every active payment review inbox of the grant program (inboxEmails).
+export function computeOwnerEmails(
+  assignments: readonly RoutingAssignment[],
+  inboxEmails: readonly string[],
+  today: string | Date = new Date()
+): string[] {
+  const grantOwners = assignments
+    // BR-MPA-10: only primary GMS / GMO assignments are owners.
+    .filter((a) => a.primary === true)
+    .filter((a) => parseRoles(a.role).some((r) => r === 'GMS' || r === 'GMO'))
+    .filter((a) => a.email.trim() !== '' && isActiveAssignment({ active: true, startDate: a.startDate, endDate: a.endDate }, today))
+    .map((a) => a.email);
+  return uniqueEmails([...grantOwners, ...inboxEmails]);
+}
+
+// BR-MPA-14 (FR-MPA-02 AC2, PF-02): on re-route, if the document number changed or there were no owners
+// before, every owner is emailed; otherwise only owners that were added.
+export function selectAssignmentRecipients(
+  previous: { owners: readonly string[]; documentNumber: string },
+  current: { owners: readonly string[]; documentNumber: string }
+): string[] {
+  const owners = uniqueEmails(current.owners);
+  if (previous.owners.length === 0 || previous.documentNumber.trim() !== current.documentNumber.trim()) {
+    return owners;
+  }
+  const before = new Set(previous.owners.map(normalizeEmail));
+  return owners.filter((o) => !before.has(normalizeEmail(o)));
+}
+
+const escapeHtml = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+// Values of the request and of the original PMS email that the assignment email shows.
+export interface AssignmentEmailDetails {
+  paymentRequestId: string;
+  receivedDate: string;
+  dueDate: string;
+  grantNumber: string;
+  documentNumber: string;
+  recipientName: string;
+  requestedAmount: string;
+  original: {
+    from: string;
+    sent: string;
+    to: string;
+    cc: string;
+    subject: string;
+    text: string;
+  };
+  // Attachments of the original PMS email kept with the request (ST-001 AC2).
+  attachments: OutgoingAttachment[];
+}
+
+// ST-008 (PF-02 / N-01): "A decision is due within three (3) business days." Business days are Monday to Friday;
+// no holiday calendar is defined in this repository, so holidays are not skipped.
+export function addBusinessDays(start: Date, days: number): Date {
+  const d = new Date(start.getTime());
+  let left = days;
+  while (left > 0) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const weekday = d.getUTCDay();
+    if (weekday !== 0 && weekday !== 6) left -= 1;
+  }
+  return d;
+}
+
+// N-01: "You Have a Payment Request Assignment for Document Number ###DocumentNumber###", from No Reply,
+// HTML with a plain-text alternative. Every value is escaped for HTML.
+export function buildAssignmentEmail(
+  d: AssignmentEmailDetails,
+  to: string,
+  settings: MpaRoutingSettings
+): OutgoingEmail {
+  const subject = `You Have a Payment Request Assignment for Document Number ${d.documentNumber}`;
+  const viewUrl = `${settings.baseUrl}/payment-requests/${encodeURIComponent(d.paymentRequestId)}`;
+  const mailto = (action: string) =>
+    `mailto:${settings.decisionAddress}?subject=${encodeURIComponent(`${action} ${d.paymentRequestId}`)}`;
+  const fields: [string, string][] = [
+    ['Payment Request ID', d.paymentRequestId],
+    ['Date Received', d.receivedDate],
+    ['Date Due By', d.dueDate],
+    ['Grant #', d.grantNumber],
+    ['Document #', d.documentNumber],
+    ['Recipient Name', d.recipientName],
+    ['Requested Amount', d.requestedAmount],
+  ];
+  const originalFields: [string, string][] = [
+    ['From', d.original.from],
+    ['Sent', d.original.sent],
+    ['To', d.original.to],
+    ['CC', d.original.cc],
+    ['Subject', d.original.subject],
+  ];
+  const introSentence =
+    'There is a PMS Payment Approval Request that has been assigned to you in the Post-Award Manager (PAM). A decision is due within three (3) business days.';
+  const actions = [
+    `Approve: ${mailto('Approve')}`,
+    `Reject: ${mailto('Reject')}`,
+    `Cancel: ${mailto('Cancel')}`,
+  ];
+  const text = [
+    'Hello,',
+    '',
+    introSentence,
+    ...fields.map(([k, v]) => `${k}: ${v}`),
+    '',
+    'Approve or Reject this request by clicking on the preceding links. The decision will be communicated to PMS and a confirmation email will be generated.',
+    'Cancel if this request was created (1) erroneously, (2) for an account in Payment Restriction, or (3) for an account on Do Not Pay status. Once a request is cancelled, no further email correspondence will be sent out. Please continue to handle the request outside of PAM until further notice.',
+    ...actions,
+    `View this request: ${viewUrl}`,
+    '',
+    'Thank you,',
+    'PAM Support Team',
+    '',
+    '----- Original email -----',
+    ...originalFields.map(([k, v]) => `${k}: ${v}`),
+    '',
+    d.original.text,
+  ].join('\n');
+  const html = [
+    '<p>Hello,</p>',
+    `<p>${escapeHtml(introSentence)}</p>`,
+    '<ul>',
+    ...fields.map(([k, v]) => `<li>${escapeHtml(k)}: ${escapeHtml(v)}</li>`),
+    '</ul>',
+    '<p>Approve or Reject this request by clicking on the preceding links. The decision will be communicated to PMS and a confirmation email will be generated.</p>',
+    '<p>Cancel if this request was created (1) erroneously, (2) for an account in Payment Restriction, or (3) for an account on Do Not Pay status. Once a request is cancelled, no further email correspondence will be sent out. Please continue to handle the request outside of PAM until further notice.</p>',
+    `<p><a href="${escapeHtml(mailto('Approve'))}">Approve</a> <a href="${escapeHtml(mailto('Reject'))}">Reject</a> <a href="${escapeHtml(mailto('Cancel'))}">Cancel</a></p>`,
+    `<p>You can view this request <a href="${escapeHtml(viewUrl)}">here</a>.</p>`,
+    '<p>Thank you,<br>PAM Support Team</p>',
+    '<hr>',
+    '<p><b>Original email</b></p>',
+    '<p>' + originalFields.map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(v)}`).join('<br>') + '</p>',
+    `<p>${escapeHtml(d.original.text)}</p>`,
+  ].join('');
+  return {
+    from: { name: 'No Reply', email: settings.noReplyAddress },
+    to: [to],
+    cc: [],
+    bcc: [],
+    subject,
+    text,
+    html,
+    attachments: d.attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content })),
+  };
+}
+
+// Dead-letter email (AC3): "[Action Required] Unable to Process Payment Request [ID]".
+export function buildDeadLetterEmail(
+  paymentRequestId: string,
+  settings: MpaRoutingSettings,
+  to: string = settings.deadLetterMailbox
+): OutgoingEmail {
+  const text = [
+    `Payment request ${paymentRequestId} could not be routed because no grant or no owner was found.`,
+    'Its status is Needs Routing. Please review the request in PAM.',
+  ].join('\n');
+  return {
+    from: { name: 'No Reply', email: settings.noReplyAddress },
+    to: [to],
+    cc: [],
+    bcc: [],
+    subject: `[Action Required] Unable to Process Payment Request ${paymentRequestId}`,
+    text,
+    html: `<p>${escapeHtml(text).replace(/\n/g, '<br>')}</p>`,
+  };
+}
+
+const EMAIL_ADDRESS_PATTERN = /^[^\s@<>,;]+@[^\s@<>,;]+$/;
+
+// ST-008 AC1 (N-01): before an assignment email is built, the view link must be an absolute http(s) URL
+// (PAM_BASE_URL) and the Approve / Reject / Cancel links must target a valid MPA_DECISION_ADDRESS.
+// Throws without echoing the value, so the routing transaction is rolled back.
+export function assertAssignmentEmailSettings(settings: MpaRoutingSettings): void {
+  let viewable = false;
+  try {
+    const url = new URL(settings.baseUrl);
+    viewable = url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    viewable = false;
+  }
+  if (!viewable) throw new Error('PAM base URL is not configured.');
+  if (!EMAIL_ADDRESS_PATTERN.test(settings.decisionAddress)) {
+    throw new Error('MPA decision address is not configured.');
+  }
+}
+
+// Routing details of a request that come with the intake message (values of the original PMS email).
+export interface MpaRoutingDetails {
+  documentNumber: string;
+  recipientName: string;
+  requestedAmount: string;
+}
+
+function tableExists(db: DatabaseSync, name: string): boolean {
+  return !!db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+}
+
+// AC1/AC3 (FR-MPA-02, PF-02): the grant of a document number, looked up in the grant data PAM already holds
+// (document numbers of budgets, alerts and FFR reports). Returns null when no grant has that document number.
+export function findGrantIdByDocumentNumber(db: DatabaseSync, documentNumber: string): number | null {
+  const doc = documentNumber.trim();
+  if (doc === '') return null;
+  const tables = ['grant_document_budget', 'grant_alert', 'grant_ffr_report'].filter((t) => tableExists(db, t));
+  if (tables.length === 0) return null;
+  const sql = tables
+    .map((t) => `SELECT grant_id AS grantId FROM ${t} WHERE document_number = ?`)
+    .join(' UNION ');
+  const row = db
+    .prepare(`${sql} ORDER BY grantId LIMIT 1`)
+    .get(...tables.map(() => doc)) as unknown as { grantId: number } | undefined;
+  return row ? Number(row.grantId) : null;
+}
+
+// BR-MPA-10 (FR-MPA-02): the grant's assignments with the primary flag, as computeOwnerEmails expects them.
+export function loadGrantOwnerAssignments(db: DatabaseSync, grantId: number): RoutingAssignment[] {
+  if (!tableExists(db, 'grant_assignment')) return [];
+  const rows = db
+    .prepare('SELECT role, email, start_date AS startDate, end_date AS endDate FROM grant_assignment WHERE grant_id = ? ORDER BY id')
+    .all(grantId) as unknown as { role: string; email: string; startDate: string; endDate: string }[];
+  return rows.map((r) => ({
+    role: r.role,
+    email: r.email,
+    startDate: r.startDate,
+    endDate: r.endDate,
+    primary: isPrimaryAssignment(r.role),
+  }));
+}
+
+// BR-MPA-10 (FR-MPA-02): the active Payment Review Inboxes of a grant program, read from the
+// payment_review_inbox table (grant_program, email, start_date, end_date) when that table exists.
+// Without a grant program, or without the table, no inbox is added.
+export function loadProgramInboxEmails(db: DatabaseSync, grantProgram: string, today: Date): string[] {
+  const program = grantProgram.trim();
+  if (program === '' || !tableExists(db, 'payment_review_inbox')) return [];
+  const rows = db
+    .prepare(
+      'SELECT email, start_date AS startDate, end_date AS endDate FROM payment_review_inbox WHERE grant_program = ? ORDER BY rowid'
+    )
+    .all(program) as unknown as { email: string; startDate: string; endDate: string }[];
+  return rows
+    .filter((r) => r.email.trim() !== '' && isActiveAssignment({ active: true, startDate: r.startDate, endDate: r.endDate }, today))
+    .map((r) => r.email);
+}
+
+// AC1-AC3 (FR-MPA-02): the routing input of a request: grant and owners found from its document number.
+// Owners are the active primary GMS / GMO assignments of the grant plus the active Payment Review Inboxes of
+// its grant program (BR-MPA-10 to 14). No grant (or no owner) gives an input that routes to Needs Routing.
+export function resolveRoutingInput(db: DatabaseSync, details: MpaRoutingDetails, now: Date = new Date()): RoutingInput {
+  const base = {
+    documentNumber: details.documentNumber,
+    recipientName: details.recipientName,
+    requestedAmount: details.requestedAmount,
+  };
+  const grantId = findGrantIdByDocumentNumber(db, details.documentNumber);
+  if (grantId === null) return { ...base, grantNumber: null, owners: [] };
+  const grant = db
+    .prepare('SELECT fain, grant_program AS grantProgram FROM grant_record WHERE id = ?')
+    .get(grantId) as unknown as { fain: string; grantProgram: string | null } | undefined;
+  if (!grant) return { ...base, grantNumber: null, owners: [] };
+  return {
+    ...base,
+    grantNumber: grant.fain,
+    owners: computeOwnerEmails(loadGrantOwnerAssignments(db, grantId), loadProgramInboxEmails(db, grant.grantProgram ?? '', now), now),
+  };
+}
+
+export interface RoutingInput {
+  // Grant number of the matched grant; null when no grant was found.
+  grantNumber: string | null;
+  documentNumber: string;
+  // Owners from computeOwnerEmails.
+  owners: readonly string[];
+  recipientName: string;
+  requestedAmount: string;
+}
+
+export interface RoutingOutcome {
+  status: 'Open' | 'Needs Routing';
+  // Owners that are emailed by this routing.
+  recipients: string[];
+  // Emails to hand to the mailer (one per recipient, or the dead-letter email).
+  emails: OutgoingEmail[];
+}
+
+// AC1-AC3 (FR-MPA-02, PF-02): stores the owners of the request, writes "Request is Routed" and builds the
+// assignment emails. Without a grant or without owners the request is Needs Routing and only the
+// dead-letter email is built. Call inside the transaction that created the request; send the emails after it commits.
+export function routePaymentRequest(
+  db: DatabaseSync,
+  requestId: number,
+  input: RoutingInput,
+  settings: MpaRoutingSettings,
+  now: Date = new Date()
+): RoutingOutcome {
+  if (settings.noReplyAddress === '') throw new Error('MPA no-reply address is not configured.');
+  const row = db
+    .prepare(
+      `SELECT r.REQUEST_REF AS ref, r.RECEIVED_AT AS receivedAt, r.DUE_AT AS dueAt,
+              r.ASSIGNED_EMAILS AS assigned, r.ROUTED_DOCUMENT_NUMBER AS routedDocument,
+              e.FROM_ADDRESS AS fromAddress, e.TO_ADDRESSES AS toAddresses, e.CC_ADDRESSES AS ccAddresses,
+              e.SUBJECT AS subject, e.BODY_TEXT AS bodyText, e.RECEIVED_AT AS sentAt
+       FROM PAM_WF_PAYMENT_REQUEST r
+       JOIN PAM_EMAIL_RECEIVED e ON e.ID = r.EMAIL_RECEIVED_ID
+       WHERE r.ID = ?`
+    )
+    .get(requestId) as unknown as
+    | {
+        ref: string | null;
+        receivedAt: string;
+        dueAt: string | null;
+        assigned: string | null;
+        routedDocument: string | null;
+        fromAddress: string;
+        toAddresses: string;
+        ccAddresses: string;
+        subject: string;
+        bodyText: string;
+        sentAt: string;
+      }
+    | undefined;
+  if (!row) throw new Error('Payment request not found.');
+
+  const paymentRequestId = row.ref ?? '';
+  const documentNumber = input.documentNumber.trim();
+  const owners = uniqueEmails(input.owners);
+  const routable = input.grantNumber !== null && owners.length > 0;
+  const nowIso = now.toISOString();
+  // ST-008 (PF-02): the due date is three business days after receipt; kept once it is set.
+  const dueAt = row.dueAt ?? addBusinessDays(new Date(row.receivedAt), 3).toISOString();
+  // ST-008 AC1 (N-01): a routed request sends assignment emails, so the view and decision links must be valid first.
+  if (routable) assertAssignmentEmailSettings(settings);
+  // AC3 (FR-MPA-02): without a grant or owner the dead-letter email is the required notice, so its mailbox must be set.
+  if (!routable && settings.deadLetterMailbox === '') {
+    throw new Error('MPA dead-letter mailbox is not configured.');
+  }
+
+  db.prepare(
+    'UPDATE PAM_WF_PAYMENT_REQUEST SET STATUS = ?, ASSIGNED_EMAILS = ?, ROUTED_DOCUMENT_NUMBER = ?, DUE_AT = ? WHERE ID = ?'
+  ).run(
+    routable ? 'Open' : 'Needs Routing',
+    routable ? joinAssignedEmails(owners) : '',
+    documentNumber,
+    dueAt,
+    requestId
+  );
+
+  if (!routable) {
+    const emails = mailTargets([settings.deadLetterMailbox], settings).map((to) =>
+      buildDeadLetterEmail(paymentRequestId, settings, to)
+    );
+    return { status: 'Needs Routing', recipients: [], emails };
+  }
+
+  db.prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT) VALUES (?, ?, ?)').run(
+    requestId,
+    'Request is Routed',
+    nowIso
+  );
+
+  const recipients = selectAssignmentRecipients(
+    { owners: parseAssignedEmails(row.assigned), documentNumber: row.routedDocument ?? '' },
+    { owners, documentNumber }
+  );
+  // ST-001 AC2 / ST-008 N-01: the attachments of the original PMS email kept with this request.
+  const attachments = db
+    .prepare(
+      `SELECT a.FILE_NAME AS filename, a.CONTENT_TYPE AS contentType, a.CONTENT AS content
+       FROM PAM_WF_PAYMENT_REQUEST_ATTACHMENT l
+       JOIN PAM_EMAIL_RECEIVED_ATTACHMENT a ON a.ID = l.EMAIL_RECEIVED_ATTACHMENT_ID
+       WHERE l.REQUEST_ID = ?
+       ORDER BY a.ID`
+    )
+    .all(requestId) as unknown as { filename: string; contentType: string; content: Uint8Array }[];
+  const details: AssignmentEmailDetails = {
+    paymentRequestId,
+    receivedDate: row.receivedAt.slice(0, 10),
+    dueDate: dueAt.slice(0, 10),
+    grantNumber: input.grantNumber ?? '',
+    documentNumber,
+    recipientName: input.recipientName,
+    requestedAmount: input.requestedAmount,
+    original: {
+      from: row.fromAddress,
+      sent: row.sentAt,
+      to: row.toAddresses,
+      cc: row.ccAddresses,
+      subject: row.subject,
+      text: row.bodyText,
+    },
+    attachments,
+  };
+  // N-01: no email when there is nobody new to notify; otherwise one email per target (the test list in test mode).
+  const targets = recipients.length === 0 ? [] : mailTargets(recipients, settings);
+  return {
+    status: 'Open',
+    recipients,
+    emails: targets.map((to) => buildAssignmentEmail(details, to, settings)),
+  };
+}
+
+// Sends the emails built by routePaymentRequest, in order, through the mailer.
+export async function sendRoutingEmails(emails: readonly OutgoingEmail[], mailer: Mailer): Promise<void> {
+  for (const email of emails) {
+    await mailer(email);
+  }
+}
