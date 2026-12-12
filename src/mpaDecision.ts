@@ -5,17 +5,30 @@ import { ContactStore } from './contactStore';
 import {
   ensureMpaIntakeSchema,
   extractAddress,
+  htmlBodyToText,
+  parseMpaIntakeMessage,
   parseMpaRequestDetails,
   parseMpaRoutingDetails,
+  readMpaIntakeSettings,
+  recordPaymentRequestReply,
   rerouteMpaPaymentRequest,
+  senderDomain,
   storeRequestDetails,
   storeRequestedAmount,
   withRequestChanges,
 } from './mpaIntake';
-import { findGrantIdByDocumentNumber, mailTargets, parseAssignedEmails, readMpaRoutingSettings, uniqueEmails } from './mpaRouting';
+import {
+  DECISION_KEY_LABEL,
+  findGrantIdByDocumentNumber,
+  mailTargets,
+  parseAssignedEmails,
+  readMpaRoutingSettings,
+  uniqueEmails,
+} from './mpaRouting';
 import type { MpaRoutingSettings } from './mpaRouting';
 import {
   assertStoredRequestStatus,
+  isDecidedRequest,
   isReturnOfFundsRequestReason,
   RETURN_OF_FUNDS_OPTIONS,
   RETURN_OF_FUNDS_REMAINING_STEPS,
@@ -102,6 +115,30 @@ function readRequestActionFacts(db: DatabaseSync, requestId: number, decision: s
     .get(requestId) as unknown as { status: string; requestReason: string; requestedAmount: string; dueAt: string } | undefined;
   if (!row) throw new Error('Payment request not found.');
   return { ...row, decision, nowMs };
+}
+
+// AB#ST-022, criterion 2 (AC4, BR-MPA-32): a SQLite lock conflict (busy or locked, including a failed read-to-write
+// upgrade of a transaction). A parallel decision can cause it, so the caller re-reads the request state before it decides.
+export function isSqliteLockConflict(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const e = err as { errcode?: unknown; message?: unknown };
+  // SQLITE_BUSY (5) and SQLITE_LOCKED (6), also when given as extended result codes (low byte).
+  if (typeof e.errcode === 'number' && [5, 6].includes(e.errcode & 0xff)) return true;
+  return typeof e.message === 'string' && /database (table )?is locked|SQLITE_BUSY|SQLITE_LOCKED/i.test(e.message);
+}
+
+// AB#ST-022, criterion 2: true when the stored status of the request is a decided status. Used after a lock conflict.
+// A read that hits a lock too is not treated as decided, so the original error is reported.
+function isRequestStatusDecidedOn(db: DatabaseSync, requestId: number): boolean {
+  try {
+    const row = db
+      .prepare("SELECT COALESCE(STATUS, '') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?")
+      .get(requestId) as unknown as { status: string } | undefined;
+    return row !== undefined && isDecidedRequest({ status: row.status, decision: '' });
+  } catch (err) {
+    if (isSqliteLockConflict(err)) return false;
+    throw err;
+  }
 }
 
 // The signed-in user who decides. The caller takes it from the authenticated request, never from the request body.
@@ -627,7 +664,10 @@ export async function recordPaymentRequestDecision(
     let email: OutgoingEmail | undefined;
     // ST-028 AC1-AC4 (PERM-17 to PERM-19): the request state is refused before any email is prepared, so a refused
     // decision is always reported as not allowed (the same check runs again inside the transaction below).
-    if (!requestActionAllowed(decision, readRequestActionFacts(db, requestId, visibleRow.decision, now.getTime()))) {
+    const precheckFacts = readRequestActionFacts(db, requestId, visibleRow.decision, now.getTime());
+    if (!requestActionAllowed(decision, precheckFacts)) {
+      // AB#ST-022, criterion 2 (AC4, BR-MPA-32): a later decision made in PAM on a decided request gets N-05.
+      if (isRequestDecided(precheckFacts)) await notifyAlreadySubmitted(requestRef, actorEmail, env, mailer, source);
       throw new Error('Action not allowed.');
     }
 
@@ -662,12 +702,28 @@ export async function recordPaymentRequestDecision(
     // ST-017 AC1 / BR-MPA-28: the decision is stored with its source, user, time and PMS amounts, and its history event.
     // The decision email is queued in the same transaction, so a saved decision always has its email in the outbox.
     let outboxRowId: number | undefined;
-    db.exec('BEGIN');
+    let decidedMeanwhile = false;
+    // AB#ST-022, criterion 2 (AC4): after a lock conflict (busy, or a failed read-to-write upgrade) the request is re-read.
+    // When a parallel decision has decided it, the sender of this decision gets N-05 (in PAM) and nothing is written.
+    const answerIfDecidedMeanwhile = async (err: unknown): Promise<void> => {
+      if (isSqliteLockConflict(err) && isRequestStatusDecidedOn(db, requestId)) decidedMeanwhile = true;
+      if (decidedMeanwhile) await notifyAlreadySubmitted(requestRef, actorEmail, env, mailer, source);
+    };
+    try {
+      db.exec('BEGIN');
+    } catch (err) {
+      await answerIfDecidedMeanwhile(err);
+      if (decidedMeanwhile) throw new Error('Action not allowed.');
+      throw err;
+    }
     try {
       // ST-028 (PERM-17 to PERM-19), criteria 1-4: the state is checked on the server inside the transaction, before any
       // write. A refused action changes nothing and is rolled back.
       const facts = readRequestActionFacts(db, requestId, visibleRow.decision, now.getTime());
-      if (!requestActionAllowed(decision, facts)) throw new Error('Action not allowed.');
+      if (!requestActionAllowed(decision, facts)) {
+        decidedMeanwhile = isRequestDecided(facts);
+        throw new Error('Action not allowed.');
+      }
       const previous = (db.prepare('SELECT COALESCE(STATUS, \'\') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?').get(requestId) as unknown as { status: string } | undefined)?.status ?? '';
       // AB#ST-030, criteria 1-2: decision snapshot (PMS totals) and source, written in the same transaction.
       storeDecisionSnapshot(db, requestId, status, source, user, nowIso, row.documentNumber ?? '');
@@ -681,6 +737,12 @@ export async function recordPaymentRequestDecision(
       db.prepare(
         'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
       ).run(requestId, 'Request Changed', nowIso, user, 'Status', previous, status);
+      // AB#ST-022, criterion 3 (AC5): a rejection made by email records the reason "Decision via email".
+      if (source === DECISION_SOURCE_EMAIL && decision === 'Reject') {
+        db.prepare(
+          'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).run(requestId, 'Request Changed', nowIso, user, 'Reason', '', EMAIL_REJECTION_REASON);
+      }
       if (email) {
         const queued = db
           .prepare("INSERT INTO pam_email_outbox (payload, state, created_at) VALUES (?, 'pending', ?)")
@@ -690,6 +752,9 @@ export async function recordPaymentRequestDecision(
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');
+      // AB#ST-022, criterion 2 (AC4): the request was decided by a parallel decision after the pre-check.
+      await answerIfDecidedMeanwhile(err);
+      if (decidedMeanwhile) throw new Error('Action not allowed.');
       throw err;
     }
     outboxId = outboxRowId;
@@ -704,9 +769,13 @@ export async function recordPaymentRequestDecision(
   // ST-017 AC1: send the decision email now (and retry any earlier ones). Logging happens after each send.
   await retryPendingDecisionEmails(dbPath, mailer, env);
   const check = new DatabaseSync(dbPath);
-  let stillPending = false;
+  let stillPending = true;
   try {
     stillPending = check.prepare('SELECT 1 AS x FROM pam_email_outbox WHERE id = ?').get(outboxId) !== undefined;
+  } catch (err) {
+    // The decision is already committed, so a lock conflict here must not look like a refused decision. Its email
+    // state is unknown; it is reported as pending and the outbox retries it.
+    if (!isSqliteLockConflict(err)) throw err;
   } finally {
     check.close();
   }
@@ -718,9 +787,8 @@ export async function recordPaymentRequestDecision(
 
 // AB#ST-030, criterion 2 (BR-MPA-29): a decision made from an email reply is stored with source "Email". The same
 // checks, transaction and decision email as a decision made in PAM apply. Not shown on screen.
-// Entry point for the email-reply path. BLOCKED: the repository has no inbound handler that reads an email reply as
-// an Approve/Reject action (the intake in mpaIntake.ts only creates requests, and mpaDecisionCli.ts is retired). The
-// rule that maps a reply to an action is not in the story, so this function has no caller yet.
+// Records a decision that came in as an email reply. Called by processMpaDecisionEmail after the sender, intake and key
+// checks have passed.
 export async function recordEmailReplyDecision(
   dbPath: string,
   requestRef: string,
@@ -731,6 +799,197 @@ export async function recordEmailReplyDecision(
   now: Date = new Date()
 ): Promise<MpaDecisionOutcome> {
   return recordPaymentRequestDecision(dbPath, requestRef, action, actor, env, mailer, now, DECISION_SOURCE_EMAIL);
+}
+
+// AB#ST-022, criteria 1-6 (FR-MPA-13, PF-03, BR-MPA-32, BR-MPA-33, N-02, N-05): processing of a decision email reply.
+// Decision words, Request ID and Decision Key are read from the email (BR-MPA-33). The reply is accepted only when the
+// intake switch is on, the sender domain is allowed and the Decision Key matches the request; anything else is ignored
+// and changes nothing. The first valid decision wins: a later one gets the "A Decision Has Already Been Submitted"
+// email (N-05) and changes nothing.
+export const EMAIL_REJECTION_REASON = 'Decision via email';
+export const DECISION_ALREADY_SUBMITTED_SUBJECT = 'A Decision Has Already Been Submitted';
+
+// BR-MPA-33: the Decision Key label in the body (DECISION_KEY_LABEL, mpaRouting.ts); the key is the 36 characters after it.
+const DECISION_KEY_LENGTH = 36;
+const PAYMENT_REQUEST_LABEL = 'Payment Request';
+
+export interface ParsedDecisionEmail {
+  action: MpaDecisionAction;
+  // Request ID found after "Payment Request" in the subject; '' when none is found.
+  requestRef: string;
+  // The 36 characters after the Decision Key label; '' when the label is missing.
+  decisionKey: string;
+}
+
+// AB#ST-022, criterion 2 (BR-MPA-33): decision = Approved if the subject contains "Approved", else Rejected if it contains
+// "Rejected", else Cancelled. The Request ID is read from the subject after "Payment Request".
+export function parseDecisionEmail(subject: string, body: string): ParsedDecisionEmail {
+  const action: MpaDecisionAction = subject.includes('Approved')
+    ? 'Approve'
+    : subject.includes('Rejected')
+      ? 'Reject'
+      : 'Cancel';
+  const labelAt = subject.indexOf(PAYMENT_REQUEST_LABEL);
+  const afterLabel = labelAt < 0 ? '' : subject.slice(labelAt + PAYMENT_REQUEST_LABEL.length);
+  const idMatch = afterLabel.match(/PA-\d{8}-\d{8}/);
+  const keyAt = body.indexOf(DECISION_KEY_LABEL);
+  const decisionKey =
+    keyAt < 0 ? '' : body.slice(keyAt + DECISION_KEY_LABEL.length, keyAt + DECISION_KEY_LABEL.length + DECISION_KEY_LENGTH);
+  return { action, requestRef: idMatch ? idMatch[0] : '', decisionKey };
+}
+
+export interface DecisionEmailResult {
+  // decided: the decision was recorded; already-submitted: N-05 was sent; ignored: nothing changed.
+  outcome: 'decided' | 'already-submitted' | 'ignored';
+  paymentRequestId: string | null;
+  action: MpaDecisionAction | null;
+}
+
+// AB#ST-022, criterion 2 (N-05): "A Decision Has Already Been Submitted", sent to the sender of the second decision.
+// Built before any write, so a missing setting changes nothing. The test-mode routing (AB#ST-026) is applied here.
+function buildAlreadySubmittedEmail(requestRef: string, sender: string, env: Record<string, string | undefined>): OutgoingEmail {
+  const settings = readMpaRoutingSettings(env);
+  if (settings.noReplyAddress === '') throw new Error('MPA no-reply address is not configured.');
+  if (settings.supportMailbox === '') throw new Error('PAM support mailbox is not configured.');
+  const text = [
+    'Hello,',
+    '',
+    `A decision has already been submitted for ${requestRef}.`,
+    'Please note that only the first valid decision will be recorded, and any additional submissions have been disregarded.',
+    `If you have any questions, please contact ${settings.supportMailbox}.`,
+    '',
+    'Thank you,',
+    'PAM Support Team',
+  ].join('\n');
+  return {
+    from: { name: 'No Reply', email: settings.noReplyAddress },
+    to: mailTargets([sender], settings),
+    cc: [],
+    bcc: [],
+    subject: DECISION_ALREADY_SUBMITTED_SUBJECT,
+    text,
+    attachments: [],
+  };
+}
+
+// AB#ST-022, criterion 2 (AC4, N-05): sends "A Decision Has Already Been Submitted" to the person who made a decision in PAM
+// on a request that is already decided. Email decisions are answered by processMpaDecisionEmail, so nothing is sent here
+// for them (no duplicate).
+async function notifyAlreadySubmitted(
+  requestRef: string,
+  actorEmail: string,
+  env: Record<string, string | undefined>,
+  mailer: Mailer,
+  source: string
+): Promise<void> {
+  if (source !== DECISION_SOURCE_IN_APP) return;
+  await mailer(buildAlreadySubmittedEmail(requestRef, actorEmail, env));
+}
+
+// True when the stored status of the request is a decided status (Approved, Rejected, Cancelled, Return of Funds).
+function isStoredRequestDecided(dbPath: string, requestRef: string): boolean {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(db);
+    const row = db
+      .prepare("SELECT COALESCE(STATUS, '') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE REQUEST_REF = ? ORDER BY ID LIMIT 1")
+      .get(requestRef) as unknown as { status: string } | undefined;
+    return row !== undefined && isDecidedRequest({ status: row.status, decision: '' });
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-022, criteria 1-6 (FR-MPA-13, BR-MPA-32, BR-MPA-33): handles one decision email. Ignored emails (intake off, sender
+// domain not allowed, no Request ID, unknown request, Decision Key mismatch, or a request the sender cannot decide) change
+// nothing and send nothing. A valid decision on a decided request is stored as an email reply to the request and answered
+// with N-05. Otherwise the decision is recorded with source "Email" through recordPaymentRequestDecision, which sends the
+// decision email to PMS for Approve and Reject and sends nothing for Cancel.
+export async function processMpaDecisionEmail(
+  dbPath: string,
+  raw: unknown,
+  env: Record<string, string | undefined> = process.env,
+  mailer: Mailer = smtpMailer,
+  now: Date = new Date()
+): Promise<DecisionEmailResult> {
+  const ignored: DecisionEmailResult = { outcome: 'ignored', paymentRequestId: null, action: null };
+  const email = parseMpaIntakeMessage(raw);
+  // AB#ST-022, criterion 1 (BR-MPA-33): the intake switch and the allowed sender domain are checked before anything is read.
+  const intake = readMpaIntakeSettings(env);
+  if (!intake.processing) return ignored;
+  const domain = senderDomain(email.from);
+  if (domain === null || !intake.allowedSenderDomains.includes(domain)) return ignored;
+
+  const body = email.textBody.trim() !== '' ? email.textBody : htmlBodyToText(email.htmlBody);
+  const parsed = parseDecisionEmail(email.subject, body);
+  if (parsed.requestRef === '') return ignored;
+  const sender = extractAddress(email.from);
+
+  // AB#ST-022, criteria 1-2: the Decision Key must match the request. A decided request gets N-05 (BR-MPA-32).
+  let notice: OutgoingEmail | null = null;
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(db);
+    const row = db
+      .prepare(
+        `SELECT ID AS id, COALESCE(DECISION_KEY, '') AS decisionKey, COALESCE(STATUS, '') AS status
+         FROM PAM_WF_PAYMENT_REQUEST WHERE REQUEST_REF = ? ORDER BY ID LIMIT 1`
+      )
+      .get(parsed.requestRef) as unknown as { id: number; decisionKey: string; status: string } | undefined;
+    if (!row || row.decisionKey === '' || parsed.decisionKey !== row.decisionKey) return ignored;
+    if (isDecidedRequest({ status: row.status, decision: '' })) {
+      // N-05 is built before the reply is stored, so a missing setting changes nothing.
+      notice = buildAlreadySubmittedEmail(parsed.requestRef, sender, env);
+      // AB#ST-022, criterion 2 (AC4): the reply record is history only. A lock conflict here does not stop N-05, because
+      // the request is already decided and the decision itself is not changed.
+      try {
+        db.exec('BEGIN');
+        try {
+          recordPaymentRequestReply(db, row.id, email, now);
+          db.exec('COMMIT');
+        } catch (err) {
+          db.exec('ROLLBACK');
+          throw err;
+        }
+      } catch (err) {
+        if (!isSqliteLockConflict(err)) throw err;
+      }
+    }
+  } finally {
+    db.close();
+  }
+  if (notice) {
+    await mailer(notice);
+    return { outcome: 'already-submitted', paymentRequestId: parsed.requestRef, action: null };
+  }
+
+  // AB#ST-022, criterion 3 (AC5): source "Email". The same checks as a decision in PAM apply (state, transaction, email to PMS).
+  try {
+    await recordPaymentRequestDecision(
+      dbPath,
+      parsed.requestRef,
+      parsed.action,
+      { name: sender, email: sender },
+      env,
+      mailer,
+      now,
+      DECISION_SOURCE_EMAIL
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    const refused = message === 'Payment request not found.' || message === 'Action not allowed.';
+    // AB#ST-022, criterion 2 (AC4, BR-MPA-32): after a refusal or a lock conflict from a parallel decision, the stored
+    // state is re-read. A decided request gets N-05 (nothing changes); other refusals are ignored.
+    if (refused || isSqliteLockConflict(err)) {
+      if (isStoredRequestDecided(dbPath, parsed.requestRef)) {
+        await mailer(buildAlreadySubmittedEmail(parsed.requestRef, sender, env));
+        return { outcome: 'already-submitted', paymentRequestId: parsed.requestRef, action: null };
+      }
+      if (refused) return ignored;
+    }
+    throw err;
+  }
+  return { outcome: 'decided', paymentRequestId: parsed.requestRef, action: parsed.action };
 }
 
 // ST-028 (PERM-17, PERM-18), criteria 1-2: the request actions that are not decisions. Confirm Return of Funds is

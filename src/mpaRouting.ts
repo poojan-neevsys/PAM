@@ -119,12 +119,17 @@ export function selectAssignmentRecipients(
   return owners.filter((o) => !before.has(normalizeEmail(o)));
 }
 
+// AB#ST-022, criterion 2 (BR-MPA-33): the label before the 36-character Decision Key in a decision email body.
+export const DECISION_KEY_LABEL = 'Decision Key (DO NOT EDIT): ';
+
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 // Values of the request and of the original PMS email that the assignment email shows.
 export interface AssignmentEmailDetails {
   paymentRequestId: string;
+  // AB#ST-022, criterion 1 (N-02): the request's Decision Key, carried in the pre-filled decision emails.
+  decisionKey?: string;
   receivedDate: string;
   dueDate: string;
   grantNumber: string;
@@ -238,8 +243,20 @@ export function buildAssignmentEmail(
 ): OutgoingEmail {
   const subject = `You Have a Payment Request Assignment for Document Number ${d.documentNumber}`;
   const viewUrl = `${settings.baseUrl}/payment-requests/${encodeURIComponent(d.paymentRequestId)}`;
-  const mailto = (action: string) =>
-    `mailto:${settings.decisionAddress}?subject=${encodeURIComponent(`${action} ${d.paymentRequestId}`)}`;
+  // AB#ST-022, criterion 1 (FR-MPA-13, N-02): each link opens a pre-filled email to the decision address. The subject
+  // holds the decision word and "Payment Request <ID>"; the body holds the decision, Request ID and Decision Key.
+  const mailto = (action: 'Approve' | 'Reject' | 'Cancel') => {
+    const decisionWord = { Approve: 'Approved', Reject: 'Rejected', Cancel: 'Cancelled' }[action];
+    const subject = `${decisionWord} Payment Request ${d.paymentRequestId}`;
+    const body = [
+      '*DO NOT EDIT THIS MESSAGE*',
+      'The following information will be sent to PAM for processing:',
+      `Decision: ${decisionWord}`,
+      `Payment Request ID: ${d.paymentRequestId}`,
+      `${DECISION_KEY_LABEL}${d.decisionKey ?? ''}`,
+    ].join('\n');
+    return `mailto:${settings.decisionAddress}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  };
   const fields: [string, string][] = [
     ['Payment Request ID', d.paymentRequestId],
     ['Date Received', d.receivedDate],
@@ -696,6 +713,7 @@ export function routePaymentRequest(
     .prepare(
       `SELECT r.REQUEST_REF AS ref, r.RECEIVED_AT AS receivedAt, r.DUE_AT AS dueAt,
               r.ASSIGNED_EMAILS AS assigned, r.ROUTED_DOCUMENT_NUMBER AS routedDocument,
+              COALESCE(r.DECISION_KEY, '') AS decisionKey,
               e.FROM_ADDRESS AS fromAddress, e.TO_ADDRESSES AS toAddresses, e.CC_ADDRESSES AS ccAddresses,
               e.SUBJECT AS subject, e.BODY_TEXT AS bodyText, e.RECEIVED_AT AS sentAt
        FROM PAM_WF_PAYMENT_REQUEST r
@@ -709,6 +727,7 @@ export function routePaymentRequest(
         dueAt: string | null;
         assigned: string | null;
         routedDocument: string | null;
+        decisionKey: string;
         fromAddress: string;
         toAddresses: string;
         ccAddresses: string;
@@ -794,6 +813,7 @@ export function routePaymentRequest(
   );
   const details: AssignmentEmailDetails = {
     paymentRequestId,
+    decisionKey: row.decisionKey,
     receivedDate: row.receivedAt.slice(0, 10),
     // AB#ST-006: the due date shown is the Eastern calendar date of the 8:00 PM ET due time.
     dueDate: etDateString(new Date(dueAt)),
