@@ -3,7 +3,7 @@ import { smtpMailer } from './mailer';
 import type { Mailer, OutgoingAttachment, OutgoingEmail } from './mailer';
 import { ContactStore } from './contactStore';
 import { ensureMpaIntakeSchema, extractAddress } from './mpaIntake';
-import { findGrantIdByDocumentNumber, parseAssignedEmails, readMpaRoutingSettings, uniqueEmails } from './mpaRouting';
+import { findGrantIdByDocumentNumber, mailTargets, parseAssignedEmails, readMpaRoutingSettings, uniqueEmails } from './mpaRouting';
 import type { MpaRoutingSettings } from './mpaRouting';
 
 // ST-017 (FR-MPA-08, BR-MPA-28, N-04): a decision on a payment request is saved and, for Approve and Reject, emailed
@@ -147,7 +147,7 @@ function readGrantPmsAmounts(db: DatabaseSync, documentNumber: string): PmsGrant
 }
 
 // N-04: "RE: [original subject]" to the PMS requester, owners in CC, body with the decision values and the original email.
-// The recipients are passed in unchanged (no test-mode redirect for decision emails, ST-017 AC1).
+// The caller chooses the recipients (test mode is applied there, AB#ST-026).
 function buildDecisionEmail(
   requestRef: string,
   documentNumber: string,
@@ -223,9 +223,21 @@ function decisionOutboxPayload(
 
 // Sends one outbox entry, then logs it on the request's Emails tab. A pending entry is sent first; a sent entry
 // (send succeeded earlier, logging did not finish) is only logged, so it is never sent twice.
-async function sendOutboxEntry(dbPath: string, store: ContactStore, entry: OutboxEntry, mailer: Mailer): Promise<void> {
+// AB#ST-026, criterion 1 (FR-MPA-16): the recipients stored in the outbox are the real ones. The active settings are
+// read here, just before the send: in test mode To is the test list and CC is cleared.
+async function sendOutboxEntry(
+  dbPath: string,
+  store: ContactStore,
+  entry: OutboxEntry,
+  mailer: Mailer,
+  env: Record<string, string | undefined>
+): Promise<void> {
   const payload = JSON.parse(entry.payload) as DecisionOutboxPayload;
   if (entry.state === 'pending') {
+    const settings = readMpaRoutingSettings(env);
+    // Throws when test mode is on without a test list; the entry then stays pending and nothing is sent.
+    const to = mailTargets(payload.mail.to, settings);
+    const cc = settings.testMode ? [] : uniqueEmails(payload.mail.cc);
     const db = new DatabaseSync(dbPath);
     let attachments: OutgoingAttachment[];
     try {
@@ -235,13 +247,27 @@ async function sendOutboxEntry(dbPath: string, store: ContactStore, entry: Outbo
     }
     await mailer({
       from: payload.mail.from,
-      to: payload.mail.to,
-      cc: payload.mail.cc,
+      to,
+      cc,
       bcc: [],
       subject: payload.mail.subject,
       text: payload.mail.text,
       attachments,
     });
+    // The log shows the addresses the email was actually sent to.
+    const sentPayload: DecisionOutboxPayload = {
+      ...payload,
+      to: to.join('; '),
+      cc: cc.join('; '),
+      testMode: settings.testMode,
+      mail: { ...payload.mail, to, cc },
+    };
+    const update = new DatabaseSync(dbPath);
+    try {
+      update.prepare('UPDATE pam_email_outbox SET payload = ? WHERE id = ?').run(JSON.stringify(sentPayload), entry.id);
+    } finally {
+      update.close();
+    }
     store.markEmailSent(entry.id);
   }
   store.completeEmailAudit(entry.id);
@@ -249,7 +275,12 @@ async function sendOutboxEntry(dbPath: string, store: ContactStore, entry: Outbo
 
 // ST-017 AC1 / ST-028: retries every decision email still in the outbox (never sent, or sent but not logged yet).
 // Each entry is tried on its own, so one failing entry does not block the others. Returns the number that failed.
-export async function retryPendingDecisionEmails(dbPath: string, mailer: Mailer = smtpMailer): Promise<number> {
+// AB#ST-026: the test-mode routing is read from env at send time.
+export async function retryPendingDecisionEmails(
+  dbPath: string,
+  mailer: Mailer = smtpMailer,
+  env: Record<string, string | undefined> = process.env
+): Promise<number> {
   // Opening the store creates the outbox and log tables when they are missing.
   const store = new ContactStore(dbPath);
   let failed = 0;
@@ -269,7 +300,7 @@ export async function retryPendingDecisionEmails(dbPath: string, mailer: Mailer 
     }
     for (const entry of entries) {
       try {
-        await sendOutboxEntry(dbPath, store, entry, mailer);
+        await sendOutboxEntry(dbPath, store, entry, mailer, env);
       } catch {
         // The entry stays in the outbox for the next retry.
         failed += 1;
@@ -328,11 +359,13 @@ export async function recordPaymentRequestDecision(
       if (requester === '') throw new Error('PMS requester address is missing.');
       // The email is refused before the status changes when the no-reply address is not configured.
       if (routingSettings.noReplyAddress === '') throw new Error('MPA no-reply address is not configured.');
-      // ST-017 AC1 / N-04 / BR-MPA-28: To = the PMS requester, CC = every owner, in every environment. The decision
-      // email is not redirected to the test list (no test-mode exception is defined for decision emails).
-      const recipients = [requester];
+      // ST-017 AC1 / N-04 / BR-MPA-28: To = the PMS requester, CC = every owner.
+      // The real recipients are queued unchanged; the test-mode routing (AB#ST-026, criterion 1, FR-MPA-16) is applied
+      // immediately before each send in sendOutboxEntry, so an older queued email never reaches real addresses.
+      // mailTargets is still checked here so a decision is refused when test mode has no test list.
+      const recipients = mailTargets([requester], routingSettings);
       // ST-017 AC1 (N-04): every owner is copied, even when an owner address is also the requester (To).
-      const cc = uniqueEmails(parseAssignedEmails(row.assigned));
+      const owners = uniqueEmails(parseAssignedEmails(row.assigned));
       email = buildDecisionEmail(
         requestRef,
         (row.documentNumber ?? '').trim(),
@@ -340,11 +373,12 @@ export async function recordPaymentRequestDecision(
         user,
         decisionDate,
         row,
-        recipients,
-        cc,
+        uniqueEmails([requester]),
+        owners,
         routingSettings
       );
-      outcome = { status, recipients, cc };
+      // AB#ST-026, criterion 1: the outcome shows what this decision sends now (no owner copies in test mode).
+      outcome = { status, recipients, cc: routingSettings.testMode ? [] : owners };
     }
 
     // ST-017 AC1 / BR-MPA-28: the decision is stored with its source, user, time and PMS amounts, and its history event.
@@ -391,7 +425,7 @@ export async function recordPaymentRequestDecision(
   if (outboxId === undefined) return outcome;
 
   // ST-017 AC1: send the decision email now (and retry any earlier ones). Logging happens after each send.
-  await retryPendingDecisionEmails(dbPath, mailer);
+  await retryPendingDecisionEmails(dbPath, mailer, env);
   const check = new DatabaseSync(dbPath);
   let stillPending = false;
   try {

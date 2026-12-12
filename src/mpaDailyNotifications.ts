@@ -196,9 +196,9 @@ export function notificationRecipients(rows: readonly NotificationRow[], setting
   if (needsRouting && settings.deadLetterMailbox === '') {
     throw new Error('MPA dead-letter mailbox is not configured.');
   }
-  // N-01 test mode applies to the owner addresses; the dead-letter mailbox is not redirected (see mpaRouting.ts).
-  const to = owners.length > 0 ? mailTargets(owners, settings) : [];
-  return uniqueEmails([...to, ...(needsRouting ? [settings.deadLetterMailbox] : [])]);
+  // AB#ST-026, criterion 1 (FR-MPA-16): owners and the dead-letter mailbox are both redirected to the test list in test mode.
+  const addresses = uniqueEmails([...owners, ...(needsRouting ? [settings.deadLetterMailbox] : [])]);
+  return addresses.length > 0 ? mailTargets(addresses, settings) : [];
 }
 
 // N-06: one email per window listing every matching request. Pending shows Due Time, Overdue shows Document Number.
