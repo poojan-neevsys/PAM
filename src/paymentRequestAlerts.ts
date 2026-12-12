@@ -130,6 +130,71 @@ export const RETURN_OF_FUNDS_REMAINING_STEPS: readonly string[] = [
   'In GrantSolutions, the GMS or GMO re-closes the document number once the processing has been completed.',
 ];
 
+// AB#ST-014 (FR-MPA-06, BR-MPA-30, VAL-01 to VAL-03, POP-08): the Update Request pop-up.
+// BR-MPA-30 Request Reasons, in list order (as given in the story).
+export const REQUEST_REASONS: readonly string[] = [
+  'Closed Grant Refund',
+  'Expired Payment',
+  'Journal Voucher',
+  'Reasonableness Check',
+  'Restricted Grant',
+  'Return of Funds',
+  'Other',
+];
+export const OTHER_REQUEST_REASON = 'Other';
+// BR-MPA-30 / VAL-03: the Other detail is 2 to 32 characters; input stops at 32 (the field's maxLength).
+export const OTHER_DETAIL_MIN_LENGTH = 2;
+export const OTHER_DETAIL_MAX_LENGTH = 32;
+export const OTHER_DETAIL_LENGTH_MESSAGE = 'Enter 2 to 32 characters.';
+export const REQUEST_REASON_INVALID_MESSAGE = 'Choose a Request Reason from the list.';
+// VAL-02: the requested amount is a number of 0 or more (a currency amount may carry $ and thousands commas).
+export const REQUESTED_AMOUNT_INVALID_MESSAGE = 'Enter a number of 0 or more.';
+// AB#ST-014, criterion 4: digits with an optional two-decimal part, or with thousands commas in groups of three.
+const REQUESTED_AMOUNT_PATTERN = /^(\d+|\d{1,3}(,\d{3})+)(\.\d{1,2})?$/;
+// VAL-01 / VAL-02 / VAL-03: the "A value is required" message.
+export const VALUE_REQUIRED_MESSAGE = RETURN_OF_FUNDS_REQUIRED_MESSAGE;
+
+export interface UpdateRequestValues {
+  requestReason: string;
+  otherDetail: string;
+  requestedAmount: string;
+}
+
+// Server-side validation of the Update Request values (AB#ST-014, criteria 3-4). Returns the field messages and the
+// values to store: the amount without $ and commas, and the Other detail only when the reason is Other.
+export function validateUpdateRequestValues(v: UpdateRequestValues): {
+  errors: Record<string, string>;
+  values: UpdateRequestValues;
+} {
+  const errors: Record<string, string> = {};
+  const reason = v.requestReason.trim();
+  if (reason === '') errors.requestReason = VALUE_REQUIRED_MESSAGE;
+  else if (!REQUEST_REASONS.includes(reason)) errors.requestReason = REQUEST_REASON_INVALID_MESSAGE;
+
+  // AB#ST-014, criterion 4: a number of 0 or more, shown as currency (formatAmountValue on the detail page).
+  let requestedAmount = '';
+  const amountText = v.requestedAmount.trim();
+  if (amountText === '') {
+    errors.requestedAmount = VALUE_REQUIRED_MESSAGE;
+  } else {
+    // Commas are accepted only as thousands separators (groups of three digits). Malformed grouping such as "1,2" is
+    // refused, not stripped, so the stored amount is always the number the user typed.
+    const t = amountText.replace(/^\$/, '');
+    if (REQUESTED_AMOUNT_PATTERN.test(t)) requestedAmount = t.replace(/,/g, '');
+    else errors.requestedAmount = REQUESTED_AMOUNT_INVALID_MESSAGE;
+  }
+
+  // AB#ST-014, criterion 2 (VAL-03): the Other detail is required and 2 to 32 characters when the reason is Other.
+  let otherDetail = '';
+  if (reason === OTHER_REQUEST_REASON) {
+    const d = v.otherDetail.trim();
+    if (d === '') errors.otherDetail = VALUE_REQUIRED_MESSAGE;
+    else if (d.length < OTHER_DETAIL_MIN_LENGTH || d.length > OTHER_DETAIL_MAX_LENGTH) errors.otherDetail = OTHER_DETAIL_LENGTH_MESSAGE;
+    else otherDetail = d;
+  }
+  return { errors, values: { requestReason: reason, otherDetail, requestedAmount } };
+}
+
 // Every alert shown for a payment request: the stored alert first, then its computed tags.
 export function paymentRequestAlertList(r: { alert: string; alertTags?: string[] }): string[] {
   return [...(r.alert.trim() !== '' ? [r.alert] : []), ...(r.alertTags ?? [])];

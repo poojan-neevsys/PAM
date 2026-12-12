@@ -8,7 +8,6 @@ import {
   htmlBodyToText,
   parseMpaIntakeMessage,
   parseMpaRequestDetails,
-  parseMpaRoutingDetails,
   readMpaIntakeSettings,
   recordPaymentRequestReply,
   rerouteMpaPaymentRequest,
@@ -33,7 +32,10 @@ import {
   RETURN_OF_FUNDS_OPTIONS,
   RETURN_OF_FUNDS_REMAINING_STEPS,
   RETURN_OF_FUNDS_REOPEN_OPTION,
+  validateUpdateRequestValues,
+  VALUE_REQUIRED_MESSAGE,
 } from './paymentRequestAlerts';
+import type { UpdateRequestValues } from './paymentRequestAlerts';
 
 // ST-017 (FR-MPA-08, BR-MPA-28, N-04): a decision on a payment request is saved and, for Approve and Reject, emailed
 // to PMS: To = the PMS requester (original sender), CC = all owners. Cancel sends no email to PMS.
@@ -1028,6 +1030,14 @@ function isRequestOwner(db: DatabaseSync, requestId: number, actorEmail: string)
   return actor !== '' && parseAssignedEmails(row.assigned).some((owner) => owner.toLowerCase() === actor);
 }
 
+// AB#ST-014, criterion 5: amounts are compared as numbers ("$", thousands commas and the stored form are ignored).
+// A stored empty amount is never the same as a submitted one.
+function isSameRequestedAmount(stored: string, submitted: string): boolean {
+  if (stored.trim() === '') return false;
+  const toNumber = (v: string): number => Number(v.trim().replace(/^\$/, '').replace(/,/g, ''));
+  return toNumber(stored) === toNumber(submitted);
+}
+
 export async function recordPaymentRequestUpdate(
   dbPath: string,
   requestRef: string,
@@ -1089,18 +1099,43 @@ export async function recordPaymentRequestUpdate(
     new ContactStore(dbPath).close();
     returnEmail = prepareReturnOfFundsEmail(dbPath, requestRef, response, user, nowIso, env);
   }
+  // AB#ST-014, criteria 2-4 (VAL-01 to VAL-03): the Update Request values are validated on the server for every caller
+  // (the pop-up and the actions route), before any write. Malformed input is refused, never stored.
+  let updateValues: UpdateRequestValues | undefined;
+  if (requestAction === 'Update Request') {
+    const field = (key: string): string => {
+      const v = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>)[key] : undefined;
+      return typeof v === 'string' ? v.trim() : '';
+    };
+    const { errors, values } = validateUpdateRequestValues({
+      requestReason: field('requestReason'),
+      otherDetail: field('otherDetail'),
+      requestedAmount: field('requestedAmount'),
+    });
+    if (Object.keys(errors).length > 0) {
+      throw new Error(Object.values(errors).includes(VALUE_REQUIRED_MESSAGE) ? 'A value is required.' : 'Invalid intake message.');
+    }
+    updateValues = values;
+  }
   let outboxRowId: number | undefined;
   const db = new DatabaseSync(dbPath);
   try {
     db.exec('BEGIN');
     try {
       guard(db, requestId);
-      if (requestAction === 'Update Request') {
+      if (requestAction === 'Update Request' && updateValues) {
         // ST-028 (PERM-18), criterion 2: the requested amount and detail fields are stored with their history.
-        const amount = parseMpaRoutingDetails(raw).requestedAmount;
-        const details = parseMpaRequestDetails(raw);
+        // AB#ST-014, criterion 5: each changed field gets its own history event (withRequestChanges).
+        const amount = updateValues.requestedAmount;
+        const details = { ...parseMpaRequestDetails(raw), requestReason: updateValues.requestReason, otherDetail: updateValues.otherDetail };
         withRequestChanges(db, requestId, user, nowIso, () => {
-          storeRequestedAmount(db, requestId, amount);
+          // AB#ST-014, criterion 5: the same amount typed in another format (for example "$1,000.25" for "1000.25") is not
+          // a change, so it is not written and not logged.
+          const stored =
+            (db
+              .prepare("SELECT COALESCE(REQUESTED_AMOUNT, '') AS amount FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?")
+              .get(requestId) as unknown as { amount: string } | undefined)?.amount ?? '';
+          if (!isSameRequestedAmount(stored, amount)) storeRequestedAmount(db, requestId, amount);
           storeRequestDetails(db, requestId, details);
         });
       } else {

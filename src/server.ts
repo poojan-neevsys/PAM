@@ -25,11 +25,14 @@ import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
 import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
 import type { QueueFilters } from './PaymentRequestsQueue';
-import { PaymentRequestDetail, parseDetailTab } from './PaymentRequestDetail';
+import { PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
 import { readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
-import { isDecidedRequest, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE } from './paymentRequestAlerts';
+import { isDecidedRequest, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateUpdateRequestValues } from './paymentRequestAlerts';
+import type { UpdateRequestValues } from './paymentRequestAlerts';
 import { ReturnOfFundsDialog, RETURN_OF_FUNDS_SCRIPT } from './ReturnOfFundsDialog';
 import type { ReturnOfFundsDialogProps, ReturnOfFundsValues } from './ReturnOfFundsDialog';
+import { UpdateRequestDialog, UPDATE_REQUEST_SCRIPT } from './UpdateRequestDialog';
+import type { UpdateRequestDialogProps } from './UpdateRequestDialog';
 import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
 import { PaymentReviewInboxes } from './PaymentReviewInboxes';
 import { addPaymentReviewInbox, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxes, removePaymentReviewInbox } from './paymentReviewInbox';
@@ -147,6 +150,9 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // ST-020 (FR-MPA-11): the Confirm Return of Funds pop-ups (GET shows them, POST submits them) belong to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/confirm-return-of-funds$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/confirm-return-of-funds$/, groups: ['FEATURE_MPA'] },
+  // ST-014 (FR-MPA-06): the Update Request pop-up (GET shows it, POST saves it) belongs to FEATURE_MPA.
+  { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-request$/, groups: ['FEATURE_MPA'] },
+  { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-request$/, groups: ['FEATURE_MPA'] },
   // ST-031 (BR-MPA-80): Payment Review Inboxes (list, Add pop-up, add and remove) belong to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-review-inboxes(\/add)?$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-review-inboxes\/(add|remove)$/, groups: ['FEATURE_MPA'] },
@@ -510,6 +516,86 @@ export function createServer(
           return send(502, 'The request could not be updated. Try again later.');
         }
         return send(303, '', { Location: `/payment-requests/${prUpdate[1]}` });
+      }
+
+      // AB#ST-014 (FR-MPA-06, POP-08, VAL-01 to VAL-03, BR-MPA-30): the Update Request pop-up. GET shows it with the stored
+      // values; POST validates them on the server and saves them through recordPaymentRequestUpdate, which checks the
+      // request state and logs every changed field in the request history (AC5).
+      const prUpdateRequest = /^\/payment-requests\/(PA-\d{8}-\d{8})\/update-request$/.exec(url.pathname);
+      if (prUpdateRequest && (req.method === 'GET' || req.method === 'POST')) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const requestRef = prUpdateRequest[1];
+        const row = store.listPaymentRequestQueue(user.email).find((r) => r.requestNumber === requestRef);
+        if (!row) return send(404, 'Not found');
+        const workflow = store.getPaymentRequestWorkflow(requestRef);
+        // ST-028 AC4: a decided request takes no further action.
+        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) return send(403, 'Forbidden');
+        const showUpdatePage = (props: UpdateRequestDialogProps, code = 200) =>
+          send(
+            code,
+            htmlPage(
+              'Update Request',
+              renderToStaticMarkup(createElement(UpdateRequestDialog, props)),
+              `/payment-requests/${requestRef}`,
+              `<script>${UPDATE_REQUEST_SCRIPT}</script>`
+            )
+          );
+        if (req.method === 'GET') {
+          // AB#ST-014, criterion 4: the requested amount is shown as currency (the same format as the detail page).
+          return showUpdatePage({
+            requestRef,
+            values: {
+              requestReason: workflow?.requestReason ?? '',
+              otherDetail: workflow?.otherDetail ?? '',
+              requestedAmount: formatAmountValue(workflow?.requestedAmount ?? ''),
+            },
+          });
+        }
+        // CSRF: a POST must come from this site.
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        const submitted: UpdateRequestValues = {
+          requestReason: (body.get('requestReason') ?? '').trim(),
+          otherDetail: (body.get('otherDetail') ?? '').trim(),
+          requestedAmount: (body.get('requestedAmount') ?? '').trim(),
+        };
+        // AB#ST-014, criteria 3-4 (VAL-01 to VAL-03): field messages are shown on the form; nothing is saved.
+        const { errors, values } = validateUpdateRequestValues(submitted);
+        if (Object.keys(errors).length > 0) return showUpdatePage({ requestRef, values: submitted, errors }, 400);
+        try {
+          await recordPaymentRequestUpdate(
+            store.path,
+            requestRef,
+            'Update Request',
+            { name: user.name, email: user.email },
+            {
+              requestReason: values.requestReason,
+              otherDetail: values.otherDetail,
+              requestedAmount: values.requestedAmount,
+              // The subaccount and payee account numbers are not part of this pop-up; they are kept as stored.
+              subaccountNumber: workflow?.subaccountNumber ?? '',
+              payeeAccountNumber: workflow?.payeeAccountNumber ?? '',
+            },
+            process.env,
+            mailer
+          );
+        } catch (err) {
+          // Fixed messages only: database and mail details are not shown to the user.
+          const message = err instanceof Error ? err.message : '';
+          if (message === 'Payment request not found.') return send(404, 'Not found');
+          if (message === 'Action not allowed.') return send(403, 'Forbidden');
+          if (
+            message === 'Invalid action.' ||
+            message === 'Invalid payment request.' ||
+            message === 'Invalid intake message.' ||
+            message === 'A value is required.'
+          ) {
+            return send(400, 'Bad request');
+          }
+          return send(502, 'The request could not be updated. Try again later.');
+        }
+        return send(303, '', { Location: `/payment-requests/${requestRef}` });
       }
 
       // AB#ST-020 (FR-MPA-11, POP-04, POP-05, VAL-06, BR-MPA-22 to BR-MPA-26): the Confirm Return of Funds pop-ups.
