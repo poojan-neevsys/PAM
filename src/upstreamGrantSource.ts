@@ -1,0 +1,115 @@
+import type { UpstreamGrant, UpstreamGrantAssignment, UpstreamGrantSource } from './mpaRouting';
+
+// AB#ST-005, criterion 1 (FR-MPA-01, BR-MPA-64): the Upstream source ("Upstream Ingest Ad Hoc") used by the MPA intake and
+// routing flows to load a grant that is not in PAM yet. The endpoint comes from PAM_UPSTREAM_INGEST_URL. Unset means no
+// source is available; fetchMissingGrant (mpaRouting.ts) then fails the routing explicitly when a grant must be loaded,
+// so a missing grant is never routed without being requested from Upstream.
+// Assumption: no Upstream contract is defined in this repository (the story and the repo give none). The request is a POST
+// with JSON {"documentNumber": "..."}; the answer is a grant in the UpstreamGrant shape (mpaRouting.ts), or 404 when
+// Upstream does not know the document number. These details must be checked against the real Upstream contract.
+
+const UPSTREAM_TIMEOUT_MS = 10_000;
+// Size bounds for an Upstream answer, so an unexpectedly large response cannot exhaust memory or processing time.
+const MAX_UPSTREAM_RESPONSE_BYTES = 1_000_000;
+const MAX_UPSTREAM_ASSIGNMENTS = 500;
+
+// Validates the Upstream answer on the server side. Throws a generic error (no value echoed back).
+export function parseUpstreamGrant(raw: unknown): UpstreamGrant | null {
+  if (raw === null) return null;
+  const invalid = () => new Error('Upstream grant response is invalid.');
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw invalid();
+  const m = raw as Record<string, unknown>;
+  const text = (v: unknown, max: number): string => {
+    if (v === undefined || v === null) return '';
+    if (typeof v !== 'string' || v.length > max) throw invalid();
+    return v.trim();
+  };
+  if (m.assignments !== undefined && m.assignments !== null && !Array.isArray(m.assignments)) throw invalid();
+  const rawAssignments = (m.assignments as unknown[] | undefined | null) ?? [];
+  // AB#ST-005, criterion 1: the assignment count is capped before any row is processed.
+  if (rawAssignments.length > MAX_UPSTREAM_ASSIGNMENTS) throw invalid();
+  const assignments: UpstreamGrantAssignment[] = rawAssignments.map((a) => {
+    if (typeof a !== 'object' || a === null || Array.isArray(a)) throw invalid();
+    const x = a as Record<string, unknown>;
+    return {
+      role: text(x.role, 100),
+      name: text(x.name, 200),
+      email: text(x.email, 320),
+      startDate: text(x.startDate, 32),
+      endDate: text(x.endDate, 32),
+    };
+  });
+  return {
+    fain: text(m.fain, 255),
+    status: text(m.status, 100),
+    recipient: text(m.recipient, 255),
+    region: text(m.region, 100),
+    grantProgram: text(m.grantProgram, 255),
+    programOffice: text(m.programOffice, 255),
+    gsModule: text(m.gsModule, 100),
+    assignments,
+  };
+}
+
+// Reads the response body as text, stopping as soon as it exceeds MAX_UPSTREAM_RESPONSE_BYTES.
+async function readBoundedBody(response: Response): Promise<string> {
+  const tooLarge = () => new Error('Upstream grant response is too large.');
+  const declared = response.headers.get('content-length');
+  if (declared !== null && Number(declared) > MAX_UPSTREAM_RESPONSE_BYTES) throw tooLarge();
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_UPSTREAM_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder('utf-8').decode(Buffer.concat(chunks));
+}
+
+// Reads PAM_UPSTREAM_INGEST_URL and returns the Upstream source, or null when no endpoint is configured.
+// Throws when the configured value is not an absolute http(s) URL, so a misconfiguration is not skipped silently.
+export function createUpstreamGrantSource(
+  env: Record<string, string | undefined> = process.env
+): UpstreamGrantSource | null {
+  const configured = (env.PAM_UPSTREAM_INGEST_URL ?? '').trim();
+  if (configured === '') return null;
+  let endpoint: URL;
+  try {
+    endpoint = new URL(configured);
+  } catch {
+    throw new Error('Upstream ingest URL is not configured.');
+  }
+  if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') {
+    throw new Error('Upstream ingest URL is not configured.');
+  }
+  return {
+    async findGrantByDocumentNumber(documentNumber: string): Promise<UpstreamGrant | null> {
+      const response = await fetch(endpoint.toString(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ documentNumber }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+      if (response.status === 404) return null;
+      // The error does not include the response or the document number (no personal data in messages).
+      if (!response.ok) throw new Error('Upstream grant request failed.');
+      const body = await readBoundedBody(response);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        // The parser message is not passed on: it can contain part of the response.
+        throw new Error('Upstream grant response is invalid.');
+      }
+      return parseUpstreamGrant(parsed);
+    },
+  };
+}

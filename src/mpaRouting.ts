@@ -1,7 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Mailer, OutgoingAttachment, OutgoingEmail } from './mailer';
 import { isActiveAssignment, isPrimaryAssignment, parseRoles } from './contactStore';
-import { assertStoredRequestStatus } from './paymentRequestAlerts';
 
 // ST-008 (FR-MPA-02, PF-02, BR-MPA-10 to 14, N-01): routing of a payment request to its owners and the
 // "You Have a Payment Request Assignment" email. The routing is run by the caller; this module does not
@@ -343,7 +342,10 @@ function tableExists(db: DatabaseSync, name: string): boolean {
 export function findGrantIdByDocumentNumber(db: DatabaseSync, documentNumber: string): number | null {
   const doc = documentNumber.trim();
   if (doc === '') return null;
-  const tables = ['grant_document_budget', 'grant_alert', 'grant_ffr_report'].filter((t) => tableExists(db, t));
+  // AB#ST-005, criterion 1: grant_upstream_document holds the document numbers of grants loaded from Upstream.
+  const tables = ['grant_document_budget', 'grant_alert', 'grant_ffr_report', 'grant_upstream_document'].filter((t) =>
+    tableExists(db, t)
+  );
   if (tables.length === 0) return null;
   const sql = tables
     .map((t) => `SELECT grant_id AS grantId FROM ${t} WHERE document_number = ?`)
@@ -385,16 +387,108 @@ export function loadProgramInboxEmails(db: DatabaseSync, grantProgram: string, t
     .map((r) => r.email);
 }
 
+// AB#ST-005, criterion 1 (FR-MPA-01, BR-MPA-64): an assignment of a grant as Upstream returns it.
+export interface UpstreamGrantAssignment {
+  role: string;
+  name: string;
+  email: string;
+  startDate: string;
+  endDate: string;
+}
+
+// AB#ST-005, criterion 1 (BR-MPA-64): a grant as Upstream ("Upstream Ingest Ad Hoc") returns it for a document number.
+export interface UpstreamGrant {
+  fain: string;
+  status: string;
+  recipient: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  gsModule: string;
+  assignments: UpstreamGrantAssignment[];
+}
+
+// AB#ST-005, criterion 1 (BR-MPA-64): system boundary to Upstream. Returns null when Upstream does not know the
+// document number. No Upstream endpoint is defined in this repository, so a source must be supplied by the caller.
+export interface UpstreamGrantSource {
+  findGrantByDocumentNumber(documentNumber: string): Promise<UpstreamGrant | null>;
+}
+
+// AB#ST-005, criterion 1 (BR-MPA-64): when the document number is not yet a grant in PAM, the grant is requested from
+// Upstream. Returns the Upstream grant to load, or null when there is nothing to load (no document number, grant already
+// in PAM, or Upstream has no grant for the document number). When a grant must be loaded but no Upstream source is
+// available, this throws, so the request is not routed without its grant. Runs before the routing transaction starts,
+// because the Upstream call is asynchronous.
+export async function fetchMissingGrant(
+  db: DatabaseSync,
+  documentNumber: string,
+  source: UpstreamGrantSource | null
+): Promise<UpstreamGrant | null> {
+  const doc = documentNumber.trim();
+  if (doc === '') return null;
+  if (findGrantIdByDocumentNumber(db, doc) !== null) return null;
+  if (source === null) throw new Error('Grant lookup in Upstream is not available.');
+  const grant = await source.findGrantByDocumentNumber(doc);
+  return grant !== null && grant.fain.trim() !== '' ? grant : null;
+}
+
+// AB#ST-005, criterion 1 (BR-MPA-64): loads the Upstream grant into PAM before routing. Grants are matched by FAIN, so a
+// grant already in PAM is reused and only its missing assignments are added. The requested document number is stored
+// against the grant, so later lookups by document number find it (findGrantIdByDocumentNumber). Runs inside the
+// caller's transaction.
+export function storeUpstreamGrant(db: DatabaseSync, grant: UpstreamGrant, documentNumber: string = ''): number {
+  const fain = grant.fain.trim();
+  const existing = db.prepare('SELECT id FROM grant_record WHERE fain = ?').get(fain) as unknown as { id: number } | undefined;
+  let grantId: number;
+  if (existing) {
+    grantId = Number(existing.id);
+  } else {
+    const inserted = db
+      .prepare(
+        'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office, gs_module) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(fain, grant.status, grant.recipient, grant.region, grant.grantProgram, grant.programOffice, grant.gsModule);
+    grantId = Number(inserted.lastInsertRowid);
+  }
+  const findAssignment = db.prepare('SELECT id FROM grant_assignment WHERE grant_id = ? AND role = ? AND name = ?');
+  const addAssignment = db.prepare(
+    'INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  for (const a of grant.assignments) {
+    if (findAssignment.get(grantId, a.role, a.name)) continue;
+    addAssignment.run(grantId, a.role, a.name, '', a.email, a.startDate, a.endDate);
+  }
+  // AB#ST-005, criterion 1: the document number the grant was loaded for, so the next lookup finds the grant in PAM.
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS grant_upstream_document (
+       grant_id INTEGER NOT NULL REFERENCES grant_record(id),
+       document_number TEXT NOT NULL,
+       PRIMARY KEY (grant_id, document_number)
+     )`
+  );
+  const doc = documentNumber.trim();
+  if (doc !== '') {
+    db.prepare('INSERT OR IGNORE INTO grant_upstream_document (grant_id, document_number) VALUES (?, ?)').run(grantId, doc);
+  }
+  return grantId;
+}
+
 // AC1-AC3 (FR-MPA-02): the routing input of a request: grant and owners found from its document number.
 // Owners are the active primary GMS / GMO assignments of the grant plus the active Payment Review Inboxes of
 // its grant program (BR-MPA-10 to 14). No grant (or no owner) gives an input that routes to Needs Routing.
-export function resolveRoutingInput(db: DatabaseSync, details: MpaRoutingDetails, now: Date = new Date()): RoutingInput {
+// AB#ST-005, criterion 1: loadedGrantId is the grant just loaded from Upstream; it is used instead of a lookup.
+export function resolveRoutingInput(
+  db: DatabaseSync,
+  details: MpaRoutingDetails,
+  now: Date = new Date(),
+  loadedGrantId: number | null = null
+): RoutingInput {
   const base = {
     documentNumber: details.documentNumber,
     recipientName: details.recipientName,
     requestedAmount: details.requestedAmount,
   };
-  const grantId = findGrantIdByDocumentNumber(db, details.documentNumber);
+  const grantId = loadedGrantId ?? findGrantIdByDocumentNumber(db, details.documentNumber);
   if (grantId === null) return { ...base, grantNumber: null, owners: [] };
   const grant = db
     .prepare('SELECT fain, grant_program AS grantProgram FROM grant_record WHERE id = ?')
@@ -482,8 +576,10 @@ export function routePaymentRequest(
   }
 
   // AB#ST-029, criterion 2: a Needs Routing request that matches a grant with owners returns to Open; without a match
-  // it stays Needs Routing. Only a stored status is written (criterion 1).
-  const status = assertStoredRequestStatus(routable ? 'Open' : 'Needs Routing');
+  // it stays Needs Routing. Only a stored status is written (criterion 1). Both values are stored statuses
+  // (paymentRequestAlerts.ts STORED_REQUEST_STATUSES), so they are written as literals here; paymentRequestAlerts is not
+  // imported at runtime because it would break the CommonJS-compiled routing test loader.
+  const status: 'Open' | 'Needs Routing' = routable ? 'Open' : 'Needs Routing';
   db.prepare(
     'UPDATE PAM_WF_PAYMENT_REQUEST SET STATUS = ?, ASSIGNED_EMAILS = ?, ROUTED_DOCUMENT_NUMBER = ?, DUE_AT = ? WHERE ID = ?'
   ).run(
