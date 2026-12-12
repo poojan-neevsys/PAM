@@ -223,7 +223,8 @@ export function buildDailyNotificationEmail(
   }));
   const intro = isPending
     ? `The following Payment Requests are set to become overdue ${tomorrowOrMonday}. As a reminder, Payment Requests must be completed within three (3) business days from the day the request was received. You are assigned to one or more of the following Payment Requests. Please complete before expiration.`
-    : 'The following Payment Requests became overdue during the previous business day. You are assigned to one or more of the following Payment Requests.';
+    : // AB#ST-024, criterion 1 (N-07): the Overdue body, including the statement that no further notifications follow.
+      'The following Payment Requests were pending decision, but are now overdue, as three (3) business days have elapsed since the requests were received. You are assigned to one or more of the following Payment Requests. Please review and follow up with the Requestor to resubmit if necessary. No further notifications will be sent regarding these requests.';
   const text = [
     'Hello,',
     '',
