@@ -256,6 +256,23 @@ export interface PaymentRequestRow {
   dueDate: string;
 }
 
+// ST-010: one row of the Payment Requests Queue (filter fields of the grant, owners and decision).
+export interface PaymentQueueRow extends PaymentRequestRow {
+  decision: string;
+  decisionBy: string;
+  decisionOn: string;
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  // GrantSolutions module of the grant: "GMM" or "MGM".
+  gsModule: string;
+  gms: string;
+  gmo: string;
+  // GMS and GMO names of the grant, joined; empty when the grant has no owner yet.
+  owners: string;
+}
+
 export interface GrantFilters {
   region?: string;
   grantProgram?: string;
@@ -453,6 +470,13 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS payment_request (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, request_number TEXT NOT NULL, alert TEXT NOT NULL DEFAULT '', received_date TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL DEFAULT '')"
     );
+    // ST-010 (Payment Requests Queue, Archive tab): decision columns, added for existing databases.
+    const prcols = this.db.prepare('PRAGMA table_info(payment_request)').all() as unknown as { name: string }[];
+    for (const col of ['decision', 'decision_by', 'decision_on']) {
+      if (!prcols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE payment_request ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
     // ST-008 AC1: organization of PAM-created contacts, added for existing databases.
     const ccols = this.db.prepare('PRAGMA table_info(contact)').all() as unknown as { name: string }[];
     if (!ccols.some((c) => c.name === 'organization')) {
@@ -806,6 +830,59 @@ export class ContactStore {
          ORDER BY p.received_date DESC, p.id DESC`
       )
       .all(email) as unknown as PaymentRequestRow[];
+  }
+
+  // ST-010: payment requests of the user's grants for the Payment Requests Queue, most recently received first.
+  listPaymentRequestQueue(userEmail: string): PaymentQueueRow[] {
+    const email = userEmail.trim().toLowerCase();
+    if (email === '') return [];
+    const rows = this.db
+      .prepare(
+        `SELECT p.id AS id, p.request_number AS requestNumber, p.alert AS alert, p.decision AS decision,
+                p.decision_by AS decisionBy, p.decision_on AS decisionOn, g.id AS grantId, g.fain AS fain,
+                g.recipient AS recipient, g.portfolio AS portfolio, g.region AS region,
+                g.grant_program AS grantProgram, g.program_office AS programOffice, g.gs_module AS gsModule,
+                p.received_date AS receivedDate, p.due_date AS dueDate
+         FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
+         WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
+         ORDER BY p.received_date DESC, p.id DESC`
+      )
+      .all(email) as unknown as (Omit<PaymentQueueRow, 'gms' | 'gmo' | 'owners'> & { grantId: number })[];
+    const namesStmt = this.db.prepare(
+      "SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE ? ORDER BY name"
+    );
+    const namesFor = (grantId: number, role: string): string[] =>
+      (namesStmt.all(grantId, `%,${role},%`) as unknown as { name: string }[]).map((x) => x.name);
+    // ST-010 AC2/AC5: a Request ID can carry more than one FAIN (one payment_request row per grant).
+    // Rows with the same Request ID become one row; FAINs, recipients and owners are joined.
+    type Group = { row: Omit<PaymentQueueRow, 'fain' | 'recipient' | 'gms' | 'gmo' | 'owners'>; fains: string[]; recipients: string[]; gms: string[]; gmo: string[] };
+    const byRequest = new Map<string, Group>();
+    for (const { grantId, fain, recipient, ...r } of rows) {
+      const gms = namesFor(grantId, 'GMS');
+      const gmo = namesFor(grantId, 'GMO');
+      const group = byRequest.get(r.requestNumber);
+      if (group) {
+        group.fains.push(fain);
+        group.recipients.push(recipient);
+        group.gms.push(...gms);
+        group.gmo.push(...gmo);
+      } else {
+        byRequest.set(r.requestNumber, { row: r, fains: [fain], recipients: [recipient], gms: [...gms], gmo: [...gmo] });
+      }
+    }
+    const uniq = (values: string[]): string[] => [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))];
+    return [...byRequest.values()].map(({ row, fains, recipients, gms, gmo }) => {
+      const gmsNames = uniq(gms).join(', ');
+      const gmoNames = uniq(gmo).join(', ');
+      return {
+        ...row,
+        fain: uniq(fains).join(', '),
+        recipient: uniq(recipients).join(', '),
+        gms: gmsNames,
+        gmo: gmoNames,
+        owners: [gmsNames, gmoNames].filter((n) => n !== '').join(', '),
+      };
+    });
   }
 
   // Home dashboard: adds a PAM note to each selected grant that is assigned to the user; returns the count noted.
