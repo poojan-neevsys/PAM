@@ -1,6 +1,6 @@
 import type { EventLogEntry, PaymentQueueRow, PaymentRequestEmail, PaymentRequestGrantLine } from './contactStore';
 import { formatEtDateTime } from './PaymentRequestsQueue';
-import { paymentRequestAlertList } from './paymentRequestAlerts';
+import { displayRequestStatus, isDecidedRequest, paymentRequestAlertList } from './paymentRequestAlerts';
 
 // ST-012 (FR-MPA-04): Payment Request Detail. Tabs: Request Information (default), Emails, History.
 // The Notes tab is out of scope.
@@ -28,7 +28,10 @@ export type TrackerState = 'completed' | 'current' | 'later';
 export function trackerPosition(status: string, decision: string): { currentIndex: number; cancelled: boolean } {
   const s = status.trim().toLowerCase();
   if (s === 'cancelled') return { currentIndex: 0, cancelled: true };
-  if (decision.trim() !== '') return { currentIndex: 3, cancelled: false };
+  // AB#ST-029, criterion 3: a terminal stored status (Approved, Rejected, Return of Funds) is at the Decision step.
+  if (decision.trim() !== '' || ['approved', 'rejected', 'return of funds'].includes(s)) {
+    return { currentIndex: 3, cancelled: false };
+  }
   if (s === 'open') return { currentIndex: 2, cancelled: false };
   if (s === 'needs routing') return { currentIndex: 1, cancelled: false };
   return { currentIndex: 0, cancelled: false };
@@ -77,8 +80,9 @@ export interface RequestActionState {
 
 export function requestActions(s: RequestActionState): string[] {
   const status = s.status.trim().toLowerCase();
-  // AC5: decided or cancelled requests are read-only.
-  if (s.decision.trim() !== '' || status === 'cancelled') return [];
+  // AC5: decided or cancelled requests are read-only. AB#ST-029, criterion 3: Approved, Rejected, Cancelled and
+  // Return of Funds (or any recorded decision) are decided, so no action is offered.
+  if (isDecidedRequest({ status: s.status, decision: s.decision }) || status === 'cancelled') return [];
   // AC2-AC4: 'in review' is the routed (Open) state shown as In Review in the tracker.
   if (status !== 'needs routing' && status !== 'open' && status !== 'in review') return [];
   // AC4 / BR-MPA-03: an undecided request past its due time is Overdue (routed or not); only Cancel remains.
@@ -131,13 +135,16 @@ export function PaymentRequestDetail({
   const alerts = paymentRequestAlertList(row);
   const owners = ownerEmails.length > 0 ? ownerEmails : [...new Set(grants.flatMap((g) => g.ownerEmails))];
   const { currentIndex, cancelled } = trackerPosition(status, row.decision);
+  const nowValue = nowMs ?? Date.now();
   const actions = requestActions({
     status,
     decision: row.decision,
     requestReason,
     dueAt: row.dueDate,
-    nowMs: nowMs ?? Date.now(),
+    nowMs: nowValue,
   });
+  // AB#ST-029, criterion 4: Open is shown as In Progress; Overdue and Due Soon are calculated from the due time.
+  const shownStatus = displayRequestStatus({ status, decision: row.decision, dueAt: row.dueDate }, new Date(nowValue));
   return (
     <main>
       <h1>{`Payment Request ${row.requestNumber}`}</h1>
@@ -198,6 +205,8 @@ export function PaymentRequestDetail({
           <section aria-labelledby="pr-summary">
             <h2 id="pr-summary">Request Summary</h2>
             <dl>
+              <dt>Status</dt>
+              <dd>{shown(shownStatus)}</dd>
               <dt>Received Date</dt>
               <dd>{shown(formatEtDateTime(row.receivedDate))}</dd>
               <dt>Due Date</dt>

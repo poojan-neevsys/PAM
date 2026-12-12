@@ -14,6 +14,7 @@ import {
 } from './mpaIntake';
 import { findGrantIdByDocumentNumber, mailTargets, parseAssignedEmails, readMpaRoutingSettings, uniqueEmails } from './mpaRouting';
 import type { MpaRoutingSettings } from './mpaRouting';
+import { assertStoredRequestStatus } from './paymentRequestAlerts';
 
 // ST-017 (FR-MPA-08, BR-MPA-28, N-04): a decision on a payment request is saved and, for Approve and Reject, emailed
 // to PMS: To = the PMS requester (original sender), CC = all owners. Cancel sends no email to PMS.
@@ -55,8 +56,9 @@ export interface RequestActionFacts {
   nowMs: number;
 }
 
-// A decided request is Approved, Rejected or Cancelled (ST-017 decision statuses).
-const DECIDED_STATUSES = ['approved', 'rejected', 'cancelled'];
+// A decided request is Approved, Rejected, Cancelled or Return of Funds (AB#ST-029, criterion 3, BR-MPA-05).
+// Decided requests are read-only: every request action is refused (requestActionAllowed).
+const DECIDED_STATUSES = ['approved', 'rejected', 'cancelled', 'return of funds'];
 
 export function isRequestDecided(f: RequestActionFacts): boolean {
   return f.decision.trim() !== '' || DECIDED_STATUSES.includes(f.status.trim().toLowerCase());
@@ -381,6 +383,36 @@ export async function retryPendingDecisionEmails(
   return failed;
 }
 
+// AB#ST-029, criterion 3 (BR-MPA-05, PF-08): Confirm Return of Funds is a terminal decision. In one transaction (the
+// caller's) it stores the status Return of Funds with its source, user, time and the grant's PMS amounts, writes the
+// Archive decision values on the grant-level request rows, and records the status change in the request history.
+// No email is sent for it (none is specified).
+function recordReturnOfFunds(db: DatabaseSync, requestId: number, requestRef: string, user: string, nowIso: string): void {
+  const status = assertStoredRequestStatus('Return of Funds');
+  const previous = db
+    .prepare(
+      "SELECT COALESCE(STATUS, '') AS status, COALESCE(ROUTED_DOCUMENT_NUMBER, '') AS documentNumber FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?"
+    )
+    .get(requestId) as unknown as { status: string; documentNumber: string } | undefined;
+  if (!previous) throw new Error('Payment request not found.');
+  const amounts = readGrantPmsAmounts(db, previous.documentNumber.trim());
+  db.prepare(
+    `UPDATE PAM_WF_PAYMENT_REQUEST
+     SET STATUS = ?, DECISION_SOURCE = ?, DECISION_USER = ?, DECISION_AT = ?,
+         PMS_AUTHORIZED_AMOUNT = ?, PMS_CHARGED_AMOUNT = ?, PMS_DISBURSED_AMOUNT = ?, PMS_EXPIRED_AMOUNT = ?
+     WHERE ID = ?`
+  ).run(status, DECISION_SOURCE_IN_APP, user, nowIso, amounts.authorized, amounts.charged, amounts.disbursed, amounts.expired, requestId);
+  db.prepare('UPDATE payment_request SET decision = ?, decision_by = ?, decision_on = ? WHERE request_number = ?').run(
+    status,
+    user,
+    nowIso,
+    requestRef
+  );
+  db.prepare(
+    'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(requestId, 'Request Changed', nowIso, user, 'Status', previous.status, status);
+}
+
 // Records a decision (Approve, Reject or Cancel) on a payment request and emails PMS for Approve and Reject.
 // The actor is the signed-in user; the request must be on one of the actor's grants (the same scope as the Payment
 // Request Detail), otherwise it is reported as not found. The status, source, decision user and time, the grant's PMS
@@ -403,7 +435,8 @@ export async function recordPaymentRequestDecision(
   const actorEmail = String(actor.email).trim();
   if (user === '' || user.length > 254 || actorEmail === '') throw new Error('Decision user is required.');
   const routingSettings = readMpaRoutingSettings(env);
-  const status = DECISION_STATUS[decision];
+  // AB#ST-029, criterion 1: the decision status is one of the stored statuses.
+  const status = assertStoredRequestStatus(DECISION_STATUS[decision]);
   const nowIso = now.toISOString();
   const decisionDate = nowIso.slice(0, 10);
 
@@ -617,6 +650,8 @@ export async function recordPaymentRequestUpdate(
         db.prepare(
           'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
         ).run(requestId, 'Action Taken', nowIso, user, 'Action', '', requestAction);
+        // AB#ST-029, criterion 3: the request becomes Return of Funds (terminal, Archive) in the same transaction.
+        recordReturnOfFunds(db, requestId, requestRef, user, nowIso);
       }
       db.exec('COMMIT');
     } catch (err) {

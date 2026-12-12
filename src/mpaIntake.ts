@@ -10,6 +10,7 @@ import {
   sendRoutingEmails,
 } from './mpaRouting';
 import type { MpaRoutingDetails } from './mpaRouting';
+import { assertStoredRequestStatus, isDecidedRequest } from './paymentRequestAlerts';
 
 // ST-001 (FR-MPA-01, BR-MPA-60): MPA intake email storage, accept/ignore decision and request creation.
 
@@ -431,8 +432,9 @@ export function receiveMpaEmail(
     let paymentRequestId: string | null = null;
     if (processed) {
       // ST-003 AC1/AC2: status Open when the grant was found, otherwise Needs Routing.
+      // AB#ST-029, criterion 1: a new request is created Open or Needs Routing, and only a stored status is written.
       // ST-003 AC1: the decision key is a random UUID.
-      const status = grantFound ? 'Open' : 'Needs Routing';
+      const status = assertStoredRequestStatus(grantFound ? 'Open' : 'Needs Routing');
       // ST-003 AC1: DUE_AT is NULL here; routing (ST-008, PF-02) sets it to three business days after receipt.
       const request = db
         .prepare(
@@ -673,6 +675,12 @@ export async function rerouteMpaPaymentRequest(
     db.exec('BEGIN');
     try {
       guard?.(db, requestId);
+      // AB#ST-029, criterion 3 (BR-MPA-05): a decided request (Approved, Rejected, Cancelled, Return of Funds) is
+      // read-only, so the stored status is checked here whether or not a guard was passed. Refused before any write.
+      const stored = db
+        .prepare("SELECT COALESCE(STATUS, '') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?")
+        .get(requestId) as unknown as { status: string } | undefined;
+      if (stored && isDecidedRequest({ status: stored.status, decision: '' })) throw new Error('Action not allowed.');
       const routing = withRequestChanges(db, requestId, actor, new Date().toISOString(), () => {
         storeRequestedAmount(db, requestId, details.requestedAmount);
         return routePaymentRequest(db, requestId, resolveRoutingInput(db, details, new Date()), routingSettings);

@@ -8,8 +8,34 @@ export const PMT_REQ_TAGS = {
   pending: 'PmtReq Pending',
 } as const;
 
-// Statuses that mean the request has been decided (Approve, Reject, Cancel; see mpaDecision.ts).
-const DECIDED_STATUSES: readonly string[] = ['Approved', 'Rejected', 'Cancelled'];
+// AB#ST-029, criterion 1 (BR-MPA-05): the statuses stored on a payment request. Overdue and Due Soon are never stored.
+export const STORED_REQUEST_STATUSES: readonly string[] = [
+  'Open',
+  'Needs Routing',
+  'Approved',
+  'Rejected',
+  'Cancelled',
+  'Return of Funds',
+];
+
+// Statuses that mean the request has been decided (Approve, Reject, Cancel, Return of Funds; see mpaDecision.ts).
+// AB#ST-029, criterion 3 (BR-MPA-05): Decided = Approved, Rejected, Cancelled, Return of Funds.
+const DECIDED_STATUSES: readonly string[] = ['Approved', 'Rejected', 'Cancelled', 'Return of Funds'];
+
+// AB#ST-029, criterion 1 (BR-MPA-05): every write of a stored status goes through this check. A value outside
+// STORED_REQUEST_STATUSES is refused; the value is not echoed back in the message.
+export function assertStoredRequestStatus(status: string): string {
+  if (!STORED_REQUEST_STATUSES.includes(status)) throw new Error('Invalid payment request status.');
+  return status;
+}
+
+// AB#ST-029, criterion 3 (BR-MPA-05): Decided = Approved, Rejected, Cancelled, Return of Funds, or a recorded decision.
+// Decided requests are read-only. Status comparison ignores case and surrounding spaces.
+export function isDecidedRequest(input: { status: string; decision: string }): boolean {
+  if (input.decision.trim() !== '') return true;
+  const status = input.status.trim().toLowerCase();
+  return DECIDED_STATUSES.some((s) => s.toLowerCase() === status);
+}
 
 // BR-MPA-04 "Due Soon": the due time is before the same clock time on the next business day.
 // Business days are Monday to Friday, with no holiday calendar (same rule as addBusinessDays in mpaRouting.ts,
@@ -56,6 +82,26 @@ export function paymentRequestAlertTags(
     }
   }
   return tags;
+}
+
+// AB#ST-029, criterion 4 (BR-MPA-05): the status shown for a request. Open is shown as "In Progress". Overdue and
+// Due Soon are calculated from the due time (paymentRequestAlertTags) and are not stored. Overdue takes precedence
+// over Due Soon, and Due Soon over Needs Routing (assumption: the story does not give the order). A decided request
+// shows its stored status.
+export function displayRequestStatus(
+  input: { status: string; decision: string; dueAt: string },
+  now: Date
+): string {
+  const status = input.status.trim();
+  if (input.decision.trim() !== '' || DECIDED_STATUSES.includes(status)) {
+    return status !== '' ? status : input.decision.trim();
+  }
+  const tags = paymentRequestAlertTags(input, now);
+  if (tags.includes(PMT_REQ_TAGS.overdue)) return 'Overdue';
+  if (tags.includes(PMT_REQ_TAGS.dueSoon)) return 'Due Soon';
+  if (status === 'Needs Routing') return 'Needs Routing';
+  if (status === 'Open') return 'In Progress';
+  return status;
 }
 
 // Every alert shown for a payment request: the stored alert first, then its computed tags.
