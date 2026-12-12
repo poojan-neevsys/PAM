@@ -25,6 +25,7 @@ import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
 import { PaymentRequestsQueue, QUEUE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
 import type { QueueFilters } from './PaymentRequestsQueue';
+import { PaymentRequestDetail, parseDetailTab } from './PaymentRequestDetail';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -134,9 +135,15 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/contacts(\/\d+)?$/, groups: OGM_EDIT_GROUPS },
 ];
 
+// ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
+// numeric database ID or the Request ID (PA-NNNNNNNN-YYYYMMDD, the "View this request" link of the email).
+const PAYMENT_REQUEST_DETAIL_PATH = /^\/payment-requests\/(\d+|PA-\d{8}-\d{8})$/;
+
 function allowedGroups(method: string, pathname: string): string[] {
   // PERM-01: Payment Requests belong to FEATURE_MPA, not ALL_USERS.
   if ((method === 'GET' || method === 'HEAD') && pathname === '/payment-requests') return ['FEATURE_MPA'];
+  // ST-012: Payment Request Detail belongs to FEATURE_MPA as well.
+  if ((method === 'GET' || method === 'HEAD') && PAYMENT_REQUEST_DETAIL_PATH.test(pathname)) return ['FEATURE_MPA'];
   if ((method === 'GET' || method === 'HEAD') && ALL_USERS_PAGES.some((p) => p.test(pathname))) {
     return ['ALL_USERS'];
   }
@@ -262,6 +269,50 @@ export function createServer(
         const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(rows, filters, nowMs);
         const page = renderToStaticMarkup(createElement(PaymentRequestsQueue, { rows, tab, filters, nowMs }));
         return send(200, homeShell('Payment Requests Queue', page, `<script>${QUEUE_SCRIPT}</script>`));
+      }
+
+      // ST-012 (FR-MPA-04): Payment Request Detail (read-only). Only requests on the user's grants are found,
+      // so other requests answer 404. Tabs: ?tab=info (default) | emails | history; ?email=<id> views one email.
+      const prDetail = /^\/payment-requests\/(\d+|PA-\d{8}-\d{8})$/.exec(url.pathname);
+      if (req.method === 'GET' && prDetail) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        // The path carries the numeric ID or the Request ID (see PAYMENT_REQUEST_DETAIL_PATH).
+        const pathId = prDetail[1];
+        const row = store
+          .listPaymentRequestQueue(user.email)
+          .find((r) => (/^\d+$/.test(pathId) ? r.id === Number(pathId) : r.requestNumber === pathId));
+        if (!row) return send(404, 'Not found');
+        const tab = parseDetailTab(url.searchParams.get('tab'));
+        const grants = store.listPaymentRequestGrants(user.email, row.requestNumber);
+        const workflow = store.getPaymentRequestWorkflow(row.requestNumber);
+        // ST-012 AC4: every email received for the request and every email sent for it, oldest first.
+        const received = store.listPaymentRequestReceivedEmails(row.requestNumber);
+        const emails = [...received, ...store.listPaymentRequestSentEmails(row.requestNumber)]
+          .sort((a, b) => (a.sentAt < b.sentAt ? -1 : a.sentAt > b.sentAt ? 1 : 0));
+        const emailKey = (url.searchParams.get('email') ?? '').slice(0, 40);
+        const selectedEmail = emails.find((e) => e.key === emailKey);
+        // ST-012 AC5: History tab; the Request Information tab shows the PMS email the request was created from.
+        const events = tab === 'history' ? store.listPaymentRequestHistory(row.requestNumber) : [];
+        const page = renderToStaticMarkup(
+          createElement(PaymentRequestDetail, {
+            row,
+            grants,
+            tab,
+            emails,
+            selectedEmail,
+            events,
+            status: workflow?.status ?? '',
+            requestedAmount: workflow?.requestedAmount ?? '',
+            ownerEmails: workflow?.ownerEmails ?? [],
+            requestReason: workflow?.requestReason ?? '',
+            otherDetail: workflow?.otherDetail ?? '',
+            subaccountNumber: workflow?.subaccountNumber ?? '',
+            payeeAccountNumber: workflow?.payeeAccountNumber ?? '',
+            originalEmail: store.getPaymentRequestOriginalEmail(row.requestNumber),
+          })
+        );
+        return send(200, homeShell(`Payment Request ${row.requestNumber}`, page));
       }
 
       // Add PAM Note to Selected Grants; only grants assigned to the user are noted.

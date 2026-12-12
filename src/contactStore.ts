@@ -273,6 +273,61 @@ export interface PaymentQueueRow extends PaymentRequestRow {
   owners: string;
 }
 
+// ST-012: one grant line of a Payment Request Detail (a Request ID can link to more than one grant).
+export interface PaymentRequestGrantLine {
+  grantId: number;
+  fain: string;
+  recipient: string;
+  grantProgram: string;
+  programOffice: string;
+  documentNumber: string;
+  // GMS and GMO assignment emails of the grant.
+  ownerEmails: string[];
+}
+
+// ST-012: an email received for or sent by a payment request (PAM_EMAIL_RECEIVED / PAM_EMAIL_SENT).
+export interface PaymentRequestEmail {
+  // Value of the detail page's ?email= parameter: "received-<id>" or "sent-<id>".
+  key: string;
+  direction: 'Received' | 'Sent';
+  // Empty for received emails (the sender is in senderEmail).
+  senderName: string;
+  senderEmail: string;
+  toAddresses: string;
+  ccAddresses: string;
+  subject: string;
+  body: string;
+  // Empty for received emails.
+  templateType: string;
+  sentAt: string;
+}
+
+// ST-012: a PAM_EMAIL_RECEIVED row as read for a payment request.
+type ReceivedEmailRow = Omit<PaymentRequestEmail, 'key' | 'direction' | 'senderName' | 'templateType'> & { id: number };
+
+const toReceivedEmail = ({ id, ...r }: ReceivedEmailRow): PaymentRequestEmail => ({
+  ...r,
+  key: `received-${id}`,
+  direction: 'Received',
+  senderName: '',
+  templateType: '',
+});
+
+// ST-012 criterion 2: the workflow values of a payment request kept by the MPA intake (PAM_WF_PAYMENT_REQUEST).
+export interface PaymentRequestWorkflow {
+  // STATUS as stored by intake and routing ('Needs Routing', 'Open', ...); empty when unknown.
+  status: string;
+  // Requested amount from the intake details; empty when none was given.
+  requestedAmount: string;
+  // Owner emails the request was routed to (ASSIGNED_EMAILS); empty until routed.
+  ownerEmails: string[];
+  // ST-012 criterion 3: request reason, other detail, subaccount and payee account numbers; empty when none.
+  requestReason: string;
+  otherDetail: string;
+  subaccountNumber: string;
+  payeeAccountNumber: string;
+}
+
 export interface GrantFilters {
   region?: string;
   grantProgram?: string;
@@ -388,6 +443,8 @@ export interface EventLogEntry {
   eventTypeId: number;
   eventType: string;
   user: string;
+  // ST-012 AC5: name of the field a change is about (empty for events that change no field).
+  field?: string;
   oldValue: string;
   newValue: string;
   comment: string;
@@ -518,6 +575,11 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, record_type TEXT NOT NULL, record_id TEXT NOT NULL, event_type_id INTEGER NOT NULL, event_type TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT 'System', old_value TEXT NOT NULL DEFAULT '', new_value TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
     );
+    // ST-012 AC5: the changed field of an event (field name, old and new value), added for existing databases.
+    const evcols = this.db.prepare('PRAGMA table_info(event_log)').all() as unknown as { name: string }[];
+    if (!evcols.some((c) => c.name === 'field')) {
+      this.db.exec("ALTER TABLE event_log ADD COLUMN field TEXT NOT NULL DEFAULT ''");
+    }
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS writeback_error_log(id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, attempt INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
@@ -529,6 +591,10 @@ export class ContactStore {
     const ecols = this.db.prepare('PRAGMA table_info(pam_email_sent)').all() as unknown as { name: string }[];
     if (!ecols.some((c) => c.name === 'body')) {
       this.db.exec("ALTER TABLE pam_email_sent ADD COLUMN body TEXT NOT NULL DEFAULT ''");
+    }
+    // ST-012 (Emails tab): the Request ID of a payment request email (routing emails), empty for other emails.
+    if (!ecols.some((c) => c.name === 'payment_request_ref')) {
+      this.db.exec("ALTER TABLE pam_email_sent ADD COLUMN payment_request_ref TEXT NOT NULL DEFAULT ''");
     }
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS pam_email_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)"
@@ -546,6 +612,7 @@ export class ContactStore {
     eventTypeId: number;
     eventType: string;
     user?: string;
+    field?: string;
     oldValue?: string;
     newValue?: string;
     comment?: string;
@@ -554,9 +621,9 @@ export class ContactStore {
     if (!Number.isInteger(e.eventTypeId) || e.eventType.trim() === '') throw new Error('Invalid event type.');
     this.db
       .prepare(
-        'INSERT INTO event_log (record_type, record_id, event_type_id, event_type, user_name, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO event_log (record_type, record_id, event_type_id, event_type, user_name, field, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
-      .run(e.recordType, e.recordId, e.eventTypeId, e.eventType.trim(), e.user?.trim() || 'System',
+      .run(e.recordType, e.recordId, e.eventTypeId, e.eventType.trim(), e.user?.trim() || 'System', (e.field ?? '').trim(),
         e.oldValue ?? '', e.newValue ?? '', e.comment ?? '', new Date().toISOString());
   }
 
@@ -572,7 +639,7 @@ export class ContactStore {
     const rows = this.db
       .prepare(
         `SELECT record_type AS recordType, record_id AS recordId, event_type_id AS eventTypeId, event_type AS eventType,
-                user_name AS user, old_value AS oldValue, new_value AS newValue, comment, created_at AS createdAt
+                user_name AS user, field AS field, old_value AS oldValue, new_value AS newValue, comment, created_at AS createdAt
          FROM event_log WHERE record_type = ? AND record_id = ? ORDER BY id`
       )
       .all(recordType, recordId) as unknown as EventLogEntry[];
@@ -883,6 +950,181 @@ export class ContactStore {
         owners: [gmsNames, gmoNames].filter((n) => n !== '').join(', '),
       };
     });
+  }
+
+  // ST-012 (FR-MPA-04): grant lines of one Request ID, limited to grants assigned to the user (same scope as the queue).
+  // Owner emails are the GMS and GMO assignments of each grant.
+  listPaymentRequestGrants(userEmail: string, requestNumber: string): PaymentRequestGrantLine[] {
+    const email = userEmail.trim().toLowerCase();
+    if (email === '') return [];
+    const rows = this.db
+      .prepare(
+        `SELECT g.id AS grantId, g.fain AS fain, g.recipient AS recipient, g.grant_program AS grantProgram,
+                g.program_office AS programOffice,
+                COALESCE((SELECT a.document_number FROM grant_alert a WHERE a.grant_id = g.id AND a.alert_type = p.alert
+                          AND a.document_number <> '' ORDER BY a.id LIMIT 1), '') AS documentNumber
+         FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
+         WHERE p.request_number = ? AND EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
+         ORDER BY g.fain, g.id`
+      )
+      .all(requestNumber, email) as unknown as Omit<PaymentRequestGrantLine, 'ownerEmails'>[];
+    const ownersStmt = this.db.prepare(
+      "SELECT DISTINCT TRIM(email) AS e FROM grant_assignment WHERE grant_id = ? AND TRIM(email) <> '' AND ((',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMS,%' OR (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%') ORDER BY e"
+    );
+    const seen = new Set<number>();
+    const lines: PaymentRequestGrantLine[] = [];
+    for (const r of rows) {
+      if (seen.has(r.grantId)) continue;
+      seen.add(r.grantId);
+      lines.push({ ...r, ownerEmails: (ownersStmt.all(r.grantId) as unknown as { e: string }[]).map((x) => x.e) });
+    }
+    return lines;
+  }
+
+  private hasTable(name: string): boolean {
+    return !!this.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+  }
+
+  private hasColumn(table: string, column: string): boolean {
+    return (this.db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[]).some((c) => c.name === column);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // ST-012 criterion 2 / 3: workflow values of a payment request, keyed by its Request ID (REQUEST_REF).
+  // Undefined when the MPA intake has not stored the request (its tables are created by the intake).
+  getPaymentRequestWorkflow(requestRef: string): PaymentRequestWorkflow | undefined {
+    if (!this.hasTable('PAM_WF_PAYMENT_REQUEST')) return undefined;
+    const t = 'PAM_WF_PAYMENT_REQUEST';
+    const row = this.db
+      .prepare(
+        `SELECT STATUS AS status, ${this.blankIfMissing(t, 'REQUESTED_AMOUNT')} AS requestedAmount,
+                ${this.blankIfMissing(t, 'ASSIGNED_EMAILS')} AS assigned,
+                ${this.blankIfMissing(t, 'REQUEST_REASON')} AS requestReason,
+                ${this.blankIfMissing(t, 'OTHER_DETAIL')} AS otherDetail,
+                ${this.blankIfMissing(t, 'SUBACCOUNT_NUMBER')} AS subaccountNumber,
+                ${this.blankIfMissing(t, 'PAYEE_ACCOUNT_NUMBER')} AS payeeAccountNumber
+         FROM PAM_WF_PAYMENT_REQUEST WHERE REQUEST_REF = ? ORDER BY ID LIMIT 1`
+      )
+      .get(requestRef) as unknown as {
+        status: string; requestedAmount: string; assigned: string; requestReason: string; otherDetail: string;
+        subaccountNumber: string; payeeAccountNumber: string;
+      } | undefined;
+    if (!row) return undefined;
+    const owners = [...new Set(row.assigned.split(';').map((e) => e.trim()).filter((e) => e !== ''))];
+    return {
+      status: row.status ?? '',
+      requestedAmount: row.requestedAmount ?? '',
+      ownerEmails: owners,
+      requestReason: row.requestReason ?? '',
+      otherDetail: row.otherDetail ?? '',
+      subaccountNumber: row.subaccountNumber ?? '',
+      payeeAccountNumber: row.payeeAccountNumber ?? '',
+    };
+  }
+
+  // Columns added after the first release are read only when present (older databases); otherwise an empty value.
+  private blankIfMissing(table: string, column: string, prefix = ''): string {
+    return this.hasColumn(table, column) ? `COALESCE(${prefix}${column}, '')` : "''";
+  }
+
+  // ST-012 AC4: emails received for a payment request from PAM_EMAIL_RECEIVED: the PMS email that created it, and
+  // every email explicitly associated with the request (PAM_WF_PAYMENT_REQUEST_EMAIL_RECEIVED, e.g. replies).
+  // Matching is by that association only, never by subject text.
+  listPaymentRequestReceivedEmails(requestRef: string): PaymentRequestEmail[] {
+    if (requestRef.trim() === '' || !this.hasTable('PAM_WF_PAYMENT_REQUEST') || !this.hasTable('PAM_EMAIL_RECEIVED')) return [];
+    const linkTable = 'PAM_WF_PAYMENT_REQUEST_EMAIL_RECEIVED';
+    const linked = this.hasTable(linkTable)
+      ? `OR e.ID IN (SELECT l.EMAIL_RECEIVED_ID FROM ${linkTable} l JOIN PAM_WF_PAYMENT_REQUEST lr ON lr.ID = l.REQUEST_ID WHERE lr.REQUEST_REF = ?)`
+      : '';
+    const params = linked === '' ? [requestRef] : [requestRef, requestRef];
+    const rows = this.db
+      .prepare(
+        `SELECT e.ID AS id, e.FROM_ADDRESS AS senderEmail, e.TO_ADDRESSES AS toAddresses, e.CC_ADDRESSES AS ccAddresses,
+                e.SUBJECT AS subject, e.BODY_TEXT AS body, e.RECEIVED_AT AS sentAt
+         FROM PAM_EMAIL_RECEIVED e
+         WHERE e.ID IN (SELECT r.EMAIL_RECEIVED_ID FROM PAM_WF_PAYMENT_REQUEST r WHERE r.REQUEST_REF = ?)
+            ${linked}
+         ORDER BY e.ID`
+      )
+      .all(...params) as unknown as ReceivedEmailRow[];
+    return rows.map(toReceivedEmail);
+  }
+
+  // ST-012 criterion 3: the PMS email the request was created from (its EMAIL_RECEIVED_ID), as received.
+  getPaymentRequestOriginalEmail(requestRef: string): PaymentRequestEmail | undefined {
+    if (requestRef.trim() === '' || !this.hasTable('PAM_WF_PAYMENT_REQUEST') || !this.hasTable('PAM_EMAIL_RECEIVED')) return undefined;
+    const row = this.db
+      .prepare(
+        `SELECT e.ID AS id, e.FROM_ADDRESS AS senderEmail, e.TO_ADDRESSES AS toAddresses, e.CC_ADDRESSES AS ccAddresses,
+                e.SUBJECT AS subject, e.BODY_TEXT AS body, e.RECEIVED_AT AS sentAt
+         FROM PAM_WF_PAYMENT_REQUEST r JOIN PAM_EMAIL_RECEIVED e ON e.ID = r.EMAIL_RECEIVED_ID
+         WHERE r.REQUEST_REF = ? ORDER BY r.ID LIMIT 1`
+      )
+      .get(requestRef) as unknown as ReceivedEmailRow | undefined;
+    return row ? toReceivedEmail(row) : undefined;
+  }
+
+  // ST-012 AC4: emails sent for a payment request: those logged with its Request ID (routing, reminders, decisions,
+  // already-decided replies, recorded through recordPaymentRequestEmailSent). Matching is by that association only,
+  // never by subject text. Emails logged against a grant only are not linked to a request.
+  listPaymentRequestSentEmails(requestRef: string): PaymentRequestEmail[] {
+    if (requestRef.trim() === '') return [];
+    const rows = this.db
+      .prepare(
+        `SELECT id, sender_name AS senderName, sender_email AS senderEmail, to_addresses AS toAddresses,
+                cc_addresses AS ccAddresses, subject, body, template_type AS templateType, sent_at AS sentAt
+         FROM pam_email_sent WHERE payment_request_ref = ? ORDER BY id`
+      )
+      .all(requestRef) as unknown as (Omit<PaymentRequestEmail, 'key' | 'direction'> & { id: number })[];
+    return rows.map(({ id, ...r }): PaymentRequestEmail => ({ ...r, key: `sent-${id}`, direction: 'Sent' }));
+  }
+
+  // ST-012 AC4: logs an email PAM sent for a payment request (routing assignment or dead-letter email).
+  // No grant or recipient history event is written for it.
+  recordPaymentRequestEmailSent(
+    requestId: number,
+    e: { senderName: string; senderEmail: string; to: string[]; cc: string[]; subject: string; body: string; templateType: string; testMode: boolean }
+  ): void {
+    const row = this.db
+      .prepare('SELECT REQUEST_REF AS ref FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?')
+      .get(requestId) as unknown as { ref: string | null } | undefined;
+    if (!row || !row.ref) throw new Error('Payment request not found.');
+    this.db
+      .prepare(
+        `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, template_type, test_mode, sent_at, payment_request_ref)
+         VALUES (NULL, '', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
+      )
+      .run(e.senderName, e.senderEmail, e.to.join('; '), e.cc.join('; '), e.subject, e.body, e.templateType,
+        e.testMode ? 1 : 0, new Date().toISOString(), row.ref);
+  }
+
+  // ST-012 AC5: History of a payment request: events recorded in the event log plus the workflow events of the
+  // intake and routing. Each workflow event carries the actor, field, old value and new value stored when it was
+  // written; an event whose actor was not stored shows no user (no user is substituted).
+  listPaymentRequestHistory(requestRef: string): EventLogEntry[] {
+    const logged = this.listEvents('paymentRequest', requestRef, []);
+    const t = 'PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY';
+    const workflow = this.hasTable('PAM_WF_PAYMENT_REQUEST') && this.hasTable(t)
+      ? (this.db
+          .prepare(
+            `SELECT h.EVENT_TYPE AS eventType, ${this.blankIfMissing(t, 'ACTOR', 'h.')} AS user,
+                    ${this.blankIfMissing(t, 'FIELD', 'h.')} AS field,
+                    ${this.blankIfMissing(t, 'OLD_VALUE', 'h.')} AS oldValue,
+                    ${this.blankIfMissing(t, 'NEW_VALUE', 'h.')} AS newValue,
+                    h.EVENT_AT AS createdAt
+             FROM PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY h JOIN PAM_WF_PAYMENT_REQUEST r ON r.ID = h.REQUEST_ID
+             WHERE r.REQUEST_REF = ? ORDER BY h.ID`
+          )
+          .all(requestRef) as unknown as { eventType: string; user: string; field: string; oldValue: string; newValue: string; createdAt: string }[])
+      : [];
+    const fromWorkflow: EventLogEntry[] = workflow.map((w): EventLogEntry => ({
+      recordType: 'paymentRequest', recordId: requestRef, eventTypeId: 0, eventType: w.eventType, user: w.user ?? '',
+      field: w.field ?? '', oldValue: w.oldValue ?? '', newValue: w.newValue ?? '', comment: '', createdAt: w.createdAt,
+    }));
+    return [...logged, ...fromWorkflow].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
   }
 
   // Home dashboard: adds a PAM note to each selected grant that is assigned to the user; returns the count noted.

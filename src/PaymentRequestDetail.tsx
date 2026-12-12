@@ -1,0 +1,349 @@
+import type { EventLogEntry, PaymentQueueRow, PaymentRequestEmail, PaymentRequestGrantLine } from './contactStore';
+import { formatEtDateTime } from './PaymentRequestsQueue';
+
+// ST-012 (FR-MPA-04): Payment Request Detail. Tabs: Request Information (default), Emails, History.
+// The Notes tab is out of scope.
+export type DetailTab = 'info' | 'emails' | 'history';
+
+export const DETAIL_TABS: { key: DetailTab; label: string }[] = [
+  { key: 'info', label: 'Request Information' },
+  { key: 'emails', label: 'Emails' },
+  { key: 'history', label: 'History' },
+];
+
+export function parseDetailTab(value: string | null): DetailTab {
+  return value === 'emails' || value === 'history' ? value : 'info';
+}
+
+// ST-012 AC2: Status Tracker steps in order. Completed steps are green, the current step is highlighted and later
+// steps are grey. A cancelled request shows Cancelled.
+export const TRACKER_STEPS = ['Request Received', 'Needs Routing / Routed', 'In Review', 'Decision'] as const;
+export type TrackerState = 'completed' | 'current' | 'later';
+
+// ST-012 AC2: position of a request in the tracker from its stored status (PAM_WF_PAYMENT_REQUEST.STATUS) and its
+// decision (payment_request.decision). Needs Routing = step 2 (index 1), Open (routed) = In Review (index 2),
+// a recorded decision = Decision (index 3); a request without a known status is at Request Received (index 0).
+// Assumption: a STATUS of 'Cancelled' is the cancelled state.
+export function trackerPosition(status: string, decision: string): { currentIndex: number; cancelled: boolean } {
+  const s = status.trim().toLowerCase();
+  if (s === 'cancelled') return { currentIndex: 0, cancelled: true };
+  if (decision.trim() !== '') return { currentIndex: 3, cancelled: false };
+  if (s === 'open') return { currentIndex: 2, cancelled: false };
+  if (s === 'needs routing') return { currentIndex: 1, cancelled: false };
+  return { currentIndex: 0, cancelled: false };
+}
+
+export function trackerStates(
+  currentIndex: number,
+  cancelled: boolean
+): { label: string; state: TrackerState }[] {
+  if (cancelled) {
+    return [...TRACKER_STEPS.map((label) => ({ label, state: 'later' as TrackerState })), { label: 'Cancelled', state: 'current' }];
+  }
+  return TRACKER_STEPS.map((label, i) => ({
+    label,
+    state: i < currentIndex ? 'completed' : i === currentIndex ? 'current' : 'later',
+  }));
+}
+
+// ST-012 AC5: amounts are shown as currency. A value is an amount when the changed field is an amount field.
+// AB#ST-012, criterion 5: "1500", "1,500" and "$1,500.00" are all amounts; other values are shown unchanged.
+export function formatAmountValue(value: string): string {
+  const t = value.trim().replace(/^\$/, '').replace(/,/g, '');
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return value;
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Number(t));
+}
+
+export const isAmountField = (field: string | undefined): boolean => /amount/i.test(field ?? '');
+
+function historyValue(e: EventLogEntry, value: string): string {
+  return isAmountField(e.field) ? formatAmountValue(value) : value;
+}
+
+const NOT_AVAILABLE = 'Not available';
+const shown = (v: string): string => (v.trim() === '' ? NOT_AVAILABLE : v);
+
+const fromOf = (e: PaymentRequestEmail): string => (e.senderName !== '' ? `${e.senderName} <${e.senderEmail}>` : e.senderEmail);
+
+export function PaymentRequestDetail({
+  row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
+  requestReason = '', otherDetail = '', subaccountNumber = '', payeeAccountNumber = '',
+}: {
+  row: PaymentQueueRow;
+  grants: PaymentRequestGrantLine[];
+  tab: DetailTab;
+  emails: PaymentRequestEmail[];
+  selectedEmail?: PaymentRequestEmail;
+  events: EventLogEntry[];
+  // Stored workflow values (empty when the request has no workflow record yet).
+  status: string;
+  requestedAmount: string;
+  // Routed owner emails; when none are stored, the GMS and GMO assignment emails of the grants.
+  ownerEmails: string[];
+  // ST-012 criterion 3: request reason, other detail, subaccount and payee account numbers from the intake details.
+  requestReason?: string;
+  otherDetail?: string;
+  subaccountNumber?: string;
+  payeeAccountNumber?: string;
+  // The PMS email as received (ST-012 criterion 3).
+  originalEmail?: PaymentRequestEmail;
+}) {
+  const base = `/payment-requests/${row.id}`;
+  const owners = ownerEmails.length > 0 ? ownerEmails : [...new Set(grants.flatMap((g) => g.ownerEmails))];
+  const { currentIndex, cancelled } = trackerPosition(status, row.decision);
+  return (
+    <main>
+      <h1>{`Payment Request ${row.requestNumber}`}</h1>
+      {/* FR-MPA-12: banners at the top of the page. */}
+      <section aria-label="Banners" id="pr-banners">
+        {row.alert !== '' && (
+          <p role="status"><span className="badge">{row.alert}</span></p>
+        )}
+      </section>
+      <nav aria-label="Status Tracker" id="pr-tracker">
+        <ol className="tracker">
+          {trackerStates(currentIndex, cancelled).map((s) => (
+            <li
+              key={s.label}
+              className={`tracker-step tracker-${s.state}`}
+              aria-current={s.state === 'current' ? 'step' : undefined}
+            >
+              {s.label}
+            </li>
+          ))}
+        </ol>
+      </nav>
+      <nav className="view-tabs" aria-label="Payment request sections">
+        {DETAIL_TABS.map((t) => (
+          <a
+            key={t.key}
+            href={`${base}?tab=${t.key}`}
+            className={t.key === tab ? 'active' : undefined}
+            aria-current={t.key === tab ? 'page' : undefined}
+          >
+            {t.label}
+          </a>
+        ))}
+      </nav>
+
+      {tab === 'info' && (
+        <>
+          <section aria-labelledby="pr-summary">
+            <h2 id="pr-summary">Request Summary</h2>
+            <dl>
+              <dt>Received Date</dt>
+              <dd>{shown(formatEtDateTime(row.receivedDate))}</dd>
+              <dt>Due Date</dt>
+              <dd>{shown(formatEtDateTime(row.dueDate))}</dd>
+              <dt>Request Reason</dt>
+              <dd>{shown(requestReason)}</dd>
+              <dt>Other Detail</dt>
+              <dd>{shown(otherDetail)}</dd>
+              <dt>Requested Amount</dt>
+              <dd>{shown(formatAmountValue(requestedAmount))}</dd>
+            </dl>
+          </section>
+
+          <section aria-labelledby="pr-owners">
+            <h2 id="pr-owners">Owners</h2>
+            {owners.length === 0 ? (
+              <p>No owners assigned.</p>
+            ) : (
+              <ul>
+                {owners.map((e) => (
+                  <li key={e}>{e}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section aria-labelledby="pr-grant">
+            <h2 id="pr-grant">Grant Summary</h2>
+            <div className="table-scroll">
+              <table aria-label="Grant Summary">
+                <thead>
+                  <tr>
+                    <th scope="col">FAIN</th>
+                    <th scope="col">Recipient</th>
+                    <th scope="col">Grant Program</th>
+                    <th scope="col">Document Number</th>
+                    <th scope="col">Subaccount Number</th>
+                    <th scope="col">Payee Account Number</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {grants.map((g) => (
+                    <tr key={g.grantId}>
+                      <td>{g.fain}</td>
+                      <td>{g.recipient}</td>
+                      <td>{g.grantProgram}</td>
+                      <td>{shown(g.documentNumber)}</td>
+                      {/* The subaccount and payee account numbers belong to the request (ST-012 criterion 3). */}
+                      <td>{shown(subaccountNumber)}</td>
+                      <td>{shown(payeeAccountNumber)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* ST-012 criterion 3 (FR-GDP-06): one line per linked grant. Blocked: the FR-GDP-06 column definitions and the
+              financial data of each grant are not in the repository (AB#ST-012, criterion 3). Only the FAIN and the
+              document number of each line are shown until they are supplied; no figures are invented here. */}
+          <section aria-labelledby="pr-financial">
+            <h2 id="pr-financial">Financial Summary</h2>
+            <p>The FR-GDP-06 financial columns are not available yet.</p>
+            <div className="table-scroll">
+              <table aria-label="Financial Summary">
+                <thead>
+                  <tr>
+                    <th scope="col">FAIN</th>
+                    <th scope="col">Document Number</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {grants.length === 0 ? (
+                    <tr><td colSpan={2}>{NOT_AVAILABLE}</td></tr>
+                  ) : (
+                    grants.map((g) => (
+                      <tr key={g.grantId}>
+                        <td>{g.fain}</td>
+                        <td>{shown(g.documentNumber)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section aria-labelledby="pr-original">
+            <h2 id="pr-original">Original Email Request</h2>
+            {originalEmail ? (
+              <>
+                <dl>
+                  <dt>Received</dt>
+                  <dd>{shown(formatEtDateTime(originalEmail.sentAt))}</dd>
+                  <dt>From</dt>
+                  <dd>{fromOf(originalEmail)}</dd>
+                  <dt>To</dt>
+                  <dd>{shown(originalEmail.toAddresses)}</dd>
+                  <dt>Cc</dt>
+                  <dd>{shown(originalEmail.ccAddresses)}</dd>
+                  <dt>Subject</dt>
+                  <dd>{shown(originalEmail.subject)}</dd>
+                </dl>
+                <div className="email-body" style={{ whiteSpace: 'pre-wrap' }}>{originalEmail.body}</div>
+              </>
+            ) : (
+              <p>{NOT_AVAILABLE}</p>
+            )}
+          </section>
+        </>
+      )}
+
+      {tab === 'emails' && (
+        <section aria-labelledby="pr-emails">
+          <h2 id="pr-emails">Emails</h2>
+          {emails.length === 0 ? (
+            <p>No emails found.</p>
+          ) : (
+            <div className="table-scroll">
+              <table aria-label="Emails">
+                <thead>
+                  <tr>
+                    <th scope="col">Date and Time</th>
+                    <th scope="col">Direction</th>
+                    <th scope="col">Subject</th>
+                    <th scope="col">From</th>
+                    <th scope="col">To</th>
+                    <th scope="col">View</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {emails.map((e) => (
+                    <tr key={e.key}>
+                      <td>{formatEtDateTime(e.sentAt)}</td>
+                      <td>{e.direction}</td>
+                      <td>{e.subject}</td>
+                      <td>{fromOf(e)}</td>
+                      <td>{e.toAddresses}</td>
+                      <td>
+                        <a href={`${base}?tab=emails&email=${encodeURIComponent(e.key)}`}>
+                          View<span className="visually-hidden"> email {e.subject}</span>
+                        </a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {selectedEmail && (
+            <section aria-labelledby="pr-email-view">
+              <h3 id="pr-email-view">{selectedEmail.subject}</h3>
+              <dl>
+                <dt>Direction</dt>
+                <dd>{selectedEmail.direction}</dd>
+                <dt>Date and Time</dt>
+                <dd>{formatEtDateTime(selectedEmail.sentAt)}</dd>
+                <dt>From</dt>
+                <dd>{fromOf(selectedEmail)}</dd>
+                <dt>To</dt>
+                <dd>{selectedEmail.toAddresses}</dd>
+                <dt>Cc</dt>
+                <dd>{shown(selectedEmail.ccAddresses)}</dd>
+                {selectedEmail.templateType !== '' && (
+                  <>
+                    <dt>Template</dt>
+                    <dd>{selectedEmail.templateType}</dd>
+                  </>
+                )}
+              </dl>
+              <div className="email-body" style={{ whiteSpace: 'pre-wrap' }}>{selectedEmail.body}</div>
+            </section>
+          )}
+        </section>
+      )}
+
+      {tab === 'history' && (
+        <section aria-labelledby="pr-history">
+          <h2 id="pr-history">History</h2>
+          {events.length === 0 ? (
+            <p>No history events.</p>
+          ) : (
+            <div className="table-scroll">
+              <table aria-label="History">
+                <thead>
+                  <tr>
+                    <th scope="col">Date and Time</th>
+                    <th scope="col">User</th>
+                    <th scope="col">Event</th>
+                    <th scope="col">Field</th>
+                    <th scope="col">Old Value</th>
+                    <th scope="col">New Value</th>
+                    <th scope="col">Comment</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {events.map((e, i) => (
+                    <tr key={`${e.createdAt}-${i}`}>
+                      <td>{formatEtDateTime(e.createdAt)}</td>
+                      <td>{e.user}</td>
+                      <td>{e.eventType}</td>
+                      <td>{e.field ?? ''}</td>
+                      <td>{historyValue(e, e.oldValue)}</td>
+                      <td>{historyValue(e, e.newValue)}</td>
+                      <td>{e.comment}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+    </main>
+  );
+}
