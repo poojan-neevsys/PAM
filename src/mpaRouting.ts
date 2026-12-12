@@ -423,6 +423,23 @@ export function assertAssignmentEmailSettings(settings: MpaRoutingSettings): voi
   }
 }
 
+// AB#ST-015, criterion 4 (VAL-10): local part (RFC 5322 atext, dot-separated, no leading, trailing or doubled dot).
+const EMAIL_LOCAL_PART_PATTERN = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
+// AB#ST-015, criterion 4 (VAL-10): domain of at least two labels; each label starts and ends with a letter or digit,
+// may contain hyphens inside, is at most 63 characters; the top-level label is letters only.
+const EMAIL_DOMAIN_PATTERN = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
+
+// AB#ST-015, criterion 4 (VAL-10): true only for a well-formed address (rejects e.g. "a@.example.com" and "a@example").
+export function isValidEmailAddress(value: string): boolean {
+  const v = value.trim();
+  if (v.length === 0 || v.length > 254) return false;
+  const at = v.lastIndexOf('@');
+  if (at <= 0 || at === v.length - 1) return false;
+  const local = v.slice(0, at);
+  const domain = v.slice(at + 1);
+  return local.length <= 64 && EMAIL_LOCAL_PART_PATTERN.test(local) && EMAIL_DOMAIN_PATTERN.test(domain);
+}
+
 // Routing details of a request that come with the intake message (values of the original PMS email).
 export interface MpaRoutingDetails {
   documentNumber: string;

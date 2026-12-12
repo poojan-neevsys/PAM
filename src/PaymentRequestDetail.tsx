@@ -213,6 +213,11 @@ export function PaymentRequestDetail({
               <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/confirm-return-of-funds`}>
                 {a}
               </a>
+            ) : a === 'Update Routing' ? (
+              // AB#ST-015, POP-06: opens the Update Routing Info pop-up (server-rendered).
+              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/update-routing`}>
+                {a}
+              </a>
             ) : a === 'Update Request' ? (
               // AB#ST-014, POP-08: opens the Update Request pop-up (server-rendered).
               <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/update-request`}>

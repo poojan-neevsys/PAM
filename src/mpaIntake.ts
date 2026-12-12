@@ -5,11 +5,14 @@ import type { Mailer, OutgoingEmail } from './mailer';
 import { ContactStore } from './contactStore';
 import {
   fetchMissingGrant,
+  isValidEmailAddress,
+  parseAssignedEmails,
   readMpaRoutingSettings,
   resolveRoutingInput,
   routePaymentRequest,
   sendRoutingEmails,
   storeUpstreamGrant,
+  uniqueEmails,
 } from './mpaRouting';
 import type { MpaRoutingDetails, UpstreamGrantSource } from './mpaRouting';
 import { createUpstreamGrantSource } from './upstreamGrantSource';
@@ -771,6 +774,52 @@ function assertRerouteAllowed(db: DatabaseSync, requestId: number, guard?: (db: 
   if (stored && isDecidedRequest({ status: stored.status, decision: '' })) throw new Error('Action not allowed.');
 }
 
+// AB#ST-015, criteria 3 and 7 (FR-MPA-07): the Update Routing values that come with a re-route. subaccountNumber and
+// payeeAccountNumber are stored when both are given; ownerEmails, when given, are the owners the user confirmed. Missing
+// fields leave the stored values and the routed owners as they are.
+interface RoutingChange {
+  subaccountNumber: string | null;
+  payeeAccountNumber: string | null;
+  owners: string[] | null;
+}
+
+// AB#ST-015, criterion 7: true when both lists hold the same addresses (case-insensitive, order ignored).
+function sameEmailSet(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a.map((e) => e.trim().toLowerCase()));
+  const right = new Set(b.map((e) => e.trim().toLowerCase()));
+  if (left.size !== right.size) return false;
+  return [...left].every((e) => right.has(e));
+}
+
+function parseRoutingChange(raw: unknown): RoutingChange {
+  const m = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const account = (key: string): string | null => {
+    const v = m[key];
+    if (v === undefined || v === null) return null;
+    if (typeof v !== 'string' || v.length > 100) throw new Error('Invalid intake message.');
+    return v.trim();
+  };
+  const ownersRaw = m.ownerEmails;
+  let owners: string[] | null = null;
+  if (ownersRaw !== undefined && ownersRaw !== null) {
+    if (!Array.isArray(ownersRaw) || !ownersRaw.every((o) => typeof o === 'string' && isValidEmailAddress(o))) {
+      throw new Error('Invalid intake message.');
+    }
+    owners = uniqueEmails(ownersRaw as string[]);
+  }
+  return { subaccountNumber: account('subaccountNumber'), payeeAccountNumber: account('payeeAccountNumber'), owners };
+}
+
+// AB#ST-015, criterion 3 (FR-MPA-07): the subaccount and payee account numbers of the request. Runs inside the caller's
+// transaction, so the history records the change (withRequestChanges).
+function storeRoutingAccounts(db: DatabaseSync, requestId: number, subaccountNumber: string, payeeAccountNumber: string): void {
+  db.prepare('UPDATE PAM_WF_PAYMENT_REQUEST SET SUBACCOUNT_NUMBER = ?, PAYEE_ACCOUNT_NUMBER = ? WHERE ID = ?').run(
+    subaccountNumber,
+    payeeAccountNumber,
+    requestId
+  );
+}
+
 // ST-008 AC2/AC3 (FR-MPA-02, PF-02, BR-MPA-14): routes an existing request again (routing change). The
 // previous owners and document number stored on the request decide who is emailed. The routing is
 // committed before the emails are sent. Returns the routing status and the addresses that were notified.
@@ -792,6 +841,7 @@ export async function rerouteMpaPaymentRequest(
   if (!Number.isInteger(requestId) || requestId < 1) throw new Error('Invalid payment request.');
   const routingSettings = readMpaRoutingSettings(env);
   const details = parseMpaRoutingDetails(raw);
+  const change = parseRoutingChange(raw);
   let emails: OutgoingEmail[] = [];
   let outcome: { status: 'Open' | 'Needs Routing'; recipients: string[] } = { status: 'Needs Routing', recipients: [] };
   const db = new DatabaseSync(dbPath);
@@ -809,12 +859,24 @@ export async function rerouteMpaPaymentRequest(
       assertRerouteAllowed(db, requestId, guard);
       const routing = withRequestChanges(db, requestId, actor, new Date().toISOString(), () => {
         storeRequestedAmount(db, requestId, details.requestedAmount);
+        // AB#ST-015, criterion 3 (FR-MPA-07): the subaccount and payee account numbers are stored when both are given.
+        if (change.subaccountNumber !== null && change.payeeAccountNumber !== null) {
+          storeRoutingAccounts(db, requestId, change.subaccountNumber, change.payeeAccountNumber);
+        }
         // AB#ST-005, criterion 1: the grant is loaded first, then the request is routed.
         const loadedGrantId = upstreamGrant ? storeUpstreamGrant(db, upstreamGrant, details.documentNumber) : null;
+        const input = resolveRoutingInput(db, details, new Date(), loadedGrantId);
+        // AB#ST-015, criteria 3 and 7 (FR-MPA-07, FR-MPA-02): the owners the user changed are the owners of the request
+        // (assumption, see summary). When the owner list is the stored list (for example no owner rows and no stored owners),
+        // it is not an override: the owners resolved by FR-MPA-02 for the matched grant are kept. An emptied list of stored
+        // owners is an intentional removal of all owners.
+        const storedOwners = parseAssignedEmails(readRequestChangeState(db, requestId).owners);
+        const ownerOverride =
+          change.owners !== null && !sameEmailSet(change.owners, storedOwners) ? change.owners : null;
         return routePaymentRequest(
           db,
           requestId,
-          resolveRoutingInput(db, details, new Date(), loadedGrantId),
+          ownerOverride === null ? input : { ...input, owners: ownerOverride },
           routingSettings
         );
       });
