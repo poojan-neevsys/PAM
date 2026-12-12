@@ -60,6 +60,41 @@ function historyValue(e: EventLogEntry, value: string): string {
   return isAmountField(e.field) ? formatAmountValue(value) : value;
 }
 
+// ST-013 (FR-MPA-05, BR-MPA-03): actions offered by request state, in display order. Cancel is always last
+// (AC6). Open decisions D-002 (who may decide) and D-009 (exact deadline) are not decided here; see the summary.
+export interface RequestActionState {
+  // Stored STATUS (PAM_WF_PAYMENT_REQUEST.STATUS): 'Needs Routing', 'Open', 'In Review' or 'Cancelled'.
+  status: string;
+  // Recorded decision; a non-empty value means the request is decided (Approved, Rejected, Return of Funds).
+  decision: string;
+  // Request reason from the intake details.
+  requestReason: string;
+  // Due time of the request; an unparseable value means no due time is known.
+  dueAt: string;
+  nowMs: number;
+}
+
+export function requestActions(s: RequestActionState): string[] {
+  const status = s.status.trim().toLowerCase();
+  // AC5: decided or cancelled requests are read-only.
+  if (s.decision.trim() !== '' || status === 'cancelled') return [];
+  // AC2-AC4: 'in review' is the routed (Open) state shown as In Review in the tracker.
+  if (status !== 'needs routing' && status !== 'open' && status !== 'in review') return [];
+  // AC4 / BR-MPA-03: an undecided request past its due time is Overdue (routed or not); only Cancel remains.
+  // Open decision D-009: whether the exact due instant (now == due) is Overdue is unresolved, so only the
+  // instants after the due time, where BR-MPA-03 and BR-MPA-70 agree, are encoded here. Question raised; not decided.
+  const dueMs = Date.parse(s.dueAt);
+  if (!Number.isNaN(dueMs) && s.nowMs > dueMs) return ['Cancel'];
+  // AC1: Needs Routing (not overdue).
+  if (status === 'needs routing') return ['Update Routing', 'Update Request', 'Cancel'];
+  // AC3: Open / In Review with reason Return of Funds.
+  if (s.requestReason.trim().toLowerCase() === 'return of funds') {
+    return ['Confirm Return of Funds', 'Update Routing', 'Update Request', 'Cancel'];
+  }
+  // AC2: Open / In Review with any other reason.
+  return ['Approve', 'Reject', 'Update Routing', 'Update Request', 'Cancel'];
+}
+
 const NOT_AVAILABLE = 'Not available';
 const shown = (v: string): string => (v.trim() === '' ? NOT_AVAILABLE : v);
 
@@ -67,7 +102,7 @@ const fromOf = (e: PaymentRequestEmail): string => (e.senderName !== '' ? `${e.s
 
 export function PaymentRequestDetail({
   row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
-  requestReason = '', otherDetail = '', subaccountNumber = '', payeeAccountNumber = '',
+  requestReason = '', otherDetail = '', subaccountNumber = '', payeeAccountNumber = '', nowMs,
 }: {
   row: PaymentQueueRow;
   grants: PaymentRequestGrantLine[];
@@ -87,10 +122,19 @@ export function PaymentRequestDetail({
   payeeAccountNumber?: string;
   // The PMS email as received (ST-012 criterion 3).
   originalEmail?: PaymentRequestEmail;
+  // ST-013: current time for the Overdue rule (defaults to now).
+  nowMs?: number;
 }) {
   const base = `/payment-requests/${row.id}`;
   const owners = ownerEmails.length > 0 ? ownerEmails : [...new Set(grants.flatMap((g) => g.ownerEmails))];
   const { currentIndex, cancelled } = trackerPosition(status, row.decision);
+  const actions = requestActions({
+    status,
+    decision: row.decision,
+    requestReason,
+    dueAt: row.dueDate,
+    nowMs: nowMs ?? Date.now(),
+  });
   return (
     <main>
       <h1>{`Payment Request ${row.requestNumber}`}</h1>
@@ -113,6 +157,26 @@ export function PaymentRequestDetail({
           ))}
         </ol>
       </nav>
+      {/* ST-013 (FR-MPA-05): buttons for the state of the request. Cancel is rendered last (right-most). */}
+      {actions.length > 0 && (
+        // AB#ST-013, criterion 6: the action group is a flex row; Cancel gets marginLeft auto so it sits at the right edge.
+        <div
+          role="group"
+          aria-label="Request actions"
+          id="pr-actions"
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}
+        >
+          {actions.map((a) => (
+            <button
+              key={a}
+              type="button"
+              style={a === 'Cancel' ? { marginLeft: 'auto' } : undefined}
+            >
+              {a}
+            </button>
+          ))}
+        </div>
+      )}
       <nav className="view-tabs" aria-label="Payment request sections">
         {DETAIL_TABS.map((t) => (
           <a
