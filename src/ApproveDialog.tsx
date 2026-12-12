@@ -1,0 +1,41 @@
+// AB#ST-016, criteria 2-3 (FR-MPA-08, POP-01, BR-MPA-22): the Confirm Approval pop-up. Server-rendered: a dialog with a
+// form posting back to the Approve path with step=confirm. Cancel returns to the request without a decision; Confirm
+// records the approval.
+
+// POP-01: the line that says the action cannot be undone once confirmed.
+export const APPROVE_CANNOT_BE_UNDONE_TEXT = 'This action cannot be undone once it is confirmed.';
+
+export interface ApproveConfirmDialogProps {
+  requestRef: string;
+  // The PMS requester address the decision email is sent to (N-04).
+  requesterEmail: string;
+  // AB#ST-016, criterion 3: the server-issued token the Confirm POST must carry.
+  confirmToken?: string;
+}
+
+export function approveConfirmText(requesterEmail: string): string {
+  return `Please confirm the approval for this payment request. PMS will be notified of the decision at email address ${requesterEmail}.`;
+}
+
+export function ApproveConfirmDialog({ requestRef, requesterEmail, confirmToken = '' }: ApproveConfirmDialogProps) {
+  const base = `/payment-requests/${requestRef}`;
+  return (
+    <main>
+      <section role="dialog" aria-modal="true" aria-labelledby="ap-title">
+        <h1 id="ap-title">Confirm Approval</h1>
+        <p>{approveConfirmText(requesterEmail)}</p>
+        <p>{APPROVE_CANNOT_BE_UNDONE_TEXT}</p>
+        <form method="post" action={`${base}/approve`}>
+          <input type="hidden" name="step" value="confirm" />
+          <input type="hidden" name="confirmToken" value={confirmToken} />
+          <p>
+            <a href={base} role="button" autoFocus>
+              Cancel
+            </a>{' '}
+            <button type="submit">Confirm</button>
+          </p>
+        </form>
+      </section>
+    </main>
+  );
+}

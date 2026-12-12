@@ -13,6 +13,11 @@ export interface UpdateRequestDialogProps {
   values: UpdateRequestValues;
   // Field messages keyed by field name (requestReason, otherDetail, requestedAmount).
   errors?: Record<string, string>;
+  // AB#ST-016 (Approve): the same form posted to the Approve path as its first step, labelled Next. Defaults: the
+  // Update Request path, no step field, labelled Save.
+  action?: string;
+  step?: string;
+  submitLabel?: string;
 }
 
 // AB#ST-014, criterion 2: the Other Reason field is shown only when the reason is Other. The script switches it on
@@ -21,9 +26,9 @@ export const UPDATE_REQUEST_SCRIPT = `(function(){var s=document.getElementById(
 
 const FIELD_ORDER = ['requestReason', 'otherDetail', 'requestedAmount'] as const;
 
-export function UpdateRequestDialog({ requestRef, values, errors = {} }: UpdateRequestDialogProps) {
+export function UpdateRequestDialog({ requestRef, values, errors = {}, action: actionPath, step, submitLabel = 'Save' }: UpdateRequestDialogProps) {
   const base = `/payment-requests/${requestRef}`;
-  const action = `${base}/update-request`;
+  const action = actionPath ?? `${base}/update-request`;
   // Focus moves to the first field with an error; otherwise to the reason dropdown.
   const focusField = FIELD_ORDER.find((k) => errors[k]) ?? 'requestReason';
   const otherShown = values.requestReason === OTHER_REQUEST_REASON;
@@ -32,6 +37,7 @@ export function UpdateRequestDialog({ requestRef, values, errors = {} }: UpdateR
       <section role="dialog" aria-modal="true" aria-labelledby="ur-title">
         <h1 id="ur-title">Update Request</h1>
         <form method="post" action={action}>
+          {step !== undefined && <input type="hidden" name="step" value={step} />}
           <p>
             <label htmlFor="ur-requestReason">Request Reason</label>
             <br />
@@ -102,7 +108,7 @@ export function UpdateRequestDialog({ requestRef, values, errors = {} }: UpdateR
             <a href={base} role="button">
               Cancel
             </a>{' '}
-            <button type="submit">Save</button>
+            <button type="submit">{submitLabel}</button>
           </p>
         </form>
       </section>

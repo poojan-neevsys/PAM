@@ -108,9 +108,13 @@ export function requestActions(s: RequestActionState): string[] {
   if (status === 'needs routing') return ['Update Routing', 'Update Request', 'Cancel'];
   // AC3: Open / In Review with reason Return of Funds.
   // AB#ST-020, criterion 1: an empty Request Reason also offers Confirm Return of Funds, so the Update Request form
-  // (with "A value is required") is reachable. Approve and Reject need the reason (BR-MPA-22), so they are not offered.
+  // (with "A value is required") is reachable. AB#ST-016, criterion 1: Approve is offered too; its flow opens the
+  // Update Request form first when the Request Reason or Requested Amount is empty. Reject needs the reason (BR-MPA-22).
   const reason = s.requestReason.trim().toLowerCase();
-  if (reason === '' || reason === 'return of funds') {
+  if (reason === '') {
+    return ['Approve', 'Confirm Return of Funds', 'Update Routing', 'Update Request', 'Cancel'];
+  }
+  if (reason === 'return of funds') {
     return ['Confirm Return of Funds', 'Update Routing', 'Update Request', 'Cancel'];
   }
   // AC2: Open / In Review with any other reason.
@@ -122,9 +126,24 @@ const shown = (v: string): string => (v.trim() === '' ? NOT_AVAILABLE : v);
 
 const fromOf = (e: PaymentRequestEmail): string => (e.senderName !== '' ? `${e.senderName} <${e.senderEmail}>` : e.senderEmail);
 
+// AB#ST-016, criterion 3 (BAN-05): the decision date as M/D/YYYY (Eastern time, as the other dates of the detail page).
+export function formatEtDate(value: string): string {
+  const t = Date.parse(value.trim());
+  if (value.trim() === '' || Number.isNaN(t)) return '';
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(new Date(t));
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('month')}/${part('day')}/${part('year')}`;
+}
+
 export function PaymentRequestDetail({
   row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
   requestReason = '', otherDetail = '', subaccountNumber = '', payeeAccountNumber = '', nowMs, returnOfFundsResponse = '',
+  decisionUser = '', decisionAt = '',
 }: {
   row: PaymentQueueRow;
   grants: PaymentRequestGrantLine[];
@@ -148,6 +167,9 @@ export function PaymentRequestDetail({
   nowMs?: number;
   // AB#ST-020, criterion 7: the Response to Request stored with the Return of Funds ('' when none).
   returnOfFundsResponse?: string;
+  // AB#ST-016, criterion 3 (BAN-05): the user and time stored with the decision ('' when none).
+  decisionUser?: string;
+  decisionAt?: string;
 }) {
   const base = `/payment-requests/${row.id}`;
   // AB#ST-025, criterion 1-5 (FR-MPA-15): alerts of the request, shown in the banner and on its related grant.
@@ -184,6 +206,20 @@ export function PaymentRequestDetail({
             {returnOfFundsResponse === RETURN_OF_FUNDS_REOPEN_OPTION && <p>{RETURN_OF_FUNDS_ACTION_REQUIRED_TEXT}</p>}
           </div>
         )}
+        {/* AB#ST-016, criterion 3 (BAN-05): green banner once the request is Approved. */}
+        {status.trim().toLowerCase() === 'approved' && (
+          <div
+            role="status"
+            className="approved-banner"
+            style={{ background: '#dcfce7', borderLeft: '4px solid #15803d', padding: '0.75rem', marginBottom: '0.75rem' }}
+          >
+            <p>
+              <strong>
+                {`Payment Request Approved By: ${shown(decisionUser)} On: ${shown(formatEtDate(decisionAt))}`}
+              </strong>
+            </p>
+          </div>
+        )}
       </section>
       <nav aria-label="Status Tracker" id="pr-tracker">
         <ol className="tracker">
@@ -208,7 +244,12 @@ export function PaymentRequestDetail({
           style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}
         >
           {actions.map((a) =>
-            a === 'Confirm Return of Funds' ? (
+            a === 'Approve' ? (
+              // AB#ST-016, criteria 1-3 (FR-MPA-08, POP-01): opens the Approve flow (server-rendered).
+              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/approve`}>
+                {a}
+              </a>
+            ) : a === 'Confirm Return of Funds' ? (
               // AB#ST-020, criterion 1: opens the Confirm Return of Funds pop-ups (server-rendered).
               <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/confirm-return-of-funds`}>
                 {a}

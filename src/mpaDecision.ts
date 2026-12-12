@@ -119,6 +119,25 @@ function readRequestActionFacts(db: DatabaseSync, requestId: number, decision: s
   return { ...row, decision, nowMs };
 }
 
+// AB#ST-016, criterion 1 (VAL-01, VAL-02, BR-MPA-22): Approve is refused unless the stored Request Reason and Requested
+// Amount pass the shared Update Request validation (reason in the list, amount a number of 0 or more). Checked here, on
+// the server, before any email is prepared and again inside the decision transaction, so a POST to the decision route
+// cannot approve a request with an invalid value.
+function assertApproveValues(db: DatabaseSync, requestId: number): void {
+  const row = db
+    .prepare(
+      "SELECT COALESCE(REQUEST_REASON, '') AS requestReason, COALESCE(REQUESTED_AMOUNT, '') AS requestedAmount FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?"
+    )
+    .get(requestId) as unknown as { requestReason: string; requestedAmount: string } | undefined;
+  if (!row) throw new Error('Payment request not found.');
+  const { errors } = validateUpdateRequestValues({
+    requestReason: row.requestReason,
+    otherDetail: '',
+    requestedAmount: row.requestedAmount,
+  });
+  if (errors.requestReason !== undefined || errors.requestedAmount !== undefined) throw new Error('A value is required.');
+}
+
 // AB#ST-022, criterion 2 (AC4, BR-MPA-32): a SQLite lock conflict (busy or locked, including a failed read-to-write
 // upgrade of a transaction). A parallel decision can cause it, so the caller re-reads the request state before it decides.
 export function isSqliteLockConflict(err: unknown): boolean {
@@ -492,6 +511,23 @@ export function readReturnOfFundsResponse(dbPath: string, requestRef: string): s
   }
 }
 
+// AB#ST-016, criterion 3 (BAN-05): the user and time stored with the decision, read for the Approved banner. Empty
+// strings when no decision is stored for the request.
+export function readRequestDecisionStamp(dbPath: string, requestRef: string): { user: string; at: string } {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(db);
+    const row = db
+      .prepare(
+        "SELECT COALESCE(DECISION_USER, '') AS user, COALESCE(DECISION_AT, '') AS at FROM PAM_WF_PAYMENT_REQUEST WHERE REQUEST_REF = ? ORDER BY ID LIMIT 1"
+      )
+      .get(requestRef) as unknown as { user: string; at: string } | undefined;
+    return row ? { user: row.user, at: row.at } : { user: '', at: '' };
+  } finally {
+    db.close();
+  }
+}
+
 // AB#ST-020, criterion 6 (N-04b, BR-MPA-26): the Return of Funds email to PMS. To = the PMS requester, CC = every owner.
 // The body carries the chosen option's exact wording and, for reopen only, the GrantSolutions steps that remain.
 function buildReturnOfFundsEmail(
@@ -672,6 +708,8 @@ export async function recordPaymentRequestDecision(
       if (isRequestDecided(precheckFacts)) await notifyAlreadySubmitted(requestRef, actorEmail, env, mailer, source);
       throw new Error('Action not allowed.');
     }
+    // AB#ST-016, criterion 1 (BR-MPA-22): an Approve with an invalid stored value is refused before any email is prepared.
+    if (decision === 'Approve') assertApproveValues(db, requestId);
 
     if (decision !== 'Cancel') {
       // ST-017 AC1 / N-04: the PMS requester is the original sender of the PMS email.
@@ -726,6 +764,8 @@ export async function recordPaymentRequestDecision(
         decidedMeanwhile = isRequestDecided(facts);
         throw new Error('Action not allowed.');
       }
+      // AB#ST-016, criterion 1 (BR-MPA-22): checked again inside the transaction, before any write.
+      if (decision === 'Approve') assertApproveValues(db, requestId);
       const previous = (db.prepare('SELECT COALESCE(STATUS, \'\') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?').get(requestId) as unknown as { status: string } | undefined)?.status ?? '';
       // AB#ST-030, criteria 1-2: decision snapshot (PMS totals) and source, written in the same transaction.
       storeDecisionSnapshot(db, requestId, status, source, user, nowIso, row.documentNumber ?? '');
@@ -979,7 +1019,7 @@ export async function processMpaDecisionEmail(
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : '';
-    const refused = message === 'Payment request not found.' || message === 'Action not allowed.';
+    const refused = message === 'Payment request not found.' || message === 'Action not allowed.' || message === 'A value is required.';
     // AB#ST-022, criterion 2 (AC4, BR-MPA-32): after a refusal or a lock conflict from a parallel decision, the stored
     // state is re-read. A decided request gets N-05 (nothing changes); other refusals are ignored.
     if (refused || isSqliteLockConflict(err)) {
