@@ -20,7 +20,9 @@ if (require.main === module) {
   readStdin()
     .then((text) => {
       const dbPath = process.env.PAM_DB_PATH ?? 'pam.db';
-      const result = processMpaIntakeMessage(dbPath, JSON.parse(text));
+      return processMpaIntakeMessage(dbPath, JSON.parse(text));
+    })
+    .then((result) => {
       // Only ids and the outcome are written back; no email content or addresses.
       process.stdout.write(`${JSON.stringify(result)}\n`);
     })
