@@ -21,8 +21,10 @@ import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteb
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT } from './EditGrantorAssignment';
 import { htmlPage, homeShell, contactsShell, PAM_CSS } from './layout';
-import { HomePage, PaymentRequestsPage, HOME_SCRIPT } from './Home';
+import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
+import { PaymentRequestsQueue, QUEUE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
+import type { QueueFilters } from './PaymentRequestsQueue';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -243,13 +245,23 @@ export function createServer(
         return send(200, homeShell('Home', page, `<script>${HOME_SCRIPT}</script>`));
       }
 
-      // Full list of the user's assigned payment requests ("See All"); ?id= shows a single request.
+      // ST-010 (FR-MPA-03): Payment Requests Queue ("See All"); ?id= shows a single request.
+      // Tabs (?tab=), filters and the default tab are resolved here; counts are recomputed on every read.
       if (req.method === 'GET' && url.pathname === '/payment-requests') {
         const user = currentUser(req);
         if (!user) return send(401, 'Sign in required.');
         const id = url.searchParams.get('id');
-        const rows = store.listAssignedPaymentRequests(user.email).filter((r) => id === null || String(r.id) === id);
-        return send(200, homeShell('Payment Requests', renderToStaticMarkup(createElement(PaymentRequestsPage, { rows }))));
+        const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
+        const filters: QueueFilters = {
+          portfolio: q('portfolio'), region: q('region'), grantProgram: q('grantProgram'), programOffice: q('programOffice'),
+          recipient: q('recipient'), gsModule: q('gsModule'), gms: q('gms'), gmo: q('gmo'), alert: q('alert'),
+          decision: q('decision'), decisionBy: q('decisionBy'), decisionOn: q('decisionOn'),
+        };
+        const nowMs = Date.now();
+        const rows = store.listPaymentRequestQueue(user.email).filter((r) => id === null || String(r.id) === id);
+        const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(rows, filters, nowMs);
+        const page = renderToStaticMarkup(createElement(PaymentRequestsQueue, { rows, tab, filters, nowMs }));
+        return send(200, homeShell('Payment Requests Queue', page, `<script>${QUEUE_SCRIPT}</script>`));
       }
 
       // Add PAM Note to Selected Grants; only grants assigned to the user are noted.

@@ -1,0 +1,235 @@
+import type { PaymentQueueRow } from './contactStore';
+
+// ST-010 (FR-MPA-03): Payment Requests Queue at Home -> Payment Requests.
+
+export type QueueTab = 'active' | 'needsRouting' | 'overdue' | 'dueSoon' | 'archive';
+
+// Tab order and labels (FR-MPA-03). A tab is shown only when it has items (ST-010 AC1).
+export const QUEUE_TABS: { key: QueueTab; label: string }[] = [
+  { key: 'active', label: 'Active' },
+  { key: 'needsRouting', label: 'Needs Routing' },
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'dueSoon', label: 'Due in 1 Day' },
+  { key: 'archive', label: 'Archive' },
+];
+
+export interface QueueFilters {
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  recipient: string;
+  gsModule: string;
+  gms: string;
+  gmo: string;
+  alert: string;
+  // Archive only (ST-010 AC4).
+  decision: string;
+  decisionBy: string;
+  decisionOn: string;
+}
+
+const ARCHIVE_FILTER_KEYS: (keyof QueueFilters)[] = ['decision', 'decisionBy', 'decisionOn'];
+
+// ST-010 AC3/AC6: MM/DD/YYYY HH:MM AM/PM ET. Date-only values are shown at 12:00 AM ET.
+export function formatEtDateTime(value: string): string {
+  const v = value.trim();
+  if (v === '') return '';
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (dateOnly) return `${dateOnly[2]}/${dateOnly[3]}/${dateOnly[1]} 12:00 AM ET`;
+  const t = Date.parse(v);
+  if (Number.isNaN(t)) return '';
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(new Date(t));
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('month')}/${part('day')}/${part('year')} ${part('hour')}:${part('minute')} ${part('dayPeriod').toUpperCase()} ET`;
+}
+
+// ST-010 AC1 / BR-MPA-40: tab membership. The approved queue-status (membership) rules for Active, Needs
+// Routing, Overdue, Due in 1 Day and Archive were not supplied with the story, so no request is placed in a tab
+// yet. Until the approved rules are added here, every tab count is 0, tabs are hidden and no rows are listed.
+// Do not add heuristic classifications here.
+// Blocked: approved tab-membership rules are missing (AB#ST-010, criterion 1).
+export function inQueueTab(tab: QueueTab, r: PaymentQueueRow, nowMs: number): boolean {
+  void tab;
+  void r;
+  void nowMs;
+  return false;
+}
+
+// ST-010 AC4: filters. The Archive-only decision filters apply to the Archive tab only.
+export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: QueueFilters): PaymentQueueRow[] {
+  return rows.filter((r) =>
+    (f.portfolio === '' || r.portfolio === f.portfolio) &&
+    (f.region === '' || r.region === f.region) &&
+    (f.grantProgram === '' || r.grantProgram === f.grantProgram) &&
+    (f.programOffice === '' || r.programOffice === f.programOffice) &&
+    (f.recipient === '' || r.recipient === f.recipient) &&
+    (f.gsModule === '' || r.gsModule === f.gsModule) &&
+    (f.gms === '' || r.gms.split(', ').includes(f.gms)) &&
+    (f.gmo === '' || r.gmo.split(', ').includes(f.gmo)) &&
+    (f.alert === '' || r.alert === f.alert) &&
+    (tab !== 'archive' ||
+      ((f.decision === '' || r.decision === f.decision) &&
+        (f.decisionBy === '' || r.decisionBy === f.decisionBy) &&
+        (f.decisionOn === '' || r.decisionOn === f.decisionOn))));
+}
+
+// Rows of one tab after the filters; a tab's count is the length of this list (BR-MPA-40).
+export function queueRowsFor(rows: PaymentQueueRow[], tab: QueueTab, f: QueueFilters, nowMs: number): PaymentQueueRow[] {
+  return applyQueueFilters(rows.filter((r) => inQueueTab(tab, r, nowMs)), tab, f);
+}
+
+export function parseQueueTab(value: string | null): QueueTab | undefined {
+  return QUEUE_TABS.find((t) => t.key === value)?.key;
+}
+
+// The first tab with items; Active when none has items.
+export function defaultQueueTab(rows: PaymentQueueRow[], f: QueueFilters, nowMs: number): QueueTab {
+  return QUEUE_TABS.find((t) => queueRowsFor(rows, t.key, f, nowMs).length > 0)?.key ?? 'active';
+}
+
+const BASE_COLUMNS = ['Request ID', 'Alerts', 'FAIN', 'Recipient', 'Received Date', 'Due Date', 'Owner(s)'];
+// ST-010 AC3: Archive adds the decision columns.
+const ARCHIVE_COLUMNS = [...BASE_COLUMNS, 'Decision', 'Decision By', 'Decision On'];
+
+function queueHref(tab: QueueTab, f: QueueFilters): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(f) as [keyof QueueFilters, string][]) {
+    if (v !== '' && (tab === 'archive' || !ARCHIVE_FILTER_KEYS.includes(k))) p.set(k, v);
+  }
+  p.set('tab', tab);
+  return `/payment-requests?${p.toString()}`;
+}
+
+function options(values: string[], label: (v: string) => string = (v) => v): { value: string; label: string }[] {
+  return [...new Set(values.filter((v) => v.trim() !== ''))]
+    .sort((a, b) => a.localeCompare(b))
+    .map((v) => ({ value: v, label: label(v) }));
+}
+
+function FilterSelect({ name, label, value, items }: { name: string; label: string; value: string; items: { value: string; label: string }[] }) {
+  return (
+    <p>
+      <label htmlFor={`pq-${name}`}>{label}</label>
+      <select id={`pq-${name}`} name={name} defaultValue={value}>
+        <option value="">All</option>
+        {items.map((o) => (
+          <option key={o.value} value={o.value}>{o.label}</option>
+        ))}
+      </select>
+    </p>
+  );
+}
+
+export function PaymentRequestsQueue({
+  rows, tab, filters, nowMs,
+}: {
+  rows: PaymentQueueRow[];
+  tab: QueueTab;
+  filters: QueueFilters;
+  nowMs: number;
+}) {
+  const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
+  const shown = queueRowsFor(rows, tab, filters, nowMs);
+  const archive = tab === 'archive';
+  const columns = archive ? ARCHIVE_COLUMNS : BASE_COLUMNS;
+  const tabLabel = QUEUE_TABS.find((t) => t.key === tab)?.label ?? '';
+  return (
+    <main>
+      <h1>Payment Requests Queue</h1>
+      <nav id="pr-tabs" className="view-tabs" aria-label="Payment request queues">
+        {QUEUE_TABS.filter((t) => counts[t.key] > 0).map((t) => (
+          <a
+            key={t.key}
+            href={queueHref(t.key, filters)}
+            className={t.key === tab ? 'active' : undefined}
+            aria-current={t.key === tab ? 'page' : undefined}
+          >
+            {`${t.label} (${counts[t.key]})`}
+          </a>
+        ))}
+      </nav>
+      <form method="get" action="/payment-requests" aria-label="Filters">
+        <input type="hidden" name="tab" value={tab} />
+        <FilterSelect name="portfolio" label="Portfolio" value={filters.portfolio} items={options(rows.map((r) => r.portfolio))} />
+        <FilterSelect name="region" label="Region" value={filters.region} items={options(rows.map((r) => r.region))} />
+        <FilterSelect name="grantProgram" label="Grant Program" value={filters.grantProgram} items={options(rows.map((r) => r.grantProgram))} />
+        <FilterSelect name="programOffice" label="Program Office" value={filters.programOffice} items={options(rows.map((r) => r.programOffice))} />
+        <FilterSelect name="recipient" label="Recipient" value={filters.recipient} items={options(rows.map((r) => r.recipient))} />
+        <FilterSelect name="gsModule" label="GMM/MGM" value={filters.gsModule} items={options(rows.map((r) => r.gsModule))} />
+        <FilterSelect name="gms" label="GMS" value={filters.gms} items={options(rows.flatMap((r) => r.gms.split(', ')))} />
+        <FilterSelect name="gmo" label="GMO" value={filters.gmo} items={options(rows.flatMap((r) => r.gmo.split(', ')))} />
+        <FilterSelect name="alert" label="Alert" value={filters.alert} items={options(rows.map((r) => r.alert))} />
+        {archive && (
+          <>
+            <FilterSelect name="decision" label="Decision" value={filters.decision} items={options(rows.map((r) => r.decision))} />
+            <FilterSelect name="decisionBy" label="Decision By" value={filters.decisionBy} items={options(rows.map((r) => r.decisionBy))} />
+            <FilterSelect
+              name="decisionOn"
+              label="Decision On"
+              value={filters.decisionOn}
+              items={options(rows.map((r) => r.decisionOn), formatEtDateTime)}
+            />
+          </>
+        )}
+        <button type="submit">Filter</button>
+        <a href={`/payment-requests?tab=${tab}`}>Clear Filters</a>
+      </form>
+      <div className="table-scroll">
+        <table aria-label={tabLabel}>
+          <thead>
+            <tr>
+              {columns.map((c) => (
+                <th key={c} scope="col">{c}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.length === 0 ? (
+              <tr><td colSpan={columns.length}>No items available</td></tr>
+            ) : (
+              shown.map((r) => (
+                <tr key={r.id}>
+                  <td><a href={`/payment-requests?id=${r.id}`}>{r.requestNumber}</a></td>
+                  <td>{r.alert !== '' && <span className="badge">{r.alert}</span>}</td>
+                  <td>{r.fain}</td>
+                  <td>{r.recipient}</td>
+                  <td>{formatEtDateTime(r.receivedDate)}</td>
+                  <td>{formatEtDateTime(r.dueDate)}</td>
+                  <td>{r.owners}</td>
+                  {archive && (
+                    <>
+                      <td>{r.decision}</td>
+                      <td>{r.decisionBy}</td>
+                      <td>{formatEtDateTime(r.decisionOn)}</td>
+                    </>
+                  )}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </main>
+  );
+}
+
+// ST-010 AC1: live counts refresh about every 30 seconds (BR-MPA-41). The page is re-read and only the
+// tab bar (with its counts) is replaced, so filter inputs keep what the user typed.
+export const QUEUE_SCRIPT = `(function(){
+var box=document.getElementById('pr-tabs');if(!box||!window.fetch||!window.DOMParser)return;
+setInterval(function(){
+fetch(window.location.href,{credentials:'same-origin',headers:{'Accept':'text/html'}}).then(function(r){return r.ok?r.text():null;}).then(function(html){
+if(html===null)return;var doc=new DOMParser().parseFromString(html,'text/html');var fresh=doc.getElementById('pr-tabs');var cur=document.getElementById('pr-tabs');
+if(fresh&&cur)cur.replaceWith(document.importNode(fresh,true));
+}).catch(function(){});
+},30000);
+})();`;
