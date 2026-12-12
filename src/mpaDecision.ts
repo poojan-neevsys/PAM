@@ -30,6 +30,9 @@ const DECISION_STATUS: Record<MpaDecisionAction, string> = {
 
 // ST-017 AC1: decision source stored with every decision made in PAM.
 export const DECISION_SOURCE_IN_APP = 'In App';
+// AB#ST-030, criterion 2 (BR-MPA-29): decision source for a decision made from an email reply. Stored only; not shown on screen.
+export const DECISION_SOURCE_EMAIL = 'Email';
+const DECISION_SOURCES: readonly string[] = [DECISION_SOURCE_IN_APP, DECISION_SOURCE_EMAIL];
 
 // Request ID of a payment request (PA-NNNNNNNN-YYYYMMDD, BR-MPA-66).
 const REQUEST_ID_PATTERN = /^PA-\d{8}-\d{8}$/;
@@ -111,6 +114,9 @@ export interface PmsGrantAmounts {
 
 export interface MpaDecisionOutcome {
   status: string;
+  // AB#ST-030, criterion 2 (BR-MPA-29): the source stored with the decision ("In App" or "Email"). Stored only; the
+  // screens do not display it.
+  source: string;
   // To and CC addresses of the decision email; both empty for Cancel.
   recipients: string[];
   cc: string[];
@@ -202,6 +208,11 @@ const PMS_AMOUNT_COLUMNS: [keyof PmsGrantAmounts, string][] = [
 
 function readGrantPmsAmounts(db: DatabaseSync, documentNumber: string): PmsGrantAmounts {
   const empty: PmsGrantAmounts = { authorized: '', charged: '', disbursed: '', expired: '' };
+  // No grant table yet means no grant, so no PMS totals are stored.
+  const hasGrantTable = db
+    .prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'grant_record'")
+    .get();
+  if (!hasGrantTable) return empty;
   const grantId = findGrantIdByDocumentNumber(db, documentNumber);
   if (grantId === null) return empty;
   // Column names are fixed constants above, never input.
@@ -215,6 +226,29 @@ function readGrantPmsAmounts(db: DatabaseSync, documentNumber: string): PmsGrant
     .prepare(`SELECT ${selects.join(', ')} FROM grant_record WHERE id = ?`)
     .get(grantId) as unknown as PmsGrantAmounts | undefined;
   return row ? { ...empty, ...row } : empty;
+}
+
+// AB#ST-030, criteria 1-2 (BR-MPA-06, BR-MPA-29): stores the decision status, its source ("In App" or "Email"), the
+// decision user and time, and the PMS totals (authorized, charged, disbursed, expired) of the grant the document number
+// belongs to, as they are at this moment. Runs inside the caller's transaction, so it is saved with the decision.
+// The stored columns are the decision snapshot; the source is not shown on screen.
+function storeDecisionSnapshot(
+  db: DatabaseSync,
+  requestId: number,
+  status: string,
+  source: string,
+  user: string,
+  nowIso: string,
+  documentNumber: string
+): void {
+  if (!DECISION_SOURCES.includes(source)) throw new Error('Invalid decision source.');
+  const amounts = readGrantPmsAmounts(db, documentNumber.trim());
+  db.prepare(
+    `UPDATE PAM_WF_PAYMENT_REQUEST
+     SET STATUS = ?, DECISION_SOURCE = ?, DECISION_USER = ?, DECISION_AT = ?,
+         PMS_AUTHORIZED_AMOUNT = ?, PMS_CHARGED_AMOUNT = ?, PMS_DISBURSED_AMOUNT = ?, PMS_EXPIRED_AMOUNT = ?
+     WHERE ID = ?`
+  ).run(status, source, user, nowIso, amounts.authorized, amounts.charged, amounts.disbursed, amounts.expired, requestId);
 }
 
 // N-04: "RE: [original subject]" to the PMS requester, owners in CC, body with the decision values and the original email.
@@ -387,7 +421,14 @@ export async function retryPendingDecisionEmails(
 // caller's) it stores the status Return of Funds with its source, user, time and the grant's PMS amounts, writes the
 // Archive decision values on the grant-level request rows, and records the status change in the request history.
 // No email is sent for it (none is specified).
-function recordReturnOfFunds(db: DatabaseSync, requestId: number, requestRef: string, user: string, nowIso: string): void {
+function recordReturnOfFunds(
+  db: DatabaseSync,
+  requestId: number,
+  requestRef: string,
+  user: string,
+  nowIso: string,
+  source: string
+): void {
   const status = assertStoredRequestStatus('Return of Funds');
   const previous = db
     .prepare(
@@ -395,13 +436,8 @@ function recordReturnOfFunds(db: DatabaseSync, requestId: number, requestRef: st
     )
     .get(requestId) as unknown as { status: string; documentNumber: string } | undefined;
   if (!previous) throw new Error('Payment request not found.');
-  const amounts = readGrantPmsAmounts(db, previous.documentNumber.trim());
-  db.prepare(
-    `UPDATE PAM_WF_PAYMENT_REQUEST
-     SET STATUS = ?, DECISION_SOURCE = ?, DECISION_USER = ?, DECISION_AT = ?,
-         PMS_AUTHORIZED_AMOUNT = ?, PMS_CHARGED_AMOUNT = ?, PMS_DISBURSED_AMOUNT = ?, PMS_EXPIRED_AMOUNT = ?
-     WHERE ID = ?`
-  ).run(status, DECISION_SOURCE_IN_APP, user, nowIso, amounts.authorized, amounts.charged, amounts.disbursed, amounts.expired, requestId);
+  // AB#ST-030, criteria 1-2: decision snapshot (PMS totals) and source, written in the same transaction.
+  storeDecisionSnapshot(db, requestId, status, source, user, nowIso, previous.documentNumber);
   db.prepare('UPDATE payment_request SET decision = ?, decision_by = ?, decision_on = ? WHERE request_number = ?').run(
     status,
     user,
@@ -426,8 +462,11 @@ export async function recordPaymentRequestDecision(
   actor: MpaDecisionActor,
   env: Record<string, string | undefined> = process.env,
   mailer: Mailer = smtpMailer,
-  now: Date = new Date()
+  now: Date = new Date(),
+  source: string = DECISION_SOURCE_IN_APP
 ): Promise<MpaDecisionOutcome> {
+  // AB#ST-030, criterion 2 (BR-MPA-29): the source is "In App" for decisions made in PAM, "Email" for email replies.
+  if (!DECISION_SOURCES.includes(source)) throw new Error('Invalid decision source.');
   if (typeof requestRef !== 'string' || !REQUEST_ID_PATTERN.test(requestRef)) throw new Error('Invalid payment request.');
   if (!Object.prototype.hasOwnProperty.call(DECISION_STATUS, action)) throw new Error('Invalid decision.');
   const decision = action as MpaDecisionAction;
@@ -444,7 +483,7 @@ export async function recordPaymentRequestDecision(
   const store = new ContactStore(dbPath);
   const db = new DatabaseSync(dbPath);
   let outboxId: number | undefined;
-  let outcome: MpaDecisionOutcome = { status, recipients: [], cc: [] };
+  let outcome: MpaDecisionOutcome = { status, source, recipients: [], cc: [] };
   try {
     // ST-017 (authorization): only a request on one of the actor's grants can be decided. Other requests are reported as
     // not found, so their existence is not revealed.
@@ -485,7 +524,7 @@ export async function recordPaymentRequestDecision(
         routingSettings
       );
       // AB#ST-026, criterion 1: the outcome shows what this decision sends now (no owner copies in test mode).
-      outcome = { status, recipients, cc: routingSettings.testMode ? [] : owners };
+      outcome = { status, source, recipients, cc: routingSettings.testMode ? [] : owners };
     }
 
     // ST-017 AC1 / BR-MPA-28: the decision is stored with its source, user, time and PMS amounts, and its history event.
@@ -498,13 +537,8 @@ export async function recordPaymentRequestDecision(
       const facts = readRequestActionFacts(db, requestId, visibleRow.decision, now.getTime());
       if (!requestActionAllowed(decision, facts)) throw new Error('Action not allowed.');
       const previous = (db.prepare('SELECT COALESCE(STATUS, \'\') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?').get(requestId) as unknown as { status: string } | undefined)?.status ?? '';
-      const amounts = readGrantPmsAmounts(db, (row.documentNumber ?? '').trim());
-      db.prepare(
-        `UPDATE PAM_WF_PAYMENT_REQUEST
-         SET STATUS = ?, DECISION_SOURCE = ?, DECISION_USER = ?, DECISION_AT = ?,
-             PMS_AUTHORIZED_AMOUNT = ?, PMS_CHARGED_AMOUNT = ?, PMS_DISBURSED_AMOUNT = ?, PMS_EXPIRED_AMOUNT = ?
-         WHERE ID = ?`
-      ).run(status, DECISION_SOURCE_IN_APP, user, nowIso, amounts.authorized, amounts.charged, amounts.disbursed, amounts.expired, requestId);
+      // AB#ST-030, criteria 1-2: decision snapshot (PMS totals) and source, written in the same transaction.
+      storeDecisionSnapshot(db, requestId, status, source, user, nowIso, row.documentNumber ?? '');
       // Archive (ST-010): the decision, its user and time are shown on the grant-level request rows of the Request ID.
       db.prepare('UPDATE payment_request SET decision = ?, decision_by = ?, decision_on = ? WHERE request_number = ?').run(
         status,
@@ -548,6 +582,23 @@ export async function recordPaymentRequestDecision(
     throw new Error('The decision was saved, but the email to PMS could not be sent. It will be retried.');
   }
   return outcome;
+}
+
+// AB#ST-030, criterion 2 (BR-MPA-29): a decision made from an email reply is stored with source "Email". The same
+// checks, transaction and decision email as a decision made in PAM apply. Not shown on screen.
+// Entry point for the email-reply path. BLOCKED: the repository has no inbound handler that reads an email reply as
+// an Approve/Reject action (the intake in mpaIntake.ts only creates requests, and mpaDecisionCli.ts is retired). The
+// rule that maps a reply to an action is not in the story, so this function has no caller yet.
+export async function recordEmailReplyDecision(
+  dbPath: string,
+  requestRef: string,
+  action: string,
+  actor: MpaDecisionActor,
+  env: Record<string, string | undefined> = process.env,
+  mailer: Mailer = smtpMailer,
+  now: Date = new Date()
+): Promise<MpaDecisionOutcome> {
+  return recordPaymentRequestDecision(dbPath, requestRef, action, actor, env, mailer, now, DECISION_SOURCE_EMAIL);
 }
 
 // ST-028 (PERM-17, PERM-18), criteria 1-2: the request actions that are not decisions. Confirm Return of Funds is
@@ -651,7 +702,7 @@ export async function recordPaymentRequestUpdate(
           'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
         ).run(requestId, 'Action Taken', nowIso, user, 'Action', '', requestAction);
         // AB#ST-029, criterion 3: the request becomes Return of Funds (terminal, Archive) in the same transaction.
-        recordReturnOfFunds(db, requestId, requestRef, user, nowIso);
+        recordReturnOfFunds(db, requestId, requestRef, user, nowIso, DECISION_SOURCE_IN_APP);
       }
       db.exec('COMMIT');
     } catch (err) {
