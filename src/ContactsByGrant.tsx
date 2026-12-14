@@ -4,6 +4,7 @@ import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref } from './RecordLinks';
 import { formatStoredDate } from './dataFreshness';
 import type { Assignment, GrantFilters, GrantRow } from './contactStore';
+import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 
 export interface ContactsByGrantProps {
   grants?: GrantRow[];
@@ -89,7 +90,8 @@ export function ContactsByGrant({
                     tabIndex={-1}
                     style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
                   >
-                    {g.people[r].join(', ')}
+                    {/* AB#ST-008, criterion 1: no contact in this role shows an en dash. */}
+                    {g.people[r].length === 0 ? EMPTY_VALUE : g.people[r].join(', ')}
                   </a>
                 </td>
               ))}
@@ -132,12 +134,12 @@ export function ContactsByGrant({
             <tbody>
               {assignments.map((a, i) => (
                 <tr key={i}>
-                  <td>{a.role}</td>
-                  <td><ContactLink name={a.name} email={a.email} role={a.role} /></td>
-                  <td>{a.phone}</td>
-                  <td><EmailLink address={a.email} /></td>
-                  <td>{a.startDate}</td>
-                  <td>{a.endDate}</td>
+                  <td>{orEmptyDash(a.role)}</td>
+                  <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+                  <td>{orEmptyDash(a.phone)}</td>
+                  <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
+                  <td>{orEmptyDash(a.startDate)}</td>
+                  <td>{orEmptyDash(a.endDate)}</td>
                 </tr>
               ))}
             </tbody>

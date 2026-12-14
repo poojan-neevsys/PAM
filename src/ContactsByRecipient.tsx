@@ -3,6 +3,7 @@ import { isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
+import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 
 export interface ContactsByRecipientProps {
   recipients?: RecipientRow[];
@@ -70,6 +71,8 @@ function NameList({ names, role, emails }: { names: string[]; role: string; emai
 
 // ST-003 AC3: comma-separated alphabetical names; extra names behind "show more".
 function Names({ names, role, emails }: { names: string[]; role: string; emails: Map<string, string> }) {
+  // AB#ST-008, criterion 1: no contact in this role shows an en dash.
+  if (names.length === 0) return <>{EMPTY_VALUE}</>;
   if (names.length <= 1) return <NameList names={names} role={role} emails={emails} />;
   return (
     <>
@@ -163,7 +166,12 @@ export function ContactsByRecipient({
                       <td></td>
                       {GRANT_ROLES.map((role) => (
                         <td key={role}>
-                          <NameList names={g.people[role]} role={role} emails={grantEmails} />
+                          {/* AB#ST-008, criterion 1: no contact in this role shows an en dash. */}
+                          {g.people[role].length === 0 ? (
+                            EMPTY_VALUE
+                          ) : (
+                            <NameList names={g.people[role]} role={role} emails={grantEmails} />
+                          )}
                         </td>
                       ))}
                     </tr>
@@ -199,12 +207,12 @@ export function ContactsByRecipient({
                 <tbody>
                   {grp.assignments.map((a, i) => (
                     <tr key={i}>
-                      <td>{a.role}</td>
-                      <td><ContactLink name={a.name} email={a.email} role={a.role} /></td>
-                      <td>{a.phone}</td>
-                      <td><EmailLink address={a.email} /></td>
-                      <td>{a.startDate}</td>
-                      <td>{a.endDate}</td>
+                      <td>{orEmptyDash(a.role)}</td>
+                      <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+                      <td>{orEmptyDash(a.phone)}</td>
+                      <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
+                      <td>{orEmptyDash(a.startDate)}</td>
+                      <td>{orEmptyDash(a.endDate)}</td>
                     </tr>
                   ))}
                 </tbody>
