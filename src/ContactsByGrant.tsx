@@ -1,4 +1,4 @@
-import { GRANT_ROLES, filterValues } from './contactStore';
+import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, filterValues } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref } from './RecordLinks';
@@ -82,16 +82,24 @@ export interface SavedFilter {
   filters: GrantFilters;
 }
 
-function sameValues(a: string[], b: string[]): boolean {
-  const x = [...a].sort();
-  const y = [...b].sort();
-  return x.length === y.length && x.every((v, i) => v === y[i]);
+// AB#ST-021, criterion 1 (FR-FLT-03): the query of a Grants page with the given filters (a saved filter's query). The status
+// parameter is always sent, so such a query is never empty: an empty query is a fresh open, which applies the default saved filter.
+export function savedFilterQuery(filters: GrantFilters, keyword = ''): string {
+  const p = new URLSearchParams(queryFor(filters, undefined, {}, keyword).replace(/^\?/, ''));
+  if (!p.has('status')) for (const s of GRANT_STATUS_DEFAULTS) p.append('status', s);
+  const s = p.toString();
+  return s ? `?${s}` : '';
 }
 
-// AB#ST-020, criterion 3: a saved filter is applied when the grid has the values of every filter it sets.
+// AB#ST-020, criterion 3: a saved filter is applied when the grid has the values of every filter it sets (in any order).
+// The comparison is inline so the function stays self-contained.
 export function savedFilterApplied(current: GrantFilters, saved: GrantFilters): boolean {
   const set = FILTER_FIELDS.filter((f) => filterValues(saved[f.name]).length > 0);
-  return set.length > 0 && set.every((f) => sameValues(filterValues(current[f.name]), filterValues(saved[f.name])));
+  return set.length > 0 && set.every((f) => {
+    const x = [...filterValues(current[f.name])].sort();
+    const y = [...filterValues(saved[f.name])].sort();
+    return x.length === y.length && x.every((v, i) => v === y[i]);
+  });
 }
 
 // AB#ST-020, criteria 2-3: clicking a saved filter that is not applied sets its filters; clicking an applied one removes them.
@@ -469,10 +477,10 @@ export function ContactsByGrant({
         action="/grants"
         keyword={keyword}
         options={options}
-        clearHref="/grants"
+        clearHref="/grants?clear=1"
         refreshHref={`/grants${query}`}
         savedFilters={savedFilters}
-        savedFilterHref={(next) => `/grants${queryFor(next, undefined, {}, keyword)}`}
+        savedFilterHref={(next) => `/grants${savedFilterQuery(next, keyword)}`}
       />
       <GrantsGrid
         caption="Grants that are not closed"

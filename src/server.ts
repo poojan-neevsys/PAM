@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
-import { ContactsByGrant, matchesGrantKeyword } from './ContactsByGrant';
+import { ContactsByGrant, matchesGrantKeyword, savedFilterQuery } from './ContactsByGrant';
 import { GRANT_GRID_ID, GRID_PAGE_PATHS, gridColumnKeysFor, gridIdForPath, parseGridColumnKeys, pickerChecked } from './gridColumns';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
@@ -375,6 +375,19 @@ function gridColumnProps(store: ContactStore, req: http.IncomingMessage, url: UR
 function savedFiltersFor(store: ContactStore, req: http.IncomingMessage) {
   const user = currentUser(req);
   return user ? store.listSavedFilters(user.email) : [];
+}
+
+// AB#ST-021, criterion 1 (FR-FLT-03): opening a Grants page (a request with no query) applies the signed-in user's default
+// saved filter. Returns the location of the same page with the filter applied, or undefined when there is nothing to apply.
+// Pages that already carry a query (filters, paging, a selected grant) are shown as requested. The Clear Filters link
+// (clear=1) is an explicit reset: it bypasses the default so the saved filter is really cleared.
+function defaultSavedFilterLocation(store: ContactStore, req: http.IncomingMessage, url: URL): string | undefined {
+  if (url.search !== '' || url.searchParams.has('clear')) return undefined;
+  const user = currentUser(req);
+  if (!user) return undefined;
+  const defaultFilter = store.defaultSavedFilter(user.email);
+  if (defaultFilter === undefined) return undefined;
+  return `${url.pathname}${savedFilterQuery(defaultFilter.filters)}`;
 }
 
 export function createServer(
@@ -1527,6 +1540,9 @@ export function createServer(
 
       // ST-002: read-only By Grant view and Assignments panel.
       if (req.method === 'GET' && url.pathname === '/grants') {
+        // AB#ST-021, criterion 1: a fresh open applies the default saved filter.
+        const defaulted = defaultSavedFilterLocation(store, req, url);
+        if (defaulted !== undefined) return send(303, '', { Location: defaulted });
         // AB#ST-012, FR-GRID-02: multi-select filters (see grantFiltersFrom).
         const { filters, keyword } = grantFiltersFrom(url.searchParams);
         // AB#ST-011, criteria 1-2 (FR-GRID-01): the keyword search narrows the grid's grants.
@@ -1589,6 +1605,9 @@ export function createServer(
       if (req.method === 'GET' && grantDetail) {
         const selected = store.getGrant(Number(grantDetail[1]));
         if (!selected) return send(404, 'Not found');
+        // AB#ST-021, criterion 1: a fresh open of Grant Detail applies the default saved filter too (same grid).
+        const defaulted = defaultSavedFilterLocation(store, req, url);
+        if (defaulted !== undefined) return send(303, '', { Location: defaulted });
         // AB#ST-012, FR-GRID-02: the grid behind Grant Detail takes the same Grants filters as the By Grant view.
         const { filters, keyword } = grantFiltersFrom(url.searchParams);
         const grantRows = store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword));
