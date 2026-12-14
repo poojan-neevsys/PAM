@@ -20,9 +20,14 @@ export interface WizardState {
   grants: number[];
 }
 
+// AB#ST-002, criterion 4: the page the wizard was opened from (a grant, a recipient or Contacts). It is posted with every
+// step so that a redisplay keeps the originating top navigation item underlined.
+export type WizardOrigin = 'grants' | 'recipients' | '';
+
 export interface AddRecipientContactProps {
   step: 1 | 2 | 3 | 4 | 5;
   state: WizardState;
+  origin?: WizardOrigin;
   errors?: Record<string, string>;
   results?: ExistingContact[];
   searched?: boolean;
@@ -33,10 +38,11 @@ export interface AddRecipientContactProps {
 
 const ACTION = '/recipient-contacts/new';
 
-function Hidden({ state, skip = [] }: { state: WizardState; skip?: string[] }) {
+function Hidden({ state, origin, skip = [] }: { state: WizardState; origin: WizardOrigin; skip?: string[] }) {
   const h = (n: string, v: string) => (skip.includes(n) ? null : <input key={n + v} type="hidden" name={n} value={v} />);
   return (
     <>
+      {h('origin', origin)}
       {h('start', state.start)}
       {h('q', state.q)}
       {h('existing', state.existing ? '1' : '')}
@@ -96,6 +102,7 @@ function Field(props: {
 export function AddRecipientContact({
   step,
   state,
+  origin = '',
   errors = {},
   results = [],
   searched = false,
@@ -114,6 +121,7 @@ export function AddRecipientContact({
         <>
           <form method="post" action={ACTION}>
             <input type="hidden" name="step" value="1" />
+            <input type="hidden" name="origin" value={origin} />
             <input type="hidden" name="start" value={state.start} />
             <p>
               <label htmlFor="f-q">Search existing contacts by name or email</label>{' '}
@@ -139,6 +147,7 @@ export function AddRecipientContact({
                   <form method="post" action={ACTION}>
                     <input type="hidden" name="step" value="1" />
                     <input type="hidden" name="action" value="choose" />
+                    <input type="hidden" name="origin" value={origin} />
                     <input type="hidden" name="start" value={state.start} />
                     <input type="hidden" name="q" value={state.q} />
                     <input type="hidden" name="name" value={r.name} />
@@ -157,7 +166,7 @@ export function AddRecipientContact({
       {step === 2 && (
         <form method="post" action={ACTION} aria-label="New contact">
           <input type="hidden" name="step" value="2" />
-          <Hidden state={state} skip={['name', 'organization', 'jobTitle', 'department', 'email', 'phone', 'roles', 'portalAccess', 'comment']} />
+          <Hidden state={state} origin={origin} skip={['name', 'organization', 'jobTitle', 'department', 'email', 'phone', 'roles', 'portalAccess', 'comment']} />
           {errorList.length > 0 && <p role="alert">Fix the highlighted fields and continue.</p>}
           <Field id="name" label="Full Name" value={state.name} errors={errors} required max={200} autoFocus />
           <Field id="organization" label="Organization (recipient name or UEI)" value={state.organization} errors={errors} required max={200} />
@@ -197,7 +206,7 @@ export function AddRecipientContact({
       {step === 3 && (
         <form method="post" action={ACTION} aria-label="Choose grants">
           <input type="hidden" name="step" value="3" />
-          <Hidden state={state} skip={['grants']} />
+          <Hidden state={state} origin={origin} skip={['grants']} />
           <fieldset aria-describedby={errors.grants ? 'e-grants' : undefined}>
             <legend>Grants to associate with {state.name}</legend>
             {grantChoices.map((g) => (
@@ -215,7 +224,7 @@ export function AddRecipientContact({
       {step === 4 && (
         <form method="post" action={ACTION} aria-label="Confirmation">
           <input type="hidden" name="step" value="4" />
-          <Hidden state={state} />
+          <Hidden state={state} origin={origin} />
           {errors.grants && <p role="alert">{errors.grants}</p>}
           <h2>Confirm</h2>
           <dl>

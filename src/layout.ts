@@ -17,45 +17,139 @@ export function htmlPage(title: string, body: string, current: string, extraBody
     (n) =>
       `<a href="${n.href}"${n.href === current ? ' aria-current="page" class="active"' : ''}>${n.label}</a>`
   ).join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a></header><div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${body}</div></div>${extraBody}</body></html>`;
+  const header = `<header class="topbar"><a class="brand" href="/">PAM</a>${navContextSource() ? topNav(current) : ''}</header>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${body}</div></div>${extraBody}</body></html>`;
+}
+
+// AB#ST-002, criterion 1 (FR-GEN-02): the top navigation shown on every page, in this order: Home (menu: Home and,
+// for the payment approval group, Payment Requests), Grants, Recipients, Contacts, Reports (menu), Management (menu, only
+// for the groups in MANAGEMENT_GROUPS) and the user menu (name, Settings, Sign out).
+export const PAYMENT_APPROVAL_GROUP = 'FEATURE_MPA'; // AB#ST-002, criteria 2-3: the payment approval feature group.
+// AB#ST-002, criterion 1 (FR-MGT-01): groups allowed to see the Management menu. The same group check as the Management
+// pages in server.ts (ALL_USERS_PAGES, PERM-01): a user sees the menu when the trusted SSO groups include one of these.
+export const MANAGEMENT_GROUPS: string[] = ['ALL_USERS'];
+
+export interface NavContext {
+  path: string; // request path, used to highlight the selected page (AB#ST-002, criterion 4)
+  search?: string; // request query string (e.g. "?grant=1"), used to tell where Send Email and recipient contact pages were opened from
+  // AB#ST-002, criterion 4: set by a handler whose page context comes from the request body (e.g. a Send Email POST redisplay),
+  // so the originating section stays underlined. Takes precedence over the path and query string.
+  section?: NavSection;
+  userName: string; // signed-in user's name; '' when no user is signed in
+  groups: string[]; // groups of the signed-in user (from the trusted SSO headers)
+}
+
+export type NavSection = 'home' | 'payments' | 'grants' | 'recipients' | 'contacts' | 'management';
+
+// AB#ST-002, criterion 4: the top navigation section that a page belongs to (so its item is underlined).
+// Send Email and the recipient contact pages are opened from a grant (?grant=) or a recipient (?recipient=).
+function sectionFor(path: string, search: string): NavSection | undefined {
+  const q = new URLSearchParams(search);
+  const under = (base: string) => path === base || path.startsWith(`${base}/`);
+  if (path === '/home' || path === '/home/export') return 'home';
+  if (under('/payment-requests') || under('/payment-review-inboxes')) return 'payments';
+  if (under('/grants')) return 'grants';
+  if (path === '/recipients') return 'recipients';
+  if (path === '/' || path === '/contacts-by-contact' || path === '/contact-detail') return 'contacts';
+  if (path === '/send-email') return q.has('recipient') && !q.has('grant') ? 'recipients' : 'grants';
+  if (under('/recipient-contacts')) {
+    if (q.has('grant')) return 'grants';
+    if (q.has('recipient')) return 'recipients';
+    return 'contacts';
+  }
+  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins'].includes(path)) return 'management';
+  return undefined;
+}
+
+let navContextSource: () => NavContext | undefined = () => undefined;
+
+// Set once by server.ts: returns the context of the request being served (kept out of this module so it has no Node imports).
+export function setNavContextSource(source: () => NavContext | undefined): void {
+  navContextSource = source;
+}
+
+interface NavItem {
+  href: string;
+  label: string;
+  on: boolean;
+}
+
+function navLink(item: NavItem): string {
+  return `<a href="${item.href}"${item.on ? ' aria-current="page" class="active"' : ''}>${item.label}</a>`;
+}
+
+function navMenu(label: string, items: NavItem[]): string {
+  const on = items.some((i) => i.on);
+  const links = items.map((i) => `<a href="${i.href}"${i.on ? ' aria-current="page"' : ''}>${i.label}</a>`).join('');
+  return `<details class="nav-menu"><summary${on ? ' class="active"' : ''}>${label}</summary><div class="menu">${links}</div></details>`;
+}
+
+// AB#ST-002, criterion 1 (FR-RPT): Reports is a menu. Its report destinations are not defined in the repository yet, so
+// the menu holds a disabled entry rather than a link.
+function reportsMenu(): string {
+  return '<details class="nav-menu"><summary>Reports</summary><div class="menu"><span aria-disabled="true">No reports available</span></div></details>';
+}
+
+// `fallbackPath` is used only when no request context is set.
+export function topNav(fallbackPath: string): string {
+  const ctx: NavContext = navContextSource() ?? { path: fallbackPath, userName: '', groups: [] };
+  const p = ctx.path;
+  const section = ctx.section ?? sectionFor(p, ctx.search ?? '');
+  const groups = new Set(ctx.groups);
+  const parts: string[] = [];
+  // AB#ST-002, criteria 2-3: Payment Requests is listed only for the payment approval feature group.
+  const homeItems: NavItem[] = [{ href: '/home', label: 'Home', on: section === 'home' }];
+  if (groups.has(PAYMENT_APPROVAL_GROUP)) {
+    homeItems.push({ href: '/payment-requests', label: 'Payment Requests', on: section === 'payments' });
+  }
+  parts.push(navMenu('Home', homeItems));
+  parts.push(navLink({ href: '/grants', label: 'Grants', on: section === 'grants' }));
+  parts.push(navLink({ href: '/recipients', label: 'Recipients', on: section === 'recipients' }));
+  parts.push(navLink({ href: '/', label: 'Contacts', on: section === 'contacts' }));
+  parts.push(reportsMenu());
+  // AB#ST-002, criterion 1 (FR-MGT-01): Management only for users in an allowed group.
+  if (MANAGEMENT_GROUPS.some((g) => groups.has(g))) {
+    parts.push(
+      navMenu('Management', [
+        { href: '/grant-programs', label: 'Grant Programs', on: p === '/grant-programs' },
+        { href: '/program-offices', label: 'Program Offices', on: p === '/program-offices' },
+        { href: '/portfolios', label: 'Portfolios', on: p === '/portfolios' },
+        { href: '/user-logins', label: 'User Logins', on: p === '/user-logins' },
+      ])
+    );
+  }
+  if (ctx.userName !== '') {
+    parts.push(
+      `<details class="nav-menu user-menu"><summary>${esc(ctx.userName)}</summary><div class="menu"><span aria-disabled="true">Settings</span><a href="/sign-out">Sign out</a></div></details>`
+    );
+  }
+  return `<nav class="topnav" aria-label="Main">${parts.join('')}</nav>`;
 }
 
 // Home dashboard shell: top navigation bar only (no sidebar).
-const HOME_NAV: { href: string; label: string }[] = [
-  { href: '/home', label: 'Home' },
-  { href: '/grants', label: 'Grants' },
-  { href: '/recipients', label: 'Recipients' },
-  { href: '/', label: 'Contacts' },
-  { href: '/home', label: 'Reports' },
-];
-
 export function homeShell(title: string, body: string, extraBody = ''): string {
-  const links = HOME_NAV.map(
-    (n) => `<a href="${n.href}"${n.href === '/home' ? ' aria-current="page" class="active"' : ''}>${n.label}</a>`
-  ).join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a><nav class="topnav" aria-label="Main">${links}</nav></header><div class="content">${body}</div>${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${body}</div>${extraBody}</body></html>`;
 }
 
 // Contacts shell (matches 12_Contacts_By_Recipient.png): dark top navigation bar, no sidebar.
-const CONTACTS_NAV: { href: string; label: string }[] = [
-  { href: '/home', label: 'Home' },
-  { href: '/grants', label: 'Grants' },
-  { href: '/recipients', label: 'Recipients' },
-  { href: '/', label: 'Contacts' },
-  { href: '/home', label: 'Reports' },
-];
-
 export function contactsShell(title: string, body: string, extraBody = ''): string {
-  const links = CONTACTS_NAV.map(
-    (n) => `<a href="${n.href}"${n.label === 'Contacts' ? ' aria-current="page" class="active"' : ''}>${n.label}</a>`
-  ).join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a><nav class="topnav" aria-label="Main">${links}</nav><span class="avatar" aria-hidden="true">AG</span></header><div class="content">${body}</div>${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${body}</div>${extraBody}</body></html>`;
 }
 
 export const PAM_CSS = `
 .topnav{display:flex;gap:var(--s2);margin-left:var(--s3)}
 .topnav a{color:#fff;text-decoration:none;padding:var(--s1)}
-.topnav a.active{font-weight:700;border-bottom:2px solid #fff}
+.topnav a.active{font-weight:700;text-decoration:underline;border-bottom:2px solid #fff}
+.topnav .nav-menu{position:relative}
+.topnav summary{cursor:pointer;color:#fff;padding:var(--s1);list-style:none}
+.topnav summary::-webkit-details-marker{display:none}
+.topnav summary.active{font-weight:700;text-decoration:underline;border-bottom:2px solid #fff}
+.topnav .menu{position:absolute;top:100%;left:0;z-index:10;min-width:180px;display:flex;flex-direction:column;background:#fff;border:1px solid var(--border);border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,.15);padding:var(--s1) 0}
+.topnav .menu a,.topnav .menu span{color:var(--text);padding:var(--s1) var(--s2);white-space:nowrap}
+.topnav .menu a[aria-current=page]{font-weight:700;text-decoration:underline}
+.topnav .menu span[aria-disabled=true]{color:var(--muted)}
+.topnav .user-menu{margin-left:auto}
+.topnav .user-menu .menu{left:auto;right:0}
 .home-cols{display:flex;gap:var(--s3);align-items:flex-start}
 .home-left{flex:3;min-width:0}
 .home-right{flex:1;min-width:220px}
@@ -142,7 +236,7 @@ main.recipients-page thead th{border-top:1px solid #e5e5e5}
 body.contacts-shell .topbar{height:47px;background:#264A67;padding:0 var(--s1)}
 body.contacts-shell .topnav{margin-left:var(--s2);gap:var(--s1)}
 body.contacts-shell .topnav a{font-size:12px;text-transform:uppercase;padding:4px 8px}
-body.contacts-shell .topnav a.active{border-bottom:2px solid #fff}
+body.contacts-shell .topnav a.active{text-decoration:underline;border-bottom:2px solid #fff}
 body.contacts-shell .avatar{margin-left:auto;width:28px;height:28px;border-radius:50%;background:#ddd;color:#264A67;font-size:11px;display:flex;align-items:center;justify-content:center}
 body.contacts-shell .content{padding:0}
 body.contacts-shell main.recipients-page{margin:0;padding:var(--s2) 4px;background:#F0F0F0}
