@@ -716,6 +716,11 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS PAM_USER_SAVED_FILTER (ID INTEGER PRIMARY KEY AUTOINCREMENT, USER_EMAIL TEXT NOT NULL, NAME TEXT NOT NULL, FILTERS TEXT NOT NULL DEFAULT '{}', CREATED_AT TEXT NOT NULL DEFAULT '')"
     );
+    // AB#ST-021, FR-FLT-03: IS_DEFAULT marks the user's default saved filter (1), added for existing databases.
+    const sfcols = this.db.prepare('PRAGMA table_info(PAM_USER_SAVED_FILTER)').all() as unknown as { name: string }[];
+    if (!sfcols.some((c) => c.name === 'IS_DEFAULT')) {
+      this.db.exec('ALTER TABLE PAM_USER_SAVED_FILTER ADD COLUMN IS_DEFAULT INTEGER NOT NULL DEFAULT 0');
+    }
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
     // only rows marked 'sent' whose log write did not finish are completed now.
     this.flushEmailAudits();
@@ -723,13 +728,23 @@ export class ContactStore {
 
   // AB#ST-020, FR-FLT-02, criterion 1: the saved filters of one user (PAM_USER_SAVED_FILTER), oldest first. Only the
   // user's own filters are read; the query is parameterized.
-  listSavedFilters(userEmail: string): { id: number; name: string; filters: GrantFilters }[] {
+  listSavedFilters(userEmail: string): { id: number; name: string; filters: GrantFilters; isDefault: boolean }[] {
     const rows = this.db
-      .prepare('SELECT ID AS id, NAME AS name, FILTERS AS filters FROM PAM_USER_SAVED_FILTER WHERE USER_EMAIL = ? ORDER BY ID')
-      .all(userEmail) as unknown as { id: number; name: string; filters: string }[];
+      .prepare('SELECT ID AS id, NAME AS name, FILTERS AS filters, IS_DEFAULT AS isDefault FROM PAM_USER_SAVED_FILTER WHERE USER_EMAIL = ? ORDER BY ID')
+      .all(userEmail) as unknown as { id: number; name: string; filters: string; isDefault: number }[];
     return rows
       .filter((r) => String(r.name).trim() !== '')
-      .map((r) => ({ id: Number(r.id), name: String(r.name).trim(), filters: parseSavedFilterValues(String(r.filters)) }));
+      .map((r) => ({
+        id: Number(r.id),
+        name: String(r.name).trim(),
+        filters: parseSavedFilterValues(String(r.filters)),
+        isDefault: Number(r.isDefault) === 1,
+      }));
+  }
+
+  // AB#ST-021, criterion 1 (FR-FLT-03): the user's default saved filter (the first one marked default), or undefined when none.
+  defaultSavedFilter(userEmail: string): { id: number; name: string; filters: GrantFilters; isDefault: boolean } | undefined {
+    return this.listSavedFilters(userEmail).find((f) => f.isDefault);
   }
 
   // ST-017 AC1: stores one event for a grant, recipient or payment request.
