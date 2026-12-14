@@ -85,11 +85,20 @@ export interface GrantsGridProps {
   portfolios?: Record<number, string>;
 }
 
+// AB#ST-017, FR-GRID-07 criterion 3: a role cell lists this many names; a longer list shows "show more".
+const ROLE_CELL_NAME_LIMIT = 3;
+
+// AB#ST-017, FR-GRID-07 criterion 2: the names of a role column, alphabetical.
+function roleNames(g: GrantRow, key: string): string[] {
+  return [...g.people[key as GrantRole]].sort((a, b) => a.localeCompare(b));
+}
+
 // AB#ST-015, FR-GRID-05: the text of one optional column of a grant row. Columns without a stored value show an en dash.
 function gridCellText(g: GrantRow, key: string, portfolios: Record<number, string>): string {
   if ((GRANT_ROLES as readonly string[]).includes(key)) {
     // AB#ST-008, criterion 1: no contact in this role shows an en dash.
-    const names = g.people[key as GrantRole];
+    // AB#ST-017, criteria 2-3: names are comma-separated and alphabetical; the first names only (see "show more").
+    const names = roleNames(g, key).slice(0, ROLE_CELL_NAME_LIMIT);
     return names.length === 0 ? EMPTY_VALUE : names.join(', ');
   }
   if (key === 'portfolio') {
@@ -125,17 +134,27 @@ export function GrantsGrid({ caption, grants, selectedId, rowHref, columns = def
             </th>
             {/* Every cell links to the panel so the whole row is clickable; only the FAIN link is a tab stop,
                 keeping keyboard navigation simple. */}
-            {shown.map((c) => (
-              <td key={c.key}>
-                <a
-                  href={rowHref(g.id)}
-                  tabIndex={-1}
-                  style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
-                >
-                  {gridCellText(g, c.key, portfolios)}
-                </a>
-              </td>
-            ))}
+            {shown.map((c) => {
+              // AB#ST-017, criterion 3: a long list of names gets a "show more" link (the row's panel lists every name).
+              const hasMore = (GRANT_ROLES as readonly string[]).includes(c.key) && roleNames(g, c.key).length > ROLE_CELL_NAME_LIMIT;
+              return (
+                <td key={c.key}>
+                  <a
+                    href={rowHref(g.id)}
+                    tabIndex={-1}
+                    style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
+                  >
+                    {gridCellText(g, c.key, portfolios)}
+                  </a>
+                  {hasMore && (
+                    <>
+                      {' '}
+                      <a href={rowHref(g.id)}>show more</a>
+                    </>
+                  )}
+                </td>
+              );
+            })}
           </tr>
         ))}
       </tbody>
