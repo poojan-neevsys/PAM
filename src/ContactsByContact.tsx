@@ -2,11 +2,15 @@ import type { ByContactResult, ContactFilters } from './contactStore';
 import { EmailLink } from './EmailLink';
 import { ValueLink, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { Pager } from './Pager';
+import type { GridPaging } from './Pager';
 
 export interface ContactsByContactProps {
   result?: ByContactResult;
   filters?: ContactFilters;
   scope?: 'active' | 'all';
+  // AB#ST-013, FR-GRID-03: the page of contact rows shown, with its paging controls. Without it every row is shown.
+  paging?: GridPaging;
 }
 
 const TEXT_FILTERS: { name: keyof ContactFilters; label: string }[] = [
@@ -84,7 +88,10 @@ export function ContactsByContact({
   },
   filters = {},
   scope = 'active',
+  paging,
 }: ContactsByContactProps) {
+  // AB#ST-013, FR-GRID-03: one page of the contact rows (all of them without paging).
+  const rows = paging ? result.rows.slice(paging.win.start, paging.win.end) : result.rows;
   return (
     <main>
       <h1>Contacts - By Contact</h1>
@@ -136,7 +143,7 @@ export function ContactsByContact({
           </tr>
         </thead>
         <tbody>
-          {result.rows.map((c, i) => (
+          {rows.map((c, i) => (
             <tr key={i}>
               <td>
                 {/* AB#ST-008, criterion 1: an empty name shows an en dash instead of a link. */}
@@ -190,6 +197,8 @@ export function ContactsByContact({
         <Donut data={result.sourceBreakdown} />
       </aside>
       </div>
+      {/* AB#ST-013, FR-GRID-03: paging controls and the count of the contacts. */}
+      {paging && <Pager idPrefix="contacts" label="Contacts pages" total={result.rows.length} {...paging} />}
     </main>
   );
 }

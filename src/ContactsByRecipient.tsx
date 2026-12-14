@@ -5,6 +5,8 @@ import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks
 import { MultiFilterSelect } from './ContactsByGrant';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { Pager, pageParams } from './Pager';
+import type { GridPaging } from './Pager';
 
 export interface ContactsByRecipientProps {
   recipients?: RecipientRow[];
@@ -16,6 +18,8 @@ export interface ContactsByRecipientProps {
   assignmentsByGrant?: Map<number, Assignment[]>;
   // AB#ST-012, FR-GRID-02: the choices of each filter (by filter name).
   options?: Record<string, string[]>;
+  // AB#ST-013, FR-GRID-03: the page of recipients shown, with its paging controls. Without it every recipient is shown.
+  paging?: GridPaging;
 }
 
 // AB#ST-012, FR-GRID-02: each Recipients filter is a multi-select.
@@ -30,8 +34,8 @@ const FILTER_FIELDS: { name: keyof RecipientFilters; label: string }[] = [
   { name: 'businessType', label: 'Business Type' },
 ];
 
-function queryFor(filters: RecipientFilters, expanded: string[], selected?: string): string {
-  const p = new URLSearchParams();
+function queryFor(filters: RecipientFilters, expanded: string[], selected?: string, base: Record<string, string> = {}): string {
+  const p = new URLSearchParams(base);
   for (const f of FILTER_FIELDS) {
     // AB#ST-012, FR-GRID-02: one parameter per selected value.
     for (const x of filterValues(filters[f.name])) p.append(f.name, x);
@@ -102,7 +106,11 @@ export function ContactsByRecipient({
   assignmentsByFain = [],
   assignmentsByGrant = new Map<number, Assignment[]>(),
   options = {},
+  paging,
 }: ContactsByRecipientProps) {
+  // AB#ST-013, FR-GRID-03: one page of the recipients (all of them without paging); links keep the page.
+  const shownRecipients = paging ? recipients.slice(paging.win.start, paging.win.end) : recipients;
+  const base = pageParams(paging);
   // AB#ST-003, criterion 1: grant ids of the selected recipient, so each FAIN in its Assignments panel opens Grant Detail.
   const grantIdByFain = new Map<string, number>();
   for (const g of recipients.find((r) => r.name === selected)?.grants ?? []) grantIdByFain.set(g.fain, g.id);
@@ -140,7 +148,7 @@ export function ContactsByRecipient({
             ))}
           </tr>
         </thead>
-        {recipients.map((r) => {
+        {shownRecipients.map((r) => {
           const isOpen = expanded.includes(r.name);
           const nextExpanded = isOpen ? expanded.filter((e) => e !== r.name) : [...expanded, r.name];
           const emails = contactEmailMap(r.grants, assignmentsByGrant);
@@ -149,7 +157,7 @@ export function ContactsByRecipient({
               <tr aria-selected={selected === r.name}>
                 <th scope="row">
                   <a
-                    href={`/recipients${queryFor(filters, nextExpanded, selected)}`}
+                    href={`/recipients${queryFor(filters, nextExpanded, selected, base)}`}
                     aria-expanded={isOpen}
                     aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${r.name}`}
                   >
@@ -189,6 +197,8 @@ export function ContactsByRecipient({
           );
         })}
       </table>
+      {/* AB#ST-013, FR-GRID-03: paging controls and the count of the recipients. */}
+      {paging && <Pager idPrefix="recipients" label="Recipients pages" total={recipients.length} {...paging} />}
       {selected !== undefined && (
         <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
           <h2 id="assignments-title">Assignments - {selected}</h2>
@@ -227,7 +237,7 @@ export function ContactsByRecipient({
               </table>
             </section>
           ))}
-          <a href={`/recipients${queryFor(filters, expanded)}`}>Close</a>
+          <a href={`/recipients${queryFor(filters, expanded, undefined, base)}`}>Close</a>
         </aside>
       )}
     </main>

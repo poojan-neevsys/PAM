@@ -1,4 +1,5 @@
 import type { PaymentQueueRow } from './contactStore';
+import { Pager, defaultPageSize, pageWindow } from './Pager';
 
 // ST-010 (FR-MPA-03): Payment Requests Queue at Home -> Payment Requests.
 
@@ -156,7 +157,7 @@ const BASE_COLUMNS = ['Request ID', 'Alerts', 'FAIN', 'Recipient', 'Received Dat
 // ST-010 AC3: Archive adds the decision columns.
 const ARCHIVE_COLUMNS = [...BASE_COLUMNS, 'Decision', 'Decision By', 'Decision On'];
 
-function queueHref(tab: QueueTab, f: QueueFilters): string {
+function queueParams(tab: QueueTab, f: QueueFilters): URLSearchParams {
   const p = new URLSearchParams();
   for (const k of Object.keys(f) as (keyof QueueFilters)[]) {
     if (tab === 'archive' || !ARCHIVE_FILTER_KEYS.includes(k)) {
@@ -165,6 +166,14 @@ function queueHref(tab: QueueTab, f: QueueFilters): string {
     }
   }
   p.set('tab', tab);
+  return p;
+}
+
+// AB#ST-013, FR-GRID-03: page and size are added only by the pager; tab and filter links start on page 1.
+function queueHref(tab: QueueTab, f: QueueFilters, page?: number, size?: number): string {
+  const p = queueParams(tab, f);
+  if (page !== undefined) p.set('page', String(page));
+  if (size !== undefined) p.set('size', String(size));
   return `/payment-requests?${p.toString()}`;
 }
 
@@ -208,15 +217,21 @@ function listOf(values: string[] | undefined, joined: string): string[] {
 }
 
 export function PaymentRequestsQueue({
-  rows, tab, filters, nowMs,
+  rows, tab, filters, nowMs, page = 1, pageSize,
 }: {
   rows: PaymentQueueRow[];
   tab: QueueTab;
   filters: QueueFilters;
   nowMs: number;
+  // AB#ST-013: the page shown and its size (default 10 on this grid).
+  page?: number;
+  pageSize?: number;
 }) {
   const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
-  const shown = queueRowsFor(rows, tab, filters, nowMs);
+  const matching = queueRowsFor(rows, tab, filters, nowMs);
+  const size = pageSize ?? defaultPageSize('paymentRequests');
+  const win = pageWindow(matching.length, page, size);
+  const shown = matching.slice(win.start, win.end);
   const archive = tab === 'archive';
   const columns = archive ? ARCHIVE_COLUMNS : BASE_COLUMNS;
   const tabLabel = QUEUE_TABS.find((t) => t.key === tab)?.label ?? '';
@@ -300,6 +315,17 @@ export function PaymentRequestsQueue({
             )}
           </tbody>
         </table>
+        {/* AB#ST-013, FR-GRID-03: paging controls and the count. */}
+        <Pager
+          idPrefix="pr"
+          label="Payment requests pages"
+          total={matching.length}
+          win={win}
+          pageSize={size}
+          formAction="/payment-requests"
+          hrefFor={(p, s) => queueHref(tab, filters, p, s)}
+          keep={Array.from(queueParams(tab, filters).entries())}
+        />
       </div>
     </main>
   );

@@ -5,6 +5,8 @@ import { ContactLink, grantDetailHref } from './RecordLinks';
 import { formatStoredDate } from './dataFreshness';
 import type { Assignment, GrantFilters, GrantRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { Pager, pageParams } from './Pager';
+import type { GridPaging } from './Pager';
 
 export interface ContactsByGrantProps {
   grants?: GrantRow[];
@@ -17,6 +19,8 @@ export interface ContactsByGrantProps {
   keyword?: string;
   // AB#ST-012, FR-GRID-02: the choices of each filter (by filter name), from all the grants.
   options?: Record<string, string[]>;
+  // AB#ST-013, FR-GRID-03: the page of `grants` shown, with its paging controls. Without it every row is shown.
+  paging?: GridPaging;
 }
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Grants Status is the grant's status field).
@@ -263,23 +267,31 @@ export function ContactsByGrant({
   selectedUpdatedAt = '',
   keyword = '',
   options = {},
+  paging,
 }: ContactsByGrantProps) {
+  // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
+  const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
+  const base = pageParams(paging);
   return (
     <main>
       <h1>Contacts - By Grant</h1>
       <GrantFilterForm filters={filters} action="/grants" keyword={keyword} options={options} clearHref="/grants" />
       <GrantsGrid
         caption="Grants that are not closed"
-        grants={grants}
+        grants={shown}
         selectedId={selected?.id}
-        rowHref={(id) => `/grants${queryFor(filters, id, {}, keyword)}`}
+        rowHref={(id) => `/grants${queryFor(filters, id, base, keyword)}`}
       />
+      {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
+      {paging && (
+        <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />
+      )}
       {selected && (
         <AssignmentsPanel
           selected={selected}
           assignments={assignments}
           selectedUpdatedAt={selectedUpdatedAt}
-          closeHref={`/grants${queryFor(filters, undefined, {}, keyword)}`}
+          closeHref={`/grants${queryFor(filters, undefined, base, keyword)}`}
         />
       )}
     </main>

@@ -1,6 +1,8 @@
 import { ContactActions } from './ContactActions';
 import { isContactEditEnabled } from './featureFlags';
 import type { Contact } from './contactStore';
+import { Pager, defaultPageSize, gridPaging } from './Pager';
+import type { GridPaging } from './Pager';
 
 export interface ContactsPageProps {
   contacts?: Contact[];
@@ -12,6 +14,8 @@ export interface ContactsPageProps {
   query?: string;
   sort?: SortKey | 'name';
   dir?: 'asc' | 'desc';
+  // AB#ST-013, FR-GRID-03: builds the paging of the filtered rows (the server reads the page and size from the query).
+  pagingFor?: (total: number) => GridPaging;
 }
 
 export type SortKey = 'firstName' | 'lastName' | 'email';
@@ -52,6 +56,7 @@ export function ContactsPage({
   query = '',
   sort = 'firstName',
   dir = 'asc',
+  pagingFor,
 }: ContactsPageProps) {
   const enabled = isContactEditEnabled();
   const needle = query.trim().toLowerCase();
@@ -84,6 +89,9 @@ export function ContactsPage({
   const showForm = enabled && (mode === 'add' || (mode === 'edit' && selected !== undefined));
   const formAction = mode === 'edit' && selected ? `/contacts/${selected.id}` : '/contacts';
   const values = mode === 'edit' && selected ? selected : { name: '', email: '' };
+  // AB#ST-013, FR-GRID-03: the grid shows one page of the filtered, sorted rows, with its paging controls below.
+  const paging = pagingFor ? pagingFor(rows.length) : gridPaging(new URLSearchParams(), '/', rows.length, defaultPageSize('other'));
+  const shownRows = rows.slice(paging.win.start, paging.win.end);
 
   return (
     <main>
@@ -128,7 +136,7 @@ export function ContactsPage({
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ c, firstName, lastName }) => (
+              {shownRows.map(({ c, firstName, lastName }) => (
                 <tr key={c.id}>
                   {enabled && (
                     <td>
@@ -162,6 +170,8 @@ export function ContactsPage({
           onEditContact={onEditContact}
         />
       </form>
+      {/* AB#ST-013, FR-GRID-03: paging controls, the count and rows per page. Outside the form above (a Pager is a form). */}
+      <Pager idPrefix="contacts" label="Contacts pages" total={rows.length} {...paging} />
       {enabled && <a href="/recipient-contacts/new">Add Recipient Contact (multi-step)</a>}
       {error && <p role="alert" id="contact-error">{error}</p>}
       {showForm && (

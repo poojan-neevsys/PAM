@@ -3,18 +3,34 @@ import { isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { FainLink, RecipientLinks } from './RecordLinks';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { LOAD_MORE_STEP, LoadMore } from './Pager';
 
 export interface ContactDetailProps {
   detail: Detail;
   scope?: 'active' | 'all';
   grantor?: boolean;
+  // AB#ST-013, AC4: the rows requested so far by each Load More list (the first step when not given).
+  assignmentLimit?: number;
+  associationLimit?: number;
 }
 
 // ST-005 AC1-AC3: recipient Contact Detail. ST-006 AC1: grantor variant.
-export function ContactDetail({ detail, scope = 'active', grantor = false }: ContactDetailProps) {
+export function ContactDetail({
+  detail, scope = 'active', grantor = false, assignmentLimit = LOAD_MORE_STEP, associationLimit = LOAD_MORE_STEP,
+}: ContactDetailProps) {
   // AB#ST-008, criterion 1: empty values on the detail card show an en dash.
   const dash = (v: string) => orEmptyDash(v);
   const query = `name=${encodeURIComponent(detail.name)}&email=${encodeURIComponent(detail.email)}`;
+  // AB#ST-013, AC4: each list shows its requested rows (stopping at the total); Load More asks for the next step.
+  const assignShown = Math.min(assignmentLimit, detail.assignments.length);
+  const assocShown = Math.min(associationLimit, detail.grantAssociations.length);
+  const detailHref = (assign: number, assoc: number) => {
+    const p = new URLSearchParams({ name: detail.name, email: detail.email, scope });
+    if (grantor) p.set('type', 'grantor');
+    p.set('assignLimit', String(assign));
+    p.set('assocLimit', String(assoc));
+    return `/contact-detail?${p.toString()}`;
+  };
   return (
     <main>
       {/* AB#ST-008, criterion 1: an empty name in the detail heading shows an en dash. */}
@@ -96,7 +112,7 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
             </tr>
           </thead>
           <tbody>
-            {detail.assignments.map((a, i) => (
+            {detail.assignments.slice(0, assignShown).map((a, i) => (
               <tr key={i}>
                 <td>{dash(a.role)}</td>
                 {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
@@ -113,6 +129,13 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
             ))}
           </tbody>
         </table>
+        {/* AB#ST-013, AC4: Load More adds assignment rows in steps and stops at 500 with the message. */}
+        <LoadMore
+          idPrefix="assign"
+          shown={assignShown}
+          total={detail.assignments.length}
+          hrefFor={(n) => detailHref(n, assocShown)}
+        />
       </section>
       <section aria-labelledby="assoc-h">
         <h2 id="assoc-h">Grant Associations</h2>
@@ -127,7 +150,7 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
             </tr>
           </thead>
           <tbody>
-            {detail.grantAssociations.map((g, i) => (
+            {detail.grantAssociations.slice(0, assocShown).map((g, i) => (
               <tr key={i}>
                 {/* AB#ST-008, criterion 1: empty association fields show an en dash. */}
                 <td>{g.fain.trim() === '' ? EMPTY_VALUE : <FainLink fain={g.fain} />}</td>
@@ -138,6 +161,13 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
             ))}
           </tbody>
         </table>
+        {/* AB#ST-013, AC4: Load More for the associations, the same rule as the assignments. */}
+        <LoadMore
+          idPrefix="assoc"
+          shown={assocShown}
+          total={detail.grantAssociations.length}
+          hrefFor={(n) => detailHref(assignShown, n)}
+        />
       </section>
       <p>
         <a href={`/contacts-by-contact?scope=${scope}`} data-from={query ? 'contact-detail' : undefined}>
