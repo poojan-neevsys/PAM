@@ -109,7 +109,9 @@ export function savedFilterToggled(current: GrantFilters, saved: GrantFilters): 
   const next: GrantFilters = { ...current };
   for (const f of FILTER_FIELDS) {
     if (filterValues(saved[f.name]).length === 0) continue;
-    Object.assign(next, { [f.name]: applied ? undefined : saved[f.name] });
+    // AB#ST-020, criterion 3: removing an applied Grants Status keeps the explicit "no status restriction" state (an empty list).
+    const removed = f.name === 'status' ? [] : undefined;
+    Object.assign(next, { [f.name]: applied ? removed : saved[f.name] });
   }
   return next;
 }
@@ -246,6 +248,7 @@ export function GrantFilterForm({
   refreshHref,
   savedFilters = [],
   savedFilterHref,
+  manageHref,
 }: {
   filters: GrantFilters;
   action: string;
@@ -257,6 +260,8 @@ export function GrantFilterForm({
   savedFilters?: SavedFilter[];
   // AB#ST-020: the link of the grid with the given filters (a saved filter's chip applies or removes it).
   savedFilterHref?: (next: GrantFilters) => string;
+  // AB#ST-022, FR-FLT-04: the "Manage My Filters" page (the link is shown when given).
+  manageHref?: string;
 }) {
   return (
     <form method="get" action={action} aria-label="Filters">
@@ -283,6 +288,12 @@ export function GrantFilterForm({
               </a>
             );
           })}
+        </p>
+      )}
+      {/* AB#ST-022, FR-FLT-04: the link to Manage My Filters. */}
+      {manageHref !== undefined && (
+        <p>
+          <a id="saved-filters-manage" href={manageHref}>Manage My Filters</a>
         </p>
       )}
       {/* AB#ST-011, criterion 1 (FR-GRID-01): the keyword search box and its placeholder. */}
@@ -481,6 +492,7 @@ export function ContactsByGrant({
         refreshHref={`/grants${query}`}
         savedFilters={savedFilters}
         savedFilterHref={(next) => `/grants${savedFilterQuery(next, keyword)}`}
+        manageHref="/saved-filters"
       />
       <GrantsGrid
         caption="Grants that are not closed"

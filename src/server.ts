@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
 import { ContactsByGrant, matchesGrantKeyword, savedFilterQuery } from './ContactsByGrant';
+import { SavedFiltersPage } from './SavedFilters';
 import { GRANT_GRID_ID, GRID_PAGE_PATHS, gridColumnKeysFor, gridIdForPath, parseGridColumnKeys, pickerChecked } from './gridColumns';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
@@ -174,6 +175,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/portfolios$/,
   // FR-MGT-06 (ST-001 AC3): the User Logins grid; RTM role context ALL_USERS.
   /^\/user-logins$/,
+  // AB#ST-022 (FR-FLT-04): Manage My Filters lists the signed-in user's own saved filters (ALL_USERS).
+  /^\/saved-filters$/,
 ];
 
 // Assumption: PERM-01 does not map write actions to groups. Notes and email act on the user's own
@@ -207,6 +210,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/grants\/\d+\/edit-assignment$/, groups: ['ALL_USERS'] },
   // ST-015 (FR-GRID-05): saving the Grants grid columns is open to ALL_USERS (each user saves their own choice).
   { method: 'POST', path: /^\/grants\/columns$/, groups: ['ALL_USERS'] },
+  // AB#ST-022 (FR-FLT-04): the star (set or unset default) and the confirmed delete of the user's own saved filters.
+  { method: 'POST', path: /^\/saved-filters\/(default|delete)$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/contacts(\/\d+)?$/, groups: OGM_EDIT_GROUPS },
   // ST-017 (FR-MPA-08): Approve / Reject / Cancel of a payment request belong to FEATURE_MPA, like its detail page.
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/decision$/, groups: ['FEATURE_MPA'] },
@@ -377,6 +382,11 @@ function savedFiltersFor(store: ContactStore, req: http.IncomingMessage) {
   return user ? store.listSavedFilters(user.email) : [];
 }
 
+// AB#ST-022, FR-FLT-04: the saved filter id of a form field or query parameter; undefined when it is not a whole number.
+function savedFilterIdFrom(raw: string | null): number | undefined {
+  return raw !== null && /^\d{1,10}$/.test(raw) ? Number(raw) : undefined;
+}
+
 // AB#ST-021, criterion 1 (FR-FLT-03): opening a Grants page (a request with no query) applies the signed-in user's default
 // saved filter. Returns the location of the same page with the filter applied, or undefined when there is nothing to apply.
 // Pages that already carry a query (filters, paging, a selected grant) are shown as requested. The Clear Filters link
@@ -463,6 +473,43 @@ export function createServer(
       // ST-001 AC3 (FR-MGT-06): the User Logins grid, read from the recorded sign-in and sign-out events (ALL_USERS, see ALL_USERS_PAGES).
       if (req.method === 'GET' && url.pathname === '/user-logins') {
         return send(200, userLoginsPage(readSignInEvents(store.path)));
+      }
+
+      // AB#ST-022, FR-FLT-04 (criteria 1, 4-5, POP-14): Manage My Filters. ?delete=<id> opens the Delete Filter pop-up.
+      if (req.method === 'GET' && url.pathname === '/saved-filters') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const saved = store.listSavedFilters(user.email);
+        const notice = url.searchParams.get('notice');
+        const statusNotice = notice === 'default' ? 'Default saved filter updated.' : notice === 'deleted' ? 'Saved filter deleted.' : '';
+        const deleteId = savedFilterIdFrom(url.searchParams.get('delete'));
+        const deleting = deleteId === undefined ? undefined : saved.find((f) => f.id === deleteId);
+        const page = renderToStaticMarkup(
+          createElement(SavedFiltersPage, { filters: saved, notice: statusNotice, deleting })
+        );
+        return send(200, homeShell('Manage My Filters', page, ''));
+      }
+
+      // AB#ST-022, criteria 2-3: the star sets this filter as the only default of the user's filters, or unsets it.
+      if (req.method === 'POST' && url.pathname === '/saved-filters/default') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const id = savedFilterIdFrom((await readBody(req)).get('id'));
+        if (id === undefined) return send(400, 'Bad request');
+        if (!store.toggleSavedFilterDefault(user.email, id)) return send(404, 'Not found');
+        return send(303, '', { Location: '/saved-filters?notice=default' });
+      }
+
+      // AB#ST-022, criteria 5-6: the Delete Filter pop-up's Delete removes the user's saved filter (Cancel changes nothing).
+      if (req.method === 'POST' && url.pathname === '/saved-filters/delete') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const id = savedFilterIdFrom((await readBody(req)).get('id'));
+        if (id === undefined) return send(400, 'Bad request');
+        if (!store.deleteSavedFilter(user.email, id)) return send(404, 'Not found');
+        return send(303, '', { Location: '/saved-filters?notice=deleted' });
       }
 
       // Home dashboard: every list and count is limited to grants assigned to the signed-in user.
