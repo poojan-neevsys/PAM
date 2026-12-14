@@ -747,6 +747,36 @@ export class ContactStore {
     return this.listSavedFilters(userEmail).find((f) => f.isDefault);
   }
 
+  // AB#ST-022, FR-FLT-04, criteria 2-3: the star of a saved filter. A filter that is not the default becomes the only
+  // default of the user's filters; the default filter is unset. Only the user's own filter is changed (parameterized).
+  // Returns false when the user has no saved filter with this id.
+  toggleSavedFilterDefault(userEmail: string, id: number): boolean {
+    const row = this.db
+      .prepare('SELECT IS_DEFAULT AS isDefault FROM PAM_USER_SAVED_FILTER WHERE ID = ? AND USER_EMAIL = ?')
+      .get(id, userEmail) as unknown as { isDefault: number } | undefined;
+    if (row === undefined) return false;
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('UPDATE PAM_USER_SAVED_FILTER SET IS_DEFAULT = 0 WHERE USER_EMAIL = ?').run(userEmail);
+      if (Number(row.isDefault) !== 1) {
+        this.db.prepare('UPDATE PAM_USER_SAVED_FILTER SET IS_DEFAULT = 1 WHERE ID = ? AND USER_EMAIL = ?').run(id, userEmail);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return true;
+  }
+
+  // AB#ST-022, FR-FLT-04, criteria 5: removes one of the user's saved filters. Returns false when none matches.
+  deleteSavedFilter(userEmail: string, id: number): boolean {
+    const result = this.db
+      .prepare('DELETE FROM PAM_USER_SAVED_FILTER WHERE ID = ? AND USER_EMAIL = ?')
+      .run(id, userEmail);
+    return Number(result.changes) > 0;
+  }
+
   // ST-017 AC1: stores one event for a grant, recipient or payment request.
   // user is the acting user; when empty the event is an automation event and is stored as "System".
   recordEvent(e: {
