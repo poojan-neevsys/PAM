@@ -10,6 +10,8 @@ import {
   statusBanners,
 } from './paymentRequestAlerts';
 import type { StatusBannerTone } from './paymentRequestAlerts';
+import { EmailLink, EmailLinks } from './EmailLink';
+import { ValueLink, grantDetailHref, grantProgramHref, recipientDetailHref } from './RecordLinks';
 
 // AB#ST-021 (FR-MPA-12, BAN-01 to BAN-04): colours of the status banners (yellow, blue, red).
 const STATUS_BANNER_STYLE: Record<StatusBannerTone, { background: string; borderLeft: string }> = {
@@ -134,7 +136,17 @@ export function requestActions(s: RequestActionState): string[] {
 const NOT_AVAILABLE = 'Not available';
 const shown = (v: string): string => (v.trim() === '' ? NOT_AVAILABLE : v);
 
-const fromOf = (e: PaymentRequestEmail): string => (e.senderName !== '' ? `${e.senderName} <${e.senderEmail}>` : e.senderEmail);
+// AB#ST-003, criterion 5: the sender's address is a mailto link; the sender's name stays as text.
+function FromLink({ e }: { e: PaymentRequestEmail }) {
+  if (e.senderName === '') return <EmailLink address={e.senderEmail} />;
+  return (
+    <>
+      {`${e.senderName} <`}
+      <EmailLink address={e.senderEmail} />
+      {'>'}
+    </>
+  );
+}
 
 // AB#ST-016, criterion 3 (BAN-05): the decision date as M/D/YYYY (Eastern time, as the other dates of the detail page).
 export function formatEtDate(value: string): string {
@@ -378,7 +390,7 @@ export function PaymentRequestDetail({
             ) : (
               <ul>
                 {owners.map((e) => (
-                  <li key={e}>{e}</li>
+                  <li key={e}><EmailLink address={e} /></li>
                 ))}
               </ul>
             )}
@@ -407,9 +419,11 @@ export function PaymentRequestDetail({
                 <tbody>
                   {grants.map((g) => (
                     <tr key={g.grantId}>
-                      <td>{g.fain}</td>
-                      <td>{g.recipient}</td>
-                      <td>{g.grantProgram}</td>
+                      {/* AB#ST-003, criteria 1-2: FAIN opens Grant Detail, recipient opens Recipient Detail, Grant Program its page. */}
+                      <td><ValueLink href={grantDetailHref(g.grantId)} value={g.fain} /></td>
+                      <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
+                      {/* AB#ST-003, criterion 2 (FR-GEN-09): the Grant Program opens the record of that value. */}
+                      <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
                       <td>{shown(g.documentNumber)}</td>
                       {/* The subaccount and payee account numbers belong to the request (ST-012 criterion 3). */}
                       <td>{shown(subaccountNumber)}</td>
@@ -441,7 +455,7 @@ export function PaymentRequestDetail({
                   ) : (
                     grants.map((g) => (
                       <tr key={g.grantId}>
-                        <td>{g.fain}</td>
+                        <td><ValueLink href={grantDetailHref(g.grantId)} value={g.fain} /></td>
                         <td>{shown(g.documentNumber)}</td>
                       </tr>
                     ))
@@ -459,11 +473,11 @@ export function PaymentRequestDetail({
                   <dt>Received</dt>
                   <dd>{shown(formatEtDateTime(originalEmail.sentAt))}</dd>
                   <dt>From</dt>
-                  <dd>{fromOf(originalEmail)}</dd>
+                  <dd><FromLink e={originalEmail} /></dd>
                   <dt>To</dt>
-                  <dd>{shown(originalEmail.toAddresses)}</dd>
+                  <dd><EmailLinks value={originalEmail.toAddresses} fallback={NOT_AVAILABLE} /></dd>
                   <dt>Cc</dt>
-                  <dd>{shown(originalEmail.ccAddresses)}</dd>
+                  <dd><EmailLinks value={originalEmail.ccAddresses} fallback={NOT_AVAILABLE} /></dd>
                   <dt>Subject</dt>
                   <dd>{shown(originalEmail.subject)}</dd>
                 </dl>
@@ -500,8 +514,8 @@ export function PaymentRequestDetail({
                       <td>{formatEtDateTime(e.sentAt)}</td>
                       <td>{e.direction}</td>
                       <td>{e.subject}</td>
-                      <td>{fromOf(e)}</td>
-                      <td>{e.toAddresses}</td>
+                      <td><FromLink e={e} /></td>
+                      <td><EmailLinks value={e.toAddresses} /></td>
                       <td>
                         <a href={`${base}?tab=emails&email=${encodeURIComponent(e.key)}`}>
                           View<span className="visually-hidden"> email {e.subject}</span>
@@ -522,11 +536,11 @@ export function PaymentRequestDetail({
                 <dt>Date and Time</dt>
                 <dd>{formatEtDateTime(selectedEmail.sentAt)}</dd>
                 <dt>From</dt>
-                <dd>{fromOf(selectedEmail)}</dd>
+                <dd><FromLink e={selectedEmail} /></dd>
                 <dt>To</dt>
-                <dd>{selectedEmail.toAddresses}</dd>
+                <dd><EmailLinks value={selectedEmail.toAddresses} /></dd>
                 <dt>Cc</dt>
-                <dd>{shown(selectedEmail.ccAddresses)}</dd>
+                <dd><EmailLinks value={selectedEmail.ccAddresses} fallback={NOT_AVAILABLE} /></dd>
                 {selectedEmail.templateType !== '' && (
                   <>
                     <dt>Template</dt>

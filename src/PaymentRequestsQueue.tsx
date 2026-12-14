@@ -155,6 +155,25 @@ function FilterSelect({ name, label, value, items }: { name: string; label: stri
   );
 }
 
+// AB#ST-003, criterion 1: each value of a Request ID opens its own record (a joined value matches no single record).
+// Rows without the per-value lists (older data) fall back to the single value.
+function ValueList({ values, hrefFor }: { values: string[]; hrefFor: (v: string) => string }) {
+  return (
+    <>
+      {values.map((v, i) => (
+        <span key={`${i}-${v}`}>
+          {i > 0 ? ', ' : ''}
+          <a href={hrefFor(v)}>{v}</a>
+        </span>
+      ))}
+    </>
+  );
+}
+
+function listOf(values: string[] | undefined, joined: string): string[] {
+  return values ?? (joined.trim() === '' ? [] : [joined]);
+}
+
 export function PaymentRequestsQueue({
   rows, tab, filters, nowMs,
 }: {
@@ -226,8 +245,13 @@ export function PaymentRequestsQueue({
                 <tr key={r.id}>
                   <td><a href={`/payment-requests/${r.id}`}>{r.requestNumber}</a></td>
                   <td>{paymentRequestAlertList(r).map((a) => <span key={a} className="badge">{a}</span>)}</td>
-                  <td>{r.fain}</td>
-                  <td>{r.recipient}</td>
+                  {/* AB#ST-003, criterion 1: each FAIN opens Grant Detail and each recipient opens Recipient Detail. */}
+                  <td>
+                    <ValueList values={listOf(r.fainValues, r.fain)} hrefFor={(v) => `/grant-detail?fain=${encodeURIComponent(v)}`} />
+                  </td>
+                  <td>
+                    <ValueList values={listOf(r.recipientValues, r.recipient)} hrefFor={(v) => `/recipient-detail?name=${encodeURIComponent(v)}`} />
+                  </td>
                   <td>{formatEtDateTime(r.receivedDate)}</td>
                   <td>{formatEtDateTime(r.dueDate)}</td>
                   <td>{r.owners}</td>
