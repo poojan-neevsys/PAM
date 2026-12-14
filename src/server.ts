@@ -16,6 +16,9 @@ import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
+import type { GroupRecordKind } from './contactStore';
+import { GroupRecordPage } from './GroupRecordPage';
+import { grantProgramHref, portfolioHref, programOfficeHref } from './RecordLinks';
 import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
 import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled } from './featureFlags';
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
@@ -1451,6 +1454,48 @@ export function createServer(
             : store.listGrants({}).map((g) => (kind === 'grant-programs' ? g.grantProgram : g.programOffice));
         // AB#ST-003, criterion 2 (FR-GEN-09): ?value= is the record of the clicked value; the value is shown even with no grants.
         const selectedValue = (url.searchParams.get('value') ?? '').slice(0, 200);
+        // AB#ST-010, criteria 1-2 (FR-GEN-09): the record page of the clicked value, with a Summary card and a Related Grants grid.
+        if (selectedValue !== '') {
+          const recordKind: GroupRecordKind = kind === 'grant-programs' ? 'grantProgram' : kind === 'program-offices' ? 'programOffice' : 'portfolio';
+          const members = store.groupRecordGrants(recordKind, selectedValue);
+          const memberIds = new Set(members.map((m) => m.id));
+          // The Summary card reads every related grant; the Related Grants grid reads them after the Grants filters (FR-GRID).
+          const related = store.listGrants({}).filter((g) => memberIds.has(g.id));
+          const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
+          const filters = {
+            region: q('region'),
+            grantProgram: q('grantProgram'),
+            programOffice: q('programOffice'),
+            gms: q('gms'),
+            gmo: q('gmo'),
+            po: q('po'),
+            pao: q('pao'),
+            ao: q('ao'),
+            pipd: q('pipd'),
+          };
+          const grants = store.listGrants(filters).filter((g) => memberIds.has(g.id));
+          // The selected grant (its assignments panel) must belong to this record.
+          const gid = Number(url.searchParams.get('grant'));
+          const selected = Number.isInteger(gid) && gid > 0 && memberIds.has(gid) ? store.getGrant(gid) : undefined;
+          const kindLabel = kind === 'grant-programs' ? 'Grant Program' : kind === 'program-offices' ? 'Program Office' : 'Portfolio';
+          const page = renderToStaticMarkup(
+            createElement(GroupRecordPage, {
+              kindLabel,
+              name: selectedValue,
+              pagePath: `/${kind}`,
+              portfolios: members.map((m) => m.portfolio),
+              programOffices: related.map((g) => g.programOffice),
+              gsModules: related.map((g) => g.gsModule),
+              grants,
+              filters,
+              selected,
+              assignments: selected ? store.listAssignments(selected.id) : [],
+              selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
+            })
+          );
+          // The page title is a fixed label (the value is shown escaped in the page body).
+          return send(200, htmlPage(`${kindLabel} Record`, page, `/${kind}`));
+        }
         const counts = new Map<string, number>();
         for (const v of values) {
           if (selectedValue !== '' && v !== selectedValue) continue;
@@ -1458,9 +1503,15 @@ export function createServer(
         }
         if (selectedValue !== '' && !counts.has(selectedValue)) counts.set(selectedValue, 0);
         const title = kind === 'grant-programs' ? 'Grant Programs' : kind === 'program-offices' ? 'Program Offices' : 'Portfolios';
+        // AB#ST-010, criterion 1 (FR-GEN-09): each value links to its record page (?value= carries the clicked value).
+        const recordHref = kind === 'grant-programs' ? grantProgramHref : kind === 'program-offices' ? programOfficeHref : portfolioHref;
         const rows = [...counts.entries()]
           .sort((a, b) => a[0].localeCompare(b[0]))
-          .map(([v, n]) => createElement('tr', { key: v }, createElement('td', null, v === '' ? '(none)' : v), createElement('td', null, String(n))));
+          .map(([v, n]) =>
+            createElement('tr', { key: v },
+              createElement('td', null, v === '' ? '(none)' : createElement('a', { href: recordHref(v) }, v)),
+              createElement('td', null, String(n)))
+          );
         const page = renderToStaticMarkup(
           createElement('main', null,
             createElement('h1', null, title),
