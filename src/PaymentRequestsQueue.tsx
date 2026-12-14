@@ -153,9 +153,69 @@ export function defaultQueueTab(rows: PaymentQueueRow[], f: QueueFilters, nowMs:
   return QUEUE_TABS.find((t) => queueRowsFor(rows, t.key, f, nowMs).length > 0)?.key ?? 'active';
 }
 
-const BASE_COLUMNS = ['Request ID', 'Alerts', 'FAIN', 'Recipient', 'Received Date', 'Due Date', 'Owner(s)'];
+// AB#ST-014, FR-GRID-04: the columns a header can sort by.
+export const QUEUE_SORT_KEYS = [
+  'requestNumber', 'alert', 'fain', 'recipient', 'receivedDate', 'dueDate', 'owners', 'decision', 'decisionBy', 'decisionOn',
+] as const;
+export type QueueSortKey = (typeof QUEUE_SORT_KEYS)[number];
+
+interface QueueColumn {
+  label: string;
+  sort: QueueSortKey;
+}
+
+const BASE_COLUMNS: QueueColumn[] = [
+  { label: 'Request ID', sort: 'requestNumber' },
+  { label: 'Alerts', sort: 'alert' },
+  { label: 'FAIN', sort: 'fain' },
+  { label: 'Recipient', sort: 'recipient' },
+  { label: 'Received Date', sort: 'receivedDate' },
+  { label: 'Due Date', sort: 'dueDate' },
+  { label: 'Owner(s)', sort: 'owners' },
+];
 // ST-010 AC3: Archive adds the decision columns.
-const ARCHIVE_COLUMNS = [...BASE_COLUMNS, 'Decision', 'Decision By', 'Decision On'];
+const ARCHIVE_COLUMNS: QueueColumn[] = [
+  ...BASE_COLUMNS,
+  { label: 'Decision', sort: 'decision' },
+  { label: 'Decision By', sort: 'decisionBy' },
+  { label: 'Decision On', sort: 'decisionOn' },
+];
+
+// AB#ST-014, FR-GRID-04: the value a row sorts by. Blank values (and dates that cannot be read) give undefined, which sorts last.
+function sortValueOf(r: PaymentQueueRow, key: QueueSortKey): string | number | undefined {
+  const text = (v: string | undefined) => (v === undefined || v.trim() === '' ? undefined : v.trim());
+  const time = (v: string | undefined) => {
+    const t = v === undefined || v.trim() === '' ? NaN : Date.parse(v.trim());
+    return Number.isNaN(t) ? undefined : t;
+  };
+  switch (key) {
+    case 'requestNumber': return text(String(r.requestNumber));
+    case 'alert': return text(paymentRequestAlertList(r).join(', '));
+    case 'fain': return text(listOf(r.fainValues, r.fain).join(', '));
+    case 'recipient': return text(listOf(r.recipientValues, r.recipient).join(', '));
+    case 'receivedDate': return time(String(r.receivedDate));
+    case 'dueDate': return time(String(r.dueDate));
+    case 'owners': return text(String(r.owners));
+    case 'decision': return text(String(r.decision));
+    case 'decisionBy': return text(String(r.decisionBy));
+    case 'decisionOn': return time(String(r.decisionOn));
+    default: return undefined;
+  }
+}
+
+// AB#ST-014, criteria 1-2: rows sorted by one column, ascending or descending. Blank values stay last in both directions.
+// With no column (the page default) the rows keep the queue order.
+export function sortQueueRows(rows: PaymentQueueRow[], sort: QueueSortKey | undefined, dir: 'asc' | 'desc'): PaymentQueueRow[] {
+  if (sort === undefined) return rows;
+  const d = dir === 'desc' ? -1 : 1;
+  return [...rows].sort((a, b) => {
+    const x = sortValueOf(a, sort);
+    const y = sortValueOf(b, sort);
+    if (x === undefined || y === undefined) return x === y ? 0 : x === undefined ? 1 : -1;
+    if (typeof x === 'number' && typeof y === 'number') return (x - y) * d;
+    return String(x).localeCompare(String(y), 'en', { sensitivity: 'base' }) * d;
+  });
+}
 
 function queueParams(tab: QueueTab, f: QueueFilters): URLSearchParams {
   const p = new URLSearchParams();
@@ -170,10 +230,14 @@ function queueParams(tab: QueueTab, f: QueueFilters): URLSearchParams {
 }
 
 // AB#ST-013, FR-GRID-03: page and size are added only by the pager; tab and filter links start on page 1.
-function queueHref(tab: QueueTab, f: QueueFilters, page?: number, size?: number): string {
+// AB#ST-014, criteria 1-2: a header link (order given) starts on page 1 of the sorted list; tab links carry no order (the default).
+// AB#ST-010 / AB#ST-014: a header link keeps the single-request filter (?id=) of the queue it was opened with.
+function queueHref(tab: QueueTab, f: QueueFilters, page?: number, size?: number, order?: string, requestId?: string): string {
   const p = queueParams(tab, f);
   if (page !== undefined) p.set('page', String(page));
   if (size !== undefined) p.set('size', String(size));
+  if (order !== undefined) p.set('order', order);
+  if (requestId !== undefined) p.set('id', requestId);
   return `/payment-requests?${p.toString()}`;
 }
 
@@ -217,7 +281,7 @@ function listOf(values: string[] | undefined, joined: string): string[] {
 }
 
 export function PaymentRequestsQueue({
-  rows, tab, filters, nowMs, page = 1, pageSize,
+  rows, tab, filters, nowMs, page = 1, pageSize, sort, dir = 'asc', requestId,
 }: {
   rows: PaymentQueueRow[];
   tab: QueueTab;
@@ -226,15 +290,22 @@ export function PaymentRequestsQueue({
   // AB#ST-013: the page shown and its size (default 10 on this grid).
   page?: number;
   pageSize?: number;
+  // AB#ST-014, FR-GRID-04: the sorted column and direction; none means the page default (queue order).
+  sort?: QueueSortKey;
+  dir?: 'asc' | 'desc';
+  // AB#ST-010: the single request the queue was opened with (?id=), kept in the header sort links.
+  requestId?: string;
 }) {
   const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
-  const matching = queueRowsFor(rows, tab, filters, nowMs);
+  const matching = sortQueueRows(queueRowsFor(rows, tab, filters, nowMs), sort, dir);
   const size = pageSize ?? defaultPageSize('paymentRequests');
   const win = pageWindow(matching.length, page, size);
   const shown = matching.slice(win.start, win.end);
   const archive = tab === 'archive';
   const columns = archive ? ARCHIVE_COLUMNS : BASE_COLUMNS;
   const tabLabel = QUEUE_TABS.find((t) => t.key === tab)?.label ?? '';
+  // AB#ST-014, criteria 1-2: the current sort as an "order" parameter (kept by the filters, the header links and the pager).
+  const order = sort === undefined ? undefined : `${sort}:${dir === 'desc' ? 'desc' : 'asc'}`;
   return (
     <main>
       <h1>Payment Requests Queue</h1>
@@ -252,6 +323,7 @@ export function PaymentRequestsQueue({
       </nav>
       <form id="pr-filters" method="get" action="/payment-requests" aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
+        {order !== undefined && <input type="hidden" name="order" value={order} />}
         <FilterSelect name="portfolio" label="Portfolio" value={filters.portfolio} items={options(rows.map((r) => r.portfolio))} />
         <FilterSelect name="region" label="Region" value={filters.region} items={options(rows.map((r) => r.region))} />
         <FilterSelect name="grantProgram" label="Grant Program" value={filters.grantProgram} items={options(rows.map((r) => r.grantProgram))} />
@@ -277,12 +349,31 @@ export function PaymentRequestsQueue({
         <a id="pr-clear" href={`/payment-requests?tab=${tab}`}>Clear Filters</a>
       </form>
       <div className="table-scroll" id="pr-list">
+        {/* AB#ST-014, FR-GRID-04: each page states its default sort. */}
+        <p id="pr-default-sort">
+          {order === undefined ? 'Default sort: queue order (no column sorted). Select a column header to sort.' : 'Select a column header to change the sort.'}
+        </p>
         <table aria-label={tabLabel}>
           <thead>
             <tr>
-              {columns.map((c) => (
-                <th key={c} scope="col">{c}</th>
-              ))}
+              {/* AB#ST-014, criteria 1-2: a header click sorts ascending, then descending; the sorted header shows an arrow. */}
+              {columns.map((c) => {
+                const active = sort !== undefined && c.sort === sort;
+                const next = active && dir !== 'desc' ? 'desc' : 'asc';
+                return (
+                  <th
+                    key={c.label}
+                    scope="col"
+                    className="sortable"
+                    aria-sort={active ? (dir === 'desc' ? 'descending' : 'ascending') : 'none'}
+                  >
+                    <a href={queueHref(tab, filters, undefined, undefined, `${c.sort}:${next}`, requestId)} className="sort-button">
+                      {c.label}
+                      {active && <span aria-hidden="true"> {dir === 'desc' ? '▼' : '▲'}</span>}
+                    </a>
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
@@ -323,8 +414,11 @@ export function PaymentRequestsQueue({
           win={win}
           pageSize={size}
           formAction="/payment-requests"
-          hrefFor={(p, s) => queueHref(tab, filters, p, s)}
-          keep={Array.from(queueParams(tab, filters).entries())}
+          hrefFor={(p, s) => queueHref(tab, filters, p, s, order)}
+          keep={[
+            ...Array.from(queueParams(tab, filters).entries()),
+            ...(order === undefined ? [] : [['order', order] as [string, string]]),
+          ]}
         />
       </div>
     </main>

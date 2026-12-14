@@ -30,8 +30,8 @@ import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
-import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
-import type { QueueFilters } from './PaymentRequestsQueue';
+import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, QUEUE_SORT_KEYS, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
+import type { QueueFilters, QueueSortKey } from './PaymentRequestsQueue';
 import { LOAD_MORE_STEP, Pager, defaultPageSize, gridPaging, parseLoadMoreShown, parsePage, parsePageSize } from './Pager';
 import { PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
 import { DECISION_SOURCE_IN_APP, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
@@ -502,6 +502,9 @@ export function createServer(
         const nowMs = Date.now();
         const rows = store.listPaymentRequestQueue(user.email).filter((r) => id === null || String(r.id) === id);
         const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(rows, filters, nowMs);
+        // AB#ST-014, FR-GRID-04: "order=<column>:<asc|desc>" from the header links; an unknown column leaves the default order.
+        const [orderCol, orderDir] = (url.searchParams.get('order') ?? '').split(':');
+        const sort = (QUEUE_SORT_KEYS as readonly string[]).includes(orderCol) ? (orderCol as QueueSortKey) : undefined;
         // AB#ST-013, FR-GRID-03: the page and rows per page (default 10 on this grid).
         const page = renderToStaticMarkup(
           createElement(PaymentRequestsQueue, {
@@ -511,6 +514,10 @@ export function createServer(
             nowMs,
             page: parsePage(url.searchParams.get('page')),
             pageSize: parsePageSize(url.searchParams.get('size'), defaultPageSize('paymentRequests')),
+            sort,
+            dir: orderDir === 'desc' ? 'desc' : 'asc',
+            // AB#ST-010: a sort header keeps the single-request filter of this page.
+            requestId: id ?? undefined,
           })
         );
         return send(200, homeShell('Payment Requests Queue', page, `<script>${QUEUE_SCRIPT}</script>`));
