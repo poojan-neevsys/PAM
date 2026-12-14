@@ -49,7 +49,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
   if (path === '/home' || path === '/home/export') return 'home';
   if (under('/payment-requests') || under('/payment-review-inboxes')) return 'payments';
   if (under('/grants')) return 'grants';
-  if (path === '/recipients') return 'recipients';
+  if (path === '/recipients' || path === '/recipient-detail') return 'recipients';
   if (path === '/' || path === '/contacts-by-contact' || path === '/contact-detail') return 'contacts';
   if (path === '/send-email') return q.has('recipient') && !q.has('grant') ? 'recipients' : 'grants';
   if (under('/recipient-contacts')) {

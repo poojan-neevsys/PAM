@@ -147,6 +147,9 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/grants\/\d+$/,
   /^\/grants\/\d+\/export$/,
   /^\/recipients$/,
+  // AB#ST-003 (FR-GEN-03): Recipient Detail and the FAIN-to-Grant Detail lookup (read-only, PERM-01).
+  /^\/recipient-detail$/,
+  /^\/grant-detail$/,
   /^\/contacts-by-contact$/,
   /^\/contact-detail$/,
   /^\/grant-programs$/,
@@ -346,7 +349,7 @@ export function createServer(
           noteTag: q('noteTag'), alert: q('alert'),
         };
         const [col, d] = q('order').split(':');
-        const keys: HomeSortKey[] = ['fain', 'alerts', 'recipient', 'grantProgram', 'programOffice', 'gmo', 'budgetPeriodEnd', 'projectPeriodEnd'];
+        const keys: HomeSortKey[] = ['fain', 'alerts', 'recipient', 'portfolio', 'grantProgram', 'programOffice', 'gmo', 'budgetPeriodEnd', 'projectPeriodEnd'];
         const sort = (keys as string[]).includes(col) ? (col as HomeSortKey) : 'projectPeriodEnd';
         const dir = d === 'desc' ? 'desc' : 'asc';
         const all = store.listAssignedGrants(user.email);
@@ -1438,8 +1441,14 @@ export function createServer(
           kind === 'portfolios'
             ? store.listAssignedGrants(user.email).map((g) => g.portfolio)
             : store.listGrants({}).map((g) => (kind === 'grant-programs' ? g.grantProgram : g.programOffice));
+        // AB#ST-003, criterion 2 (FR-GEN-09): ?value= is the record of the clicked value; the value is shown even with no grants.
+        const selectedValue = (url.searchParams.get('value') ?? '').slice(0, 200);
         const counts = new Map<string, number>();
-        for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+        for (const v of values) {
+          if (selectedValue !== '' && v !== selectedValue) continue;
+          counts.set(v, (counts.get(v) ?? 0) + 1);
+        }
+        if (selectedValue !== '' && !counts.has(selectedValue)) counts.set(selectedValue, 0);
         const title = kind === 'grant-programs' ? 'Grant Programs' : kind === 'program-offices' ? 'Program Offices' : 'Portfolios';
         const rows = [...counts.entries()]
           .sort((a, b) => a[0].localeCompare(b[0]))
@@ -1477,9 +1486,37 @@ export function createServer(
             expanded,
             selected,
             assignmentsByFain: selected ? store.listRecipientAssignments(selected) : [],
+            assignmentsByGrant: store.listAssignmentsByGrant(),
           })
         );
         return send(200, contactsShell('Contacts By Recipient', page));
+      }
+
+      // AB#ST-003, criterion 6 (FR-GEN-03): Recipient Detail. The recipient's grants (expanded) and its Assignments panel.
+      if (req.method === 'GET' && url.pathname === '/recipient-detail') {
+        const name = (url.searchParams.get('name') ?? '').slice(0, 200);
+        const filters = { recipient: name, region: '', grantProgram: '', programOffice: '' };
+        const recipient = store.listRecipients(filters).find((r) => r.name === name);
+        if (!recipient) return send(404, 'Not found');
+        const page = renderToStaticMarkup(
+          createElement(ContactsByRecipient, {
+            recipients: [recipient],
+            filters,
+            expanded: [name],
+            selected: name,
+            assignmentsByFain: store.listRecipientAssignments(name),
+            assignmentsByGrant: store.listAssignmentsByGrant(),
+          })
+        );
+        return send(200, contactsShell('Recipient Detail', page));
+      }
+
+      // AB#ST-003, criterion 1 (FR-GEN-03): a FAIN shown without its grant id opens Grant Detail; the grant is found by its FAIN.
+      if (req.method === 'GET' && url.pathname === '/grant-detail') {
+        const fain = (url.searchParams.get('fain') ?? '').slice(0, 100);
+        const grant = fain === '' ? undefined : store.listGrants({}).find((g) => g.fain === fain);
+        if (!grant) return send(404, 'Not found');
+        return send(303, '', { Location: `/grants/${grant.id}` });
       }
 
       // ST-004: read-only By Contact view with statistics.

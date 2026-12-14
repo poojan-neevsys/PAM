@@ -1,5 +1,7 @@
 import { GRANT_ROLES } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
+import { EmailLink } from './EmailLink';
+import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 
 export interface ContactsByRecipientProps {
@@ -8,6 +10,8 @@ export interface ContactsByRecipientProps {
   expanded?: string[];
   selected?: string;
   assignmentsByFain?: { fain: string; assignments: Assignment[] }[];
+  // AB#ST-003, criterion 1: the assignments of each grant (by grant id), so each contact name carries its own email.
+  assignmentsByGrant?: Map<number, Assignment[]>;
 }
 
 const FILTER_FIELDS: { name: keyof RecipientFilters; label: string }[] = [
@@ -29,15 +33,50 @@ function queryFor(filters: RecipientFilters, expanded: string[], selected?: stri
   return s ? `?${s}` : '';
 }
 
-// ST-003 AC3: comma-separated alphabetical names; extra names behind "show more".
-function Names({ names }: { names: string[] }) {
-  if (names.length <= 1) return <>{names.join('')}</>;
+// Key of one contact in one role: the same name in another role is another entry.
+const contactKey = (role: string, name: string): string => `${role}\u0000${name}`;
+
+// AB#ST-003, criterion 1: the email of each contact (by role and name) on the given grants. The first assignment in
+// stored order is used; a contact without an email maps to ''.
+function contactEmailMap(grants: { id: number }[], assignmentsByGrant: Map<number, Assignment[]>): Map<string, string> {
+  const emails = new Map<string, string>();
+  for (const g of grants) {
+    for (const a of assignmentsByGrant.get(g.id) ?? []) {
+      const key = contactKey(a.role, a.name);
+      if (!emails.has(key)) emails.set(key, a.email);
+    }
+  }
+  return emails;
+}
+
+// AB#ST-003, criterion 1: every contact name opens its Contact Detail, identified by name and email (empty when none).
+function ContactNameLink({ name, role, emails }: { name: string; role: string; emails: Map<string, string> }) {
+  return <ContactLink name={name} email={emails.get(contactKey(role, name)) ?? ''} role={role} />;
+}
+
+// Comma-separated list of contact name links.
+function NameList({ names, role, emails }: { names: string[]; role: string; emails: Map<string, string> }) {
   return (
     <>
-      {names[0]},{' '}
+      {names.map((n, i) => (
+        <span key={`${i}-${n}`}>
+          {i > 0 ? ', ' : ''}
+          <ContactNameLink name={n} role={role} emails={emails} />
+        </span>
+      ))}
+    </>
+  );
+}
+
+// ST-003 AC3: comma-separated alphabetical names; extra names behind "show more".
+function Names({ names, role, emails }: { names: string[]; role: string; emails: Map<string, string> }) {
+  if (names.length <= 1) return <NameList names={names} role={role} emails={emails} />;
+  return (
+    <>
+      <NameList names={names.slice(0, 1)} role={role} emails={emails} />,{' '}
       <details>
         <summary>show more</summary>
-        {names.slice(1).join(', ')}
+        <NameList names={names.slice(1)} role={role} emails={emails} />
       </details>
     </>
   );
@@ -50,7 +89,11 @@ export function ContactsByRecipient({
   expanded = [],
   selected,
   assignmentsByFain = [],
+  assignmentsByGrant = new Map<number, Assignment[]>(),
 }: ContactsByRecipientProps) {
+  // AB#ST-003, criterion 1: grant ids of the selected recipient, so each FAIN in its Assignments panel opens Grant Detail.
+  const grantIdByFain = new Map<string, number>();
+  for (const g of recipients.find((r) => r.name === selected)?.grants ?? []) grantIdByFain.set(g.fain, g.id);
   return (
     <main className="recipients-page">
       <h1>Contacts</h1>
@@ -89,6 +132,7 @@ export function ContactsByRecipient({
         {recipients.map((r) => {
           const isOpen = expanded.includes(r.name);
           const nextExpanded = isOpen ? expanded.filter((e) => e !== r.name) : [...expanded, r.name];
+          const emails = contactEmailMap(r.grants, assignmentsByGrant);
           return (
             <tbody key={r.name}>
               <tr aria-selected={selected === r.name}>
@@ -100,25 +144,31 @@ export function ContactsByRecipient({
                   >
                     {isOpen ? '[-]' : '[+]'}
                   </a>{' '}
-                  <a href={`/recipients${queryFor(filters, expanded, r.name)}`}>{r.name}</a>
+                  {/* AB#ST-003, criterion 6 / FR-GEN-03: the recipient name opens Recipient Detail. */}
+                  <a href={recipientDetailHref(r.name)}>{r.name}</a>
                 </th>
                 <td>{r.activeGrants}</td>
                 {GRANT_ROLES.map((role) => (
                   <td key={role}>
-                    <Names names={r.people[role]} />
+                    <Names names={r.people[role]} role={role} emails={emails} />
                   </td>
                 ))}
               </tr>
               {isOpen &&
-                r.grants.map((g) => (
-                  <tr key={g.id}>
-                    <th scope="row">{g.fain}</th>
-                    <td></td>
-                    {GRANT_ROLES.map((role) => (
-                      <td key={role}>{g.people[role].join(', ')}</td>
-                    ))}
-                  </tr>
-                ))}
+                r.grants.map((g) => {
+                  const grantEmails = contactEmailMap([g], assignmentsByGrant);
+                  return (
+                    <tr key={g.id}>
+                      <th scope="row"><a href={grantDetailHref(g.id)}>{g.fain}</a></th>
+                      <td></td>
+                      {GRANT_ROLES.map((role) => (
+                        <td key={role}>
+                          <NameList names={g.people[role]} role={role} emails={grantEmails} />
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
             </tbody>
           );
         })}
@@ -132,7 +182,9 @@ export function ContactsByRecipient({
           <a href={`/send-email?recipient=${encodeURIComponent(selected)}`}>Send Email</a>
           {assignmentsByFain.map((grp) => (
             <section key={grp.fain} aria-label={`FAIN ${grp.fain}`}>
-              <h3>{grp.fain}</h3>
+              <h3>
+                {grantIdByFain.has(grp.fain) ? <a href={grantDetailHref(grantIdByFain.get(grp.fain) ?? 0)}>{grp.fain}</a> : grp.fain}
+              </h3>
               <table>
                 <thead>
                   <tr>
@@ -148,9 +200,9 @@ export function ContactsByRecipient({
                   {grp.assignments.map((a, i) => (
                     <tr key={i}>
                       <td>{a.role}</td>
-                      <td>{a.name}</td>
+                      <td><ContactLink name={a.name} email={a.email} role={a.role} /></td>
                       <td>{a.phone}</td>
-                      <td>{a.email}</td>
+                      <td><EmailLink address={a.email} /></td>
                       <td>{a.startDate}</td>
                       <td>{a.endDate}</td>
                     </tr>

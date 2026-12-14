@@ -1,8 +1,9 @@
 import type { AssignedGrantRow, PaymentRequestRow } from './contactStore';
 import { paymentRequestAlertList } from './paymentRequestAlerts';
+import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 
 export type HomeSortKey =
-  | 'fain' | 'alerts' | 'recipient' | 'grantProgram' | 'programOffice' | 'gmo' | 'budgetPeriodEnd' | 'projectPeriodEnd';
+  | 'fain' | 'alerts' | 'recipient' | 'portfolio' | 'grantProgram' | 'programOffice' | 'gmo' | 'budgetPeriodEnd' | 'projectPeriodEnd';
 
 export interface HomeFilters {
   q: string;
@@ -51,6 +52,7 @@ const COLUMNS: { key: HomeSortKey; label: string }[] = [
   { key: 'fain', label: 'FAIN' },
   { key: 'alerts', label: 'Alerts' },
   { key: 'recipient', label: 'Recipient' },
+  { key: 'portfolio', label: 'Portfolio' },
   { key: 'grantProgram', label: 'Grant Program' },
   { key: 'programOffice', label: 'Program Office' },
   { key: 'gmo', label: 'GMM/MGM' },
@@ -66,10 +68,11 @@ export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
       ) : (
         rows.map((r) => (
           <tr key={r.id}>
-            <td><a href={`/payment-requests?id=${r.id}`}>{r.requestNumber}</a></td>
+            {/* AB#ST-003, criterion 1: the Request ID opens Payment Request Detail; FAIN and recipient open their records. */}
+            <td><a href={paymentRequestDetailHref(r.id)}>{r.requestNumber}</a></td>
             <td>{paymentRequestAlertList(r).map((a) => <span key={a} className="badge">{a}</span>)}</td>
-            <td>{r.fain}</td>
-            <td>{r.recipient}</td>
+            <td><FainLink fain={r.fain} /></td>
+            <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
             <td>{r.receivedDate}</td>
             <td>{r.dueDate}</td>
           </tr>
@@ -214,16 +217,19 @@ export function HomePage({
                 </thead>
                 <tbody>
                   {grants.length === 0 ? (
-                    <tr><td colSpan={9}>No items available</td></tr>
+                    <tr><td colSpan={10}>No items available</td></tr>
                   ) : (
                     grants.map((g) => (
                       <tr key={g.id}>
                         <td><input type="checkbox" name="sel" value={g.id} form="home-note-form" aria-label={`Select ${g.fain}`} /></td>
-                        <td>{g.fain}</td>
+                        {/* AB#ST-003, criteria 1-2: FAIN, recipient, Grant Program and Program Office open their record pages. */}
+                        <td><ValueLink href={grantDetailHref(g.id)} value={g.fain} /></td>
                         <td>{g.alerts.map((a) => <span key={a} className="badge">{a}</span>)}</td>
-                        <td>{g.recipient}</td>
-                        <td>{g.grantProgram}</td>
-                        <td>{g.programOffice}</td>
+                        <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
+                        {/* AB#ST-003, criterion 2 (FR-GEN-09): each Portfolio, Grant Program and Program Office value opens its own record. */}
+                        <td><ValueLink href={portfolioHref(g.portfolio)} value={g.portfolio} /></td>
+                        <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
+                        <td><ValueLink href={programOfficeHref(g.programOffice)} value={g.programOffice} /></td>
                         <td>{g.gmo}</td>
                         <td>{g.budgetPeriodEnd}</td>
                         <td>{g.projectPeriodEnd}</td>

@@ -274,6 +274,9 @@ export interface PaymentQueueRow extends PaymentRequestRow {
   gmo: string;
   // GMS and GMO names of the grant, joined; empty when the grant has no owner yet.
   owners: string;
+  // AB#ST-003, criterion 1: each FAIN and recipient name of the Request ID on its own (fain and recipient join them).
+  fainValues?: string[];
+  recipientValues?: string[];
 }
 
 // ST-012: one grant line of a Payment Request Detail (a Request ID can link to more than one grant).
@@ -982,6 +985,9 @@ export class ContactStore {
         ...row,
         fain: uniq(fains).join(', '),
         recipient: uniq(recipients).join(', '),
+        // AB#ST-003, criterion 1: each value links to its own record.
+        fainValues: uniq(fains),
+        recipientValues: uniq(recipients),
         gms: gmsNames,
         gmo: gmoNames,
         owners: [gmsNames, gmoNames].filter((n) => n !== '').join(', '),
@@ -1808,6 +1814,37 @@ export class ContactStore {
     return this.listGrants()
       .filter((g) => g.recipient === recipient)
       .map((g) => ({ fain: g.fain, assignments: this.listAssignments(g.id) }));
+  }
+
+  // AB#ST-003, criterion 1: Contact Detail is keyed by name and email, but the By Recipient rows carry names only.
+  // This maps each contact name to the email of its assignment (first by id). Names without an email are left out.
+  listContactEmailsByName(): Map<string, string> {
+    const rows = this.db
+      .prepare("SELECT name, email FROM grant_assignment WHERE email <> '' ORDER BY id")
+      .all() as unknown as { name: string; email: string }[];
+    const byName = new Map<string, string>();
+    for (const r of rows) {
+      if (!byName.has(r.name)) byName.set(r.name, r.email);
+    }
+    return byName;
+  }
+
+  // AB#ST-003, criterion 1: the assignments of every grant, keyed by grant id (roles expanded, in stored order). The
+  // By Recipient view matches each contact name to the email of its own assignment, so a name shared by two contacts
+  // keeps its own email, and a contact without an email is still identified (by an empty email).
+  listAssignmentsByGrant(): Map<number, Assignment[]> {
+    const rows = this.db
+      .prepare(
+        'SELECT grant_id AS grantId, role, name, phone, email, start_date AS startDate, end_date AS endDate FROM grant_assignment ORDER BY id'
+      )
+      .all() as unknown as ({ grantId: number } & Assignment)[];
+    const byGrant = new Map<number, Assignment[]>();
+    for (const { grantId, ...a } of expandRoles(rows)) {
+      const list = byGrant.get(grantId) ?? [];
+      list.push(a);
+      byGrant.set(grantId, list);
+    }
+    return byGrant;
   }
 
   // ST-002 AC1/AC2: By Grant rows, excluding CLOSED grants, with filters.

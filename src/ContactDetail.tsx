@@ -1,5 +1,7 @@
 import type { ContactDetail as Detail } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
+import { EmailLink } from './EmailLink';
+import { FainLink, RecipientLinks } from './RecordLinks';
 
 export interface ContactDetailProps {
   detail: Detail;
@@ -20,13 +22,14 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
           <dt>Job Title</dt>
           <dd>{dash(detail.jobTitle)}</dd>
           <dt>Recipient(s)</dt>
-          <dd>{dash(detail.recipients.join(', '))}</dd>
+          {/* AB#ST-003, criterion 6: each recipient name opens Recipient Detail. */}
+          <dd>{detail.recipients.length === 0 ? '-' : <RecipientLinks names={detail.recipients} />}</dd>
           <dt>Department</dt>
           <dd>{dash(detail.departments.join(', '))}</dd>
           <dt>Source</dt>
           <dd>{dash(detail.sources.join(', '))}</dd>
           <dt>Email</dt>
-          <dd>{dash(detail.email)}</dd>
+          <dd>{detail.email.trim() === '' ? '-' : <EmailLink address={detail.email} />}</dd>
           <dt>Phone</dt>
           <dd>{dash(detail.phone)}</dd>
           <dt>Last Updated</dt>
@@ -93,7 +96,8 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
             {detail.assignments.map((a, i) => (
               <tr key={i}>
                 <td>{a.role}</td>
-                <td>{a.fain}</td>
+                {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
+                <td><FainLink fain={a.fain} /></td>
                 <td>{a.projectPeriod}</td>
                 <td>{a.pmsStatus}</td>
                 <td>{a.startDate}</td>
@@ -122,7 +126,7 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
           <tbody>
             {detail.grantAssociations.map((g, i) => (
               <tr key={i}>
-                <td>{g.fain}</td>
+                <td><FainLink fain={g.fain} /></td>
                 <td>{g.role}</td>
                 <td>{g.projectPeriod}</td>
                 <td>{g.pmsStatus}</td>

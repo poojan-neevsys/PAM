@@ -1,5 +1,7 @@
 import { GRANT_ROLES } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
+import { EmailLink } from './EmailLink';
+import { ContactLink, grantDetailHref } from './RecordLinks';
 import type { Assignment, GrantFilters, GrantRow } from './contactStore';
 
 export interface ContactsByGrantProps {
@@ -70,8 +72,9 @@ export function ContactsByGrant({
         <tbody>
           {grants.map((g) => (
             <tr key={g.id} aria-selected={selected?.id === g.id}>
+              {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
               <th scope="row">
-                <a href={`/grants${queryFor(filters, g.id)}`}>{g.fain}</a>
+                <a href={grantDetailHref(g.id)}>{g.fain}</a>
               </th>
               {/* Every cell links to the panel so the whole row is clickable; only the
                   FAIN link is a tab stop, keeping keyboard navigation simple. */}
@@ -124,9 +127,9 @@ export function ContactsByGrant({
               {assignments.map((a, i) => (
                 <tr key={i}>
                   <td>{a.role}</td>
-                  <td>{a.name}</td>
+                  <td><ContactLink name={a.name} email={a.email} role={a.role} /></td>
                   <td>{a.phone}</td>
-                  <td>{a.email}</td>
+                  <td><EmailLink address={a.email} /></td>
                   <td>{a.startDate}</td>
                   <td>{a.endDate}</td>
                 </tr>

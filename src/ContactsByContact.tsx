@@ -1,4 +1,6 @@
 import type { ByContactResult, ContactFilters } from './contactStore';
+import { EmailLink } from './EmailLink';
+import { ValueLink, programOfficeHref, recipientDetailHref } from './RecordLinks';
 
 export interface ContactsByContactProps {
   result?: ByContactResult;
@@ -144,10 +146,17 @@ export function ContactsByContact({
                 </a>
               </td>
               <td>{c.phone}</td>
-              <td>{c.email}</td>
+              <td><EmailLink address={c.email} /></td>
               <td>{c.jobTitle}</td>
               <td>{c.contactType}</td>
-              <td>{c.organization}</td>
+              {/* AB#ST-003, criterion 6: a recipient contact's organization opens that Recipient Detail. A grantor contact's
+                  organization is its program office (listContacts), so it opens the Program Office record (FR-GEN-09) instead. */}
+              <td>
+                <ValueLink
+                  href={c.contactType === 'Recipient' ? recipientDetailHref(c.organization) : programOfficeHref(c.organization)}
+                  value={c.organization}
+                />
+              </td>
               <td>{c.source}</td>
               <td>
                 <span aria-hidden="true" style={{ color: c.statusColor }}>●</span> {c.status}
