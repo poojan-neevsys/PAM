@@ -1,6 +1,7 @@
 import type { ByContactResult, ContactFilters } from './contactStore';
 import { EmailLink } from './EmailLink';
 import { ValueLink, programOfficeHref, recipientDetailHref } from './RecordLinks';
+import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 
 export interface ContactsByContactProps {
   result?: ByContactResult;
@@ -62,7 +63,8 @@ function Donut({ data }: { data: { source: string; count: number }[] }) {
           {data.map((d, i) => (
             <tr key={d.source}>
               <th scope="row">
-                <span aria-hidden="true" style={{ color: COLORS[i % COLORS.length] }}>■</span> {d.source}
+                {/* AB#ST-008, criterion 1: an empty source in the breakdown table shows an en dash. */}
+                <span aria-hidden="true" style={{ color: COLORS[i % COLORS.length] }}>■</span> {orEmptyDash(d.source)}
               </th>
               <td>{d.count}</td>
             </tr>
@@ -137,29 +139,38 @@ export function ContactsByContact({
           {result.rows.map((c, i) => (
             <tr key={i}>
               <td>
-                <a
-                  href={`/contact-detail?name=${encodeURIComponent(c.name)}&email=${encodeURIComponent(c.email)}${
-                    c.contactType === 'Grantor' ? '&type=grantor' : ''
-                  }`}
-                >
-                  {c.name}
-                </a>
+                {/* AB#ST-008, criterion 1: an empty name shows an en dash instead of a link. */}
+                {c.name.trim() === '' ? (
+                  EMPTY_VALUE
+                ) : (
+                  <a
+                    href={`/contact-detail?name=${encodeURIComponent(c.name)}&email=${encodeURIComponent(c.email)}${
+                      c.contactType === 'Grantor' ? '&type=grantor' : ''
+                    }`}
+                  >
+                    {c.name}
+                  </a>
+                )}
               </td>
-              <td>{c.phone}</td>
-              <td><EmailLink address={c.email} /></td>
-              <td>{c.jobTitle}</td>
-              <td>{c.contactType}</td>
+              <td>{orEmptyDash(c.phone)}</td>
+              <td>{c.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={c.email} />}</td>
+              <td>{orEmptyDash(c.jobTitle)}</td>
+              <td>{orEmptyDash(c.contactType)}</td>
               {/* AB#ST-003, criterion 6: a recipient contact's organization opens that Recipient Detail. A grantor contact's
                   organization is its program office (listContacts), so it opens the Program Office record (FR-GEN-09) instead. */}
               <td>
-                <ValueLink
-                  href={c.contactType === 'Recipient' ? recipientDetailHref(c.organization) : programOfficeHref(c.organization)}
-                  value={c.organization}
-                />
+                {c.organization.trim() === '' ? (
+                  EMPTY_VALUE
+                ) : (
+                  <ValueLink
+                    href={c.contactType === 'Recipient' ? recipientDetailHref(c.organization) : programOfficeHref(c.organization)}
+                    value={c.organization}
+                  />
+                )}
               </td>
-              <td>{c.source}</td>
+              <td>{orEmptyDash(c.source)}</td>
               <td>
-                <span aria-hidden="true" style={{ color: c.statusColor }}>●</span> {c.status}
+                <span aria-hidden="true" style={{ color: c.statusColor }}>●</span> {orEmptyDash(c.status)}
               </td>
             </tr>
           ))}

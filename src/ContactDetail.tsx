@@ -2,6 +2,7 @@ import type { ContactDetail as Detail } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { FainLink, RecipientLinks } from './RecordLinks';
+import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 
 export interface ContactDetailProps {
   detail: Detail;
@@ -11,11 +12,13 @@ export interface ContactDetailProps {
 
 // ST-005 AC1-AC3: recipient Contact Detail. ST-006 AC1: grantor variant.
 export function ContactDetail({ detail, scope = 'active', grantor = false }: ContactDetailProps) {
-  const dash = (v: string) => (v === '' ? '-' : v);
+  // AB#ST-008, criterion 1: empty values on the detail card show an en dash.
+  const dash = (v: string) => orEmptyDash(v);
   const query = `name=${encodeURIComponent(detail.name)}&email=${encodeURIComponent(detail.email)}`;
   return (
     <main>
-      <h1>Contact Detail - {detail.name}</h1>
+      {/* AB#ST-008, criterion 1: an empty name in the detail heading shows an en dash. */}
+      <h1>Contact Detail - {dash(detail.name)}</h1>
       <section aria-labelledby="summary-h">
         <h2 id="summary-h">Contact Summary</h2>
         <dl>
@@ -23,13 +26,13 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
           <dd>{dash(detail.jobTitle)}</dd>
           <dt>Recipient(s)</dt>
           {/* AB#ST-003, criterion 6: each recipient name opens Recipient Detail. */}
-          <dd>{detail.recipients.length === 0 ? '-' : <RecipientLinks names={detail.recipients} />}</dd>
+          <dd>{detail.recipients.length === 0 ? EMPTY_VALUE : <RecipientLinks names={detail.recipients} />}</dd>
           <dt>Department</dt>
           <dd>{dash(detail.departments.join(', '))}</dd>
           <dt>Source</dt>
           <dd>{dash(detail.sources.join(', '))}</dd>
           <dt>Email</dt>
-          <dd>{detail.email.trim() === '' ? '-' : <EmailLink address={detail.email} />}</dd>
+          <dd>{detail.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={detail.email} />}</dd>
           <dt>Phone</dt>
           <dd>{dash(detail.phone)}</dd>
           <dt>Last Updated</dt>
@@ -95,17 +98,17 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
           <tbody>
             {detail.assignments.map((a, i) => (
               <tr key={i}>
-                <td>{a.role}</td>
+                <td>{dash(a.role)}</td>
                 {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
-                <td><FainLink fain={a.fain} /></td>
-                <td>{a.projectPeriod}</td>
-                <td>{a.pmsStatus}</td>
-                <td>{a.startDate}</td>
-                <td>{a.endDate}</td>
+                <td>{a.fain.trim() === '' ? EMPTY_VALUE : <FainLink fain={a.fain} />}</td>
+                <td>{dash(a.projectPeriod)}</td>
+                <td>{dash(a.pmsStatus)}</td>
+                <td>{dash(a.startDate)}</td>
+                <td>{dash(a.endDate)}</td>
                 <td>
-                  <span aria-hidden="true" style={{ color: a.statusColor }}>●</span> {a.status}
+                  <span aria-hidden="true" style={{ color: a.statusColor }}>●</span> {dash(a.status)}
                 </td>
-                <td>{a.source}</td>
+                <td>{dash(a.source)}</td>
               </tr>
             ))}
           </tbody>
@@ -126,10 +129,11 @@ export function ContactDetail({ detail, scope = 'active', grantor = false }: Con
           <tbody>
             {detail.grantAssociations.map((g, i) => (
               <tr key={i}>
-                <td><FainLink fain={g.fain} /></td>
-                <td>{g.role}</td>
-                <td>{g.projectPeriod}</td>
-                <td>{g.pmsStatus}</td>
+                {/* AB#ST-008, criterion 1: empty association fields show an en dash. */}
+                <td>{g.fain.trim() === '' ? EMPTY_VALUE : <FainLink fain={g.fain} />}</td>
+                <td>{dash(g.role)}</td>
+                <td>{dash(g.projectPeriod)}</td>
+                <td>{dash(g.pmsStatus)}</td>
               </tr>
             ))}
           </tbody>
