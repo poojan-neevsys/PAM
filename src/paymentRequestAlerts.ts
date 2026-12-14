@@ -207,6 +207,120 @@ export function validateRejectReason(reason: string): string | undefined {
   return length < REJECT_REASON_MIN_LENGTH || length > REJECT_REASON_MAX_LENGTH ? REJECT_REASON_MESSAGE : undefined;
 }
 
+// AB#ST-021 (FR-MPA-12, BAN-01 to BAN-04): status banners of the Payment Request Detail. Wording is exact.
+export const BANNER_NEEDS_ROUTING_TEXT =
+  'Payment Request needs routing. Update the routing information to add all necessary information to route the request properly.';
+export const BANNER_DUE_TODAY_TEXT = 'Approval due today.';
+export const BANNER_OVERDUE_TEXT =
+  'Approval is overdue (as per three business day rule by 8 PM ET). Please cancel this request and follow up with the Requestor to resubmit if necessary.';
+export const bannerDueInBusinessDaysText = (n: number): string => `Approval due in ${n} business days.`;
+
+export type StatusBannerTone = 'yellow' | 'blue' | 'red';
+export interface StatusBanner {
+  tone: StatusBannerTone;
+  text: string;
+}
+
+const ET_CALENDAR_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const DAY_MS = 86400000;
+
+const ET_CLOCK_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+// Offset of Eastern time from UTC at an instant, in milliseconds (negative west of Greenwich).
+function etOffsetMs(instant: Date): number {
+  const parts: Record<string, string> = {};
+  for (const p of ET_CLOCK_FORMAT.formatToParts(instant)) parts[p.type] = p.value;
+  const wallAsUtc = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour) % 24,
+    Number(parts.minute),
+    Number(parts.second)
+  );
+  return wallAsUtc - Math.floor(instant.getTime() / 1000) * 1000;
+}
+
+// AB#ST-021, criterion 4 (ST-006, 8:00 PM ET cutoff): the instant of 8:00 PM Eastern on a YYYY-MM-DD calendar day.
+// Returns NaN for an impossible date.
+function etEightPmInstantMs(dateText: string): number {
+  const [y, m, d] = dateText.split('-').map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return Number.NaN;
+  const asUtc = Date.UTC(y, m - 1, d, 20);
+  // Two passes settle the offset, including when the guess lands on the other side of a DST change.
+  const first = asUtc - etOffsetMs(new Date(asUtc));
+  return asUtc - etOffsetMs(new Date(first));
+}
+
+// The Eastern calendar date of an instant, as UTC midnight of that date (for day arithmetic).
+function etCalendarDayMs(instant: Date): number {
+  const parts = ET_CALENDAR_FORMAT.formatToParts(instant);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? Number.NaN);
+  return Date.UTC(part('year'), part('month') - 1, part('day'));
+}
+
+// Business days (Monday to Friday, no holiday calendar) after fromDayMs up to and including toDayMs.
+function businessDaysAfter(fromDayMs: number, toDayMs: number): number {
+  let n = 0;
+  for (let d = fromDayMs + DAY_MS; d <= toDayMs; d += DAY_MS) {
+    const weekday = new Date(d).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) n += 1;
+  }
+  return n;
+}
+
+// AB#ST-021, criteria 1-4 (FR-MPA-12, BAN-01 to BAN-04): banners of one payment request.
+// - Needs Routing (undecided): yellow routing banner (BAN-01).
+// - Undecided and past its due time (now > due, as in requestActions): red overdue banner (BAN-04).
+// - Undecided and due on the Eastern calendar day of now: yellow "due today" banner (BAN-03).
+// - Undecided and due on a later Eastern calendar day: blue banner with the business days until the due day (BAN-02).
+//   Assumption: a due day with no business day after today (for example a weekend) gives no count, so no due banner.
+// A decided request gets no banner here (decisions have their own banners on the detail page).
+export function statusBanners(input: { status: string; decision: string; dueAt: string }, now: Date): StatusBanner[] {
+  if (isDecidedRequest({ status: input.status, decision: input.decision })) return [];
+  const banners: StatusBanner[] = [];
+  if (input.status.trim().toLowerCase() === 'needs routing') {
+    banners.push({ tone: 'yellow', text: BANNER_NEEDS_ROUTING_TEXT });
+  }
+  const dueText = input.dueAt.trim();
+  // AB#ST-021, criterion 4 (ST-006, 8:00 PM ET cutoff): a date-only due value is read as 8:00 PM ET on that day.
+  const due =
+    dueText === ''
+      ? Number.NaN
+      : /^\d{4}-\d{2}-\d{2}$/.test(dueText)
+        ? etEightPmInstantMs(dueText)
+        : Date.parse(dueText);
+  if (Number.isNaN(due)) return banners;
+  if (now.getTime() > due) {
+    banners.push({ tone: 'red', text: BANNER_OVERDUE_TEXT });
+    return banners;
+  }
+  const dueDay = etCalendarDayMs(new Date(due));
+  const today = etCalendarDayMs(now);
+  if (dueDay === today) {
+    banners.push({ tone: 'yellow', text: BANNER_DUE_TODAY_TEXT });
+  } else if (dueDay > today) {
+    const n = businessDaysAfter(today, dueDay);
+    if (n > 0) banners.push({ tone: 'blue', text: bannerDueInBusinessDaysText(n) });
+  }
+  return banners;
+}
+
 // Every alert shown for a payment request: the stored alert first, then its computed tags.
 export function paymentRequestAlertList(r: { alert: string; alertTags?: string[] }): string[] {
   return [...(r.alert.trim() !== '' ? [r.alert] : []), ...(r.alertTags ?? [])];
