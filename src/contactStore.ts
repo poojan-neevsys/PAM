@@ -517,6 +517,33 @@ const GROUP_RECORD_COLUMNS: Record<GroupRecordKind, string> = {
   portfolio: 'portfolio',
 };
 
+// AB#ST-020, FR-FLT-02: the Grants filter fields a saved filter can set.
+const SAVED_FILTER_FIELDS: (keyof GrantFilters)[] = ['portfolio', 'region', 'grantProgram', 'programOffice', 'status', 'gms', 'gmo', 'po', 'pao', 'ao', 'pipd'];
+
+// AB#ST-020, criterion 1: the filter values of a stored saved filter (JSON by field name). Unknown fields and blank values
+// are dropped; a value that is not valid JSON sets no filter.
+function parseSavedFilterValues(raw: string): GrantFilters {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return {};
+  const out: GrantFilters = {};
+  for (const k of SAVED_FILTER_FIELDS) {
+    const v = (data as Record<string, unknown>)[k];
+    if (!Array.isArray(v)) continue;
+    const values = v
+      .filter((x): x is string => typeof x === 'string')
+      .map((x) => x.slice(0, 100))
+      .filter((x) => x.trim() !== '')
+      .slice(0, 100);
+    if (values.length > 0) out[k] = values;
+  }
+  return out;
+}
+
 // Contacts are saved to the PAM database (sqlite) with parameterized queries.
 export class ContactStore {
   private db: DatabaseSync;
@@ -684,9 +711,25 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS PAM_USER_GRID_PREFERENCE (USER_EMAIL TEXT NOT NULL, GRID_ID TEXT NOT NULL, COLUMN_KEYS TEXT NOT NULL DEFAULT '', UPDATED_AT TEXT NOT NULL DEFAULT '', PRIMARY KEY (USER_EMAIL, GRID_ID))"
     );
+    // AB#ST-020, FR-FLT-02 (criterion 1): the saved filters of each user (PAM_USER_SAVED_FILTER); FILTERS is JSON of the
+    // filter values by field name.
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS PAM_USER_SAVED_FILTER (ID INTEGER PRIMARY KEY AUTOINCREMENT, USER_EMAIL TEXT NOT NULL, NAME TEXT NOT NULL, FILTERS TEXT NOT NULL DEFAULT '{}', CREATED_AT TEXT NOT NULL DEFAULT '')"
+    );
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
     // only rows marked 'sent' whose log write did not finish are completed now.
     this.flushEmailAudits();
+  }
+
+  // AB#ST-020, FR-FLT-02, criterion 1: the saved filters of one user (PAM_USER_SAVED_FILTER), oldest first. Only the
+  // user's own filters are read; the query is parameterized.
+  listSavedFilters(userEmail: string): { id: number; name: string; filters: GrantFilters }[] {
+    const rows = this.db
+      .prepare('SELECT ID AS id, NAME AS name, FILTERS AS filters FROM PAM_USER_SAVED_FILTER WHERE USER_EMAIL = ? ORDER BY ID')
+      .all(userEmail) as unknown as { id: number; name: string; filters: string }[];
+    return rows
+      .filter((r) => String(r.name).trim() !== '')
+      .map((r) => ({ id: Number(r.id), name: String(r.name).trim(), filters: parseSavedFilterValues(String(r.filters)) }));
   }
 
   // ST-017 AC1: stores one event for a grant, recipient or payment request.

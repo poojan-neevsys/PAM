@@ -371,6 +371,12 @@ function gridColumnProps(store: ContactStore, req: http.IncomingMessage, url: UR
   };
 }
 
+// AB#ST-020, FR-FLT-02 (criterion 1, PERM: own filter only): the saved filters of the signed-in user; none without a user.
+function savedFiltersFor(store: ContactStore, req: http.IncomingMessage) {
+  const user = currentUser(req);
+  return user ? store.listSavedFilters(user.email) : [];
+}
+
 export function createServer(
   store: ContactStore,
   mailer: Mailer = smtpMailer,
@@ -1541,6 +1547,8 @@ export function createServer(
             // AB#ST-007, criterion 2: Last Updated of the selected grant record.
             selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
             ...gridColumnProps(store, req, url),
+            // AB#ST-020, criterion 1 (FR-FLT-02): the signed-in user's own saved filters, shown in the "Filters" row.
+            savedFilters: savedFiltersFor(store, req),
           })
         );
         return send(200, htmlPage('Contacts By Grant', page, '/grants'));
@@ -1598,6 +1606,8 @@ export function createServer(
             // AB#ST-007, criterion 2: Last Updated of the grant record (Grant Detail).
             selectedUpdatedAt: store.getGrantUpdatedAt(selected.id),
             ...gridColumnProps(store, req, url),
+            // AB#ST-020, criterion 1 (FR-FLT-02): the same "Filters" row as the By Grant view.
+            savedFilters: savedFiltersFor(store, req),
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));
