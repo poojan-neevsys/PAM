@@ -30,6 +30,7 @@ import {
   isDecidedRequest,
   isReturnOfFundsRequestReason,
   RETURN_OF_FUNDS_OPTIONS,
+  validateRejectReason,
   RETURN_OF_FUNDS_REMAINING_STEPS,
   RETURN_OF_FUNDS_REOPEN_OPTION,
   validateUpdateRequestValues,
@@ -511,6 +512,28 @@ export function readReturnOfFundsResponse(dbPath: string, requestRef: string): s
   }
 }
 
+// AB#ST-018, criterion 4 (BAN-06, BR-MPA-23): the reason stored with the rejection (History event "Reason", written by
+// recordPaymentRequestDecision). Returns '' when no reason is stored for the request.
+export function readRequestRejectionReason(dbPath: string, requestRef: string): string {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(db);
+    const row = db
+      .prepare(
+        `SELECT h.NEW_VALUE AS reason
+         FROM PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY h
+         JOIN PAM_WF_PAYMENT_REQUEST r ON r.ID = h.REQUEST_ID
+         WHERE r.REQUEST_REF = ? AND h.FIELD = 'Reason'
+         ORDER BY h.ID DESC
+         LIMIT 1`
+      )
+      .get(requestRef) as unknown as { reason: string } | undefined;
+    return row?.reason ?? '';
+  } finally {
+    db.close();
+  }
+}
+
 // AB#ST-016, criterion 3 (BAN-05): the user and time stored with the decision, read for the Approved banner. Empty
 // strings when no decision is stored for the request.
 export function readRequestDecisionStamp(dbPath: string, requestRef: string): { user: string; at: string } {
@@ -670,13 +693,20 @@ export async function recordPaymentRequestDecision(
   env: Record<string, string | undefined> = process.env,
   mailer: Mailer = smtpMailer,
   now: Date = new Date(),
-  source: string = DECISION_SOURCE_IN_APP
+  source: string = DECISION_SOURCE_IN_APP,
+  reason: string = ''
 ): Promise<MpaDecisionOutcome> {
   // AB#ST-030, criterion 2 (BR-MPA-29): the source is "In App" for decisions made in PAM, "Email" for email replies.
   if (!DECISION_SOURCES.includes(source)) throw new Error('Invalid decision source.');
   if (typeof requestRef !== 'string' || !REQUEST_ID_PATTERN.test(requestRef)) throw new Error('Invalid payment request.');
   if (!Object.prototype.hasOwnProperty.call(DECISION_STATUS, action)) throw new Error('Invalid decision.');
   const decision = action as MpaDecisionAction;
+  // AB#ST-018, criterion 2 (BR-MPA-23, VAL-04): an in-app Reject needs a Reason for Rejection of 8 to 255 characters. It is
+  // checked here, before any read or write. An email reply uses the fixed reason "Decision via email" instead.
+  const rejectionReason = reason.trim();
+  if (decision === 'Reject' && source === DECISION_SOURCE_IN_APP && validateRejectReason(rejectionReason) !== undefined) {
+    throw new Error('Invalid rejection reason.');
+  }
   const user = String(actor.name).trim();
   const actorEmail = String(actor.email).trim();
   if (user === '' || user.length > 254 || actorEmail === '') throw new Error('Decision user is required.');
@@ -780,10 +810,19 @@ export async function recordPaymentRequestDecision(
         'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
       ).run(requestId, 'Request Changed', nowIso, user, 'Status', previous, status);
       // AB#ST-022, criterion 3 (AC5): a rejection made by email records the reason "Decision via email".
-      if (source === DECISION_SOURCE_EMAIL && decision === 'Reject') {
+      // AB#ST-018, criterion 4 (BR-MPA-23): an in-app rejection records its Reason for Rejection the same way (banner and history).
+      if (decision === 'Reject') {
         db.prepare(
           'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        ).run(requestId, 'Request Changed', nowIso, user, 'Reason', '', EMAIL_REJECTION_REASON);
+        ).run(
+          requestId,
+          'Request Changed',
+          nowIso,
+          user,
+          'Reason',
+          '',
+          source === DECISION_SOURCE_EMAIL ? EMAIL_REJECTION_REASON : rejectionReason
+        );
       }
       if (email) {
         const queued = db

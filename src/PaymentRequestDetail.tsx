@@ -111,8 +111,9 @@ export function requestActions(s: RequestActionState): string[] {
   // (with "A value is required") is reachable. AB#ST-016, criterion 1: Approve is offered too; its flow opens the
   // Update Request form first when the Request Reason or Requested Amount is empty. Reject needs the reason (BR-MPA-22).
   const reason = s.requestReason.trim().toLowerCase();
+  // AB#ST-018, criterion 1 (BR-MPA-22): Reject is offered with an empty reason too; its flow opens the Update Request form first.
   if (reason === '') {
-    return ['Approve', 'Confirm Return of Funds', 'Update Routing', 'Update Request', 'Cancel'];
+    return ['Approve', 'Reject', 'Confirm Return of Funds', 'Update Routing', 'Update Request', 'Cancel'];
   }
   if (reason === 'return of funds') {
     return ['Confirm Return of Funds', 'Update Routing', 'Update Request', 'Cancel'];
@@ -143,7 +144,7 @@ export function formatEtDate(value: string): string {
 export function PaymentRequestDetail({
   row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
   requestReason = '', otherDetail = '', subaccountNumber = '', payeeAccountNumber = '', nowMs, returnOfFundsResponse = '',
-  decisionUser = '', decisionAt = '',
+  decisionUser = '', decisionAt = '', rejectionReason = '',
 }: {
   row: PaymentQueueRow;
   grants: PaymentRequestGrantLine[];
@@ -170,6 +171,8 @@ export function PaymentRequestDetail({
   // AB#ST-016, criterion 3 (BAN-05): the user and time stored with the decision ('' when none).
   decisionUser?: string;
   decisionAt?: string;
+  // AB#ST-018, criterion 4 (BAN-06): the Reason for Rejection stored with the rejection ('' when none).
+  rejectionReason?: string;
 }) {
   const base = `/payment-requests/${row.id}`;
   // AB#ST-025, criterion 1-5 (FR-MPA-15): alerts of the request, shown in the banner and on its related grant.
@@ -220,6 +223,21 @@ export function PaymentRequestDetail({
             </p>
           </div>
         )}
+        {/* AB#ST-018, criterion 4 (BAN-06, BR-MPA-23): red banner once the request is Rejected, with the reason. */}
+        {status.trim().toLowerCase() === 'rejected' && (
+          <div
+            role="status"
+            className="rejected-banner"
+            style={{ background: '#fee2e2', borderLeft: '4px solid #b91c1c', padding: '0.75rem', marginBottom: '0.75rem' }}
+          >
+            <p>
+              <strong>
+                {`Payment Request Rejected By: ${shown(decisionUser)} On: ${shown(formatEtDate(decisionAt))}`}
+              </strong>
+            </p>
+            <p>{`Reason for Rejection: ${shown(rejectionReason)}`}</p>
+          </div>
+        )}
       </section>
       <nav aria-label="Status Tracker" id="pr-tracker">
         <ol className="tracker">
@@ -247,6 +265,11 @@ export function PaymentRequestDetail({
             a === 'Approve' ? (
               // AB#ST-016, criteria 1-3 (FR-MPA-08, POP-01): opens the Approve flow (server-rendered).
               <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/approve`}>
+                {a}
+              </a>
+            ) : a === 'Reject' ? (
+              // AB#ST-018, criteria 1-3 (FR-MPA-09, POP-02): opens the Reject flow (server-rendered).
+              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/reject`}>
                 {a}
               </a>
             ) : a === 'Confirm Return of Funds' ? (
