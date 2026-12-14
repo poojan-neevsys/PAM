@@ -144,7 +144,7 @@ export function formatEtDate(value: string): string {
 export function PaymentRequestDetail({
   row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
   requestReason = '', otherDetail = '', subaccountNumber = '', payeeAccountNumber = '', nowMs, returnOfFundsResponse = '',
-  decisionUser = '', decisionAt = '', rejectionReason = '',
+  decisionUser = '', decisionAt = '', rejectionReason = '', cancellationReason = '',
 }: {
   row: PaymentQueueRow;
   grants: PaymentRequestGrantLine[];
@@ -173,6 +173,8 @@ export function PaymentRequestDetail({
   decisionAt?: string;
   // AB#ST-018, criterion 4 (BAN-06): the Reason for Rejection stored with the rejection ('' when none).
   rejectionReason?: string;
+  // AB#ST-019, criterion 3 (BAN-07): the Reason for Cancellation stored with the cancellation ('' when none).
+  cancellationReason?: string;
 }) {
   const base = `/payment-requests/${row.id}`;
   // AB#ST-025, criterion 1-5 (FR-MPA-15): alerts of the request, shown in the banner and on its related grant.
@@ -238,6 +240,21 @@ export function PaymentRequestDetail({
             <p>{`Reason for Rejection: ${shown(rejectionReason)}`}</p>
           </div>
         )}
+        {/* AB#ST-019, criterion 3 (BAN-07, BR-MPA-23): blue banner once the request is Cancelled, with the reason. */}
+        {status.trim().toLowerCase() === 'cancelled' && (
+          <div
+            role="status"
+            className="cancelled-banner"
+            style={{ background: '#dbeafe', borderLeft: '4px solid #1d4ed8', padding: '0.75rem', marginBottom: '0.75rem' }}
+          >
+            <p>
+              <strong>
+                {`Payment Request Cancelled By: ${shown(decisionUser)} On: ${shown(formatEtDate(decisionAt))}`}
+              </strong>
+            </p>
+            <p>{`Note: ${shown(cancellationReason)}`}</p>
+          </div>
+        )}
       </section>
       <nav aria-label="Status Tracker" id="pr-tracker">
         <ol className="tracker">
@@ -287,12 +304,14 @@ export function PaymentRequestDetail({
               <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/update-request`}>
                 {a}
               </a>
+            ) : a === 'Cancel' ? (
+              // AB#ST-019, criteria 1-3 (FR-MPA-10, POP-03): opens the Confirm Cancellation pop-up (server-rendered).
+              // Cancel is rendered last (right-most).
+              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/cancel`} style={{ marginLeft: 'auto' }}>
+                {a}
+              </a>
             ) : (
-              <button
-                key={a}
-                type="button"
-                style={a === 'Cancel' ? { marginLeft: 'auto' } : undefined}
-              >
+              <button key={a} type="button">
                 {a}
               </button>
             )
