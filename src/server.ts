@@ -16,7 +16,8 @@ import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
-import type { GroupRecordKind } from './contactStore';
+import type { GrantFilters, GrantRow, GroupRecordKind, RecipientFilters } from './contactStore';
+import { GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS } from './contactStore';
 import { GroupRecordPage } from './GroupRecordPage';
 import { grantProgramHref, portfolioHref, programOfficeHref } from './RecordLinks';
 import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
@@ -270,6 +271,79 @@ function readBody(req: http.IncomingMessage, limit = 10_000): Promise<URLSearchP
   });
 }
 
+// AB#ST-012, FR-GRID-02 (criteria 1-4): the repeated values of one filter parameter, blanks dropped and capped.
+function multiParam(p: URLSearchParams, k: string): string[] {
+  return p
+    .getAll(k)
+    .map((v) => v.slice(0, 100))
+    .filter((v) => v.trim() !== '')
+    .slice(0, 100);
+}
+
+// AB#ST-012, criteria 1-4: the Filters of the Grants pages. Values inside one filter combine with OR, different filters
+// with AND (applied in the store). Grants Status starts with the page defaults until a status parameter is sent (the
+// Filters form always sends one), so the defaults come back only on a fresh open or Clear Filters.
+function grantFiltersFrom(p: URLSearchParams): { filters: GrantFilters; keyword: string } {
+  const status = p.has('status')
+    ? multiParam(p, 'status').filter((v) => GRANT_STATUS_OPTIONS.includes(v))
+    : [...GRANT_STATUS_DEFAULTS];
+  return {
+    keyword: (p.get('q') ?? '').slice(0, 100),
+    filters: {
+      portfolio: multiParam(p, 'portfolio'),
+      region: multiParam(p, 'region'),
+      grantProgram: multiParam(p, 'grantProgram'),
+      programOffice: multiParam(p, 'programOffice'),
+      status,
+      gms: multiParam(p, 'gms'),
+      gmo: multiParam(p, 'gmo'),
+      po: multiParam(p, 'po'),
+      pao: multiParam(p, 'pao'),
+      ao: multiParam(p, 'ao'),
+      pipd: multiParam(p, 'pipd'),
+    },
+  };
+}
+
+// AB#ST-012, criterion 1: the distinct non-blank values, sorted (the choices of a multi-select).
+function distinctSorted(values: string[]): string[] {
+  return [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
+}
+
+// AB#ST-012, FR-GRID-02: the choices of each Grants filter, from the not-closed grants.
+function grantFilterOptions(store: ContactStore): Record<string, string[]> {
+  const grants = store.listGrants();
+  const values = (pick: (g: GrantRow) => string[]) => distinctSorted(grants.flatMap(pick));
+  return {
+    portfolio: distinctSorted(store.listGrantPortfolios()),
+    region: values((g) => [g.region]),
+    grantProgram: values((g) => [g.grantProgram]),
+    programOffice: values((g) => [g.programOffice]),
+    status: [...GRANT_STATUS_OPTIONS],
+    gms: values((g) => g.people.GMS),
+    gmo: values((g) => g.people.GMO),
+    po: values((g) => g.people.PO),
+    pao: values((g) => g.people.PAO),
+    ao: values((g) => g.people.AO),
+    pipd: values((g) => g.people['PI/PD']),
+  };
+}
+
+// AB#ST-012, FR-GRID-02: the choices of each Recipients filter.
+function recipientFilterOptions(store: ContactStore): Record<string, string[]> {
+  const grants = store.listGrants();
+  return {
+    recipient: distinctSorted(store.listRecipients().map((r) => r.name)),
+    portfolio: distinctSorted(store.listGrantPortfolios()),
+    region: distinctSorted(grants.map((g) => g.region)),
+    grantProgram: distinctSorted(grants.map((g) => g.grantProgram)),
+    programOffice: distinctSorted(grants.map((g) => g.programOffice)),
+    // AB#ST-012, FR-GRID-02: State/Territory and Business Type choices of the not-closed grants.
+    recipientState: distinctSorted(store.listGrantFilterValues('recipientState')),
+    businessType: distinctSorted(store.listGrantFilterValues('businessType')),
+  };
+}
+
 export function createServer(
   store: ContactStore,
   mailer: Mailer = smtpMailer,
@@ -406,11 +480,12 @@ export function createServer(
         const user = currentUser(req);
         if (!user) return send(401, 'Sign in required.');
         const id = url.searchParams.get('id');
-        const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
+        // AB#ST-012, FR-GRID-02: each filter may repeat its parameter (one per selected value); blanks are dropped and the list is capped.
+        const qs = (k: string) => url.searchParams.getAll(k).map((v) => v.slice(0, 100)).filter((v) => v.trim() !== '').slice(0, 100);
         const filters: QueueFilters = {
-          portfolio: q('portfolio'), region: q('region'), grantProgram: q('grantProgram'), programOffice: q('programOffice'),
-          recipient: q('recipient'), gsModule: q('gsModule'), gms: q('gms'), gmo: q('gmo'), alert: q('alert'),
-          decision: q('decision'), decisionBy: q('decisionBy'), decisionOn: q('decisionOn'),
+          portfolio: qs('portfolio'), region: qs('region'), grantProgram: qs('grantProgram'), programOffice: qs('programOffice'),
+          recipient: qs('recipient'), gsModule: qs('gsModule'), gms: qs('gms'), gmo: qs('gmo'), alert: qs('alert'),
+          decision: qs('decision'), decisionBy: qs('decisionBy'), decisionOn: qs('decisionOn'),
         };
         const nowMs = Date.now();
         const rows = store.listPaymentRequestQueue(user.email).filter((r) => id === null || String(r.id) === id);
@@ -1397,20 +1472,9 @@ export function createServer(
 
       // ST-002: read-only By Grant view and Assignments panel.
       if (req.method === 'GET' && url.pathname === '/grants') {
-        const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
-        const filters = {
-          region: q('region'),
-          grantProgram: q('grantProgram'),
-          programOffice: q('programOffice'),
-          gms: q('gms'),
-          gmo: q('gmo'),
-          po: q('po'),
-          pao: q('pao'),
-          ao: q('ao'),
-          pipd: q('pipd'),
-        };
+        // AB#ST-012, FR-GRID-02: multi-select filters (see grantFiltersFrom).
+        const { filters, keyword } = grantFiltersFrom(url.searchParams);
         // AB#ST-011, criteria 1-2 (FR-GRID-01): the keyword search narrows the grid's grants.
-        const keyword = q('q');
         const gid = Number(url.searchParams.get('grant'));
         const selected = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
         const page = renderToStaticMarkup(
@@ -1418,6 +1482,7 @@ export function createServer(
             grants: store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword)),
             filters,
             keyword,
+            options: grantFilterOptions(store),
             selected,
             assignments: selected ? store.listAssignments(selected.id) : [],
             // AB#ST-007, criterion 2: Last Updated of the selected grant record.
@@ -1432,10 +1497,14 @@ export function createServer(
       if (req.method === 'GET' && grantDetail) {
         const selected = store.getGrant(Number(grantDetail[1]));
         if (!selected) return send(404, 'Not found');
+        // AB#ST-012, FR-GRID-02: the grid behind Grant Detail takes the same Grants filters as the By Grant view.
+        const { filters, keyword } = grantFiltersFrom(url.searchParams);
         const page = renderToStaticMarkup(
           createElement(ContactsByGrant, {
-            grants: store.listGrants({}),
-            filters: { region: '', grantProgram: '', programOffice: '', gms: '', gmo: '', po: '', pao: '', ao: '', pipd: '' },
+            grants: store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword)),
+            filters,
+            keyword,
+            options: grantFilterOptions(store),
             selected,
             assignments: store.listAssignments(selected.id),
             // AB#ST-007, criterion 2: Last Updated of the grant record (Grant Detail).
@@ -1464,20 +1533,9 @@ export function createServer(
           const memberIds = new Set(members.map((m) => m.id));
           // The Summary card reads every related grant; the Related Grants grid reads them after the Grants filters (FR-GRID).
           const related = store.listGrants({}).filter((g) => memberIds.has(g.id));
-          const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
-          const filters = {
-            region: q('region'),
-            grantProgram: q('grantProgram'),
-            programOffice: q('programOffice'),
-            gms: q('gms'),
-            gmo: q('gmo'),
-            po: q('po'),
-            pao: q('pao'),
-            ao: q('ao'),
-            pipd: q('pipd'),
-          };
+          // AB#ST-012, FR-GRID-02: the Related Grants filters are multi-select (see grantFiltersFrom).
+          const { filters, keyword } = grantFiltersFrom(url.searchParams);
           // AB#ST-011, criterion 2 (FR-GRID-01): the Related Grants keyword search.
-          const keyword = q('q');
           const grants = store.listGrants(filters).filter((g) => memberIds.has(g.id) && matchesGrantKeyword(g, keyword));
           // The selected grant (its assignments panel) must belong to this record.
           const gid = Number(url.searchParams.get('grant'));
@@ -1494,6 +1552,7 @@ export function createServer(
               grants,
               filters,
               keyword,
+              filterOptions: grantFilterOptions(store),
               selected,
               assignments: selected ? store.listAssignments(selected.id) : [],
               selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
@@ -1532,12 +1591,16 @@ export function createServer(
 
       // ST-003: read-only By Recipient view and Assignments panel.
       if (req.method === 'GET' && url.pathname === '/recipients') {
-        const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
-        const filters = {
-          recipient: q('recipient'),
-          region: q('region'),
-          grantProgram: q('grantProgram'),
-          programOffice: q('programOffice'),
+        // AB#ST-012, FR-GRID-02: each Recipients filter takes repeated parameters (OR within a filter, AND across filters).
+        const filters: RecipientFilters = {
+          recipient: multiParam(url.searchParams, 'recipient'),
+          portfolio: multiParam(url.searchParams, 'portfolio'),
+          region: multiParam(url.searchParams, 'region'),
+          grantProgram: multiParam(url.searchParams, 'grantProgram'),
+          programOffice: multiParam(url.searchParams, 'programOffice'),
+          // AB#ST-012, FR-GRID-02: State/Territory and Business Type multi-selects.
+          recipientState: multiParam(url.searchParams, 'recipientState'),
+          businessType: multiParam(url.searchParams, 'businessType'),
         };
         const recipients = store.listRecipients(filters);
         const names = new Set(recipients.map((r) => r.name));
@@ -1548,6 +1611,7 @@ export function createServer(
           createElement(ContactsByRecipient, {
             recipients,
             filters,
+            options: recipientFilterOptions(store),
             expanded,
             selected,
             assignmentsByFain: selected ? store.listRecipientAssignments(selected) : [],
@@ -1567,6 +1631,7 @@ export function createServer(
           createElement(ContactsByRecipient, {
             recipients: [recipient],
             filters,
+            options: recipientFilterOptions(store),
             expanded: [name],
             selected: name,
             assignmentsByFain: store.listRecipientAssignments(name),

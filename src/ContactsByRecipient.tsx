@@ -1,7 +1,8 @@
-import { GRANT_ROLES } from './contactStore';
+import { GRANT_ROLES, filterValues } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
+import { MultiFilterSelect } from './ContactsByGrant';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 
@@ -13,20 +14,27 @@ export interface ContactsByRecipientProps {
   assignmentsByFain?: { fain: string; assignments: Assignment[] }[];
   // AB#ST-003, criterion 1: the assignments of each grant (by grant id), so each contact name carries its own email.
   assignmentsByGrant?: Map<number, Assignment[]>;
+  // AB#ST-012, FR-GRID-02: the choices of each filter (by filter name).
+  options?: Record<string, string[]>;
 }
 
+// AB#ST-012, FR-GRID-02: each Recipients filter is a multi-select.
 const FILTER_FIELDS: { name: keyof RecipientFilters; label: string }[] = [
   { name: 'recipient', label: 'Recipient' },
+  { name: 'portfolio', label: 'Portfolio' },
   { name: 'region', label: 'Region' },
   { name: 'grantProgram', label: 'Grant Program' },
   { name: 'programOffice', label: 'Program Office' },
+  // AB#ST-012, FR-GRID-02: State/Territory and Business Type multi-selects.
+  { name: 'recipientState', label: 'State/Territory' },
+  { name: 'businessType', label: 'Business Type' },
 ];
 
 function queryFor(filters: RecipientFilters, expanded: string[], selected?: string): string {
   const p = new URLSearchParams();
   for (const f of FILTER_FIELDS) {
-    const v = filters[f.name];
-    if (v) p.set(f.name, v);
+    // AB#ST-012, FR-GRID-02: one parameter per selected value.
+    for (const x of filterValues(filters[f.name])) p.append(f.name, x);
   }
   for (const e of expanded) p.append('expand', e);
   if (selected !== undefined) p.set('recipient_open', selected);
@@ -93,6 +101,7 @@ export function ContactsByRecipient({
   selected,
   assignmentsByFain = [],
   assignmentsByGrant = new Map<number, Assignment[]>(),
+  options = {},
 }: ContactsByRecipientProps) {
   // AB#ST-003, criterion 1: grant ids of the selected recipient, so each FAIN in its Assignments panel opens Grant Detail.
   const grantIdByFain = new Map<string, number>();
@@ -108,18 +117,17 @@ export function ContactsByRecipient({
       <h2 className="list-title">Contacts List by Recipients</h2>
       <form method="get" action="/recipients" aria-label="Filters">
         {FILTER_FIELDS.map((f) => (
-          <p key={f.name}>
-            <label htmlFor={`filter-${f.name}`}>{f.label}</label>{' '}
-            <input
-              id={`filter-${f.name}`}
-              name={f.name}
-              type="text"
-              maxLength={100}
-              defaultValue={filters[f.name] ?? ''}
-            />
-          </p>
+          <MultiFilterSelect
+            key={f.name}
+            name={f.name}
+            label={f.label}
+            selected={filterValues(filters[f.name])}
+            options={options[f.name] ?? []}
+          />
         ))}
-        <button type="submit">Apply filters</button>
+        <button type="submit">Apply filters</button>{' '}
+        {/* AB#ST-012, criterion 4: Clear Filters returns to the page without filters. */}
+        <a id="recipients-clear" href="/recipients">Clear Filters</a>
       </form>
       <table>
         <caption>Recipients with grants that are not closed</caption>
