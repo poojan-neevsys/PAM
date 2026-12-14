@@ -3,10 +3,11 @@ import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref } from './RecordLinks';
 import { formatStoredDate } from './dataFreshness';
-import type { Assignment, GrantFilters, GrantRow } from './contactStore';
+import type { Assignment, GrantFilters, GrantRole, GrantRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
+import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from './gridColumns';
 
 export interface ContactsByGrantProps {
   grants?: GrantRow[];
@@ -21,6 +22,12 @@ export interface ContactsByGrantProps {
   options?: Record<string, string[]>;
   // AB#ST-013, FR-GRID-03: the page of `grants` shown, with its paging controls. Without it every row is shown.
   paging?: GridPaging;
+  // AB#ST-015, FR-GRID-05: the optional columns shown (keys of GRANT_GRID_OPTIONAL_COLUMNS); the default columns when not given.
+  columns?: string[];
+  // AB#ST-015, criterion 1: the Portfolio of each grant, by grant id.
+  portfolios?: Record<number, string>;
+  // AB#ST-015, FR-GRID-05: the open column checklist (its checked keys) and whether a refused save is shown.
+  columnPicker?: { checked: string[]; error: boolean };
 }
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Grants Status is the grant's status field).
@@ -72,19 +79,40 @@ export interface GrantsGridProps {
   selectedId?: number;
   // Where the cells of a row link (the whole row is clickable; only the FAIN link is a tab stop).
   rowHref: (id: number) => string;
+  // AB#ST-015, FR-GRID-05: the optional columns shown (keys of GRANT_GRID_OPTIONAL_COLUMNS); the default columns when not given.
+  columns?: string[];
+  // AB#ST-015, criterion 1: the Portfolio of each grant, by grant id.
+  portfolios?: Record<number, string>;
 }
 
-// The Grants grid: FAIN (opens Grant Detail) and one column per GRANT_ROLES role. Shared by By Grant and the
-// Grant Program / Program Office / Portfolio record pages (AB#ST-010, criterion 2), so both show the same columns.
-export function GrantsGrid({ caption, grants, selectedId, rowHref }: GrantsGridProps) {
+// AB#ST-015, FR-GRID-05: the text of one optional column of a grant row. Columns without a stored value show an en dash.
+function gridCellText(g: GrantRow, key: string, portfolios: Record<number, string>): string {
+  if ((GRANT_ROLES as readonly string[]).includes(key)) {
+    // AB#ST-008, criterion 1: no contact in this role shows an en dash.
+    const names = g.people[key as GrantRole];
+    return names.length === 0 ? EMPTY_VALUE : names.join(', ');
+  }
+  if (key === 'portfolio') {
+    const value = (portfolios[g.id] ?? '').trim();
+    return value === '' ? EMPTY_VALUE : value;
+  }
+  return EMPTY_VALUE;
+}
+
+// The Grants grid: FAIN (opens Grant Detail) and the chosen columns (by default one column per GRANT_ROLES role).
+// Shared by By Grant and the Grant Program / Program Office / Portfolio record pages (AB#ST-010, criterion 2), so both
+// show the same columns.
+export function GrantsGrid({ caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {} }: GrantsGridProps) {
+  // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
+  const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
   return (
     <table>
       <caption>{caption}</caption>
       <thead>
         <tr>
           <th scope="col">FAIN</th>
-          {GRANT_ROLES.map((r) => (
-            <th scope="col" key={r}>{r}</th>
+          {shown.map((c) => (
+            <th scope="col" key={c.key}>{c.label}</th>
           ))}
         </tr>
       </thead>
@@ -97,15 +125,14 @@ export function GrantsGrid({ caption, grants, selectedId, rowHref }: GrantsGridP
             </th>
             {/* Every cell links to the panel so the whole row is clickable; only the FAIN link is a tab stop,
                 keeping keyboard navigation simple. */}
-            {GRANT_ROLES.map((r) => (
-              <td key={r}>
+            {shown.map((c) => (
+              <td key={c.key}>
                 <a
                   href={rowHref(g.id)}
                   tabIndex={-1}
                   style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
                 >
-                  {/* AB#ST-008, criterion 1: no contact in this role shows an en dash. */}
-                  {g.people[r].length === 0 ? EMPTY_VALUE : g.people[r].join(', ')}
+                  {gridCellText(g, c.key, portfolios)}
                 </a>
               </td>
             ))}
@@ -258,6 +285,72 @@ export function AssignmentsPanel({
   );
 }
 
+// AB#ST-015, FR-GRID-05: a link to the grid's page (path) with the given query parameters added (the grid's own query is kept).
+function gridHref(path: string, query: string, extra: Record<string, string> = {}): string {
+  const p = new URLSearchParams(query.replace(/^\?/, ''));
+  for (const [k, v] of Object.entries(extra)) p.set(k, v);
+  const s = p.toString();
+  return `${path}${s ? `?${s}` : ''}`;
+}
+
+// AB#ST-015, FR-GRID-05: the "Show/Select Grid Columns" link under the grid, and the checklist it opens (?columns=edit).
+// path is the grid's page (/grants, or a record page's path). Select All and Select Default only pre-check the checklist;
+// the choice is saved by Save columns (POST /grants/columns).
+// AB#ST-015, AC4: the FAIN link column is always shown and cannot be unchecked, so a choice with no other column is saved.
+export function GridColumnsPicker({
+  query,
+  checked,
+  error = false,
+  path = '/grants',
+}: {
+  query: string;
+  checked?: string[];
+  error?: boolean;
+  path?: string;
+}) {
+  if (checked === undefined) {
+    return (
+      <p>
+        <a href={gridHref(path, query, { columns: 'edit' })}>Show/Select Grid Columns</a>
+      </p>
+    );
+  }
+  return (
+    <section aria-labelledby="columns-title" id="columns-panel">
+      <h2 id="columns-title">Show/Select Grid Columns</h2>
+      {error && (
+        <p role="alert" id="columns-error">
+          Deselecting all columns is not allowed. Select at least one column.
+        </p>
+      )}
+      <p>
+        <a href={gridHref(path, query, { columns: 'edit', pick: 'all' })}>Select All</a>{' '}
+        <a href={gridHref(path, query, { columns: 'edit', pick: 'default' })}>Select Default</a>
+      </p>
+      <form method="post" action="/grants/columns">
+        <input type="hidden" name="returnTo" value={`${path}${query}`} />
+        <fieldset>
+          <legend>Columns</legend>
+          <p>
+            <label>
+              <input type="checkbox" defaultChecked disabled /> FAIN (always shown)
+            </label>
+          </p>
+          {GRANT_GRID_OPTIONAL_COLUMNS.map((c) => (
+            <p key={c.key}>
+              <label>
+                <input type="checkbox" name="col" value={c.key} defaultChecked={checked.includes(c.key)} /> {c.label}
+              </label>
+            </p>
+          ))}
+        </fieldset>
+        <button type="submit">Save columns</button>{' '}
+        <a href={gridHref(path, query)}>Cancel</a>
+      </form>
+    </section>
+  );
+}
+
 // ST-002 AC1-AC4: By Grant view with an Assignments pop-out panel.
 export function ContactsByGrant({
   grants = [],
@@ -268,10 +361,15 @@ export function ContactsByGrant({
   keyword = '',
   options = {},
   paging,
+  columns = defaultGridColumnKeys(),
+  portfolios = {},
+  columnPicker,
 }: ContactsByGrantProps) {
   // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
   const base = pageParams(paging);
+  // AB#ST-015, FR-GRID-05: the grid's current query (filters, page, keyword and selected grant) for the column picker.
+  const query = queryFor(filters, selected?.id, base, keyword);
   return (
     <main>
       <h1>Contacts - By Grant</h1>
@@ -281,11 +379,15 @@ export function ContactsByGrant({
         grants={shown}
         selectedId={selected?.id}
         rowHref={(id) => `/grants${queryFor(filters, id, base, keyword)}`}
+        columns={columns}
+        portfolios={portfolios}
       />
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
       {paging && (
         <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />
       )}
+      {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid. */}
+      <GridColumnsPicker query={query} checked={columnPicker?.checked} error={columnPicker?.error} />
       {selected && (
         <AssignmentsPanel
           selected={selected}
