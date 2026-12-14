@@ -45,6 +45,19 @@ document.getElementById('confirm-assignment-back').addEventListener('click',func
 document.getElementById('confirm-assignment-save').addEventListener('click',function(){f.submit();});
 })();`;
 
+// AB#ST-018, FR-GRID-08 (criterion 1): row selection of the assignments grid. "Select all on page" checks every row
+// checkbox; the "View # Selected" link shows how many rows are checked. Text is set with textContent only.
+export const ASSIGNMENT_SELECTION_SCRIPT = `(function(){
+var all=document.getElementById('select-all-page'),link=document.getElementById('view-selected'),
+rows=document.querySelectorAll('input[data-select-row]');
+if(!all||!link)return;
+function sync(){var n=0,i;for(i=0;i<rows.length;i++){if(rows[i].checked)n++;}
+link.textContent='View '+n+' Selected';all.checked=rows.length>0&&n===rows.length;all.indeterminate=n>0&&n<rows.length;}
+all.addEventListener('change',function(){var i;for(i=0;i<rows.length;i++){rows[i].checked=all.checked;}sync();});
+for(var j=0;j<rows.length;j++){rows[j].addEventListener('change',sync);}
+sync();
+})();`;
+
 // ST-038 (VAL-19, VAL-20, VAL-21): server-side checks; messages are keyed "<id>.<field>".
 export function validateAssignmentChoices(
   edits: { id: number; name: string; endDate: string; action: string }[],
@@ -75,7 +88,15 @@ export function EditGrantorAssignment({ grant, assignments, errors = {}, saved =
       {saved && <p role="status">Grantor assignment saved.</p>}
       {errors.form && <p role="alert">{errors.form}</p>}
       {Object.keys(errors).some((k) => k !== 'form') && <p role="alert">Fix the highlighted fields and save again.</p>}
-      <form method="post" action={`/grants/${grant.id}/edit-assignment`}>
+      <form method="post" action={`/grants/${grant.id}/edit-assignment`} id="edit-assignment-grid">
+        {/* AB#ST-018, FR-GRID-08, criterion 1: "select all on page" checkbox and the "View # Selected" link. The controls are
+            not named, so they are not submitted with the form. */}
+        <p>
+          <label>
+            <input type="checkbox" id="select-all-page" /> Select all on page
+          </label>{' '}
+          <a id="view-selected" href="#edit-assignment-grid">View 0 Selected</a>
+        </p>
         {assignments.map((a) => {
           const err = errors[String(a.id)];
           const v = values[String(a.id)] ?? a;
@@ -88,6 +109,8 @@ export function EditGrantorAssignment({ grant, assignments, errors = {}, saved =
           return (
             <fieldset key={a.id} aria-describedby={rowOnly ? `e-${a.id}` : undefined}>
               <legend>{a.role}</legend>
+              {/* AB#ST-018, FR-GRID-08, criterion 1: row checkbox of this assignment. */}
+              <input type="checkbox" data-select-row aria-label={`Select ${a.role}`} />{' '}
               <input type="hidden" name="id" value={a.id} />
               <fieldset {...aria('action')}>
                 <legend>Action</legend>

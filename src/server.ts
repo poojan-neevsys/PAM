@@ -25,7 +25,7 @@ import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
 import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled } from './featureFlags';
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
-import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT } from './EditGrantorAssignment';
+import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
 import { htmlPage, homeShell, contactsShell, PAM_CSS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
@@ -2279,7 +2279,7 @@ export function createServer(
         const show = (errors?: Record<string, string>, saved = false, status = 200, values?: Record<string, { name: string; phone: string; email: string; startDate: string; endDate: string; action?: string }>) =>
           send(status, htmlPage('Edit Grantor Assignment',
             renderToStaticMarkup(createElement(EditGrantorAssignment, { grant, assignments: store.listGrantorAssignments(grant.id), errors, saved, values })),
-            '/grants', `<script>${CONFIRM_ASSIGNMENT_SCRIPT}</script>`));
+            '/grants', `<script>${CONFIRM_ASSIGNMENT_SCRIPT}</script><script>${ASSIGNMENT_SELECTION_SCRIPT}</script>`));
         if (req.method === 'GET') return show();
         const body = await readBody(req, 100_000);
         // ST-038-AC1: every existing role is validated, whether or not the client submitted its id.
