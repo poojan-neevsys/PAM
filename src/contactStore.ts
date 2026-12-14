@@ -469,6 +469,15 @@ export const grantRecordId = (id: number): string => `g-${id}`;
 export const EXCLUDED_GRANT_EVENTS: readonly number[] = [1, 2, 3, 13];
 export const EXCLUDED_RECIPIENT_EVENTS: readonly number[] = [1, 2, 3, 6, 7, 9];
 
+// AB#ST-010, criterion 1 (FR-GEN-09): the grouping values of a Grant Program, Program Office or Portfolio record.
+// Column names come from this fixed map, never from input; the value itself is a bound parameter.
+export type GroupRecordKind = 'grantProgram' | 'programOffice' | 'portfolio';
+const GROUP_RECORD_COLUMNS: Record<GroupRecordKind, string> = {
+  grantProgram: 'grant_program',
+  programOffice: 'program_office',
+  portfolio: 'portfolio',
+};
+
 // Contacts are saved to the PAM database (sqlite) with parameterized queries.
 export class ContactStore {
   private db: DatabaseSync;
@@ -826,6 +835,16 @@ export class ContactStore {
       alerts: (alertStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
       noteTags: (tagStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
     }));
+  }
+
+  // AB#ST-010, criterion 1-2 (FR-GEN-09): the grant ids and portfolio of each not-closed grant that carries the record's
+  // value. Closed grants are left out, as in the Grants grid (listGrants), so the Summary card and the grid agree.
+  groupRecordGrants(kind: GroupRecordKind, value: string): { id: number; portfolio: string }[] {
+    return this.db
+      .prepare(
+        `SELECT id, portfolio FROM grant_record WHERE ${GROUP_RECORD_COLUMNS[kind]} = ? AND UPPER(TRIM(status)) <> 'CLOSED' ORDER BY id`
+      )
+      .all(value) as unknown as { id: number; portfolio: string }[];
   }
 
   // ST-011 AC2: grantor-side assignments of a grant, with ids, for the Edit Grantor Assignment form.

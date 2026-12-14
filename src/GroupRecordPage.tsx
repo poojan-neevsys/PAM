@@ -1,0 +1,95 @@
+import type { Assignment, GrantFilters, GrantRow } from './contactStore';
+import { AssignmentsPanel, GrantFilterForm, GrantsGrid, queryFor } from './ContactsByGrant';
+import { EMPTY_VALUE } from './emptyValue';
+
+export interface GroupRecordPageProps {
+  // Record type shown in the heading, e.g. "Grant Program".
+  kindLabel: string;
+  // The clicked value (the record's name).
+  name: string;
+  // Path of the record page (e.g. "/grant-programs"); its filter form and grid links use it.
+  pagePath: string;
+  // Distinct values of the related grants (all of them, not only the filtered ones); empty when none.
+  portfolios: string[];
+  programOffices: string[];
+  gsModules: string[];
+  // Related grants after the filters, in the same columns as the Grants grid.
+  grants: GrantRow[];
+  // The Grants view filters (FR-GRID) and the grant selected in the grid, with its assignments.
+  filters: GrantFilters;
+  selected?: GrantRow;
+  assignments: Assignment[];
+  // AB#ST-007, criterion 2: the selected grant record's last change time (ISO); empty when not recorded.
+  selectedUpdatedAt: string;
+}
+
+// Distinct, non-empty values in their first-seen order, joined for a summary cell; an en dash when there are none.
+const summaryValue = (values: string[]): string => {
+  const distinct = [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))];
+  return distinct.length === 0 ? EMPTY_VALUE : distinct.join(', ');
+};
+
+// AB#ST-010, criterion 1 (FR-GEN-09): record page for a Grant Program, Program Office or Portfolio.
+// The Summary card shows the name and the values PAM holds; acronym, type/sub-type and CFDA numbers are not
+// recorded in PAM, so they show an en dash ("as available").
+// AB#ST-010, criterion 2: the Related Grants grid is the Grants grid with the same Filters form and selected-row
+// Assignments panel as the By Grant view (FR-GRID): the same columns, cells and row behavior; a FAIN opens Grant Detail.
+export function GroupRecordPage({
+  kindLabel,
+  name,
+  pagePath,
+  portfolios,
+  programOffices,
+  gsModules,
+  grants,
+  filters,
+  selected,
+  assignments,
+  selectedUpdatedAt,
+}: GroupRecordPageProps) {
+  // The record's value travels with every link and with the filter form, so the page keeps its record.
+  const base = { value: name };
+  return (
+    <main>
+      <h1>{name}</h1>
+      <p>{kindLabel}</p>
+      <section aria-labelledby="summary-title">
+        <h2 id="summary-title">Summary</h2>
+        <dl>
+          <dt>Name</dt>
+          <dd>{name}</dd>
+          <dt>Acronym</dt>
+          <dd>{EMPTY_VALUE}</dd>
+          <dt>Type / Sub-type</dt>
+          <dd>{EMPTY_VALUE}</dd>
+          <dt>Portfolio</dt>
+          <dd>{summaryValue(portfolios)}</dd>
+          <dt>Program Office</dt>
+          <dd>{summaryValue(programOffices)}</dd>
+          <dt>GrantSolutions Module</dt>
+          <dd>{summaryValue(gsModules)}</dd>
+          <dt>CFDA Numbers</dt>
+          <dd>{EMPTY_VALUE}</dd>
+        </dl>
+      </section>
+      <section aria-labelledby="related-grants-title">
+        <h2 id="related-grants-title">Related Grants</h2>
+        <GrantFilterForm filters={filters} action={pagePath} hiddenFields={base} />
+        <GrantsGrid
+          caption={`Grants related to ${name}`}
+          grants={grants}
+          selectedId={selected?.id}
+          rowHref={(id) => `${pagePath}${queryFor(filters, id, base)}`}
+        />
+        {selected && (
+          <AssignmentsPanel
+            selected={selected}
+            assignments={assignments}
+            selectedUpdatedAt={selectedUpdatedAt}
+            closeHref={`${pagePath}${queryFor(filters, undefined, base)}`}
+          />
+        )}
+      </section>
+    </main>
+  );
+}
