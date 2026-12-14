@@ -3,6 +3,8 @@ import { paymentRequestAlertList } from './paymentRequestAlerts';
 import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
 import { trendDaysFor } from './metricTrends';
+import { AlertCharts } from './AlertCharts';
+import type { ChartItem } from './AlertCharts';
 
 export type HomeSortKey =
   | 'fain' | 'alerts' | 'recipient' | 'portfolio' | 'grantProgram' | 'programOffice' | 'gmo' | 'budgetPeriodEnd' | 'projectPeriodEnd';
@@ -52,6 +54,9 @@ export const METRIC_CARDS: { title: string; icon: string; items: string[] }[] = 
   { title: 'Amendments (PAA)', icon: '✎', items: ['PAA Active 45+ Days', 'NCC 30 Days Until Close', 'NCC 90 Days Until Close'] },
   { title: 'Submissions', icon: '✉', items: ['Submissions Overdue'] },
 ];
+
+// AB#ST-006, criterion 2: the story's example chart segment; always charted, even with no grants carrying it.
+export const UEI_EXPIRED_ALERT = 'UEI Expired';
 
 const COLUMNS: { key: HomeSortKey; label: string }[] = [
   { key: 'fain', label: 'FAIN' },
@@ -156,6 +161,27 @@ export function HomePage({
   const alertTypes = uniq(allGrants.flatMap((g) => g.alerts));
   // Metrics use the same filtered subset as the grants table so counts match the list.
   const count = (type: string) => grants.filter((g) => g.alerts.includes(type)).length;
+  // AB#ST-006, criteria 1-3: chart values count every assigned grant, so they do not move with the grid filter.
+  // A segment links to the grid filtered to its alert; a segment whose alert is already the filter clears it.
+  // Chart segments: every metric-card alert, the UEI Expired alert (the story's example), then any other alert on an
+  // assigned grant. Each value counts the assigned grants carrying that alert.
+  const chartLabels: string[] = [];
+  for (const label of [...METRIC_CARDS.flatMap((c) => c.items), UEI_EXPIRED_ALERT, ...alertTypes]) {
+    if (label !== '' && !chartLabels.includes(label)) chartLabels.push(label);
+  }
+  const chartItems: ChartItem[] = chartLabels.map((label) => {
+    const selected = filters.alert === label;
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(filters)) if (v && k !== 'alert') p.set(k, v);
+    if (!selected) p.set('alert', label);
+    p.set('order', `${sort}:${dir}`);
+    return {
+      label,
+      value: allGrants.filter((g) => g.alerts.includes(label)).length,
+      href: `/home?${p.toString()}`,
+      selected,
+    };
+  });
   return (
     <main className="home">
       {showNav && (
@@ -169,6 +195,8 @@ export function HomePage({
       <p>The metrics below are based on the {assignedCount} Grants that have been assigned to you.</p>
       <div className="home-cols" style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
         <div className="home-left" style={{ flex: '3 1 0', minWidth: 0 }}>
+          <AlertCharts items={chartItems} />
+
           <section aria-labelledby="pr-h">
             <h2 id="pr-h">My Assigned Payment Requests ({paymentRequests.length})</h2>
             <table>
