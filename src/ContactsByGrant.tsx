@@ -28,6 +28,8 @@ export interface ContactsByGrantProps {
   portfolios?: Record<number, string>;
   // AB#ST-015, FR-GRID-05: the open column checklist (its checked keys) and whether a refused save is shown.
   columnPicker?: { checked: string[]; error: boolean };
+  // AB#ST-020, FR-FLT-02: the saved filters shown as the "Filters" row above the search box.
+  savedFilters?: SavedFilter[];
 }
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Grants Status is the grant's status field).
@@ -70,6 +72,38 @@ export function queryFor(filters: GrantFilters, id?: number, base: Record<string
   if (id !== undefined) p.set('grant', String(id));
   const s = p.toString();
   return s ? `?${s}` : '';
+}
+
+// AB#ST-020, FR-FLT-02: a saved filter, shown as a chip in the "Filters" row above the search box. `filters` holds the
+// filter values the saved filter sets (fields without values are not part of it).
+export interface SavedFilter {
+  id: number;
+  name: string;
+  filters: GrantFilters;
+}
+
+function sameValues(a: string[], b: string[]): boolean {
+  const x = [...a].sort();
+  const y = [...b].sort();
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+}
+
+// AB#ST-020, criterion 3: a saved filter is applied when the grid has the values of every filter it sets.
+export function savedFilterApplied(current: GrantFilters, saved: GrantFilters): boolean {
+  const set = FILTER_FIELDS.filter((f) => filterValues(saved[f.name]).length > 0);
+  return set.length > 0 && set.every((f) => sameValues(filterValues(current[f.name]), filterValues(saved[f.name])));
+}
+
+// AB#ST-020, criteria 2-3: clicking a saved filter that is not applied sets its filters; clicking an applied one removes them.
+// Filters the saved filter does not set are kept.
+export function savedFilterToggled(current: GrantFilters, saved: GrantFilters): GrantFilters {
+  const applied = savedFilterApplied(current, saved);
+  const next: GrantFilters = { ...current };
+  for (const f of FILTER_FIELDS) {
+    if (filterValues(saved[f.name]).length === 0) continue;
+    Object.assign(next, { [f.name]: applied ? undefined : saved[f.name] });
+  }
+  return next;
 }
 
 export interface GrantsGridProps {
@@ -202,6 +236,8 @@ export function GrantFilterForm({
   options = {},
   clearHref,
   refreshHref,
+  savedFilters = [],
+  savedFilterHref,
 }: {
   filters: GrantFilters;
   action: string;
@@ -210,6 +246,9 @@ export function GrantFilterForm({
   options?: Record<string, string[]>;
   clearHref: string;
   refreshHref?: string;
+  savedFilters?: SavedFilter[];
+  // AB#ST-020: the link of the grid with the given filters (a saved filter's chip applies or removes it).
+  savedFilterHref?: (next: GrantFilters) => string;
 }) {
   return (
     <form method="get" action={action} aria-label="Filters">
@@ -218,6 +257,26 @@ export function GrantFilterForm({
       ))}
       {/* AB#ST-012, criterion 1: the form always sends status, so a status cleared by the user is not replaced by the defaults. */}
       <input type="hidden" name="status" value="" />
+      {/* AB#ST-020, criteria 1-3 (FR-FLT-02): the "Filters" row of saved filters above the search box. */}
+      {savedFilters.length > 0 && savedFilterHref !== undefined && (
+        <p id="saved-filters" role="group" aria-labelledby="saved-filters-title">
+          <span id="saved-filters-title">Filters</span>{' '}
+          {savedFilters.map((s) => {
+            const applied = savedFilterApplied(filters, s.filters);
+            return (
+              <a
+                key={s.id}
+                href={savedFilterHref(savedFilterToggled(filters, s.filters))}
+                aria-current={applied ? 'true' : undefined}
+                className={applied ? 'saved-filter saved-filter-applied' : 'saved-filter'}
+              >
+                {s.name}
+                {applied ? ' (applied)' : ''}
+              </a>
+            );
+          })}
+        </p>
+      )}
       {/* AB#ST-011, criterion 1 (FR-GRID-01): the keyword search box and its placeholder. */}
       <p>
         <label htmlFor="filter-q">Keyword</label>{' '}
@@ -395,6 +454,7 @@ export function ContactsByGrant({
   columns = defaultGridColumnKeys(),
   portfolios = {},
   columnPicker,
+  savedFilters = [],
 }: ContactsByGrantProps) {
   // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
@@ -411,6 +471,8 @@ export function ContactsByGrant({
         options={options}
         clearHref="/grants"
         refreshHref={`/grants${query}`}
+        savedFilters={savedFilters}
+        savedFilterHref={(next) => `/grants${queryFor(next, undefined, {}, keyword)}`}
       />
       <GrantsGrid
         caption="Grants that are not closed"
