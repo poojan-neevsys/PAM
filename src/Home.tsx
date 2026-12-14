@@ -222,7 +222,8 @@ export function HomePage({
             <form method="get" action="/home" aria-label="Filters">
               <p>
                 <label htmlFor="h-q">Keyword</label>
-                <input id="h-q" name="q" type="search" defaultValue={filters.q} maxLength={100} />
+                {/* AB#ST-011, criterion 1 (FR-GRID-01): keyword search box placeholder. */}
+                <input id="h-q" name="q" type="search" placeholder="Search using keywords..." defaultValue={filters.q} maxLength={100} />
               </p>
               <p><button type="submit">Search</button></p>
               <Select name="portfolio" label="Portfolio" value={filters.portfolio} options={uniq(allGrants.map((g) => g.portfolio))} />

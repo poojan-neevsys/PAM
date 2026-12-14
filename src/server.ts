@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
-import { ContactsByGrant } from './ContactsByGrant';
+import { ContactsByGrant, matchesGrantKeyword } from './ContactsByGrant';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
 import { ContactDetail } from './ContactDetail';
@@ -1409,12 +1409,15 @@ export function createServer(
           ao: q('ao'),
           pipd: q('pipd'),
         };
+        // AB#ST-011, criteria 1-2 (FR-GRID-01): the keyword search narrows the grid's grants.
+        const keyword = q('q');
         const gid = Number(url.searchParams.get('grant'));
         const selected = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
         const page = renderToStaticMarkup(
           createElement(ContactsByGrant, {
-            grants: store.listGrants(filters),
+            grants: store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword)),
             filters,
+            keyword,
             selected,
             assignments: selected ? store.listAssignments(selected.id) : [],
             // AB#ST-007, criterion 2: Last Updated of the selected grant record.
@@ -1473,7 +1476,9 @@ export function createServer(
             ao: q('ao'),
             pipd: q('pipd'),
           };
-          const grants = store.listGrants(filters).filter((g) => memberIds.has(g.id));
+          // AB#ST-011, criterion 2 (FR-GRID-01): the Related Grants keyword search.
+          const keyword = q('q');
+          const grants = store.listGrants(filters).filter((g) => memberIds.has(g.id) && matchesGrantKeyword(g, keyword));
           // The selected grant (its assignments panel) must belong to this record.
           const gid = Number(url.searchParams.get('grant'));
           const selected = Number.isInteger(gid) && gid > 0 && memberIds.has(gid) ? store.getGrant(gid) : undefined;
@@ -1488,6 +1493,7 @@ export function createServer(
               gsModules: related.map((g) => g.gsModule),
               grants,
               filters,
+              keyword,
               selected,
               assignments: selected ? store.listAssignments(selected.id) : [],
               selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
