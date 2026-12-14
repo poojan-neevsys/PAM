@@ -1637,7 +1637,7 @@ export function createServer(
               kindLabel,
               name: selectedValue,
               pagePath: `/${kind}`,
-              portfolios: members.map((m) => m.portfolio),
+              summaryPortfolios: members.map((m) => m.portfolio),
               programOffices: related.map((g) => g.programOffice),
               gsModules: related.map((g) => g.gsModule),
               grants,
