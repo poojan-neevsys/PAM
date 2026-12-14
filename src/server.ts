@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
@@ -7,7 +8,7 @@ import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
-import type { AddRecipientContactProps, WizardState } from './AddRecipientContact';
+import type { AddRecipientContactProps, WizardOrigin, WizardState } from './AddRecipientContact';
 import { EditRecipientContact } from './EditRecipientContact';
 import type { EditRecipientContactProps } from './EditRecipientContact';
 import { SendEmail, TO_INVALID_MESSAGE, REQUIRED_MESSAGE, CUSTOM_CLOSING, SEND_EMAIL_SCRIPT, fillPlaceholders, convertEmailTemplateToEmailText, parseAddresses, isValidAddress, sanitizeHtml, htmlToText } from './SendEmail';
@@ -20,7 +21,8 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, PAM_CSS } from './layout';
+import { htmlPage, homeShell, contactsShell, PAM_CSS, setNavContextSource } from './layout';
+import type { NavContext } from './layout';
 import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
 import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
@@ -73,14 +75,14 @@ function render(
 
 // ST-007 AC1: type-ahead for step 1; builds the suggestion list with DOM text nodes (no raw HTML).
 const TYPE_AHEAD_SCRIPT = `(function(){
-var i=document.getElementById('f-q'),box=document.getElementById('suggestions'),s=document.querySelector('input[name=start]');
+var i=document.getElementById('f-q'),box=document.getElementById('suggestions'),s=document.querySelector('input[name=start]'),o=document.querySelector('input[name=origin]');
 if(!i||!box)return;var t,n=0;
 function hid(f,k,v){var e=document.createElement('input');e.type='hidden';e.name=k;e.value=v;f.appendChild(e);}
 function show(list){box.textContent='';
 if(!list.length){var p=document.createElement('p');p.textContent='No matching contacts found.';box.appendChild(p);return;}
 var ul=document.createElement('ul');ul.setAttribute('aria-label','Matching contacts');
 list.forEach(function(c){var li=document.createElement('li'),f=document.createElement('form');f.method='post';f.action='/recipient-contacts/new';
-hid(f,'step','1');hid(f,'action','choose');hid(f,'start',s?s.value:'');hid(f,'q',i.value);hid(f,'name',c.name);hid(f,'email',c.email);
+hid(f,'step','1');hid(f,'action','choose');hid(f,'origin',o?o.value:'');hid(f,'start',s?s.value:'');hid(f,'q',i.value);hid(f,'name',c.name);hid(f,'email',c.email);
 f.appendChild(document.createTextNode(c.name+' ('+c.email+') - Source: '+c.source+' '));
 var b=document.createElement('button');b.type='submit';b.textContent='Choose '+c.name;f.appendChild(b);li.appendChild(f);ul.appendChild(li);});
 box.appendChild(ul);}
@@ -111,6 +113,25 @@ function currentGroups(req: http.IncomingMessage): Set<string> {
   const v = req.headers['x-pam-user-groups'];
   const raw = (Array.isArray(v) ? v.join(',') : v ?? '').slice(0, 2000);
   return new Set(raw.split(',').map((g) => g.trim()).filter((g) => g !== ''));
+}
+
+// AB#ST-002, criteria 1-4: the top navigation needs the signed-in user, the groups and the request path of the request
+// being served. AsyncLocalStorage holds them per request, so the shared page shells (layout.ts) need no extra arguments.
+const navContextStorage = new AsyncLocalStorage<NavContext>();
+setNavContextSource(() => navContextStorage.getStore());
+function navContextFor(req: http.IncomingMessage): NavContext {
+  let path = '/';
+  let search = '';
+  try {
+    const u = new URL(req.url ?? '/', 'http://localhost');
+    path = u.pathname;
+    search = u.search;
+  } catch {
+    path = '/';
+    search = '';
+  }
+  const user = currentUser(req);
+  return { path, search, userName: user?.name ?? '', groups: [...currentGroups(req)] };
 }
 
 // ST-018 AC1/AC2: group policy per route. PERM-01 makes only the read-only pages below visible to
@@ -244,7 +265,7 @@ export function createServer(
   mailer: Mailer = smtpMailer,
   upstream: UpstreamClient = unconfiguredUpstreamClient
 ): http.Server {
-  return http.createServer(async (req, res) => {
+  const onRequest = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const send = (status: number, body: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers });
       res.end(body);
@@ -1509,12 +1530,15 @@ export function createServer(
       // ST-007: Add Recipient Contact wizard; refused while pam.feature.contactEdit is off.
       if (url.pathname === '/recipient-contacts/new' && (req.method === 'GET' || req.method === 'POST')) {
         if (!isContactEditEnabled()) return send(404, 'Not found');
+        // AB#ST-002, criterion 4: where the wizard was opened from (grant, recipient or Contacts); set from the query on GET
+        // and from the posted origin on every later step, so the redisplays keep the originating item underlined.
+        let origin: WizardOrigin = '';
         const wrap = (props: AddRecipientContactProps, status = 200) =>
           send(
             status,
             htmlPage(
               'Add Recipient Contact',
-              renderToStaticMarkup(createElement(AddRecipientContact, props)),
+              renderToStaticMarkup(createElement(AddRecipientContact, { ...props, origin })),
               '/',
               props.step === 1 ? `<script>${TYPE_AHEAD_SCRIPT}</script>` : ''
             )
@@ -1524,6 +1548,8 @@ export function createServer(
           email: '', phone: '', roles: [], portalAccess: false, comment: '', grants: [],
         };
         if (req.method === 'GET') {
+          // Same rule as sectionFor in layout.ts: a grant query wins over a recipient query.
+          origin = url.searchParams.has('grant') ? 'grants' : url.searchParams.has('recipient') ? 'recipients' : '';
           const gid = Number(url.searchParams.get('grant'));
           const grant = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
           const org = (url.searchParams.get('recipient') ?? '').slice(0, 200);
@@ -1538,6 +1564,12 @@ export function createServer(
           });
         }
         const body = await readBody(req);
+        // AB#ST-002, criterion 4: the POST has no query string, so the origin comes from the posted field. Only the two
+        // known values are accepted; anything else is treated as Contacts (the page's default section).
+        const postedOrigin = body.get('origin');
+        origin = postedOrigin === 'grants' || postedOrigin === 'recipients' ? postedOrigin : '';
+        const navCtx = navContextStorage.getStore();
+        if (navCtx) navCtx.section = origin === '' ? 'contacts' : origin;
         // AC5: validated fields are not truncated here, so over-limit values get a validation message
         // (the request body itself is capped by readBody).
         const s = (k: string) => body.get(k) ?? '';
@@ -1748,6 +1780,10 @@ export function createServer(
               : [];
         if (grants.length === 0) return send(404, 'Not found');
         const byGrant = grants.length === 1 && Number.isInteger(gid) && gid > 0;
+        // AB#ST-002, criterion 4: the page belongs to Grants or Recipients by its posted context (grant or recipient), so a
+        // redisplay after validation errors keeps the originating item underlined.
+        const navCtx = navContextStorage.getStore();
+        if (navCtx) navCtx.section = byGrant ? 'grants' : 'recipients';
         const assignments = grants.flatMap((g) => store.listAssignments(g.id));
         const pick = (roles: string[]) => {
           const seen = new Set<string>();
@@ -2043,7 +2079,8 @@ export function createServer(
     } catch {
       return send(500, 'Something went wrong.');
     }
-  });
+  };
+  return http.createServer((req, res) => navContextStorage.run(navContextFor(req), () => onRequest(req, res)));
 }
 
 if (require.main === module) {
