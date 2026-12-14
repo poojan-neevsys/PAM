@@ -2,6 +2,7 @@ import { GRANT_ROLES } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref } from './RecordLinks';
+import { formatStoredDate } from './dataFreshness';
 import type { Assignment, GrantFilters, GrantRow } from './contactStore';
 
 export interface ContactsByGrantProps {
@@ -9,6 +10,8 @@ export interface ContactsByGrantProps {
   filters?: GrantFilters;
   selected?: GrantRow;
   assignments?: Assignment[];
+  // AB#ST-007, criterion 2: the selected grant record's last change time (ISO); empty when not recorded.
+  selectedUpdatedAt?: string;
 }
 
 const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
@@ -40,6 +43,7 @@ export function ContactsByGrant({
   filters = {},
   selected,
   assignments = [],
+  selectedUpdatedAt = '',
 }: ContactsByGrantProps) {
   return (
     <main>
@@ -96,6 +100,8 @@ export function ContactsByGrant({
       {selected && (
         <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
           <h2 id="assignments-title">Assignments - {selected.fain}</h2>
+          {/* AB#ST-007, criterion 2: the Last Updated date of the grant record (yyyy-mm-dd). */}
+          <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
           {isContactEditEnabled() && (
             <a href={`/recipient-contacts/new?grant=${selected.id}`}>Add Recipient Contact</a>
           )}{' '}

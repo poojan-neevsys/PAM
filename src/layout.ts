@@ -18,7 +18,7 @@ export function htmlPage(title: string, body: string, current: string, extraBody
       `<a href="${n.href}"${n.href === current ? ' aria-current="page" class="active"' : ''}>${n.label}</a>`
   ).join('');
   const header = `<header class="topbar"><a class="brand" href="/">PAM</a>${navContextSource() ? topNav(current) : ''}</header>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${body}</div></div>${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${freshnessLine()}${body}</div></div>${extraBody}</body></html>`;
 }
 
 // AB#ST-002, criterion 1 (FR-GEN-02): the top navigation shown on every page, in this order: Home (menu: Home and,
@@ -66,6 +66,17 @@ let navContextSource: () => NavContext | undefined = () => undefined;
 // Set once by server.ts: returns the context of the request being served (kept out of this module so it has no Node imports).
 export function setNavContextSource(source: () => NavContext | undefined): void {
   navContextSource = source;
+}
+
+// AB#ST-007, criterion 1 (FR-GEN-07): the page-level freshness line. Set once by server.ts (the text comes from the settings);
+// empty until set, in which case no line is shown.
+let freshnessSource: () => string = () => '';
+export function setDataFreshnessSource(source: () => string): void {
+  freshnessSource = source;
+}
+function freshnessLine(): string {
+  const text = freshnessSource();
+  return text === '' ? '' : `<p class="data-freshness">${esc(text)}</p>`;
 }
 
 interface NavItem {
@@ -128,12 +139,12 @@ export function topNav(fallbackPath: string): string {
 
 // Home dashboard shell: top navigation bar only (no sidebar).
 export function homeShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${body}</div>${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${freshnessLine()}${body}</div>${extraBody}</body></html>`;
 }
 
 // Contacts shell (matches 12_Contacts_By_Recipient.png): dark top navigation bar, no sidebar.
 export function contactsShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${body}</div>${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${freshnessLine()}${body}</div>${extraBody}</body></html>`;
 }
 
 export const PAM_CSS = `

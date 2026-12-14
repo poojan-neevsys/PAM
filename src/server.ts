@@ -21,8 +21,9 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, PAM_CSS, setNavContextSource } from './layout';
+import { htmlPage, homeShell, contactsShell, PAM_CSS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
+import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
 import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
@@ -119,6 +120,9 @@ function currentGroups(req: http.IncomingMessage): Set<string> {
 // being served. AsyncLocalStorage holds them per request, so the shared page shells (layout.ts) need no extra arguments.
 const navContextStorage = new AsyncLocalStorage<NavContext>();
 setNavContextSource(() => navContextStorage.getStore());
+
+// AB#ST-007, criterion 1 (FR-GEN-07): every page shows the freshness line from pam.dataLoadedAt (PAM_DATA_LOADED_AT).
+setDataFreshnessSource(() => dataFreshnessText({ PAM_DATA_LOADED_AT: readDataLoadedAtSetting() }));
 function navContextFor(req: http.IncomingMessage): NavContext {
   let path = '/';
   let search = '';
@@ -1410,6 +1414,8 @@ export function createServer(
             filters,
             selected,
             assignments: selected ? store.listAssignments(selected.id) : [],
+            // AB#ST-007, criterion 2: Last Updated of the selected grant record.
+            selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
           })
         );
         return send(200, htmlPage('Contacts By Grant', page, '/grants'));
@@ -1426,6 +1432,8 @@ export function createServer(
             filters: { region: '', grantProgram: '', programOffice: '', gms: '', gmo: '', po: '', pao: '', ao: '', pipd: '' },
             selected,
             assignments: store.listAssignments(selected.id),
+            // AB#ST-007, criterion 2: Last Updated of the grant record (Grant Detail).
+            selectedUpdatedAt: store.getGrantUpdatedAt(selected.id),
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));

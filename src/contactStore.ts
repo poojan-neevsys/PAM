@@ -509,6 +509,11 @@ export class ContactStore {
     if (!gcols.some((c) => c.name === 'gs_module')) {
       this.db.exec("ALTER TABLE grant_record ADD COLUMN gs_module TEXT NOT NULL DEFAULT 'GMM'");
     }
+    // AB#ST-007, criterion 2 (FR-GEN-07): "Last Updated" of the grant record, stamped on create (seed) and on update
+    // (setGrantUei). Existing grant records are backfilled below, once grant_history exists.
+    if (!gcols.some((c) => c.name === 'updated_at')) {
+      this.db.exec("ALTER TABLE grant_record ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+    }
     // ST-007: recipient UEI, extra contact fields and per-grant history.
     if (!gcols.some((c) => c.name === 'uei')) {
       this.db.exec("ALTER TABLE grant_record ADD COLUMN uei TEXT NOT NULL DEFAULT ''");
@@ -524,6 +529,19 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS grant_history (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, event TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
+    // AB#ST-007, criterion 2: grant records that existed before updated_at was added get their last recorded change:
+    // the latest grant history entry, else the latest grantor assignment edit. When neither exists the actual change
+    // date is unknown, so the value stays empty (the migration time is not written in its place).
+    // Only rows still empty are touched, so the stored value is kept after that.
+    this.db
+      .prepare(
+        `UPDATE grant_record SET updated_at = COALESCE(
+           (SELECT MAX(h.created_at) FROM grant_history h WHERE h.grant_id = grant_record.id),
+           (SELECT MAX(a.updated_at) FROM grant_assignment a WHERE a.grant_id = grant_record.id AND a.updated_at <> ''),
+           '')
+         WHERE updated_at = ''`
+      )
+      .run();
     // Home dashboard: period end dates, PAM notes (with tag) and payment requests.
     for (const col of ['budget_period_end', 'project_period_end']) {
       if (!gcols.some((c) => c.name === col)) {
@@ -1201,6 +1219,12 @@ export class ContactStore {
       .all() as unknown as { grantId: number | null; subject: string; templateType: string; toAddresses: string; testMode: number }[];
   }
 
+  // AB#ST-007, criterion 2 (FR-GEN-07): the grant record's last change time (ISO); empty when not recorded.
+  getGrantUpdatedAt(grantId: number): string {
+    const row = this.db.prepare('SELECT updated_at AS d FROM grant_record WHERE id = ?').get(grantId) as unknown as { d: string } | undefined;
+    return row?.d ?? '';
+  }
+
   // ST-026: recipient UEI of a grant (empty when unknown).
   getGrantUei(grantId: number): string {
     const row = this.db.prepare('SELECT uei FROM grant_record WHERE id = ?').get(grantId) as unknown as { uei: string } | undefined;
@@ -1249,7 +1273,9 @@ export class ContactStore {
   setGrantUei(grantId: number, uei: string, expirationDate: string): boolean {
     const exp = expirationDate.trim();
     if (exp !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(exp)) throw new Error('Invalid expiration date.');
-    return Number(this.db.prepare('UPDATE grant_record SET uei = ?, uei_expiration_date = ? WHERE id = ?').run(uei.trim(), exp, grantId).changes) > 0;
+    // AB#ST-007, criterion 2: a change to the grant record stamps its Last Updated time.
+    return Number(this.db.prepare('UPDATE grant_record SET uei = ?, uei_expiration_date = ?, updated_at = ? WHERE id = ?')
+      .run(uei.trim(), exp, new Date().toISOString(), grantId).changes) > 0;
   }
 
   // Records (or updates) the active alert of the grant with the document number it is on.
