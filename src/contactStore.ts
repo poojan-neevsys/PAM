@@ -334,23 +334,64 @@ export interface PaymentRequestWorkflow {
   payeeAccountNumber: string;
 }
 
+// AB#ST-012, FR-GRID-02: a filter takes one text value, or the list of values selected in its multi-select.
+export type FilterValue = string | string[];
+
+// The selected values of one filter, trimmed, without blank entries. A single string is read as one value.
+export function filterValues(v: FilterValue | undefined): string[] {
+  const list = Array.isArray(v) ? v : v === undefined ? [] : [v];
+  return list.map((x) => x.trim()).filter((x) => x !== '');
+}
+
+// AB#ST-012, criteria 1-2: a multi-select filter matches a field equal to any selected value (OR within the filter; the
+// callers combine the filters with AND). A single text value keeps the contains match of the text filters.
+function filterMatches(field: string, v: FilterValue | undefined): boolean {
+  if (Array.isArray(v)) {
+    const wanted = filterValues(v).map((x) => x.toLowerCase());
+    return wanted.length === 0 || wanted.includes(field.trim().toLowerCase());
+  }
+  return !v || field.toLowerCase().includes(v.trim().toLowerCase());
+}
+
+// AB#ST-012, criterion 1 (Grants Status): the status values of the Grants filter. A missing (blank) status is Unknown.
+export const GRANT_STATUS_OPTIONS: readonly string[] = ['Open', 'Pending', 'Reopened', 'Unknown', 'Closed'];
+// AB#ST-012, criterion 1: the Grants Status values a Grants page starts with (Closed is not among them).
+export const GRANT_STATUS_DEFAULTS: readonly string[] = ['Open', 'Pending', 'Reopened', 'Unknown'];
+
+// AB#ST-012, criterion 1: the Grants Status value of a stored status (case-insensitive). Blank or unlisted values are Unknown.
+export function grantStatusValue(status: string | null | undefined): string {
+  const s = (status ?? '').trim().toLowerCase();
+  return GRANT_STATUS_OPTIONS.find((o) => o.toLowerCase() === s) ?? 'Unknown';
+}
+
 export interface GrantFilters {
-  region?: string;
-  grantProgram?: string;
-  programOffice?: string;
-  gms?: string;
-  gmo?: string;
-  po?: string;
-  pao?: string;
-  ao?: string;
-  pipd?: string;
+  portfolio?: FilterValue;
+  region?: FilterValue;
+  grantProgram?: FilterValue;
+  programOffice?: FilterValue;
+  // AB#ST-012, criterion 1: Grants Status values. Not given (undefined): the page defaults, so Closed grants are left out.
+  // An empty selection (e.g. the user deselected every status) applies no status restriction.
+  status?: FilterValue;
+  gms?: FilterValue;
+  gmo?: FilterValue;
+  po?: FilterValue;
+  pao?: FilterValue;
+  ao?: FilterValue;
+  pipd?: FilterValue;
+  // AB#ST-012, FR-GRID-02: Recipients filters (the grant's recipient State/Territory and Business Type).
+  recipientState?: FilterValue;
+  businessType?: FilterValue;
 }
 
 export interface RecipientFilters {
-  recipient?: string;
-  region?: string;
-  grantProgram?: string;
-  programOffice?: string;
+  recipient?: FilterValue;
+  portfolio?: FilterValue;
+  region?: FilterValue;
+  grantProgram?: FilterValue;
+  programOffice?: FilterValue;
+  // AB#ST-012, FR-GRID-02: State/Territory and Business Type multi-selects.
+  recipientState?: FilterValue;
+  businessType?: FilterValue;
 }
 
 export interface RecipientRow {
@@ -553,6 +594,12 @@ export class ContactStore {
       .run();
     // Home dashboard: period end dates, PAM notes (with tag) and payment requests.
     for (const col of ['budget_period_end', 'project_period_end']) {
+      if (!gcols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
+    // AB#ST-012, FR-GRID-02: State/Territory and Business Type of the recipient (Recipients filters), added for existing databases.
+    for (const col of ['recipient_state', 'business_type']) {
       if (!gcols.some((c) => c.name === col)) {
         this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
       }
@@ -1830,14 +1877,17 @@ export class ContactStore {
   // ST-003 AC2: only recipients with at least one grant that is not CLOSED.
   listRecipients(filters: RecipientFilters = {}): RecipientRow[] {
     const grants = this.listGrants({
+      portfolio: filters.portfolio,
       region: filters.region,
       grantProgram: filters.grantProgram,
       programOffice: filters.programOffice,
+      // AB#ST-012, FR-GRID-02: the Recipients State/Territory and Business Type filters.
+      recipientState: filters.recipientState,
+      businessType: filters.businessType,
     });
-    const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
     const byName = new Map<string, GrantRow[]>();
     for (const g of grants) {
-      if (!has(g.recipient, filters.recipient)) continue;
+      if (!filterMatches(g.recipient, filters.recipient)) continue;
       const list = byName.get(g.recipient) ?? [];
       list.push(g);
       byName.set(g.recipient, list);
@@ -1896,22 +1946,43 @@ export class ContactStore {
   listGrants(filters: GrantFilters = {}): GrantRow[] {
     const grants = this.db
       .prepare(
-        "SELECT id, fain, recipient, region, grant_program AS grantProgram, program_office AS programOffice, gs_module AS gsModule FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED' ORDER BY fain, id"
+        `SELECT id, fain, recipient, region, grant_program AS grantProgram, program_office AS programOffice, gs_module AS gsModule, status, portfolio,
+                recipient_state AS recipientState, business_type AS businessType
+         FROM grant_record ORDER BY fain, id`
       )
-      .all() as unknown as Omit<GrantRow, 'people'>[];
+      .all() as unknown as (Omit<GrantRow, 'people'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
     const assignments = this.db
       .prepare('SELECT grant_id AS grantId, role, name FROM grant_assignment ORDER BY name')
       .all() as unknown as { grantId: number; role: string; name: string }[];
-    const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
-    const rows: GrantRow[] = grants.map((g) => {
-      const people = { GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>;
-      for (const a of expandRoles(assignments)) {
-        if (a.grantId === g.id && a.role in people) people[a.role as GrantRole].push(a.name);
-      }
-      for (const r of GRANT_ROLES) people[r].sort((x, y) => x.localeCompare(y));
-      return { ...g, people };
-    });
-    const roleFilters: [GrantRole, string | undefined][] = [
+    const expanded = expandRoles(assignments);
+    // AB#ST-012, criterion 1: when no status filter is given, the page defaults apply (closed grants are left out). A
+    // given status filter shows the grants of the selected statuses; an empty selection applies no status restriction.
+    const statusValues: string[] = filters.status === undefined ? [...GRANT_STATUS_DEFAULTS] : filterValues(filters.status);
+    const statuses = statusValues.map((s) => s.toLowerCase());
+    const rows: GrantRow[] = grants
+      .filter((g) => {
+        const status = grantStatusValue(g.status);
+        return (statuses.length === 0 || statuses.includes(status.toLowerCase())) &&
+          filterMatches(g.portfolio, filters.portfolio) &&
+          filterMatches(g.region, filters.region) &&
+          filterMatches(g.grantProgram, filters.grantProgram) &&
+          filterMatches(g.programOffice, filters.programOffice) &&
+          // AB#ST-012, FR-GRID-02: Recipients State/Territory and Business Type (multi-select, OR within each).
+          filterMatches(g.recipientState, filters.recipientState) &&
+          filterMatches(g.businessType, filters.businessType);
+      })
+      .map((g) => {
+        const people = { GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>;
+        for (const a of expanded) {
+          if (a.grantId === g.id && a.role in people) people[a.role as GrantRole].push(a.name);
+        }
+        for (const r of GRANT_ROLES) people[r].sort((x, y) => x.localeCompare(y));
+        return {
+          id: g.id, fain: g.fain, recipient: g.recipient, region: g.region, grantProgram: g.grantProgram,
+          programOffice: g.programOffice, gsModule: g.gsModule, people,
+        };
+      });
+    const roleFilters: [GrantRole, FilterValue | undefined][] = [
       ['GMS', filters.gms],
       ['GMO', filters.gmo],
       ['PO', filters.po],
@@ -1919,13 +1990,23 @@ export class ContactStore {
       ['AO', filters.ao],
       ['PI/PD', filters.pipd],
     ];
-    return rows.filter(
-      (g) =>
-        has(g.region, filters.region) &&
-        has(g.grantProgram, filters.grantProgram) &&
-        has(g.programOffice, filters.programOffice) &&
-        roleFilters.every(([r, f]) => !f || g.people[r].some((n) => has(n, f)))
-    );
+    return rows.filter((g) => roleFilters.every(([r, f]) => filterValues(f).length === 0 || g.people[r].some((n) => filterMatches(n, f))));
+  }
+
+  // AB#ST-012, criterion 1: distinct Portfolio values of the not-closed grants (the choices of the Portfolio filter).
+  listGrantPortfolios(): string[] {
+    return (this.db
+      .prepare("SELECT DISTINCT portfolio AS p FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED'")
+      .all() as unknown as { p: string }[]).map((r) => r.p);
+  }
+
+  // AB#ST-012, FR-GRID-02: distinct State/Territory or Business Type values of the not-closed grants (the choices of the
+  // Recipients filters). The column is picked from a fixed map, never from input.
+  listGrantFilterValues(field: 'recipientState' | 'businessType'): string[] {
+    const column = field === 'recipientState' ? 'recipient_state' : 'business_type';
+    return (this.db
+      .prepare(`SELECT DISTINCT ${column} AS v FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED'`)
+      .all() as unknown as { v: string }[]).map((r) => r.v);
   }
 
   getGrant(id: number): GrantRow | undefined {

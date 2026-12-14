@@ -26,23 +26,41 @@ export const QUEUE_TABS: { key: QueueTab; label: string }[] = [
   { key: 'archive', label: 'Archive' },
 ];
 
+// AB#ST-012, FR-GRID-02: each filter is a multi-select; its selected values are a list (empty = not filtered).
 export interface QueueFilters {
-  portfolio: string;
-  region: string;
-  grantProgram: string;
-  programOffice: string;
-  recipient: string;
-  gsModule: string;
-  gms: string;
-  gmo: string;
-  alert: string;
+  portfolio: string[];
+  region: string[];
+  grantProgram: string[];
+  programOffice: string[];
+  recipient: string[];
+  gsModule: string[];
+  gms: string[];
+  gmo: string[];
+  alert: string[];
   // Archive only (ST-010 AC4).
-  decision: string;
-  decisionBy: string;
-  decisionOn: string;
+  decision: string[];
+  decisionBy: string[];
+  decisionOn: string[];
 }
 
+// AB#ST-012, AC4: the page defaults. This page has no pre-selected filters, so Clear Filters resets to none selected.
+export const QUEUE_DEFAULT_FILTERS: QueueFilters = {
+  portfolio: [], region: [], grantProgram: [], programOffice: [], recipient: [], gsModule: [], gms: [], gmo: [], alert: [],
+  decision: [], decisionBy: [], decisionOn: [],
+};
+
 const ARCHIVE_FILTER_KEYS: (keyof QueueFilters)[] = ['decision', 'decisionBy', 'decisionOn'];
+
+// AB#ST-012: the selected values of one filter, without blank entries. A single string is read as one value.
+function selectedValues(v: string[] | string | undefined): string[] {
+  const list = Array.isArray(v) ? v : v === undefined ? [] : [v];
+  return list.filter((x) => x.trim() !== '');
+}
+
+// AB#ST-012, criteria 1-2: values inside one filter combine with OR (the row matches any of them); an empty filter matches all rows.
+function anyMatch(wanted: string[], have: string[]): boolean {
+  return wanted.length === 0 || wanted.some((w) => have.includes(w));
+}
 
 // ST-010 AC3/AC6: MM/DD/YYYY HH:MM AM/PM ET. Date-only values are shown at 12:00 AM ET.
 export function formatEtDateTime(value: string): string {
@@ -91,21 +109,33 @@ export function inQueueTab(tab: QueueTab, r: PaymentQueueRow, nowMs: number): bo
 }
 
 // ST-010 AC4: filters. The Archive-only decision filters apply to the Archive tab only.
+// AB#ST-012, criteria 1-2: different filters combine with AND, values inside one filter with OR.
 export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: QueueFilters): PaymentQueueRow[] {
+  const want = (k: keyof QueueFilters) => selectedValues(f[k]);
+  const portfolio = want('portfolio');
+  const region = want('region');
+  const grantProgram = want('grantProgram');
+  const programOffice = want('programOffice');
+  const recipient = want('recipient');
+  const gsModule = want('gsModule');
+  const gms = want('gms');
+  const gmo = want('gmo');
+  const alert = want('alert');
+  const decision = want('decision');
+  const decisionBy = want('decisionBy');
+  const decisionOn = want('decisionOn');
   return rows.filter((r) =>
-    (f.portfolio === '' || r.portfolio === f.portfolio) &&
-    (f.region === '' || r.region === f.region) &&
-    (f.grantProgram === '' || r.grantProgram === f.grantProgram) &&
-    (f.programOffice === '' || r.programOffice === f.programOffice) &&
-    (f.recipient === '' || r.recipient === f.recipient) &&
-    (f.gsModule === '' || r.gsModule === f.gsModule) &&
-    (f.gms === '' || r.gms.split(', ').includes(f.gms)) &&
-    (f.gmo === '' || r.gmo.split(', ').includes(f.gmo)) &&
-    (f.alert === '' || r.alert === f.alert || (r.alertTags ?? []).includes(f.alert)) &&
+    anyMatch(portfolio, [r.portfolio]) &&
+    anyMatch(region, [r.region]) &&
+    anyMatch(grantProgram, [r.grantProgram]) &&
+    anyMatch(programOffice, [r.programOffice]) &&
+    anyMatch(recipient, [r.recipient]) &&
+    anyMatch(gsModule, [r.gsModule]) &&
+    anyMatch(gms, r.gms.split(', ')) &&
+    anyMatch(gmo, r.gmo.split(', ')) &&
+    anyMatch(alert, [r.alert, ...(r.alertTags ?? [])]) &&
     (tab !== 'archive' ||
-      ((f.decision === '' || r.decision === f.decision) &&
-        (f.decisionBy === '' || r.decisionBy === f.decisionBy) &&
-        (f.decisionOn === '' || r.decisionOn === f.decisionOn))));
+      (anyMatch(decision, [r.decision]) && anyMatch(decisionBy, [r.decisionBy]) && anyMatch(decisionOn, [r.decisionOn]))));
 }
 
 // Rows of one tab after the filters; a tab's count is the length of this list (BR-MPA-40).
@@ -128,8 +158,11 @@ const ARCHIVE_COLUMNS = [...BASE_COLUMNS, 'Decision', 'Decision By', 'Decision O
 
 function queueHref(tab: QueueTab, f: QueueFilters): string {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(f) as [keyof QueueFilters, string][]) {
-    if (v !== '' && (tab === 'archive' || !ARCHIVE_FILTER_KEYS.includes(k))) p.set(k, v);
+  for (const k of Object.keys(f) as (keyof QueueFilters)[]) {
+    if (tab === 'archive' || !ARCHIVE_FILTER_KEYS.includes(k)) {
+      // AB#ST-012: one query parameter per selected value.
+      for (const v of selectedValues(f[k])) p.append(k, v);
+    }
   }
   p.set('tab', tab);
   return `/payment-requests?${p.toString()}`;
@@ -141,12 +174,12 @@ function options(values: string[], label: (v: string) => string = (v) => v): { v
     .map((v) => ({ value: v, label: label(v) }));
 }
 
-function FilterSelect({ name, label, value, items }: { name: string; label: string; value: string; items: { value: string; label: string }[] }) {
+// AB#ST-012, FR-GRID-02: a multi-select. Nothing selected means the filter is not applied.
+function FilterSelect({ name, label, value, items }: { name: string; label: string; value: string[]; items: { value: string; label: string }[] }) {
   return (
     <p>
       <label htmlFor={`pq-${name}`}>{label}</label>
-      <select id={`pq-${name}`} name={name} defaultValue={value}>
-        <option value="">All</option>
+      <select id={`pq-${name}`} name={name} multiple defaultValue={value}>
         {items.map((o) => (
           <option key={o.value} value={o.value}>{o.label}</option>
         ))}

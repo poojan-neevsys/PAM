@@ -23,6 +23,8 @@ export interface GroupRecordPageProps {
   selectedUpdatedAt: string;
   // AB#ST-011: the Related Grants keyword search (already applied to `grants`); empty when none.
   keyword?: string;
+  // AB#ST-012, FR-GRID-02: the choices of each Related Grants filter (by filter name).
+  filterOptions?: Record<string, string[]>;
 }
 
 // Distinct, non-empty values in their first-seen order, joined for a summary cell; an en dash when there are none.
@@ -49,6 +51,7 @@ export function GroupRecordPage({
   assignments,
   selectedUpdatedAt,
   keyword = '',
+  filterOptions = {},
 }: GroupRecordPageProps) {
   // The record's value travels with every link and with the filter form, so the page keeps its record.
   const base = { value: name };
@@ -77,7 +80,14 @@ export function GroupRecordPage({
       </section>
       <section aria-labelledby="related-grants-title">
         <h2 id="related-grants-title">Related Grants</h2>
-        <GrantFilterForm filters={filters} action={pagePath} hiddenFields={base} keyword={keyword} />
+        <GrantFilterForm
+          filters={filters}
+          action={pagePath}
+          hiddenFields={base}
+          keyword={keyword}
+          options={filterOptions}
+          clearHref={`${pagePath}${queryFor({}, undefined, base)}`}
+        />
         <GrantsGrid
           caption={`Grants related to ${name}`}
           grants={grants}
