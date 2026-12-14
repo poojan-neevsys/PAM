@@ -195,6 +195,18 @@ export function validateUpdateRequestValues(v: UpdateRequestValues): {
   return { errors, values: { requestReason: reason, otherDetail, requestedAmount } };
 }
 
+// AB#ST-018, criterion 2 (FR-MPA-09, BR-MPA-23, VAL-04): Reason for Rejection is required and 8 to 255 characters
+// (counted after trimming surrounding spaces). The message is the VAL-04 wording, also used for an empty reason.
+export const REJECT_REASON_MIN_LENGTH = 8;
+export const REJECT_REASON_MAX_LENGTH = 255;
+export const REJECT_REASON_MESSAGE =
+  'Reason for Reject action is required. Enter description between 8-255 characters in length.';
+// Returns the VAL-04 message when the reason is not valid, otherwise undefined.
+export function validateRejectReason(reason: string): string | undefined {
+  const length = reason.trim().length;
+  return length < REJECT_REASON_MIN_LENGTH || length > REJECT_REASON_MAX_LENGTH ? REJECT_REASON_MESSAGE : undefined;
+}
+
 // Every alert shown for a payment request: the stored alert first, then its computed tags.
 export function paymentRequestAlertList(r: { alert: string; alertTags?: string[] }): string[] {
   return [...(r.alert.trim() !== '' ? [r.alert] : []), ...(r.alertTags ?? [])];

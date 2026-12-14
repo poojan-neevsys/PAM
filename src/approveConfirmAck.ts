@@ -9,27 +9,47 @@ const CONFIRM_KEY = randomBytes(32);
 // Tokens older than this are refused (the pop-up must be confirmed shortly after it is shown).
 const CONFIRM_MAX_AGE_MS = 30 * 60 * 1000;
 const CONFIRM_PATTERN = /^(\d{1,15})\.([A-Za-z0-9_-]{43})$/;
-const PURPOSE = 'approve-confirm';
+const APPROVE_PURPOSE = 'approve-confirm';
+// AB#ST-018, criterion 3: the Confirm Rejection pop-up has its own purpose tag, so its token is never accepted for an approval.
+const REJECT_PURPOSE = 'reject-confirm';
 
-function confirmMac(requestRef: string, email: string, issuedAt: number): string {
+function confirmMac(purpose: string, requestRef: string, email: string, issuedAt: number): string {
   return createHmac('sha256', CONFIRM_KEY)
-    .update(`${PURPOSE}\n${requestRef}\n${email.trim().toLowerCase()}\n${issuedAt}`)
+    .update(`${purpose}\n${requestRef}\n${email.trim().toLowerCase()}\n${issuedAt}`)
     .digest('base64url');
 }
 
-// Issued when the Confirm Approval pop-up is rendered.
-export function issueApproveConfirmToken(requestRef: string, email: string, nowMs: number = Date.now()): string {
-  return `${nowMs}.${confirmMac(requestRef, email, nowMs)}`;
+function issueConfirmToken(purpose: string, requestRef: string, email: string, nowMs: number): string {
+  return `${nowMs}.${confirmMac(purpose, requestRef, email, nowMs)}`;
 }
 
-// True only for a token issued for this request and this user, not expired.
-export function verifyApproveConfirmToken(token: string, requestRef: string, email: string, nowMs: number = Date.now()): boolean {
+// True only for a token issued for this purpose, request and user, not expired.
+function verifyConfirmToken(purpose: string, token: string, requestRef: string, email: string, nowMs: number): boolean {
   const match = CONFIRM_PATTERN.exec(token);
   if (!match) return false;
   const issuedAt = Number(match[1]);
   const age = nowMs - issuedAt;
   if (!Number.isSafeInteger(issuedAt) || age < 0 || age > CONFIRM_MAX_AGE_MS) return false;
-  const expected = Buffer.from(confirmMac(requestRef, email, issuedAt));
+  const expected = Buffer.from(confirmMac(purpose, requestRef, email, issuedAt));
   const given = Buffer.from(match[2]);
   return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+// Issued when the Confirm Approval pop-up is rendered.
+export function issueApproveConfirmToken(requestRef: string, email: string, nowMs: number = Date.now()): string {
+  return issueConfirmToken(APPROVE_PURPOSE, requestRef, email, nowMs);
+}
+
+// True only for a token issued for this request and this user, not expired.
+export function verifyApproveConfirmToken(token: string, requestRef: string, email: string, nowMs: number = Date.now()): boolean {
+  return verifyConfirmToken(APPROVE_PURPOSE, token, requestRef, email, nowMs);
+}
+
+// AB#ST-018, criterion 3: issued when the Confirm Rejection pop-up is rendered; the Confirm POST must carry it.
+export function issueRejectConfirmToken(requestRef: string, email: string, nowMs: number = Date.now()): string {
+  return issueConfirmToken(REJECT_PURPOSE, requestRef, email, nowMs);
+}
+
+export function verifyRejectConfirmToken(token: string, requestRef: string, email: string, nowMs: number = Date.now()): boolean {
+  return verifyConfirmToken(REJECT_PURPOSE, token, requestRef, email, nowMs);
 }

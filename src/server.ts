@@ -26,12 +26,13 @@ import type { HomeFilters, HomeSortKey } from './Home';
 import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
 import type { QueueFilters } from './PaymentRequestsQueue';
 import { PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
-import { readRequestDecisionStamp, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
+import { DECISION_SOURCE_IN_APP, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
 import { extractAddress } from './mpaIntake';
-import { isDecidedRequest, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateUpdateRequestValues, VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
+import { isDecidedRequest, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateRejectReason, validateUpdateRequestValues, VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
 import type { UpdateRequestValues } from './paymentRequestAlerts';
 import { ApproveConfirmDialog } from './ApproveDialog';
-import { issueApproveConfirmToken, verifyApproveConfirmToken } from './approveConfirmAck';
+import { RejectConfirmDialog, RejectReasonDialog } from './RejectDialog';
+import { issueApproveConfirmToken, issueRejectConfirmToken, verifyApproveConfirmToken, verifyRejectConfirmToken } from './approveConfirmAck';
 import { ReturnOfFundsDialog, RETURN_OF_FUNDS_SCRIPT } from './ReturnOfFundsDialog';
 import type { ReturnOfFundsDialogProps, ReturnOfFundsValues } from './ReturnOfFundsDialog';
 import { UpdateRequestDialog, UPDATE_REQUEST_SCRIPT } from './UpdateRequestDialog';
@@ -164,6 +165,10 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // belong to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/approve$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/approve$/, groups: ['FEATURE_MPA'] },
+  // ST-018 (FR-MPA-09): the Reject pop-ups (GET shows them, POST saves the Update Request step, the reason or the rejection)
+  // belong to FEATURE_MPA.
+  { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/reject$/, groups: ['FEATURE_MPA'] },
+  { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/reject$/, groups: ['FEATURE_MPA'] },
   // ST-015 (FR-MPA-07): the Update Routing Info pop-up (GET shows it, POST steps through it and saves) belongs to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-routing$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-routing$/, groups: ['FEATURE_MPA'] },
@@ -420,8 +425,11 @@ export function createServer(
         // ST-012 AC5: History tab; the Request Information tab shows the PMS email the request was created from.
         const events = tab === 'history' ? store.listPaymentRequestHistory(row.requestNumber) : [];
         // AB#ST-016, criterion 3 (BAN-05): the user and time of the approval, read only for an Approved request.
+        // AB#ST-018, criterion 4 (BAN-06): the same user and time, and the reason, for a Rejected request.
         const approved = (workflow?.status ?? '').trim().toLowerCase() === 'approved';
-        const stamp = approved ? readRequestDecisionStamp(store.path, row.requestNumber) : { user: '', at: '' };
+        const rejected = (workflow?.status ?? '').trim().toLowerCase() === 'rejected';
+        const stamp = approved || rejected ? readRequestDecisionStamp(store.path, row.requestNumber) : { user: '', at: '' };
+        const rejectionReason = rejected ? readRequestRejectionReason(store.path, row.requestNumber) : '';
         const page = renderToStaticMarkup(
           createElement(PaymentRequestDetail, {
             row,
@@ -445,6 +453,7 @@ export function createServer(
                 : '',
             decisionUser: stamp.user,
             decisionAt: stamp.at,
+            rejectionReason,
           })
         );
         // ST-011 AC2: every action ends on this page, so it also tells open queues to refresh.
@@ -489,7 +498,9 @@ export function createServer(
           if (message === 'Payment request not found.') return send(404, 'Not found');
           // ST-028 AC4: an action the request state does not allow is refused (the button being hidden is not enough).
           if (message === 'Action not allowed.') return send(403, 'Forbidden');
-          if (message === 'Invalid decision.' || message === 'Invalid payment request.') return send(400, 'Bad request');
+          if (message === 'Invalid decision.' || message === 'Invalid payment request.' || message === 'Invalid rejection reason.') {
+            return send(400, 'Bad request');
+          }
           // AB#ST-016, criterion 1 (BR-MPA-22): an Approve with an empty or invalid Request Reason or Requested Amount.
           if (message === 'A value is required.') return send(400, 'Bad request');
           return send(502, 'The decision could not be completed. Try again later.');
@@ -992,6 +1003,183 @@ export function createServer(
             await recordPaymentRequestDecision(store.path, requestRef, 'Approve', actor, process.env, mailer);
           } catch (err) {
             return sendApproveFailure(err);
+          }
+          return send(303, '', { Location: `/payment-requests/${requestRef}` });
+        }
+        return send(400, 'Bad request');
+      }
+
+      // AB#ST-018 (FR-MPA-09, POP-02, VAL-04, BR-MPA-22, BR-MPA-23): Reject. The steps are the same as Approve: the Update
+      // Request form first (Next), then the Reason for Rejection (Next, 8-255 characters), then the Confirm Rejection pop-up
+      // (Confirm). The Confirm POST records the rejection with the reason in recordPaymentRequestDecision.
+      const prReject = /^\/payment-requests\/(PA-\d{8}-\d{8})\/reject$/.exec(url.pathname);
+      if (prReject && (req.method === 'GET' || req.method === 'POST')) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const requestRef = prReject[1];
+        const row = store.listPaymentRequestQueue(user.email).find((r) => r.requestNumber === requestRef);
+        if (!row) return send(404, 'Not found');
+        const workflow = store.getPaymentRequestWorkflow(requestRef);
+        // ST-028 AC4: a decided request takes no further action.
+        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) return send(403, 'Forbidden');
+        const actor = { name: user.name, email: user.email };
+        const stored: UpdateRequestValues = {
+          requestReason: workflow?.requestReason ?? '',
+          otherDetail: workflow?.otherDetail ?? '',
+          requestedAmount: workflow?.requestedAmount ?? '',
+        };
+        // AB#ST-018, criterion 1 (BR-MPA-22, VAL-01, VAL-02): the stored Request Reason and Requested Amount must pass the
+        // shared Update Request validation before Reject, as for Approve. Used for the form and for each later step.
+        const missingValues = (v: UpdateRequestValues): Record<string, string> => {
+          const { errors } = validateUpdateRequestValues(v);
+          const rejectErrors: Record<string, string> = {};
+          if (errors.requestReason) rejectErrors.requestReason = errors.requestReason;
+          if (errors.requestedAmount) rejectErrors.requestedAmount = errors.requestedAmount;
+          return rejectErrors;
+        };
+        const showUpdate = (values: UpdateRequestValues, errors: Record<string, string>, code = 200) =>
+          send(
+            code,
+            htmlPage(
+              'Update Request',
+              renderToStaticMarkup(
+                createElement(UpdateRequestDialog, {
+                  requestRef,
+                  values,
+                  errors,
+                  action: `/payment-requests/${requestRef}/reject`,
+                  step: 'update',
+                  submitLabel: 'Next',
+                })
+              ),
+              `/payment-requests/${requestRef}`,
+              `<script>${UPDATE_REQUEST_SCRIPT}</script>`
+            )
+          );
+        const showReason = (reason: string, error: string | undefined, code = 200) =>
+          send(
+            code,
+            htmlPage(
+              'Reject Payment Request',
+              renderToStaticMarkup(createElement(RejectReasonDialog, { requestRef, reason, error })),
+              `/payment-requests/${requestRef}`
+            )
+          );
+        const showConfirm = (reason: string) => {
+          const requesterEmail = extractAddress(store.getPaymentRequestOriginalEmail(requestRef)?.senderEmail ?? '');
+          // AB#ST-018, criterion 3: the Confirm POST must carry the token issued with this pop-up.
+          const confirmToken = issueRejectConfirmToken(requestRef, user.email);
+          return send(
+            200,
+            htmlPage(
+              'Confirm Rejection',
+              renderToStaticMarkup(createElement(RejectConfirmDialog, { requestRef, requesterEmail, reason, confirmToken })),
+              `/payment-requests/${requestRef}`
+            )
+          );
+        };
+        const sendRejectFailure = (err: unknown) => {
+          // Fixed messages only: database and mail details are not shown to the user.
+          const message = err instanceof Error ? err.message : '';
+          if (message === 'Payment request not found.') return send(404, 'Not found');
+          if (message === 'Action not allowed.') return send(403, 'Forbidden');
+          if (
+            message === 'Invalid decision.' ||
+            message === 'Invalid action.' ||
+            message === 'Invalid payment request.' ||
+            message === 'Invalid intake message.' ||
+            message === 'Invalid rejection reason.' ||
+            message === 'A value is required.'
+          ) {
+            return send(400, 'Bad request');
+          }
+          return send(502, 'The rejection could not be completed. Try again later.');
+        };
+
+        if (req.method === 'GET') {
+          const missing = missingValues(stored);
+          const formValues = { ...stored, requestedAmount: formatAmountValue(stored.requestedAmount) };
+          // AB#ST-018, criterion 1: the Update Request form opens first, with "A value is required" on each empty field.
+          if (Object.keys(missing).length > 0) return showUpdate(formValues, missing);
+          if (url.searchParams.get('step') !== 'reason') return showUpdate(formValues, {});
+          return showReason('', undefined);
+        }
+
+        // CSRF: a POST must come from this site.
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        const step = body.get('step') ?? '';
+        if (step === 'update') {
+          const submitted: UpdateRequestValues = {
+            requestReason: (body.get('requestReason') ?? '').trim(),
+            otherDetail: (body.get('otherDetail') ?? '').trim(),
+            requestedAmount: (body.get('requestedAmount') ?? '').trim(),
+          };
+          // AB#ST-014, criteria 3-4 (VAL-01 to VAL-03): field messages are shown on the form; nothing is saved.
+          const { errors, values } = validateUpdateRequestValues(submitted);
+          if (Object.keys(errors).length > 0) return showUpdate(submitted, errors, 400);
+          try {
+            await recordPaymentRequestUpdate(
+              store.path,
+              requestRef,
+              'Update Request',
+              actor,
+              {
+                requestReason: values.requestReason,
+                otherDetail: values.otherDetail,
+                requestedAmount: values.requestedAmount,
+                // The subaccount and payee account numbers are not part of this form; they are kept as stored.
+                subaccountNumber: workflow?.subaccountNumber ?? '',
+                payeeAccountNumber: workflow?.payeeAccountNumber ?? '',
+              },
+              process.env,
+              mailer
+            );
+          } catch (err) {
+            return sendRejectFailure(err);
+          }
+          // Next: the Reason for Rejection pop-up opens.
+          return send(303, '', { Location: `/payment-requests/${requestRef}/reject?step=reason` });
+        }
+        if (step === 'reason') {
+          // AB#ST-018, criterion 2 (VAL-04): the reason is required and 8-255 characters; otherwise it is shown again with the message.
+          const reason = (body.get('rejectionReason') ?? '').trim();
+          const reasonError = validateRejectReason(reason);
+          if (reasonError !== undefined) return showReason(reason, reasonError, 400);
+          const missing = missingValues(stored);
+          if (Object.keys(missing).length > 0) {
+            return showUpdate({ ...stored, requestedAmount: formatAmountValue(stored.requestedAmount) }, missing, 400);
+          }
+          // AB#ST-018, criterion 3 (POP-02): the Confirm Rejection pop-up names the PMS requester address.
+          return showConfirm(reason);
+        }
+        if (step === 'confirm') {
+          // AB#ST-018, criterion 4: the reason is checked again on the server before any write.
+          const reason = (body.get('rejectionReason') ?? '').trim();
+          if (validateRejectReason(reason) !== undefined) return send(400, 'Bad request');
+          const missing = missingValues(stored);
+          if (Object.keys(missing).length > 0) {
+            return showUpdate({ ...stored, requestedAmount: formatAmountValue(stored.requestedAmount) }, missing, 400);
+          }
+          // AB#ST-018, criterion 3: a Confirm without a token issued by the Confirm Rejection pop-up (a direct POST) is not
+          // recorded; the pop-up is shown again with a fresh token.
+          if (!verifyRejectConfirmToken(body.get('confirmToken') ?? '', requestRef, user.email)) return showConfirm(reason);
+          try {
+            // AB#ST-018, criterion 4 (AC4, BR-MPA-23): the status Rejected, the reason, the user and time are stored, and the
+            // decision email to PMS is queued in recordPaymentRequestDecision, which also checks the request state on the server.
+            await recordPaymentRequestDecision(
+              store.path,
+              requestRef,
+              'Reject',
+              actor,
+              process.env,
+              mailer,
+              new Date(),
+              DECISION_SOURCE_IN_APP,
+              reason
+            );
+          } catch (err) {
+            return sendRejectFailure(err);
           }
           return send(303, '', { Location: `/payment-requests/${requestRef}` });
         }
