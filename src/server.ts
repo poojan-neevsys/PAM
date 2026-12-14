@@ -32,6 +32,7 @@ import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
 import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
 import type { QueueFilters } from './PaymentRequestsQueue';
+import { LOAD_MORE_STEP, Pager, defaultPageSize, gridPaging, parseLoadMoreShown, parsePage, parsePageSize } from './Pager';
 import { PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
 import { DECISION_SOURCE_IN_APP, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
 import { extractAddress } from './mpaIntake';
@@ -70,10 +71,17 @@ function render(
     query?: string;
     sort?: 'firstName' | 'lastName' | 'email';
     dir?: 'asc' | 'desc';
+    // AB#ST-013, FR-GRID-03: the request's query string carries the page and rows per page of the Contacts grid.
+    search?: URLSearchParams;
   }
 ): string {
+  const { search = new URLSearchParams(), ...rest } = props;
   const page = renderToStaticMarkup(
-    createElement(ContactsPage, { contacts: store.list(), ...props })
+    createElement(ContactsPage, {
+      contacts: store.list(),
+      ...rest,
+      pagingFor: (total: number) => gridPaging(search, '/', total, defaultPageSize('other')),
+    })
   );
   return htmlPage('Contacts', page, '/');
 }
@@ -469,6 +477,10 @@ export function createServer(
             noted: /^\d{1,6}$/.test(url.searchParams.get('noted') ?? '') ? Number(url.searchParams.get('noted')) : undefined,
             noteError: url.searchParams.get('noteError') === '1' ? 'Select at least one grant and enter a note of up to 2000 characters.' : undefined,
             allGrants: all, grants, filters, sort, dir, showNav: false, // homeShell already renders the top nav
+            // AB#ST-013, AC4: My Assigned Grants shows one step of rows at first; Load More asks for more (up to 500).
+            grantLimit: parseLoadMoreShown(url.searchParams.get('grantLimit'), LOAD_MORE_STEP),
+            // AB#ST-013, AC4: the payment requests panel shows 3 rows at first; Load More asks for more (up to 500).
+            paymentRequestLimit: parseLoadMoreShown(url.searchParams.get('prLimit'), 3),
           })
         );
         return send(200, homeShell('Home', page, `<script>${HOME_SCRIPT}</script>`));
@@ -490,7 +502,17 @@ export function createServer(
         const nowMs = Date.now();
         const rows = store.listPaymentRequestQueue(user.email).filter((r) => id === null || String(r.id) === id);
         const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(rows, filters, nowMs);
-        const page = renderToStaticMarkup(createElement(PaymentRequestsQueue, { rows, tab, filters, nowMs }));
+        // AB#ST-013, FR-GRID-03: the page and rows per page (default 10 on this grid).
+        const page = renderToStaticMarkup(
+          createElement(PaymentRequestsQueue, {
+            rows,
+            tab,
+            filters,
+            nowMs,
+            page: parsePage(url.searchParams.get('page')),
+            pageSize: parsePageSize(url.searchParams.get('size'), defaultPageSize('paymentRequests')),
+          })
+        );
         return send(200, homeShell('Payment Requests Queue', page, `<script>${QUEUE_SCRIPT}</script>`));
       }
 
@@ -1466,6 +1488,7 @@ export function createServer(
             selectedId: Number.isInteger(id) && id > 0 ? id : undefined,
             query: (url.searchParams.get('q') ?? '').slice(0, 100),
             ...parseOrder(url.searchParams),
+            search: url.searchParams,
           })
         );
       }
@@ -1477,9 +1500,13 @@ export function createServer(
         // AB#ST-011, criteria 1-2 (FR-GRID-01): the keyword search narrows the grid's grants.
         const gid = Number(url.searchParams.get('grant'));
         const selected = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
+        const grantRows = store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword));
+        // AB#ST-013, FR-GRID-03: the grants grid pages 20 rows at a time by default.
+        const paging = gridPaging(url.searchParams, url.pathname, grantRows.length, defaultPageSize('other'));
         const page = renderToStaticMarkup(
           createElement(ContactsByGrant, {
-            grants: store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword)),
+            grants: grantRows,
+            paging,
             filters,
             keyword,
             options: grantFilterOptions(store),
@@ -1499,9 +1526,13 @@ export function createServer(
         if (!selected) return send(404, 'Not found');
         // AB#ST-012, FR-GRID-02: the grid behind Grant Detail takes the same Grants filters as the By Grant view.
         const { filters, keyword } = grantFiltersFrom(url.searchParams);
+        const grantRows = store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword));
+        // AB#ST-013, FR-GRID-03: the grid behind Grant Detail pages the same way as the By Grant view.
+        const paging = gridPaging(url.searchParams, url.pathname, grantRows.length, defaultPageSize('other'));
         const page = renderToStaticMarkup(
           createElement(ContactsByGrant, {
-            grants: store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword)),
+            grants: grantRows,
+            paging,
             filters,
             keyword,
             options: grantFilterOptions(store),
@@ -1541,6 +1572,8 @@ export function createServer(
           const gid = Number(url.searchParams.get('grant'));
           const selected = Number.isInteger(gid) && gid > 0 && memberIds.has(gid) ? store.getGrant(gid) : undefined;
           const kindLabel = kind === 'grant-programs' ? 'Grant Program' : kind === 'program-offices' ? 'Program Office' : 'Portfolio';
+          // AB#ST-013, FR-GRID-03: the Related Grants grid pages 20 rows at a time by default.
+          const paging = gridPaging(url.searchParams, url.pathname, grants.length, defaultPageSize('other'));
           const page = renderToStaticMarkup(
             createElement(GroupRecordPage, {
               kindLabel,
@@ -1553,6 +1586,7 @@ export function createServer(
               filters,
               keyword,
               filterOptions: grantFilterOptions(store),
+              paging,
               selected,
               assignments: selected ? store.listAssignments(selected.id) : [],
               selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
@@ -1570,8 +1604,11 @@ export function createServer(
         const title = kind === 'grant-programs' ? 'Grant Programs' : kind === 'program-offices' ? 'Program Offices' : 'Portfolios';
         // AB#ST-010, criterion 1 (FR-GEN-09): each value links to its record page (?value= carries the clicked value).
         const recordHref = kind === 'grant-programs' ? grantProgramHref : kind === 'program-offices' ? programOfficeHref : portfolioHref;
-        const rows = [...counts.entries()]
-          .sort((a, b) => a[0].localeCompare(b[0]))
+        const sortedCounts = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+        // AB#ST-013, FR-GRID-03: one page of the values (20 at a time by default), with its paging controls below the table.
+        const paging = gridPaging(url.searchParams, url.pathname, sortedCounts.length, defaultPageSize('other'));
+        const rows = sortedCounts
+          .slice(paging.win.start, paging.win.end)
           .map(([v, n]) =>
             createElement('tr', { key: v },
               createElement('td', null, v === '' ? '(none)' : createElement('a', { href: recordHref(v) }, v)),
@@ -1584,7 +1621,8 @@ export function createServer(
               createElement('thead', null, createElement('tr', null,
                 createElement('th', { scope: 'col' }, title.replace(/s$/, '')),
                 createElement('th', { scope: 'col' }, 'Grants'))),
-              createElement('tbody', null, ...rows)))
+              createElement('tbody', null, ...rows)),
+            createElement(Pager, { idPrefix: 'group', label: `${title} pages`, total: sortedCounts.length, ...paging }))
         );
         return send(200, htmlPage(title, page, '/grants'));
       }
@@ -1603,6 +1641,8 @@ export function createServer(
           businessType: multiParam(url.searchParams, 'businessType'),
         };
         const recipients = store.listRecipients(filters);
+        // AB#ST-013, FR-GRID-03: the recipients grid pages 20 rows at a time by default.
+        const paging = gridPaging(url.searchParams, url.pathname, recipients.length, defaultPageSize('other'));
         const names = new Set(recipients.map((r) => r.name));
         const expanded = url.searchParams.getAll('expand').filter((e) => names.has(e));
         const open = url.searchParams.get('recipient_open') ?? '';
@@ -1610,6 +1650,7 @@ export function createServer(
         const page = renderToStaticMarkup(
           createElement(ContactsByRecipient, {
             recipients,
+            paging,
             filters,
             options: recipientFilterOptions(store),
             expanded,
@@ -1663,8 +1704,11 @@ export function createServer(
           source: q('source'),
         };
         const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'active';
+        const result = store.listContacts(filters, scope);
+        // AB#ST-013, FR-GRID-03: the contacts grid pages 20 rows at a time by default.
+        const paging = gridPaging(url.searchParams, url.pathname, result.rows.length, defaultPageSize('other'));
         const page = renderToStaticMarkup(
-          createElement(ContactsByContact, { result: store.listContacts(filters, scope), filters, scope })
+          createElement(ContactsByContact, { result, filters, scope, paging })
         );
         return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
       }
@@ -1683,7 +1727,12 @@ export function createServer(
           grantor ? 'Grantor' : 'Recipient'
         );
         if (!detail) return send(404, 'Not found');
-        const page = renderToStaticMarkup(createElement(ContactDetail, { detail, scope, grantor }));
+        // AB#ST-013, AC4: each Load More list starts with one step of rows; Load More asks for more (up to 500).
+        const assignmentLimit = parseLoadMoreShown(url.searchParams.get('assignLimit'), LOAD_MORE_STEP);
+        const associationLimit = parseLoadMoreShown(url.searchParams.get('assocLimit'), LOAD_MORE_STEP);
+        const page = renderToStaticMarkup(
+          createElement(ContactDetail, { detail, scope, grantor, assignmentLimit, associationLimit })
+        );
         return send(200, htmlPage('Contact Detail', page, '/contacts-by-contact'));
       }
 

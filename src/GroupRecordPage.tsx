@@ -1,6 +1,8 @@
 import type { Assignment, GrantFilters, GrantRow } from './contactStore';
 import { AssignmentsPanel, GrantFilterForm, GrantsGrid, queryFor } from './ContactsByGrant';
 import { EMPTY_VALUE } from './emptyValue';
+import { Pager, pageParams } from './Pager';
+import type { GridPaging } from './Pager';
 
 export interface GroupRecordPageProps {
   // Record type shown in the heading, e.g. "Grant Program".
@@ -25,6 +27,8 @@ export interface GroupRecordPageProps {
   keyword?: string;
   // AB#ST-012, FR-GRID-02: the choices of each Related Grants filter (by filter name).
   filterOptions?: Record<string, string[]>;
+  // AB#ST-013, FR-GRID-03: the page of `grants` shown, with its paging controls. Without it every related grant is shown.
+  paging?: GridPaging;
 }
 
 // Distinct, non-empty values in their first-seen order, joined for a summary cell; an en dash when there are none.
@@ -52,9 +56,13 @@ export function GroupRecordPage({
   selectedUpdatedAt,
   keyword = '',
   filterOptions = {},
+  paging,
 }: GroupRecordPageProps) {
   // The record's value travels with every link and with the filter form, so the page keeps its record.
   const base = { value: name };
+  // AB#ST-013, FR-GRID-03: one page of the related grants (all of them without paging); row links keep the page.
+  const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
+  const rowBase = { ...base, ...pageParams(paging) };
   return (
     <main>
       <h1>{name}</h1>
@@ -90,16 +98,18 @@ export function GroupRecordPage({
         />
         <GrantsGrid
           caption={`Grants related to ${name}`}
-          grants={grants}
+          grants={shown}
           selectedId={selected?.id}
-          rowHref={(id) => `${pagePath}${queryFor(filters, id, base, keyword)}`}
+          rowHref={(id) => `${pagePath}${queryFor(filters, id, rowBase, keyword)}`}
         />
+        {/* AB#ST-013, FR-GRID-03: paging controls and the count of the related grants. */}
+        {paging && <Pager idPrefix="related" label="Related grants pages" total={grants.length} {...paging} />}
         {selected && (
           <AssignmentsPanel
             selected={selected}
             assignments={assignments}
             selectedUpdatedAt={selectedUpdatedAt}
-            closeHref={`${pagePath}${queryFor(filters, undefined, base, keyword)}`}
+            closeHref={`${pagePath}${queryFor(filters, undefined, rowBase, keyword)}`}
           />
         )}
       </section>

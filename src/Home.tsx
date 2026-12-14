@@ -5,6 +5,7 @@ import { MetricTrendLine } from './MetricTrend';
 import { trendDaysFor } from './metricTrends';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
+import { LOAD_MORE_STEP, LoadMore, pageRangeLabel } from './Pager';
 
 export type HomeSortKey =
   | 'fain' | 'alerts' | 'recipient' | 'portfolio' | 'grantProgram' | 'programOffice' | 'gmo' | 'budgetPeriodEnd' | 'projectPeriodEnd';
@@ -38,6 +39,10 @@ export interface HomeProps {
   filters: HomeFilters;
   sort: HomeSortKey;
   dir: 'asc' | 'desc';
+  // AB#ST-013, AC4: rows shown so far in My Assigned Grants (one step of 20 at first); Load More adds rows in steps.
+  grantLimit?: number;
+  // AB#ST-013, AC4: rows shown so far in the payment requests panel (3 at first); Load More adds rows in steps.
+  paymentRequestLimit?: number;
 }
 
 export const QUICK_LINKS = [
@@ -143,20 +148,33 @@ const TOP_NAV: { href: string; label: string }[] = [
 
 export function HomePage({
   assignedCount, paymentRequests, noted, noteError, earlierCounts, allGrants, grants, filters,
-  sort = 'projectPeriodEnd', dir = 'asc', showNav = true,
+  sort = 'projectPeriodEnd', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#ST-005, AC4: a UEI tile reads pam.metrics.trendDays.uei (80 days by default); every other tile uses 30 days.
   const tileTrendDays = (item: string): number => trendDaysFor(/\bUEI\b/i.test(item) ? 'uei' : 'default');
-  // Most recent first by received date (ISO yyyy-mm-dd), then request number; show 3.
+  // Most recent first by received date (ISO yyyy-mm-dd), then request number; show 3 at first (AB#ST-013, AC4: then Load More).
+  const prShown = Math.min(paymentRequestLimit, paymentRequests.length);
   const recent = [...paymentRequests]
     .sort((a, b) => b.receivedDate.localeCompare(a.receivedDate) || b.requestNumber.localeCompare(a.requestNumber))
-    .slice(0, 3);
+    .slice(0, prShown);
   const sortAttr = (key: HomeSortKey) => (sort === key ? (dir === 'asc' ? 'ascending' : 'descending') : undefined);
   const sortHref = (key: HomeSortKey) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(filters)) if (v) p.set(k, v);
     p.set('order', `${key}:${sort === key && dir === 'asc' ? 'desc' : 'asc'}`);
     return `/home?${p.toString()}`;
+  };
+  // AB#ST-013, AC4: My Assigned Grants is a Load More list: it shows grantLimit rows (stopping at the total).
+  const grantShown = Math.min(grantLimit, grants.length);
+  const shownGrants = grants.slice(0, grantShown);
+  const gridParams = (): URLSearchParams => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(filters)) if (v) p.set(k, v);
+    p.set('order', `${sort}:${dir}`);
+    // AB#ST-013, AC4: each Load More link keeps the rows the other list has loaded, so neither list resets.
+    p.set('prLimit', String(paymentRequestLimit));
+    p.set('grantLimit', String(grantShown));
+    return p;
   };
   const alertTypes = uniq(allGrants.flatMap((g) => g.alerts));
   // Metrics use the same filtered subset as the grants table so counts match the list.
@@ -214,6 +232,17 @@ export function HomePage({
                 <PaymentRequestRows rows={recent} />
               </tbody>
             </table>
+            {/* AB#ST-013, AC4: Load More adds payment request rows in steps and stops at 500 with the message. */}
+            <LoadMore
+              idPrefix="home-pr"
+              shown={prShown}
+              total={paymentRequests.length}
+              hrefFor={(n) => {
+                const p = gridParams();
+                p.set('prLimit', String(n));
+                return `/home?${p.toString()}`;
+              }}
+            />
             <a href="/payment-requests">See All</a>
           </section>
 
@@ -255,7 +284,7 @@ export function HomePage({
                   {grants.length === 0 ? (
                     <tr><td colSpan={10}>No items available</td></tr>
                   ) : (
-                    grants.map((g) => (
+                    shownGrants.map((g) => (
                       <tr key={g.id}>
                         <td><input type="checkbox" name="sel" value={g.id} form="home-note-form" aria-label={`Select ${g.fain}`} /></td>
                         {/* AB#ST-003, criteria 1-2: FAIN, recipient, Grant Program and Program Office open their record pages. */}
@@ -275,6 +304,18 @@ export function HomePage({
                 </tbody>
               </table>
             </div>
+            {/* AB#ST-013, AC4: the count of rows shown, then Load More adds grant rows in steps and stops at 500 with the message. */}
+            <p className="pager-count">{pageRangeLabel(grants.length, { page: 1, pages: 1, start: 0, end: grantShown })}</p>
+            <LoadMore
+              idPrefix="home-ag"
+              shown={grantShown}
+              total={grants.length}
+              hrefFor={(n) => {
+                const p = gridParams();
+                p.set('grantLimit', String(n));
+                return `/home?${p.toString()}`;
+              }}
+            />
             <p role="status" id="home-selected">0 selected</p>
             {noted !== undefined && <p role="status">PAM note added to {noted} grant(s).</p>}
             {noteError && <p role="alert">{noteError}</p>}
