@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { paymentRequestAlertTags } from './paymentRequestAlerts';
+import { roleSortOrder } from './gridColumns';
 
 export interface Contact {
   id: number;
@@ -471,13 +472,10 @@ export interface ContactDetail {
 }
 
 // ST-002 AC4: alphabetical within a role; AC3: ordered GMS, GMO, PO, PAO, AO, PI/PD.
+// AB#ST-017, BR-GEN-07 / AC4: the shared role sort order (roleSortOrder: ADO/AO share rank 5, others last).
 export function sortAssignments(list: Assignment[]): Assignment[] {
-  const rank = (r: string) => {
-    const i = (GRANT_ROLES as readonly string[]).indexOf(r);
-    return i < 0 ? GRANT_ROLES.length : i;
-  };
   return [...list].sort(
-    (a, b) => rank(a.role) - rank(b.role) || a.name.localeCompare(b.name)
+    (a, b) => roleSortOrder(a.role) - roleSortOrder(b.role) || a.name.localeCompare(b.name)
   );
 }
 

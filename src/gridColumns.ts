@@ -1,4 +1,6 @@
-import { GRANT_ROLES } from './contactStore';
+// The grant role codes, in the order of GRANT_ROLES in contactStore.ts. Kept here (not imported) so this module
+// loads without the store module and its database and extensionless imports.
+const GRANT_ROLE_CODES: readonly string[] = ['GMS', 'GMO', 'PO', 'PAO', 'AO', 'PI/PD'];
 
 // AB#ST-015, FR-GRID-05: the grid whose columns a user picks; the key of its PAM_USER_GRID_PREFERENCE rows (Grants grid).
 export const GRANT_GRID_ID = 'grants';
@@ -20,8 +22,29 @@ const EXTRA_COLUMNS: GridColumn[] = [
   { key: 'fundingAgency', label: 'Funding Agency', defaultShown: false },
 ];
 
-// The role columns of the Grants grid are the default columns.
-const ROLE_COLUMNS: GridColumn[] = GRANT_ROLES.map((r) => ({ key: r, label: r, defaultShown: true }));
+// AB#ST-017, BR-GEN-07: the sort order of roles everywhere. GMS 1, GMO 2, PO 3, PAO 4, ADO/AO 5, PI/PD 6, others 7.
+const ROLE_SORT_RANK: ReadonlyMap<string, number> = new Map([
+  ['GMS', 1],
+  ['GMO', 2],
+  ['PO', 3],
+  ['PAO', 4],
+  ['ADO', 5],
+  ['AO', 5],
+  ['PI/PD', 6],
+]);
+
+// AB#ST-017, BR-GEN-07 / AC4: the sort rank of a role (others rank 7).
+export function roleSortOrder(role: string): number {
+  return ROLE_SORT_RANK.get(role) ?? 7;
+}
+
+// AB#ST-017, AC1/AC4: roles in role sort order; roles with the same rank keep their alphabetical order.
+export function sortRoles(roles: readonly string[]): string[] {
+  return [...roles].sort((a, b) => roleSortOrder(a) - roleSortOrder(b) || a.localeCompare(b));
+}
+
+// The role columns of the Grants grid are the default columns, in role sort order (AB#ST-017, AC1).
+const ROLE_COLUMNS: GridColumn[] = sortRoles(GRANT_ROLE_CODES).map((r) => ({ key: r, label: r, defaultShown: true }));
 
 // AB#ST-015: every optional column, in grid order. The FAIN record link column is always shown and is not listed.
 export const GRANT_GRID_OPTIONAL_COLUMNS: readonly GridColumn[] = [...EXTRA_COLUMNS, ...ROLE_COLUMNS];
