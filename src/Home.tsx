@@ -1,6 +1,8 @@
 import type { AssignedGrantRow, PaymentRequestRow } from './contactStore';
 import { paymentRequestAlertList } from './paymentRequestAlerts';
 import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
+import { MetricTrendLine } from './MetricTrend';
+import { trendDaysFor } from './metricTrends';
 
 export type HomeSortKey =
   | 'fain' | 'alerts' | 'recipient' | 'portfolio' | 'grantProgram' | 'programOffice' | 'gmo' | 'budgetPeriodEnd' | 'projectPeriodEnd';
@@ -25,6 +27,9 @@ export interface HomeProps {
   // Number of grants a PAM note was just added to (after a note submission).
   noted?: number;
   noteError?: string;
+  // AB#ST-005, BR-MET-01: count of grants per alert item N days ago (keyed by item label). When given, the
+  // metric tile line shows the trend; items without an earlier count show only the count.
+  earlierCounts?: Record<string, number>;
   // Every grant assigned to the user (options and metrics); `grants` is the filtered, sorted subset.
   allGrants: AssignedGrantRow[];
   grants: AssignedGrantRow[];
@@ -132,9 +137,11 @@ const TOP_NAV: { href: string; label: string }[] = [
 ];
 
 export function HomePage({
-  assignedCount, paymentRequests, noted, noteError, allGrants, grants, filters,
+  assignedCount, paymentRequests, noted, noteError, earlierCounts, allGrants, grants, filters,
   sort = 'projectPeriodEnd', dir = 'asc', showNav = true,
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
+  // AB#ST-005, AC4: a UEI tile reads pam.metrics.trendDays.uei (80 days by default); every other tile uses 30 days.
+  const tileTrendDays = (item: string): number => trendDaysFor(/\bUEI\b/i.test(item) ? 'uei' : 'default');
   // Most recent first by received date (ISO yyyy-mm-dd), then request number; show 3.
   const recent = [...paymentRequests]
     .sort((a, b) => b.receivedDate.localeCompare(a.receivedDate) || b.requestNumber.localeCompare(a.requestNumber))
@@ -279,7 +286,13 @@ export function HomePage({
                 <p><strong>{total}</strong> Grants with Alerts</p>
                 <ul>
                   {c.items.map((i) => (
-                    <li key={i}>{i}: <strong>{count(i)}</strong></li>
+                    <li key={i}>
+                      {i}: <strong>{count(i)}</strong>
+                      {/* AB#ST-005, criteria 1-3: trend figure when the earlier count is known. */}
+                      {earlierCounts && earlierCounts[i] !== undefined && (
+                        <MetricTrendLine today={count(i)} earlier={earlierCounts[i]} days={tileTrendDays(i)} />
+                      )}
+                    </li>
                   ))}
                 </ul>
               </section>
