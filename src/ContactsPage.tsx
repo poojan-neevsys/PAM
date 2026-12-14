@@ -91,7 +91,8 @@ export function ContactsPage({
       <form method="get" action="/" aria-label="Filters">
         <p>
           <label htmlFor="filter-q">Search name or email</label>{' '}
-          <input id="filter-q" name="q" type="text" maxLength={100} defaultValue={query} />
+          {/* AB#ST-011, criterion 1 (FR-GRID-01): keyword search box placeholder. */}
+          <input id="filter-q" name="q" type="text" maxLength={100} placeholder="Search using keywords..." defaultValue={query} />
         </p>
         <input type="hidden" name="order" value={`${key}:${dir === 'desc' ? 'desc' : 'asc'}`} />
         <button type="submit">Apply filters</button>

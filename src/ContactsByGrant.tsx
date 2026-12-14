@@ -13,6 +13,8 @@ export interface ContactsByGrantProps {
   assignments?: Assignment[];
   // AB#ST-007, criterion 2: the selected grant record's last change time (ISO); empty when not recorded.
   selectedUpdatedAt?: string;
+  // AB#ST-011: the keyword the grants are searched by (already applied to `grants`).
+  keyword?: string;
 }
 
 const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
@@ -27,13 +29,25 @@ const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
   { name: 'pipd', label: 'PI/PD' },
 ];
 
-// Query string of a grants page: the filter values, the grant selected (when given) and any base parameters first.
-export function queryFor(filters: GrantFilters, id?: number, base: Record<string, string> = {}): string {
+// AB#ST-011, FR-GRID-01: placeholder of the keyword search box on the grids.
+export const KEYWORD_PLACEHOLDER = 'Search using keywords...';
+
+// AB#ST-011, criterion 2 (FR-GRID-01): keyword search over the Grants grid's searchable columns (FAIN and the names in each
+// role column). Case-insensitive, matches part of a value; an empty keyword matches every grant.
+export function matchesGrantKeyword(g: GrantRow, keyword: string): boolean {
+  const needle = keyword.trim().toLowerCase();
+  if (needle === '') return true;
+  return [g.fain, ...GRANT_ROLES.flatMap((r) => g.people[r])].some((v) => v.toLowerCase().includes(needle));
+}
+
+// Query string of a grants page: the filter values, the keyword, the grant selected (when given) and any base parameters first.
+export function queryFor(filters: GrantFilters, id?: number, base: Record<string, string> = {}, keyword = ''): string {
   const p = new URLSearchParams(base);
   for (const f of FILTER_FIELDS) {
     const v = filters[f.name];
     if (v) p.set(f.name, v);
   }
+  if (keyword) p.set('q', keyword);
   if (id !== undefined) p.set('grant', String(id));
   const s = p.toString();
   return s ? `?${s}` : '';
@@ -96,16 +110,30 @@ export function GrantFilterForm({
   filters,
   action,
   hiddenFields = {},
+  keyword = '',
 }: {
   filters: GrantFilters;
   action: string;
   hiddenFields?: Record<string, string>;
+  keyword?: string;
 }) {
   return (
     <form method="get" action={action} aria-label="Filters">
       {Object.entries(hiddenFields).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}
+      {/* AB#ST-011, criterion 1 (FR-GRID-01): the keyword search box and its placeholder. */}
+      <p>
+        <label htmlFor="filter-q">Keyword</label>{' '}
+        <input
+          id="filter-q"
+          name="q"
+          type="text"
+          maxLength={100}
+          placeholder={KEYWORD_PLACEHOLDER}
+          defaultValue={keyword}
+        />
+      </p>
       {FILTER_FIELDS.map((f) => (
         <p key={f.name}>
           <label htmlFor={`filter-${f.name}`}>{f.label}</label>{' '}
@@ -193,23 +221,24 @@ export function ContactsByGrant({
   selected,
   assignments = [],
   selectedUpdatedAt = '',
+  keyword = '',
 }: ContactsByGrantProps) {
   return (
     <main>
       <h1>Contacts - By Grant</h1>
-      <GrantFilterForm filters={filters} action="/grants" />
+      <GrantFilterForm filters={filters} action="/grants" keyword={keyword} />
       <GrantsGrid
         caption="Grants that are not closed"
         grants={grants}
         selectedId={selected?.id}
-        rowHref={(id) => `/grants${queryFor(filters, id)}`}
+        rowHref={(id) => `/grants${queryFor(filters, id, {}, keyword)}`}
       />
       {selected && (
         <AssignmentsPanel
           selected={selected}
           assignments={assignments}
           selectedUpdatedAt={selectedUpdatedAt}
-          closeHref={`/grants${queryFor(filters)}`}
+          closeHref={`/grants${queryFor(filters, undefined, {}, keyword)}`}
         />
       )}
     </main>

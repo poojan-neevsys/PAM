@@ -21,6 +21,8 @@ export interface GroupRecordPageProps {
   assignments: Assignment[];
   // AB#ST-007, criterion 2: the selected grant record's last change time (ISO); empty when not recorded.
   selectedUpdatedAt: string;
+  // AB#ST-011: the Related Grants keyword search (already applied to `grants`); empty when none.
+  keyword?: string;
 }
 
 // Distinct, non-empty values in their first-seen order, joined for a summary cell; an en dash when there are none.
@@ -46,6 +48,7 @@ export function GroupRecordPage({
   selected,
   assignments,
   selectedUpdatedAt,
+  keyword = '',
 }: GroupRecordPageProps) {
   // The record's value travels with every link and with the filter form, so the page keeps its record.
   const base = { value: name };
@@ -74,19 +77,19 @@ export function GroupRecordPage({
       </section>
       <section aria-labelledby="related-grants-title">
         <h2 id="related-grants-title">Related Grants</h2>
-        <GrantFilterForm filters={filters} action={pagePath} hiddenFields={base} />
+        <GrantFilterForm filters={filters} action={pagePath} hiddenFields={base} keyword={keyword} />
         <GrantsGrid
           caption={`Grants related to ${name}`}
           grants={grants}
           selectedId={selected?.id}
-          rowHref={(id) => `${pagePath}${queryFor(filters, id, base)}`}
+          rowHref={(id) => `${pagePath}${queryFor(filters, id, base, keyword)}`}
         />
         {selected && (
           <AssignmentsPanel
             selected={selected}
             assignments={assignments}
             selectedUpdatedAt={selectedUpdatedAt}
-            closeHref={`${pagePath}${queryFor(filters, undefined, base)}`}
+            closeHref={`${pagePath}${queryFor(filters, undefined, base, keyword)}`}
           />
         )}
       </section>
