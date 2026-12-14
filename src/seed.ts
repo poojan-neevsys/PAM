@@ -70,8 +70,10 @@ export function seedDemoData(path: string): void {
     db.exec('BEGIN');
     const findGrant = db.prepare('SELECT id FROM grant_record WHERE fain = ?');
     const addGrant = db.prepare(
-      'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office, gs_module) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office, gs_module, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
+    // AB#ST-007, criterion 2: a grant record created here gets its Last Updated time.
+    const createdAt = new Date().toISOString();
     const findContact = db.prepare('SELECT id FROM contact WHERE email = ?');
     const addContact = db.prepare('INSERT INTO contact (name, email, first_name, last_name) VALUES (?, ?, ?, ?)');
     const findAssign = db.prepare('SELECT id FROM grant_assignment WHERE grant_id = ? AND role = ? AND name = ?');
@@ -82,7 +84,7 @@ export function seedDemoData(path: string): void {
     for (const g of GRANTS) {
       let row = findGrant.get(g.fain) as { id: number } | undefined;
       if (!row) {
-        const r = addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, MGM_FAINS.has(g.fain) ? 'MGM' : 'GMM');
+        const r = addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, MGM_FAINS.has(g.fain) ? 'MGM' : 'GMM', createdAt);
         row = { id: Number(r.lastInsertRowid) };
       }
       for (const [role, name] of g.people) {
