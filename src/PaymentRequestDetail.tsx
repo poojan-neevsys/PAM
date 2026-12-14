@@ -7,7 +7,16 @@ import {
   RETURN_OF_FUNDS_ACTION_REQUIRED_TEXT,
   RETURN_OF_FUNDS_BANNER_TITLE,
   RETURN_OF_FUNDS_REOPEN_OPTION,
+  statusBanners,
 } from './paymentRequestAlerts';
+import type { StatusBannerTone } from './paymentRequestAlerts';
+
+// AB#ST-021 (FR-MPA-12, BAN-01 to BAN-04): colours of the status banners (yellow, blue, red).
+const STATUS_BANNER_STYLE: Record<StatusBannerTone, { background: string; borderLeft: string }> = {
+  yellow: { background: '#fef9c3', borderLeft: '4px solid #a16207' },
+  blue: { background: '#dbeafe', borderLeft: '4px solid #1d4ed8' },
+  red: { background: '#fee2e2', borderLeft: '4px solid #b91c1c' },
+};
 
 // ST-012 (FR-MPA-04): Payment Request Detail. Tabs: Request Information (default), Emails, History.
 // The Notes tab is out of scope.
@@ -199,6 +208,17 @@ export function PaymentRequestDetail({
         {alerts.length > 0 && (
           <p role="status">{alerts.map((a) => <span key={a} className="badge">{a}</span>)}</p>
         )}
+        {/* AB#ST-021, criteria 1-4 (BAN-01 to BAN-04): routing and due / overdue banners of an undecided request. */}
+        {statusBanners({ status, decision: row.decision, dueAt: row.dueDate }, new Date(nowValue)).map((b) => (
+          <div
+            key={b.text}
+            role="status"
+            className={`status-banner status-banner-${b.tone}`}
+            style={{ ...STATUS_BANNER_STYLE[b.tone], padding: '0.75rem', marginBottom: '0.75rem' }}
+          >
+            <p>{b.text}</p>
+          </div>
+        ))}
         {/* AB#ST-020, criterion 7 (BAN-08, BR-MPA-27): blue banner for Return of Funds; reopen adds the GrantSolutions reminder. */}
         {status.trim().toLowerCase() === 'return of funds' && (
           <div
