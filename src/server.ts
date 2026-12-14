@@ -26,12 +26,13 @@ import type { HomeFilters, HomeSortKey } from './Home';
 import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
 import type { QueueFilters } from './PaymentRequestsQueue';
 import { PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
-import { DECISION_SOURCE_IN_APP, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
+import { DECISION_SOURCE_IN_APP, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
 import { extractAddress } from './mpaIntake';
 import { isDecidedRequest, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateRejectReason, validateUpdateRequestValues, VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
 import type { UpdateRequestValues } from './paymentRequestAlerts';
 import { ApproveConfirmDialog } from './ApproveDialog';
 import { RejectConfirmDialog, RejectReasonDialog } from './RejectDialog';
+import { CancelDialog } from './CancelDialog';
 import { issueApproveConfirmToken, issueRejectConfirmToken, verifyApproveConfirmToken, verifyRejectConfirmToken } from './approveConfirmAck';
 import { ReturnOfFundsDialog, RETURN_OF_FUNDS_SCRIPT } from './ReturnOfFundsDialog';
 import type { ReturnOfFundsDialogProps, ReturnOfFundsValues } from './ReturnOfFundsDialog';
@@ -169,6 +170,9 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // belong to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/reject$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/reject$/, groups: ['FEATURE_MPA'] },
+  // ST-019 (FR-MPA-10): the Confirm Cancellation pop-up (GET shows it, POST records the cancellation) belongs to FEATURE_MPA.
+  { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/cancel$/, groups: ['FEATURE_MPA'] },
+  { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/cancel$/, groups: ['FEATURE_MPA'] },
   // ST-015 (FR-MPA-07): the Update Routing Info pop-up (GET shows it, POST steps through it and saves) belongs to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-routing$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-routing$/, groups: ['FEATURE_MPA'] },
@@ -428,8 +432,12 @@ export function createServer(
         // AB#ST-018, criterion 4 (BAN-06): the same user and time, and the reason, for a Rejected request.
         const approved = (workflow?.status ?? '').trim().toLowerCase() === 'approved';
         const rejected = (workflow?.status ?? '').trim().toLowerCase() === 'rejected';
-        const stamp = approved || rejected ? readRequestDecisionStamp(store.path, row.requestNumber) : { user: '', at: '' };
+        // AB#ST-019, criterion 3 (BAN-07): the same user and time, and the reason, for a Cancelled request.
+        const cancelledStatus = (workflow?.status ?? '').trim().toLowerCase() === 'cancelled';
+        const stamp = approved || rejected || cancelledStatus ? readRequestDecisionStamp(store.path, row.requestNumber) : { user: '', at: '' };
         const rejectionReason = rejected ? readRequestRejectionReason(store.path, row.requestNumber) : '';
+        // The latest Reason history event: for a cancelled request this is its Reason for Cancellation (or "Decision via email").
+        const cancellationReason = cancelledStatus ? readRequestRejectionReason(store.path, row.requestNumber) : '';
         const page = renderToStaticMarkup(
           createElement(PaymentRequestDetail, {
             row,
@@ -454,6 +462,7 @@ export function createServer(
             decisionUser: stamp.user,
             decisionAt: stamp.at,
             rejectionReason,
+            cancellationReason,
           })
         );
         // ST-011 AC2: every action ends on this page, so it also tells open queues to refresh.
@@ -483,6 +492,9 @@ export function createServer(
         // AB#ST-016, criterion 3 (FR-MPA-08): an approval is recorded only through the Approve pop-ups (Next, then Confirm)
         // on /approve. This legacy route refuses Approve so that it cannot skip the Confirm Approval pop-up.
         if ((body.get('action') ?? '') === 'Approve') return send(403, 'Forbidden');
+        // AB#ST-019, criterion 3 (BR-MPA-23): a cancellation needs its Reason for Cancellation, so it is recorded only through
+        // the Confirm Cancellation pop-up (/cancel), never through this legacy route.
+        if ((body.get('action') ?? '') === 'Cancel') return send(403, 'Forbidden');
         try {
           await recordPaymentRequestDecision(
             store.path,
@@ -1184,6 +1196,71 @@ export function createServer(
           return send(303, '', { Location: `/payment-requests/${requestRef}` });
         }
         return send(400, 'Bad request');
+      }
+
+      // AB#ST-019 (FR-MPA-10, POP-03, VAL-05, BR-MPA-23): Cancel a payment request. GET shows the Confirm Cancellation pop-up.
+      // POST checks the Reason for Cancellation (8-255 characters, on the server) and records the cancellation through
+      // recordPaymentRequestDecision: status Cancelled, reason, user, time and decision source, and no email to PMS.
+      const prCancel = /^\/payment-requests\/(PA-\d{8}-\d{8})\/cancel$/.exec(url.pathname);
+      if (prCancel && (req.method === 'GET' || req.method === 'POST')) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const requestRef = prCancel[1];
+        const row = store.listPaymentRequestQueue(user.email).find((r) => r.requestNumber === requestRef);
+        if (!row) return send(404, 'Not found');
+        // AB#ST-019, criterion 1 (FR-MPA-10): only an owner of the request may cancel it. Enforced for both the pop-up (GET)
+        // and its submission (POST), not only by hiding the Cancel action.
+        if (!isPaymentRequestOwner(store.path, requestRef, user.email)) return send(403, 'Forbidden');
+        const workflow = store.getPaymentRequestWorkflow(requestRef);
+        // ST-028 AC4: a decided request takes no further action.
+        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) return send(403, 'Forbidden');
+        const showCancel = (reason: string, error: string | undefined, code = 200) =>
+          send(
+            code,
+            htmlPage(
+              'Confirm Cancellation',
+              renderToStaticMarkup(createElement(CancelDialog, { requestRef, reason, error })),
+              `/payment-requests/${requestRef}`
+            )
+          );
+        if (req.method === 'GET') return showCancel('', undefined);
+
+        // CSRF: a POST must come from this site.
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        // AB#ST-019, criterion 2 (VAL-05): the reason is required and 8-255 characters; otherwise the pop-up is shown again.
+        const reason = (body.get('cancelReason') ?? '').trim();
+        const reasonError = validateRejectReason(reason);
+        if (reasonError !== undefined) return showCancel(reason, reasonError, 400);
+        try {
+          // AB#ST-019, criterion 3: the Cancelled status, reason, user, time and source are stored; no email to PMS is queued.
+          await recordPaymentRequestDecision(
+            store.path,
+            requestRef,
+            'Cancel',
+            { name: user.name, email: user.email },
+            process.env,
+            mailer,
+            new Date(),
+            DECISION_SOURCE_IN_APP,
+            reason
+          );
+        } catch (err) {
+          // Fixed messages only: database and mail details are not shown to the user.
+          const message = err instanceof Error ? err.message : '';
+          if (message === 'Payment request not found.') return send(404, 'Not found');
+          if (message === 'Action not allowed.') return send(403, 'Forbidden');
+          if (
+            message === 'Invalid decision.' ||
+            message === 'Invalid payment request.' ||
+            message === 'Invalid rejection reason.' ||
+            message === 'A value is required.'
+          ) {
+            return send(400, 'Bad request');
+          }
+          return send(502, 'The cancellation could not be completed. Try again later.');
+        }
+        return send(303, '', { Location: `/payment-requests/${requestRef}` });
       }
 
       // Add PAM Note to Selected Grants; only grants assigned to the user are noted.

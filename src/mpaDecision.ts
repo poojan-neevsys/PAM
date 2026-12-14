@@ -811,7 +811,12 @@ export async function recordPaymentRequestDecision(
       ).run(requestId, 'Request Changed', nowIso, user, 'Status', previous, status);
       // AB#ST-022, criterion 3 (AC5): a rejection made by email records the reason "Decision via email".
       // AB#ST-018, criterion 4 (BR-MPA-23): an in-app rejection records its Reason for Rejection the same way (banner and history).
-      if (decision === 'Reject') {
+      // AB#ST-019, criterion 3 (BR-MPA-23, BAN-07): an in-app cancellation records its Reason for Cancellation the same way;
+      // a cancellation made by email records "Decision via email". A Cancel without a reason (no reason given to this
+      // function) writes no Reason event, as before.
+      const recordsReason =
+        decision === 'Reject' || (decision === 'Cancel' && (source === DECISION_SOURCE_EMAIL || rejectionReason !== ''));
+      if (recordsReason) {
         db.prepare(
           'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
         ).run(
@@ -1107,6 +1112,22 @@ function isRequestOwner(db: DatabaseSync, requestId: number, actorEmail: string)
   if (!row) return false;
   const actor = actorEmail.trim().toLowerCase();
   return actor !== '' && parseAssignedEmails(row.assigned).some((owner) => owner.toLowerCase() === actor);
+}
+
+// AB#ST-019, criterion 1 (FR-MPA-10, owners only): true when the signed-in user is one of the request's owners. Used by the
+// Confirm Cancellation pop-up route (GET and POST), so the owner rule is enforced on the server, not only in the UI.
+export function isPaymentRequestOwner(dbPath: string, requestRef: string, actorEmail: string): boolean {
+  if (typeof requestRef !== 'string' || !REQUEST_ID_PATTERN.test(requestRef)) return false;
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(db);
+    const row = db
+      .prepare('SELECT ID AS id FROM PAM_WF_PAYMENT_REQUEST WHERE REQUEST_REF = ? ORDER BY ID LIMIT 1')
+      .get(requestRef) as unknown as { id: number } | undefined;
+    return row !== undefined && isRequestOwner(db, row.id, actorEmail);
+  } finally {
+    db.close();
+  }
 }
 
 // AB#ST-014, criterion 5: amounts are compared as numbers ("$", thousands commas and the stored form are ignored).
