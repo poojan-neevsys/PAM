@@ -173,6 +173,8 @@ export function MultiFilterSelect({
 // The Filters form of the Grants view. Shared with the record pages (AB#ST-010, criterion 2, FR-GRID), so the same
 // filters apply there. hiddenFields keep the page's own context (e.g. the record's value) when the form is submitted.
 // AB#ST-012, criteria 2-4: Clear Filters links to clearHref, the page without filters (its defaults).
+// AB#ST-016, criterion 1: Refresh links to refreshHref, the grid's current URL with its applied filters, so the grid reloads
+// and the filters stay applied.
 export function GrantFilterForm({
   filters,
   action,
@@ -180,6 +182,7 @@ export function GrantFilterForm({
   keyword = '',
   options = {},
   clearHref,
+  refreshHref,
 }: {
   filters: GrantFilters;
   action: string;
@@ -187,6 +190,7 @@ export function GrantFilterForm({
   keyword?: string;
   options?: Record<string, string[]>;
   clearHref: string;
+  refreshHref?: string;
 }) {
   return (
     <form method="get" action={action} aria-label="Filters">
@@ -218,6 +222,14 @@ export function GrantFilterForm({
       ))}
       <button type="submit">Apply filters</button>{' '}
       <a id="grant-clear" href={clearHref}>Clear Filters</a>
+      {refreshHref !== undefined && (
+        <>
+          {' '}
+          <a id="grid-refresh" href={refreshHref}>
+            <span aria-hidden="true">&#x27F3;</span> Refresh
+          </a>
+        </>
+      )}
     </form>
   );
 }
@@ -373,7 +385,14 @@ export function ContactsByGrant({
   return (
     <main>
       <h1>Contacts - By Grant</h1>
-      <GrantFilterForm filters={filters} action="/grants" keyword={keyword} options={options} clearHref="/grants" />
+      <GrantFilterForm
+        filters={filters}
+        action="/grants"
+        keyword={keyword}
+        options={options}
+        clearHref="/grants"
+        refreshHref={`/grants${query}`}
+      />
       <GrantsGrid
         caption="Grants that are not closed"
         grants={shown}

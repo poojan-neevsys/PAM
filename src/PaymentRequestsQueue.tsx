@@ -346,7 +346,11 @@ export function PaymentRequestsQueue({
           </>
         )}
         <button type="submit">Filter</button>
-        <a id="pr-clear" href={`/payment-requests?tab=${tab}`}>Clear Filters</a>
+        <a id="pr-clear" href={`/payment-requests?tab=${tab}`}>Clear Filters</a>{' '}
+        {/* AB#ST-016, criterion 1: Refresh reloads the queue at its current URL, so the applied filters stay applied. */}
+        <a id="pr-refresh" href={queueHref(tab, filters, undefined, undefined, order, requestId)}>
+          <span aria-hidden="true">&#x27F3;</span> Refresh
+        </a>
       </form>
       <div className="table-scroll" id="pr-list">
         {/* AB#ST-014, FR-GRID-04: each page states its default sort. */}

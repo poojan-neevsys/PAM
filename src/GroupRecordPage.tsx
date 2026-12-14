@@ -12,7 +12,7 @@ export interface GroupRecordPageProps {
   // Path of the record page (e.g. "/grant-programs"); its filter form and grid links use it.
   pagePath: string;
   // Distinct values of the related grants (all of them, not only the filtered ones); empty when none.
-  portfolios: string[];
+  summaryPortfolios: string[];
   programOffices: string[];
   gsModules: string[];
   // Related grants after the filters, in the same columns as the Grants grid.
@@ -29,7 +29,7 @@ export interface GroupRecordPageProps {
   filterOptions?: Record<string, string[]>;
   // AB#ST-013, FR-GRID-03: the page of `grants` shown, with its paging controls. Without it every related grant is shown.
   paging?: GridPaging;
-  // AB#ST-015, FR-GRID-05: the optional columns shown (the defaults when not given) and the Portfolio of each grant.
+  // AB#ST-015, FR-GRID-05: the optional columns shown (the defaults when not given) and the Portfolio of each grant, by grant id.
   columns?: string[];
   portfolios?: Record<number, string>;
   // AB#ST-015, FR-GRID-05: the open column checklist (its checked keys) and whether a refused save is shown.
@@ -51,7 +51,7 @@ export function GroupRecordPage({
   kindLabel,
   name,
   pagePath,
-  portfolios,
+  summaryPortfolios,
   programOffices,
   gsModules,
   grants,
@@ -73,6 +73,7 @@ export function GroupRecordPage({
   const rowBase = { ...base, ...pageParams(paging) };
   // AB#ST-015, FR-GRID-05: the grid's current query (value, filters, page, keyword and selected grant) for the column picker.
   const pickerQuery = queryFor(filters, selected?.id, rowBase, keyword);
+  // AB#ST-016, criterion 1: the Refresh link (in the Filters form) reloads this record's grid with the applied filters kept.
   return (
     <main>
       <h1>{name}</h1>
@@ -87,7 +88,7 @@ export function GroupRecordPage({
           <dt>Type / Sub-type</dt>
           <dd>{EMPTY_VALUE}</dd>
           <dt>Portfolio</dt>
-          <dd>{summaryValue(portfolios)}</dd>
+          <dd>{summaryValue(summaryPortfolios)}</dd>
           <dt>Program Office</dt>
           <dd>{summaryValue(programOffices)}</dd>
           <dt>GrantSolutions Module</dt>
@@ -105,6 +106,7 @@ export function GroupRecordPage({
           keyword={keyword}
           options={filterOptions}
           clearHref={`${pagePath}${queryFor({}, undefined, base)}`}
+          refreshHref={`${pagePath}${queryFor(filters, selected?.id, rowBase, keyword)}`}
         />
         <GrantsGrid
           caption={`Grants related to ${name}`}
