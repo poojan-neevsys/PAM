@@ -682,6 +682,10 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS pam_email_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)"
     );
+    // AB#ST-015, criteria 2-3 (FR-GRID-05): the grid columns each user chose for a grid (PAM_USER_GRID_PREFERENCE).
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS PAM_USER_GRID_PREFERENCE (USER_EMAIL TEXT NOT NULL, GRID_ID TEXT NOT NULL, COLUMN_KEYS TEXT NOT NULL DEFAULT '', UPDATED_AT TEXT NOT NULL DEFAULT '', PRIMARY KEY (USER_EMAIL, GRID_ID))"
+    );
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
     // only rows marked 'sent' whose log write did not finish are completed now.
     this.flushEmailAudits();
@@ -2007,6 +2011,31 @@ export class ContactStore {
     return (this.db
       .prepare(`SELECT DISTINCT ${column} AS v FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED'`)
       .all() as unknown as { v: string }[]).map((r) => r.v);
+  }
+
+  // AB#ST-015, criteria 2-3 (FR-GRID-05, PAM_USER_GRID_PREFERENCE): the optional grid columns a user chose for a grid
+  // (stored keys, comma-separated); null when the user has chosen none. Parameterized queries only.
+  getGridColumns(userEmail: string, gridId: string): string[] | null {
+    const row = this.db
+      .prepare('SELECT COLUMN_KEYS AS keys FROM PAM_USER_GRID_PREFERENCE WHERE USER_EMAIL = ? AND GRID_ID = ?')
+      .get(userEmail.trim().toLowerCase(), gridId) as unknown as { keys: string } | undefined;
+    return row === undefined ? null : row.keys.split(',').filter((k) => k !== '');
+  }
+
+  // AB#ST-015, AC2/AC3: saves the user's column choice for a grid (one row per user and grid).
+  setGridColumns(userEmail: string, gridId: string, keys: string[]): void {
+    this.db
+      .prepare(
+        `INSERT INTO PAM_USER_GRID_PREFERENCE (USER_EMAIL, GRID_ID, COLUMN_KEYS, UPDATED_AT) VALUES (?, ?, ?, ?)
+         ON CONFLICT(USER_EMAIL, GRID_ID) DO UPDATE SET COLUMN_KEYS = excluded.COLUMN_KEYS, UPDATED_AT = excluded.UPDATED_AT`
+      )
+      .run(userEmail.trim().toLowerCase(), gridId, keys.join(','), new Date().toISOString());
+  }
+
+  // AB#ST-015, criterion 1: the Portfolio of every grant (the Portfolio column of the Grants grid), keyed by grant id.
+  grantPortfolios(): Record<number, string> {
+    const rows = this.db.prepare('SELECT id, portfolio FROM grant_record').all() as unknown as { id: number; portfolio: string }[];
+    return Object.fromEntries(rows.map((r) => [r.id, r.portfolio]));
   }
 
   getGrant(id: number): GrantRow | undefined {

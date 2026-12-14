@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
 import { ContactsByGrant, matchesGrantKeyword } from './ContactsByGrant';
+import { GRANT_GRID_ID, GRID_PAGE_PATHS, gridColumnKeysFor, gridIdForPath, parseGridColumnKeys, pickerChecked } from './gridColumns';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
 import { ContactDetail } from './ContactDetail';
@@ -204,6 +205,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // pam.feature.assignmentEdit is off and for grants that are not MGM grants.
   { method: 'GET', path: /^\/grants\/\d+\/edit-assignment$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/grants\/\d+\/edit-assignment$/, groups: ['ALL_USERS'] },
+  // ST-015 (FR-GRID-05): saving the Grants grid columns is open to ALL_USERS (each user saves their own choice).
+  { method: 'POST', path: /^\/grants\/columns$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/contacts(\/\d+)?$/, groups: OGM_EDIT_GROUPS },
   // ST-017 (FR-MPA-08): Approve / Reject / Cancel of a payment request belong to FEATURE_MPA, like its detail page.
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/decision$/, groups: ['FEATURE_MPA'] },
@@ -349,6 +352,22 @@ function recipientFilterOptions(store: ContactStore): Record<string, string[]> {
     // AB#ST-012, FR-GRID-02: State/Territory and Business Type choices of the not-closed grants.
     recipientState: distinctSorted(store.listGrantFilterValues('recipientState')),
     businessType: distinctSorted(store.listGrantFilterValues('businessType')),
+  };
+}
+
+// AB#ST-015, AC2/AC3 (FR-GRID-05): the grid props for the signed-in user: the saved columns of this grid (the defaults when
+// none is saved), the Portfolio values, and the open column checklist (?columns=edit, with ?pick= and ?colsError=1).
+// gridId is the grid's PAM_USER_GRID_PREFERENCE id (GRANT_GRID_ID for the Grants grid).
+function gridColumnProps(store: ContactStore, req: http.IncomingMessage, url: URL, gridId: string = GRANT_GRID_ID) {
+  const user = currentUser(req);
+  const current = gridColumnKeysFor(user ? store.getGridColumns(user.email, gridId) : null);
+  const open = url.searchParams.get('columns') === 'edit';
+  return {
+    columns: current,
+    portfolios: store.grantPortfolios(),
+    columnPicker: open
+      ? { checked: pickerChecked(url.searchParams.get('pick'), current), error: url.searchParams.get('colsError') === '1' }
+      : undefined,
   };
 }
 
@@ -1521,9 +1540,40 @@ export function createServer(
             assignments: selected ? store.listAssignments(selected.id) : [],
             // AB#ST-007, criterion 2: Last Updated of the selected grant record.
             selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
+            ...gridColumnProps(store, req, url),
           })
         );
         return send(200, htmlPage('Contacts By Grant', page, '/grants'));
+      }
+
+      // AB#ST-015, AC2-AC4 (FR-GRID-05): saves the user's grid columns (PAM_USER_GRID_PREFERENCE) for the grid of the page
+      // the user came from. The FAIN link column is always shown, so a choice with no other column is saved as it is
+      // (an empty optional-column preference), not replaced by the defaults.
+      if (req.method === 'POST' && url.pathname === '/grants/columns') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        // Only known column keys are kept.
+        const chosen = parseGridColumnKeys(body.getAll('col'));
+        // The page the user came from (its filters, page and selected grant); only the grid pages with a picker are accepted.
+        let path = '/grants';
+        let back = new URLSearchParams();
+        try {
+          const u = new URL((body.get('returnTo') ?? '').slice(0, 2000) || '/grants', 'http://localhost');
+          if (GRID_PAGE_PATHS.includes(u.pathname)) {
+            path = u.pathname;
+            back = new URLSearchParams(u.search);
+          }
+        } catch {
+          back = new URLSearchParams();
+        }
+        back.delete('columns');
+        back.delete('pick');
+        back.delete('colsError');
+        store.setGridColumns(user.email, gridIdForPath(path), chosen);
+        const qs = back.toString();
+        return send(303, '', { Location: `${path}${qs ? `?${qs}` : ''}` });
       }
 
       // ST-018 AC1: Grant Detail (read-only) is the By Grant view with the grant selected.
@@ -1547,6 +1597,7 @@ export function createServer(
             assignments: store.listAssignments(selected.id),
             // AB#ST-007, criterion 2: Last Updated of the grant record (Grant Detail).
             selectedUpdatedAt: store.getGrantUpdatedAt(selected.id),
+            ...gridColumnProps(store, req, url),
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));
@@ -1597,6 +1648,8 @@ export function createServer(
               selected,
               assignments: selected ? store.listAssignments(selected.id) : [],
               selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
+              // AB#ST-015, FR-GRID-05: the Related Grants grid has its own column choice (grid id = its page).
+              ...gridColumnProps(store, req, url, gridIdForPath(`/${kind}`)),
             })
           );
           // The page title is a fixed label (the value is shown escaped in the page body).

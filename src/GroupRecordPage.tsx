@@ -1,5 +1,5 @@
 import type { Assignment, GrantFilters, GrantRow } from './contactStore';
-import { AssignmentsPanel, GrantFilterForm, GrantsGrid, queryFor } from './ContactsByGrant';
+import { AssignmentsPanel, GridColumnsPicker, GrantFilterForm, GrantsGrid, queryFor } from './ContactsByGrant';
 import { EMPTY_VALUE } from './emptyValue';
 import { Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
@@ -29,6 +29,11 @@ export interface GroupRecordPageProps {
   filterOptions?: Record<string, string[]>;
   // AB#ST-013, FR-GRID-03: the page of `grants` shown, with its paging controls. Without it every related grant is shown.
   paging?: GridPaging;
+  // AB#ST-015, FR-GRID-05: the optional columns shown (the defaults when not given) and the Portfolio of each grant.
+  columns?: string[];
+  portfolios?: Record<number, string>;
+  // AB#ST-015, FR-GRID-05: the open column checklist (its checked keys) and whether a refused save is shown.
+  columnPicker?: { checked: string[]; error: boolean };
 }
 
 // Distinct, non-empty values in their first-seen order, joined for a summary cell; an en dash when there are none.
@@ -57,12 +62,17 @@ export function GroupRecordPage({
   keyword = '',
   filterOptions = {},
   paging,
+  columns,
+  portfolios,
+  columnPicker,
 }: GroupRecordPageProps) {
   // The record's value travels with every link and with the filter form, so the page keeps its record.
   const base = { value: name };
   // AB#ST-013, FR-GRID-03: one page of the related grants (all of them without paging); row links keep the page.
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
   const rowBase = { ...base, ...pageParams(paging) };
+  // AB#ST-015, FR-GRID-05: the grid's current query (value, filters, page, keyword and selected grant) for the column picker.
+  const pickerQuery = queryFor(filters, selected?.id, rowBase, keyword);
   return (
     <main>
       <h1>{name}</h1>
@@ -101,9 +111,18 @@ export function GroupRecordPage({
           grants={shown}
           selectedId={selected?.id}
           rowHref={(id) => `${pagePath}${queryFor(filters, id, rowBase, keyword)}`}
+          columns={columns}
+          portfolios={portfolios}
         />
         {/* AB#ST-013, FR-GRID-03: paging controls and the count of the related grants. */}
         {paging && <Pager idPrefix="related" label="Related grants pages" total={grants.length} {...paging} />}
+        {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the related grants grid (its own saved choice). */}
+        <GridColumnsPicker
+          path={pagePath}
+          query={pickerQuery}
+          checked={columnPicker?.checked}
+          error={columnPicker?.error}
+        />
         {selected && (
           <AssignmentsPanel
             selected={selected}
