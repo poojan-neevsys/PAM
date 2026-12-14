@@ -45,6 +45,7 @@ import type { UpdateRoutingValues } from './mpaUpdateRouting';
 import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
 import { PaymentReviewInboxes } from './PaymentReviewInboxes';
 import { addPaymentReviewInbox, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxes, removePaymentReviewInbox } from './paymentReviewInbox';
+import { noAccessPage, readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, signInFailedPage, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError, userLoginsPage } from './signIn';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -130,11 +131,23 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/grant-programs$/,
   /^\/program-offices$/,
   /^\/portfolios$/,
+  // FR-MGT-06 (ST-001 AC3): the User Logins grid; RTM role context ALL_USERS.
+  /^\/user-logins$/,
 ];
 
 // Assumption: PERM-01 does not map write actions to groups. Notes and email act on the user's own
 // work and are open to ALL_USERS; contact and assignment editing is limited to the OGM role groups.
 const OGM_EDIT_GROUPS = ['ROLE_GMS', 'ROLE_GMO', 'ROLE_PORTFOLIO_DIRECTOR', 'ROLE_GRANT_STAFF'];
+
+// ST-001 AC2 (account status): the trusted SSO/account source (the same reverse proxy as the identity) sends the status of
+// the user's PAM account in x-pam-account-status. Only "active" lets the user in. A missing value, "none" (no PAM account)
+// or "deactivated" gives the "no access" page. Group membership is separate: it is checked by the route policy (403).
+const PAM_ACCOUNT_STATUS_HEADER = 'x-pam-account-status';
+function hasActivePamAccount(req: http.IncomingMessage): boolean {
+  if (!currentUser(req)) return false;
+  const v = req.headers[PAM_ACCOUNT_STATUS_HEADER];
+  return (Array.isArray(v) ? v[0] : v ?? '').trim().toLowerCase() === 'active';
+}
 const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> = [
   { method: 'POST', path: /^\/home\/note$/, groups: ['ALL_USERS'] },
   { method: 'GET', path: /^\/send-email$/, groups: ['ALL_USERS'] },
@@ -247,11 +260,58 @@ export function createServer(
       // ST-018 AC1/AC2: server-side group check for every page and action (hiding UI is not enough).
       // Fails closed: a trusted identity is always required (pages and actions alike), and the
       // caller must belong to a group the route's policy allows.
+      // ST-001 AC1-AC3: sign-in return point and sign-out. Both are reached without a PAM page check.
+      // /sign-in is where SSO returns the user; it records the outcome and then sends the user to the page asked for.
+      if (req.method === 'GET' && url.pathname === '/sign-in') {
+        const next = safeReturnPath(url.searchParams.get('next'));
+        const user = currentUser(req);
+        // AC3: every failed SSO outcome is recorded before the failure page is shown: SSO returns with an error, or returns
+        // without a trusted identity.
+        if (url.searchParams.has('error') || !user) {
+          recordSignInEvent(store.path, 'sign_in', 'failed', user?.email ?? '');
+          return send(401, signInFailedPage(next));
+        }
+        // AC2: signed in without an active PAM account (missing or deactivated) shows the "no access" page.
+        if (!hasActivePamAccount(req)) {
+          recordSignInEvent(store.path, 'sign_in', 'no_access', user.email);
+          return send(403, noAccessPage(readSupportMailbox()));
+        }
+        recordSignInEvent(store.path, 'sign_in', 'success', user.email);
+        return send(303, '', { Location: next });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/sign-out') {
+        const user = currentUser(req);
+        recordSignInEvent(store.path, 'sign_out', 'success', user?.email ?? '');
+        const logoutUrl = readSsoLogoutUrl();
+        if (logoutUrl !== '') return send(303, '', { Location: logoutUrl });
+        return send(200, htmlPage('Signed out', '<main><h1>You have signed out.</h1></main>', ''));
+      }
+
+      // ST-018 AC1/AC2: server-side group check for every page and action (hiding UI is not enough).
+      // Fails closed: a trusted identity is always required (pages and actions alike), and the
+      // caller must belong to a group the route's policy allows.
       {
-        if (!currentUser(req)) return send(401, 'Sign in required.');
-        const allowed = allowedGroups(req.method ?? 'GET', url.pathname);
+        const user = currentUser(req);
+        if (!user) {
+          // ST-001 AC1: an unauthenticated page request goes to SSO (configured with PAM_SSO_LOGIN_URL); SSO returns the
+          // user to /sign-in, which sends them on to the page asked for. Other methods are refused.
+          const loginUrl = readSsoLoginUrl();
+          if (loginUrl !== '' && (req.method === 'GET' || req.method === 'HEAD')) {
+            return send(302, '', { Location: ssoRedirectLocation(loginUrl, url.pathname + url.search) });
+          }
+          return send(401, 'Sign in required.');
+        }
         const groups = currentGroups(req);
+        // ST-001 AC2: a signed-in user without an active PAM account gets the "no access" page.
+        if (!hasActivePamAccount(req)) return send(403, noAccessPage(readSupportMailbox()));
+        const allowed = allowedGroups(req.method ?? 'GET', url.pathname);
         if (!allowed.some((g) => groups.has(g))) return send(403, 'Forbidden');
+      }
+
+      // ST-001 AC3 (FR-MGT-06): the User Logins grid, read from the recorded sign-in and sign-out events (ALL_USERS, see ALL_USERS_PAGES).
+      if (req.method === 'GET' && url.pathname === '/user-logins') {
+        return send(200, userLoginsPage(readSignInEvents(store.path)));
       }
 
       // Home dashboard: every list and count is limited to grants assigned to the signed-in user.
@@ -1987,6 +2047,18 @@ export function createServer(
 }
 
 if (require.main === module) {
+  // AC1: PAM does not start without a valid HHS SSO login address, so an unauthenticated page request is always sent to SSO.
+  const ssoProblem = ssoLoginUrlError(readSsoLoginUrl());
+  if (ssoProblem) {
+    console.error(ssoProblem);
+    process.exit(1);
+  }
+  // AC2: the no access page always shows the PAM support mailbox (pam.support.mailbox), so PAM does not start without it.
+  const mailboxProblem = supportMailboxError(readSupportMailbox());
+  if (mailboxProblem) {
+    console.error(mailboxProblem);
+    process.exit(1);
+  }
   const dbPath = process.env.PAM_DB_PATH ?? 'pam.db';
   const store = new ContactStore(dbPath);
   if (demoTablesEmpty(dbPath)) seedDemoData(dbPath);
