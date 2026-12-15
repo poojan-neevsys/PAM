@@ -1,8 +1,8 @@
 import { TrendChartPeriod } from './MetricTrend';
 import { NoItemsMessage } from './Pager';
 import { EVENT_LABELS, RESULT_LABELS } from './signIn';
-import { USER_METRICS_TABS, USER_METRICS_TAB_LABELS } from './userMetrics';
-import type { AccountStatusBar, DailyUsage, UserMetricsData, UserMetricsTab } from './userMetrics';
+import { USER_METRICS_TABS, USER_METRICS_TAB_LABELS, filterUserAccountRows } from './userMetrics';
+import type { AccountStatusBar, DailyUsage, UserAccountFilters, UserMetricsData, UserMetricsTab } from './userMetrics';
 
 const LOGIN_COLOR = '#1f6feb';
 const USER_COLOR = '#2da44e';
@@ -152,7 +152,18 @@ function DailyUsageChart({ daily }: { daily: DailyUsage[] }) {
 }
 
 // AB#ST-002, criteria 1-2: the User Metrics page. Read-only; administrators only (route policy in server.ts).
-export function UserMetricsPage({ data, tab, path }: { data: UserMetricsData; tab: UserMetricsTab; path: string }) {
+// AB#ST-002, criteria 1-2: the page's props. accountFilters are the User Accounts grid's Status and Username filters.
+export function UserMetricsPage({
+  data,
+  tab,
+  path,
+  accountFilters = { status: 'active', username: '' },
+}: {
+  data: UserMetricsData;
+  tab: UserMetricsTab;
+  path: string;
+  accountFilters?: UserAccountFilters;
+}) {
   return (
     <main>
       <h1>User Metrics</h1>
@@ -199,31 +210,64 @@ export function UserMetricsPage({ data, tab, path }: { data: UserMetricsData; ta
       {tab === 'accounts' ? (
         <section aria-labelledby="um-accounts-h">
           <h2 id="um-accounts-h">User Accounts</h2>
-          {data.accounts.length === 0 ? (
-            <NoItemsMessage />
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <caption>User Accounts</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Email</th>
-                    <th scope="col">License group</th>
-                    <th scope="col">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.accounts.map((a) => (
-                    <tr key={a.email}>
-                      <td>{a.email}</td>
-                      <td>{a.licenseGroup}</td>
-                      <td>{a.status}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {/* AB#ST-003, criteria 1-2 (FR-MGT-03): Status filter (default Active) and Username search; a GET form keeps the tab. */}
+          <form method="get" action={path} role="search" aria-label="Filter User Accounts">
+            <input type="hidden" name="tab" value="accounts" />
+            <div>
+              <label htmlFor="ua-status">Status</label>{' '}
+              <select id="ua-status" name="status" defaultValue={accountFilters.status}>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+                <option value="all">All</option>
+              </select>
             </div>
-          )}
+            <div>
+              <label htmlFor="ua-q">Search by Username</label>{' '}
+              <input id="ua-q" type="search" name="q" defaultValue={accountFilters.username} />
+            </div>
+            <button type="submit">Apply</button>
+          </form>
+          {/* AB#ST-003, criterion 1: the grid and its five column headers always render; empty states are shown in the body. */}
+          {(() => {
+            const rows = filterUserAccountRows(data.accounts, accountFilters);
+            return (
+              <div className="table-scroll">
+                <table>
+                  <caption>User Accounts</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Username</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Portfolio Groups</th>
+                      <th scope="col">Role Groups</th>
+                      <th scope="col">All Groups</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.accounts.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} role="status">No user accounts have been recorded.</td>
+                      </tr>
+                    ) : rows.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} role="status">No user accounts match the filters.</td>
+                      </tr>
+                    ) : (
+                      rows.map((a) => (
+                        <tr key={a.username}>
+                          <td>{a.username}</td>
+                          <td>{a.status === 'active' ? 'Active' : 'Inactive'}</td>
+                          <td>{a.portfolioGroups.join(', ')}</td>
+                          <td>{a.roleGroups.join(', ')}</td>
+                          <td>{a.allGroups.join(', ')}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
         </section>
       ) : null}
       {tab === 'metrics' ? (
