@@ -16,6 +16,90 @@ function paymentRequestAlertList(r: { alert: string; alertTags?: string[] }): st
   return [...(r.alert.trim() !== '' ? [r.alert] : []), ...(r.alertTags ?? [])];
 }
 
+// AB#ST-004, BR-ALR-01 (PAM_RULE_sortAlerts): the display order of alerts when a record has several.
+export const ALERT_DISPLAY_ORDER: readonly string[] = [
+  'New Recipient',
+  'UEI Expired',
+  'UEI Exp 30 Days',
+  'UEI Exp 60 Days',
+  'UEI Exp 120 Days',
+  'UEI Registration Missing',
+  'PmtReq Needs Routing',
+  'PmtReq Overdue',
+  'PmtReq Due Soon',
+  'PmtReq Pending',
+  'SF-425 Review 14+ Days',
+  'SF-425 Review',
+  'SF-425 Delinquent 14+ Days',
+  'SF-425 Delinquent',
+  'NCC Open',
+  'NCC Past End Date',
+  'NCC 30 Days Until Close',
+  'NCC 90 Days Until Close',
+  'PAA Open',
+  'PAA Past End Date',
+  'PAA Active 1+ Year',
+  'PAA Active 45+ Days',
+  'Carryover Available',
+  'Closeout Past Due',
+  'Closeout Ready',
+  'Closeout Period',
+  'Full Drawdown 120 Days',
+  'No Drawdown 180+ Days',
+  'No Drawdown 120 Days',
+  'No Drawdown 90 Days',
+  'No GMS',
+  'No GMO',
+  'No PO',
+  'No PAO',
+];
+const ALERT_RANK: ReadonlyMap<string, number> = new Map(ALERT_DISPLAY_ORDER.map((name, i): [string, number] => [name, i]));
+
+// AB#ST-004, criterion 3 (BR-ALR-01): alerts in display order. Names not in the list go last, in their own order.
+export function sortAlertsByDisplayOrder(alerts: readonly string[]): string[] {
+  const last = ALERT_DISPLAY_ORDER.length;
+  return [...alerts].sort((a, b) => (ALERT_RANK.get(a) ?? last) - (ALERT_RANK.get(b) ?? last));
+}
+
+// AB#ST-004, criterion 1 (BR-ALR-02, grid tags): background and text colour of each grid tag.
+const GRID_TAG_COLORS = {
+  red: { background: '#F4E3DB', color: '#B50909' },
+  blue: { background: '#E7F6F8', color: '#2E6276' },
+  yellow: { background: '#FAF3D1', color: '#7A591A' },
+  grey: { background: '#E9E9E9', color: '#434343' },
+  green: { background: '#ECF3EC', color: '#005C0F' },
+} as const;
+type GridTagTone = keyof typeof GRID_TAG_COLORS;
+const GRID_TAG_TONE_BY_ALERT: ReadonlyMap<string, GridTagTone> = new Map<string, GridTagTone>([
+  ...['SF-425 Review 14+ Days', 'SF-425 Delinquent 14+ Days', 'Closeout Past Due', 'UEI Expired', 'PmtReq Overdue'].map((n): [string, GridTagTone] => [n, 'red']),
+  ...['UEI Exp 120 Days', 'Full Drawdown 120 Days', 'Carryover Available', 'No GMS', 'No GMO', 'No PO', 'No PAO', 'UEI Exp 60 Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'New Recipient'].map((n): [string, GridTagTone] => [n, 'blue']),
+  ...['SF-425 Review', 'SF-425 Delinquent', 'No Drawdown 180+ Days', 'NCC 30 Days Until Close', 'PAA Active 45+ Days', 'UEI Exp 30 Days', 'PmtReq Pending', 'PmtReq Due Soon'].map((n): [string, GridTagTone] => [n, 'yellow']),
+  ...['No Drawdown 90 Days', 'Closeout Period', 'NCC Past End Date', 'PAA Past End Date'].map((n): [string, GridTagTone] => [n, 'grey']),
+  ['Closeout Ready', 'green'],
+]);
+
+// AB#ST-004, criterion 1 (BR-ALR-02): the style of a grid tag; alerts not listed in BR-ALR-02 use the blue default.
+export function gridAlertStyle(alert: string): { background: string; color: string } {
+  return GRID_TAG_COLORS[GRID_TAG_TONE_BY_ALERT.get(alert) ?? 'blue'];
+}
+
+// AB#ST-004, criterion 1 (BR-ALR-02, FR-GEN-04): one alert badge per alert, in display order, with its colours.
+export function AlertBadges({ alerts }: { alerts: readonly string[] }) {
+  return (
+    <>
+      {sortAlertsByDisplayOrder(alerts).map((a, i) => (
+        <span
+          key={`${i}-${a}`}
+          className="badge"
+          style={{ ...gridAlertStyle(a), display: 'inline-block', padding: '0 0.4rem', marginRight: '0.25rem', borderRadius: '4px' }}
+        >
+          {a}
+        </span>
+      ))}
+    </>
+  );
+}
+
 export type QueueTab = 'active' | 'needsRouting' | 'overdue' | 'dueSoon' | 'archive';
 
 // Tab order and labels (FR-MPA-03). A tab is shown only when it has items (ST-010 AC1).
@@ -421,7 +505,7 @@ export function PaymentRequestsQueue({
               shown.map((r) => (
                 <tr key={r.id}>
                   <td><a href={`/payment-requests/${r.id}`}>{r.requestNumber}</a></td>
-                  <td>{paymentRequestAlertList(r).map((a) => <span key={a} className="badge">{a}</span>)}</td>
+                  <td><AlertBadges alerts={paymentRequestAlertList(r)} /></td>
                   {/* AB#ST-003, criterion 1: each FAIN opens Grant Detail and each recipient opens Recipient Detail. */}
                   <td>
                     <ValueList values={listOf(r.fainValues, r.fain)} hrefFor={(v) => `/grant-detail?fain=${encodeURIComponent(v)}`} />

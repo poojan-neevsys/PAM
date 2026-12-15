@@ -8,6 +8,8 @@ import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from './gridColumns';
+import { AlertBadges } from './PaymentRequestsQueue';
+import { AlertCards } from './PaymentRequestDetail';
 
 export interface ContactsByGrantProps {
   grants?: GrantRow[];
@@ -36,6 +38,10 @@ export interface ContactsByGrantProps {
   detail?: boolean;
   // AB#ST-023, criterion 2: result of the last "Save filter" (saved, or refused for an invalid name).
   filterNotice?: 'saved' | 'saveError';
+  // AB#ST-004, criterion 1 (BR-ALR-02): the active alerts of each grant, by grant id (grid badges).
+  alertsByGrant?: Map<number, string[]>;
+  // AB#ST-004, criterion 2 (BR-ALR-03): the active alerts of the selected grant, shown as alert cards on Grant Detail.
+  selectedAlerts?: string[];
 }
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Grants Status is the grant's status field).
@@ -135,6 +141,8 @@ export interface GrantsGridProps {
   columns?: string[];
   // AB#ST-015, criterion 1: the Portfolio of each grant, by grant id.
   portfolios?: Record<number, string>;
+  // AB#ST-004, criterion 1 (BR-ALR-02): the active alerts of each grant, by grant id.
+  alertsByGrant?: Map<number, string[]>;
 }
 
 // AB#ST-017, FR-GRID-07 criterion 3: a role cell lists this many names; a longer list shows "show more".
@@ -180,6 +188,7 @@ function roleContactCellText(g: GrantRow, key: string, assignments: Assignment[]
 // show the same columns.
 export function GrantsGrid({
   caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {}, assignmentsByGrant = new Map<number, Assignment[]>(),
+  alertsByGrant = new Map<number, string[]>(),
 }: GrantsGridProps) {
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
   const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
@@ -200,6 +209,8 @@ export function GrantsGrid({
             {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
             <th scope="row">
               <a href={grantDetailHref(g.id)}>{g.fain}</a>
+              {/* AB#ST-004, criterion 1 (BR-ALR-02): one colored badge per active alert, in display order. */}
+              <AlertBadges alerts={alertsByGrant.get(g.id) ?? []} />
             </th>
             {/* Every cell links to the panel so the whole row is clickable; only the FAIN link is a tab stop,
                 keeping keyboard navigation simple. */}
@@ -543,6 +554,8 @@ export function ContactsByGrant({
   detail = false,
   filterNotice,
   assignmentsByGrant = new Map<number, Assignment[]>(),
+  alertsByGrant = new Map<number, string[]>(),
+  selectedAlerts = [],
 }: ContactsByGrantProps) {
   // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
@@ -556,6 +569,12 @@ export function ContactsByGrant({
   return (
     <main>
       <h1>Contacts - By Grant</h1>
+      {/* AB#ST-004, criterion 2 (BR-ALR-03): on Grant Detail the selected grant's alerts are shown as alert cards. */}
+      {detail && selected && selectedAlerts.length > 0 && (
+        <div id="grant-alerts">
+          <AlertCards alerts={selectedAlerts} />
+        </div>
+      )}
       <GrantFilterForm
         filters={filters}
         action={basePath}
@@ -577,6 +596,7 @@ export function ContactsByGrant({
         columns={columns}
         portfolios={portfolios}
         assignmentsByGrant={assignmentsByGrant}
+        alertsByGrant={alertsByGrant}
       />
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
       {paging && (
