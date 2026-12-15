@@ -5,7 +5,6 @@ import { isActiveAssignment, parseRoles } from './contactStore';
 import { isActiveDocument, remainingAmount } from './financialSummary';
 import { sf425ReportTileCounts } from './alertCatalogue';
 import { daysSinceReceived } from './postAwardAmendments';
-import { daysUntil } from './carryoverAlerts';
 
 // AB#ST-012 (FR-ALR-01, PF-09): the nightly alert refresh. After the nightly load every alert is recalculated, the
 // active alerts are stored in GMPA_ALERT (one row per alert on a grant, document number, SF-425 report, application or
@@ -470,6 +469,23 @@ export function ncc30DaysCandidates(
   return nccDaysUntilCloseCandidates(nccs, budgets, today, NCC_30_MIN_DAYS, NCC_30_MAX_DAYS);
 }
 
+// Whole days from one yyyy-mm-dd day to another (negative when the second is earlier). Both days are validated by isoDay first.
+function wholeDaysBetween(fromDay: string, toDay: string): number {
+  return Math.round((Date.parse(`${toDay}T00:00:00Z`) - Date.parse(`${fromDay}T00:00:00Z`)) / (24 * 60 * 60 * 1000));
+}
+
+// The current budget per grant: the budget with the latest start (the first one kept when starts tie).
+function currentBudgetByGrant(budgets: readonly CarryoverBudgetRow[]): Map<number, CarryoverBudgetRow> {
+  const currentBudget = new Map<number, CarryoverBudgetRow>();
+  for (const b of budgets) {
+    const start = isoDay(b.budgetStart);
+    if (start === '') continue;
+    const prev = currentBudget.get(Number(b.grantId));
+    if (prev === undefined || start > isoDay(prev.budgetStart)) currentBudget.set(Number(b.grantId), b);
+  }
+  return currentBudget;
+}
+
 // The NCC Days Until Close candidates: the NCCs that are not complete, whose days until the current budget end (inclusive window
 // minDays to maxDays) fall in the window, and whose current budget is not the last budget period. One candidate per application number.
 function nccDaysUntilCloseCandidates(
@@ -481,14 +497,7 @@ function nccDaysUntilCloseCandidates(
 ): AlertCandidate[] {
   const todayDay = isoDay(today);
   if (todayDay === '') return [];
-  // The current budget per grant: the budget with the latest start (the first one kept when starts tie).
-  const currentBudget = new Map<number, CarryoverBudgetRow>();
-  for (const b of budgets) {
-    const start = isoDay(b.budgetStart);
-    if (start === '') continue;
-    const prev = currentBudget.get(Number(b.grantId));
-    if (prev === undefined || start > isoDay(prev.budgetStart)) currentBudget.set(Number(b.grantId), b);
-  }
+  const currentBudget = currentBudgetByGrant(budgets);
   const out = new Map<string, AlertCandidate>();
   for (const n of nccs) {
     const app = String(n.applicationNumber ?? '').trim();
@@ -501,8 +510,44 @@ function nccDaysUntilCloseCandidates(
     // Not the last budget period: the budget ends before the grant end date.
     const projectEnd = isoDay(n.projectEnd);
     if (projectEnd !== '' && budgetEnd >= projectEnd) continue;
-    const days = daysUntil(budgetEnd, todayDay);
-    if (days === null || days < minDays || days > maxDays) continue;
+    // Whole days from today to the current budget end (negative once it has passed).
+    const days = wholeDaysBetween(todayDay, budgetEnd);
+    if (days < minDays || days > maxDays) continue;
+    out.set(app, { subjectKey: app, grantFain: n.fain });
+  }
+  return [...out.values()];
+}
+
+// AB#ST-030, criterion 1 (BR-ALR-49): NCC Past End Date. An NCC that is not complete is raised when its grant is CLOSED, or its grant
+// end date is on or before today (Eastern day of the run), or its current budget is the last budget period.
+// Assumptions: CLOSED is the stored status CLOSED or the PMS code C; the grant end date is grant_record.project_period_end; the
+// current budget and the last budget period are as in the NCC Days Until Close rules (the last budget period ends on or after the
+// grant end date); a missing or invalid end date does not raise the alert on its own.
+export interface NccPastEndRow extends NccApplicationRow {
+  grantStatus: string | null;
+}
+
+export function nccPastEndCandidates(
+  nccs: readonly NccPastEndRow[],
+  budgets: readonly CarryoverBudgetRow[],
+  today: string
+): AlertCandidate[] {
+  const todayDay = isoDay(today);
+  if (todayDay === '') return [];
+  const currentBudget = currentBudgetByGrant(budgets);
+  const out = new Map<string, AlertCandidate>();
+  for (const n of nccs) {
+    const app = String(n.applicationNumber ?? '').trim();
+    if (app === '' || out.has(app)) continue;
+    if (String(n.status ?? '').trim().toLowerCase() === NCC_COMPLETE_STATUS) continue;
+    const grantClosed = ['CLOSED', 'C'].includes(String(n.grantStatus ?? '').trim().toUpperCase());
+    // yyyy-mm-dd strings order the same as the days they name, so a plain comparison is the "on or before today" test.
+    const projectEnd = isoDay(n.projectEnd);
+    const endPassed = projectEnd !== '' && projectEnd <= todayDay;
+    const current = currentBudget.get(Number(n.grantId));
+    const budgetEnd = current === undefined ? '' : isoDay(current.budgetEnd);
+    const lastBudgetPeriod = projectEnd !== '' && budgetEnd !== '' && budgetEnd >= projectEnd;
+    if (!grantClosed && !endPassed && !lastBudgetPeriod) continue;
     out.set(app, { subjectKey: app, grantFain: n.fain });
   }
   return [...out.values()];
@@ -692,6 +737,30 @@ export const ALERT_RULES: readonly AlertRule[] = [
                   g.project_period_end AS projectEnd
            FROM grant_ncc n JOIN grant_record g ON g.id = n.grant_id
            WHERE TRIM(n.application_number) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
+           ORDER BY n.application_number`
+        ),
+        selectAll<CarryoverBudgetRow>(
+          db,
+          `SELECT grant_id AS grantId, document_number AS documentNumber, budget_start AS budgetStart, budget_end AS budgetEnd
+           FROM grant_document_budget WHERE TRIM(document_number) <> '' ORDER BY id`
+        ),
+        zonedDate(now)
+      ),
+  },
+  // AB#ST-030, criterion 1 (BR-ALR-49): NCC Past End Date on an NCC (see nccPastEndCandidates). Stored on the application number.
+  // A CLOSED grant is not excluded, as for PAA Past End Date.
+  {
+    code: 'NCC_PAST_END',
+    name: 'NCC Past End Date',
+    subjectKind: 'APPLICATION',
+    evaluate: (db, now = new Date()) =>
+      nccPastEndCandidates(
+        selectAll<NccPastEndRow>(
+          db,
+          `SELECT n.application_number AS applicationNumber, n.grant_id AS grantId, g.fain AS fain, n.status AS status,
+                  g.status AS grantStatus, g.project_period_end AS projectEnd
+           FROM grant_ncc n JOIN grant_record g ON g.id = n.grant_id
+           WHERE TRIM(n.application_number) <> ''
            ORDER BY n.application_number`
         ),
         selectAll<CarryoverBudgetRow>(
