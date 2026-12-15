@@ -62,6 +62,29 @@ function emailFor(name: string): string {
   return name.toLowerCase().replace(/[^a-z]+/g, '.') + '@example.org';
 }
 
+// AB#ST-019, FR-GDP-08 (criterion 1): demo Post-Award Amendments per grant (FAIN), stored in grant_paa. A grant gets these
+// only when it has no PAA rows yet, so re-running the seed does not duplicate them.
+interface SeedPaa {
+  applicationNumber: string;
+  paaType: string;
+  dateReceived: string;
+  status: string;
+  substatus: string;
+}
+
+const SEED_PAAS: Record<string, SeedPaa[]> = {
+  '25-EAST-0001': [
+    { applicationNumber: 'APP-25-EAST-0001-1', paaType: 'Budget Revision', dateReceived: '2025-03-10', status: 'Open', substatus: 'Under Review' },
+    { applicationNumber: 'APP-25-EAST-0001-2', paaType: 'Scope Change', dateReceived: '2025-01-15', status: 'Completed', substatus: 'Approved' },
+  ],
+  '25-WEST-0003': [
+    { applicationNumber: 'APP-25-WEST-0003-1', paaType: 'Key Personnel Change', dateReceived: '2025-05-02', status: 'Open', substatus: 'Awaiting Documents' },
+  ],
+  '25-CENT-0006': [
+    { applicationNumber: 'APP-25-CENT-0006-1', paaType: 'Budget Revision', dateReceived: '2025-02-20', status: 'Completed', substatus: 'Approved' },
+  ],
+};
+
 // Idempotent: existing grants (by FAIN), contacts (by email) and assignments are skipped.
 export function seedDemoData(path: string): void {
   const { splitName } = loadStore();
@@ -80,12 +103,27 @@ export function seedDemoData(path: string): void {
     const addAssign = db.prepare(
       'INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
+    // Same table definition as ContactStore (AB#ST-019), so the seed also works on a database the store has not opened yet.
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_paa (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', paa_type TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
+    );
+    const countPaa = db.prepare('SELECT COUNT(*) AS c FROM grant_paa WHERE grant_id = ?');
+    const addPaa = db.prepare(
+      'INSERT INTO grant_paa (grant_id, application_number, paa_type, date_received, status, substatus) VALUES (?, ?, ?, ?, ?, ?)'
+    );
     let n = 0;
     for (const g of GRANTS) {
       let row = findGrant.get(g.fain) as { id: number } | undefined;
       if (!row) {
         const r = addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, MGM_FAINS.has(g.fain) ? 'MGM' : 'GMM', createdAt);
         row = { id: Number(r.lastInsertRowid) };
+      }
+      // AB#ST-019, FR-GDP-08: demo PAAs, only for a grant that has none yet.
+      const paas = SEED_PAAS[g.fain] ?? [];
+      if (paas.length > 0 && Number((countPaa.get(row.id) as unknown as { c: number }).c) === 0) {
+        for (const p of paas) {
+          addPaa.run(row.id, p.applicationNumber, p.paaType, p.dateReceived, p.status, p.substatus);
+        }
       }
       for (const [role, name] of g.people) {
         const email = emailFor(name);

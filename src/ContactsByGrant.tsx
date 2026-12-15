@@ -14,6 +14,7 @@ import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from './gridColumn
 import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
 import type { GrantMetricTileData } from './grantMetricTiles';
 import type { GrantRailData } from './GrantDetailRightRail';
+import type { PostAwardAmendmentRow } from './postAwardAmendments';
 
 // AB#ST-010, AC1 / AB#ST-004: render functions for the pieces of the grant views drawn by other modules.
 export interface GrantViewRenderers {
@@ -80,6 +81,10 @@ export interface ContactsByGrantProps {
   // "All" toggle shows the past reports too.
   ffrReports?: FfrReportView[];
   ffrShowAll?: boolean;
+  // AB#ST-019, criteria 1-2 (FR-GDP-08): the Post-Award Amendments of the selected grant (Grant Information), already in
+  // display order, and whether the toggle shows the completed ones too.
+  paa?: PostAwardAmendmentRow[];
+  paaShowAll?: boolean;
   // The render functions of the parts drawn by other modules.
   renderers?: GrantViewRenderers;
 }
@@ -715,6 +720,63 @@ export function FfrReportsSection({
   );
 }
 
+// AB#ST-019, criteria 1-2 (FR-GDP-08): the column headers of the Post-Award Amendments grid, in the specified order.
+const PAA_HEADERS = ['Application Number', 'Alerts', 'PAA Type', 'Date Received', 'Days Since Received', 'Status', 'Substatus'];
+
+// AB#ST-019, criteria 1-2 (FR-GDP-08): the Post-Award Amendments of the grant (Grant Information). Open items come first (rows
+// are already ordered). The toggle (?paa=all) adds the completed items. Dates show as yyyy-mm-dd text; an empty value shows an
+// en dash.
+export function PostAwardAmendmentsSection({
+  grantId,
+  rows,
+  showAll,
+  renderAlerts,
+}: {
+  grantId: number;
+  rows: PostAwardAmendmentRow[];
+  showAll: boolean;
+  renderAlerts?: (alerts: string[]) => ReactNode;
+}) {
+  const openHref = `/grants/${grantId}?tab=info`;
+  const allHref = `${openHref}&paa=all`;
+  return (
+    <section aria-labelledby="paa-title" id="paa">
+      <h2 id="paa-title">Post-Award Amendments</h2>
+      {/* AB#ST-019, criterion 2: the toggle shows the completed items or hides them again. */}
+      <p>
+        <a id="paa-toggle" href={showAll ? openHref : allHref}>{showAll ? 'Hide completed' : 'Show completed'}</a>
+      </p>
+      {rows.length === 0 ? (
+        <NoItemsMessage />
+      ) : (
+        <table>
+          <caption>{showAll ? 'All Post-Award Amendments' : 'Open Post-Award Amendments'}</caption>
+          <thead>
+            <tr>
+              {PAA_HEADERS.map((h) => (
+                <th scope="col" key={h}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>{orEmptyDash(r.applicationNumber)}</td>
+                <td>{renderAlerts ? renderAlerts(r.alerts) : (r.alerts.join(', ') || EMPTY_VALUE)}</td>
+                <td>{orEmptyDash(r.paaType)}</td>
+                <td>{formatStoredDate(r.dateReceived) || EMPTY_VALUE}</td>
+                <td>{r.daysSinceReceived === null ? EMPTY_VALUE : String(r.daysSinceReceived)}</td>
+                <td>{orEmptyDash(r.status)}</td>
+                <td>{orEmptyDash(r.substatus)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 // The Grants page (By Grant), and Grant Detail (/grants/:id) when detail is set: the Filters form, the grid, paging,
 // the column choice and export, the Assignments panel (By Grant) or the Grant Detail tabs with the right rail (Grant Detail).
 export function ContactsByGrant({
@@ -741,6 +803,8 @@ export function ContactsByGrant({
   rail,
   ffrReports = [],
   ffrShowAll = false,
+  paa = [],
+  paaShowAll = false,
   renderers = {},
 }: ContactsByGrantProps) {
   const pagingBase = pageParams(paging);
@@ -836,12 +900,21 @@ export function ContactsByGrant({
           <div style={RAIL_LAYOUT_STYLE}>
             <div style={RAIL_MAIN_STYLE}>
               {tab === 'info' && (
-                <FfrReportsSection
-                  grantId={selected.id}
-                  reports={ffrReports}
-                  showAll={ffrShowAll}
-                  renderAlerts={renderers.alerts}
-                />
+                <>
+                  <FfrReportsSection
+                    grantId={selected.id}
+                    reports={ffrReports}
+                    showAll={ffrShowAll}
+                    renderAlerts={renderers.alerts}
+                  />
+                  {/* AB#ST-019, criteria 1-2 (FR-GDP-08): the Post-Award Amendments grid with its completed-items toggle. */}
+                  <PostAwardAmendmentsSection
+                    grantId={selected.id}
+                    rows={paa}
+                    showAll={paaShowAll}
+                    renderAlerts={renderers.alerts}
+                  />
+                </>
               )}
             </div>
             {rail !== undefined && renderers.rail ? renderers.rail(rail, assignments) : null}

@@ -598,6 +598,18 @@ export interface FfrReportView {
   alerts: string[];
 }
 
+// AB#ST-019, FR-GDP-08: one Post-Award Amendment (PAA) of a grant as stored (grant_paa); alerts are the active alerts
+// recorded on its application number.
+export interface PostAwardAmendmentRecord {
+  id: number;
+  applicationNumber: string;
+  paaType: string;
+  dateReceived: string;
+  status: string;
+  substatus: string;
+  alerts: string[];
+}
+
 // AB#ST-016, criterion 3: a grant history event with the id of its sent email (0 when none).
 export interface GrantActivityEntry extends EventLogEntry {
   emailId: number;
@@ -844,6 +856,10 @@ export class ContactStore {
         this.db.exec(`ALTER TABLE grant_ffr_report ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
       }
     }
+    // AB#ST-019, FR-GDP-08: the Post-Award Amendments of a grant (Grant Information grid).
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_paa (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', paa_type TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
+    );
     // ST-017 AC1: event log for grants, recipients and payment requests.
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, record_type TEXT NOT NULL, record_id TEXT NOT NULL, event_type_id INTEGER NOT NULL, event_type TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT 'System', old_value TEXT NOT NULL DEFAULT '', new_value TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
@@ -921,6 +937,43 @@ export class ContactStore {
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
     // only rows marked 'sent' whose log write did not finish are completed now.
     this.flushEmailAudits();
+  }
+
+  // AB#ST-019, FR-GDP-08: stores one Post-Award Amendment of a grant (grant_paa). Values are bound parameters.
+  addPostAwardAmendment(
+    grantId: number,
+    p: { applicationNumber: string; paaType: string; dateReceived: string; status: string; substatus: string }
+  ): number {
+    const result = this.db
+      .prepare('INSERT INTO grant_paa (grant_id, application_number, paa_type, date_received, status, substatus) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(grantId, p.applicationNumber.trim(), p.paaType.trim(), p.dateReceived.trim(), p.status.trim(), p.substatus.trim());
+    return Number(result.lastInsertRowid);
+  }
+
+  // AB#ST-019, FR-GDP-08, criterion 1: the Post-Award Amendments of a grant, with the active alerts of each application number.
+  // Order and the open/completed choice are applied by the caller (postAwardAmendments.ts).
+  listPostAwardAmendments(grantId: number): PostAwardAmendmentRecord[] {
+    const rows = this.db
+      .prepare('SELECT id, application_number AS applicationNumber, paa_type AS paaType, date_received AS dateReceived, status, substatus FROM grant_paa WHERE grant_id = ? ORDER BY id')
+      .all(grantId) as unknown as Omit<PostAwardAmendmentRecord, 'alerts'>[];
+    const alertRows = this.db
+      .prepare('SELECT alert_type AS alert FROM grant_alert WHERE grant_id = ? AND document_number = ? AND active = 1 ORDER BY id');
+    return rows.map((r) => {
+      const applicationNumber = String(r.applicationNumber);
+      // A PAA without an application number has no alerts of its own.
+      const alerts = applicationNumber.trim() === ''
+        ? []
+        : (alertRows.all(grantId, applicationNumber) as unknown as { alert: string }[]).map((a) => String(a.alert));
+      return {
+        id: Number(r.id),
+        applicationNumber,
+        paaType: String(r.paaType),
+        dateReceived: String(r.dateReceived),
+        status: String(r.status),
+        substatus: String(r.substatus),
+        alerts,
+      };
+    });
   }
 
   // AB#ST-020, FR-FLT-02, criterion 1: the saved filters of one user (PAM_USER_SAVED_FILTER), oldest first. Only the
