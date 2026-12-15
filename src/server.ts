@@ -7,6 +7,8 @@ import { ContactsByGrant, gridCellText, matchesGrantKeyword, parseGrantDetailTab
 import type { GrantViewRenderers } from './ContactsByGrant';
 import { GrantMetricTiles } from './GrantMetricTiles';
 import { grantMetricTiles } from './grantMetricTiles';
+import { countObligationBuckets, obligationBucket, parseObligationKey } from './grantObligationPeriod';
+import type { ObligationKey } from './grantObligationPeriod';
 import { SavedFiltersPage } from './SavedFilters';
 import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridColumnKeysFor, gridIdForPath, parseGridColumnKeys, pickerChecked } from './gridColumns';
 import { buildXlsx, dateOrText, exportFileName, readExportMaxRows } from './xlsxExport';
@@ -426,6 +428,19 @@ function paymentRequestAlertCardsFor(store: ContactStore, fain: string): Payment
     cards.push({ alert: tag, requestId: r.requestNumber, href: paymentRequestDetailHref(r.id) });
   }
   return cards;
+}
+
+// AB#ST-009, criteria 1-4 (FR-GRT-02, BR-GEN-09): the obligation bucket of each grant, from its current budget period.
+// The lookup reads each grant once; a grant with no recorded budget period has no bucket (null).
+function obligationBucketLookup(store: ContactStore, now: Date): (grantId: number) => ObligationKey | null {
+  const cache = new Map<number, ObligationKey | null>();
+  return (grantId) => {
+    if (!cache.has(grantId)) {
+      const g = store.getGrant(grantId);
+      cache.set(grantId, g ? obligationBucket(g.currentBudgetStart, g.currentBudgetEnd, now) : null);
+    }
+    return cache.get(grantId) ?? null;
+  };
 }
 
 // AB#ST-012, FR-GRID-02: the choices of each Recipients filter.
@@ -1909,7 +1924,14 @@ export function createServer(
         // AB#ST-011, criteria 1-2 (FR-GRID-01): the keyword search narrows the grid's grants.
         const gid = Number(url.searchParams.get('grant'));
         const selected = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
-        const grantRows = store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword));
+        // AB#ST-009, criteria 1-4 (FR-GRT-02): the chart counts the not-closed grants; ?obligation= filters the grid to one bucket.
+        const now = new Date();
+        const bucketOf = obligationBucketLookup(store, now);
+        const obligation = parseObligationKey(url.searchParams.get('obligation'));
+        const obligationCounts = countObligationBuckets(store.listGrants({}).map((g) => bucketOf(g.id)));
+        const grantRows = store
+          .listGrants(filters)
+          .filter((g) => matchesGrantKeyword(g, keyword) && (obligation === undefined || bucketOf(g.id) === obligation));
         // AB#ST-013, FR-GRID-03: the grants grid pages 20 rows at a time by default.
         const paging = gridPaging(url.searchParams, url.pathname, grantRows.length, defaultPageSize('other'));
         const page = renderToStaticMarkup(
@@ -1921,6 +1943,9 @@ export function createServer(
             options: grantFilterOptions(store),
             selected,
             assignments: selected ? store.listAssignments(selected.id) : [],
+            // AB#ST-009, criteria 1-4: the obligation period chart and the bucket the grid is filtered to.
+            obligationCounts,
+            obligation,
             // AB#ST-007, criterion 2: Last Updated of the selected grant record.
             selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
             ...gridColumnProps(store, req, url),
@@ -1986,9 +2011,15 @@ export function createServer(
           recordKind !== undefined && recordValue !== ''
             ? new Set(store.groupRecordGrants(recordKind, recordValue).map((m) => m.id))
             : undefined;
+        // AB#ST-009, criterion 4: the export follows the grid's obligation filter (?obligation=), if any.
+        const obligation = parseObligationKey(url.searchParams.get('obligation'));
+        const bucketOf = obligationBucketLookup(store, new Date());
         const rows = store
           .listGrants(filters)
-          .filter((g) => matchesGrantKeyword(g, keyword) && (members === undefined || members.has(g.id)));
+          .filter((g) =>
+            matchesGrantKeyword(g, keyword) &&
+            (members === undefined || members.has(g.id)) &&
+            (obligation === undefined || bucketOf(g.id) === obligation));
         // AB#ST-025, criterion 4 (pam.export.maxRows): a larger result is not exported; the user is asked to narrow the filters.
         const maxRows = readExportMaxRows();
         if (rows.length > maxRows) {

@@ -17,6 +17,8 @@ import type { GrantRailData } from './GrantDetailRightRail';
 import type { PostAwardAmendmentRow } from './postAwardAmendments';
 import type { NccRow } from './ncc';
 import type { GrantHistoryView } from './GrantHistory';
+import { ObligationPeriodChart } from './ObligationPeriodChart';
+import type { ObligationKey } from './grantObligationPeriod';
 
 // AB#ST-010, AC1 / AB#ST-004: render functions for the pieces of the grant views drawn by other modules.
 export interface GrantViewRenderers {
@@ -81,6 +83,10 @@ export interface ContactsByGrantProps {
   paymentRequestAlerts?: PaymentRequestAlertCardItem[];
   // AB#ST-008, criteria 1-2 (FR-GRT-01): the metric tiles of the Grants page; not shown when not given.
   metricTiles?: GrantMetricTileData;
+  // AB#ST-009, criteria 1-4 (FR-GRT-02): the active grants per obligation period bucket (the Grants page chart); not shown when not given.
+  obligationCounts?: Record<ObligationKey, number>;
+  // AB#ST-009, criterion 4: the bucket the grid is filtered to (?obligation=), if any.
+  obligation?: ObligationKey;
   // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tab shown (Grant Information when not given).
   tab?: GrantDetailTab;
   // AB#ST-016, criteria 1-3 (FR-GDP-05): the Grant Detail right rail data; shown on Grant Detail only.
@@ -872,6 +878,8 @@ export function ContactsByGrant({
   alertsByGrant = new Map<number, string[]>(),
   paymentRequestAlerts = [],
   metricTiles,
+  obligationCounts,
+  obligation,
   tab = 'info',
   rail,
   ffrReports = [],
@@ -888,9 +896,13 @@ export function ContactsByGrant({
   const basePath = detail && selected ? `/grants/${selected.id}` : '/grants';
   const gridGrantId = detail ? undefined : selected?.id;
   const tabBase: Record<string, string> = detail ? { tab } : {};
-  const hiddenFields: Record<string, string> = detail ? { tab } : selected ? { grant: String(selected.id) } : {};
+  // AB#ST-009, criterion 4: the obligation bucket of the grid is kept by every link and form of the By Grant view.
+  const obligationBase: Record<string, string> = !detail && obligation ? { obligation } : {};
+  const hiddenFields: Record<string, string> = detail
+    ? { tab }
+    : { ...obligationBase, ...(selected ? { grant: String(selected.id) } : {}) };
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
-  const rowHref = (id: number): string => (detail ? grantDetailHref(id) : `/grants${queryFor(filters, id, pagingBase, keyword)}`);
+  const rowHref = (id: number): string => (detail ? grantDetailHref(id) : `/grants${queryFor(filters, id, { ...pagingBase, ...obligationBase }, keyword)}`);
   const saveBack = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase }, keyword)}`;
   const saveAsHref = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase, saveFilter: '1' }, keyword)}`;
   const paymentAlertsNode = detail && selected && paymentRequestAlerts.length > 0 && renderers.paymentAlerts
@@ -901,6 +913,14 @@ export function ContactsByGrant({
       {paymentAlertsNode}
       {!detail && metricTiles !== undefined && renderers.metricTiles ? renderers.metricTiles(metricTiles) : null}
       <h1>{detail && selected ? selected.fain : 'Grants'}</h1>
+      {/* AB#ST-009, criteria 1-4 (FR-GRT-02): the stacked bar of active grants by obligation period; a segment filters the grid. */}
+      {!detail && obligationCounts !== undefined && (
+        <ObligationPeriodChart
+          counts={obligationCounts}
+          selected={obligation}
+          hrefFor={(key) => `/grants${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`}
+        />
+      )}
       <GrantFilterForm
         filters={filters}
         action={basePath}
@@ -908,7 +928,7 @@ export function ContactsByGrant({
         keyword={keyword}
         options={options}
         clearHref={`${basePath}?clear=1`}
-        refreshHref={`${basePath}${queryFor(filters, gridGrantId, pagingBase, keyword)}`}
+        refreshHref={`${basePath}${queryFor(filters, gridGrantId, { ...pagingBase, ...obligationBase }, keyword)}`}
         savedFilters={savedFilters}
         savedFilterHref={(next) => `${basePath}${savedFilterQuery(next, keyword)}`}
         manageHref="/saved-filters"
@@ -932,7 +952,7 @@ export function ContactsByGrant({
       {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid (the grid's own saved choice). */}
       <GridColumnsPicker
         path={detail ? '/grants' : basePath}
-        query={queryFor(filters, detail ? undefined : selected?.id, pagingBase, keyword)}
+        query={queryFor(filters, detail ? undefined : selected?.id, { ...pagingBase, ...obligationBase }, keyword)}
         checked={columnPicker?.checked}
         error={columnPicker?.error}
       />
@@ -940,7 +960,7 @@ export function ContactsByGrant({
       <p>
         <a
           id="grid-export"
-          href={`/grants/export${queryFor(filters, undefined, {}, keyword)}`}
+          href={`/grants/export${queryFor(filters, undefined, obligationBase, keyword)}`}
           aria-label="Export grants to Excel"
           title="Export to Excel"
         >
@@ -952,7 +972,7 @@ export function ContactsByGrant({
           selected={selected}
           assignments={assignments}
           selectedUpdatedAt={selectedUpdatedAt}
-          closeHref={`/grants${queryFor(filters, undefined, pagingBase, keyword)}`}
+          closeHref={`/grants${queryFor(filters, undefined, { ...pagingBase, ...obligationBase }, keyword)}`}
         />
       )}
       {detail && selected && (
