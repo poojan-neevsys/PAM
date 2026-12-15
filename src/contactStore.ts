@@ -1676,6 +1676,8 @@ export class ContactStore {
 
   // AB#ST-025 / BR-MPA-70: alert tags of one payment request. The status and due time come from the MPA workflow
   // record (PAM_WF_PAYMENT_REQUEST) when it holds the request; otherwise the grant-level row values are used.
+  // AB#ST-013, criterion 1 (FR-ALR-02): calculated at `now` on every read from the due time and status; the nightly
+  // alert refresh (GMPA_ALERT) is not used for payment request alerts.
   private paymentRequestAlertTagsFor(requestRef: string, decision: string, dueDate: string, now: Date): string[] {
     let status = '';
     let dueAt = dueDate;
