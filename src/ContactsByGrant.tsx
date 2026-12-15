@@ -5,7 +5,7 @@ import { ContactLink, grantDetailHref } from './RecordLinks';
 import { formatStoredDate } from './dataFreshness';
 import type { Assignment, GrantFilters, GrantRole, GrantRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
-import { Pager, pageParams } from './Pager';
+import { NoItemsMessage, Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from './gridColumns';
 import { AlertBadges } from './PaymentRequestsQueue';
@@ -193,6 +193,7 @@ export function GrantsGrid({
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
   const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
   return (
+    <>
     <table>
       <caption>{caption}</caption>
       <thead>
@@ -241,6 +242,9 @@ export function GrantsGrid({
         ))}
       </tbody>
     </table>
+    {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
+    {grants.length === 0 && <NoItemsMessage />}
+    </>
   );
 }
 
@@ -427,6 +431,8 @@ export function AssignmentsPanel({
           ))}
         </tbody>
       </table>
+      {/* MSG-07 / ST-009, criterion 1: an assignments grid with no rows shows "No items available". */}
+      {assignments.length === 0 && <NoItemsMessage />}
       <a href={closeHref}>Close</a>
     </aside>
   );

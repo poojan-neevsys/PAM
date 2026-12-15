@@ -177,3 +177,10 @@ export function LoadMore({
     </p>
   );
 }
+
+// MSG-07 / ST-009, criterion 1: the info message shown in a grid that has no rows.
+export const NO_ITEMS_MESSAGE = 'No items available';
+
+export function NoItemsMessage() {
+  return <p role="status" className="grid-empty">{NO_ITEMS_MESSAGE}</p>;
+}

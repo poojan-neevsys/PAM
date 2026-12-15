@@ -5,7 +5,7 @@ import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks
 import { MultiFilterSelect } from './ContactsByGrant';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
-import { Pager, pageParams } from './Pager';
+import { NoItemsMessage, Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
 
 export interface ContactsByRecipientProps {
@@ -210,6 +210,8 @@ export function ContactsByRecipient({
           );
         })}
       </table>
+      {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
+      {shownRecipients.length === 0 && <NoItemsMessage />}
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the recipients. */}
       {paging && <Pager idPrefix="recipients" label="Recipients pages" total={recipients.length} {...paging} />}
       {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the recipients that match the filters (every page). */}

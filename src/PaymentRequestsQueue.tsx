@@ -1,5 +1,12 @@
 import type { PaymentQueueRow } from './contactStore';
-import { Pager, defaultPageSize, pageWindow } from './Pager';
+import type * as PagerModule from './Pager';
+
+// AB#ST-013, FR-GRID-03 and AB#ST-009 (MSG-07): the paging helpers, the Pager and the empty-grid message. They are loaded
+// when the queue is rendered, not when this module loads, because a plain test harness loads this module without
+// resolving .tsx imports (the queue's pure helpers are tested that way).
+function pagerModule(): typeof PagerModule {
+  return require('./Pager');
+}
 
 // ST-010 (FR-MPA-03): Payment Requests Queue at Home -> Payment Requests.
 
@@ -402,6 +409,7 @@ export function PaymentRequestsQueue({
   // AB#ST-010: the single request the queue was opened with (?id=), kept in the header sort links.
   requestId?: string;
 }) {
+  const { Pager, NoItemsMessage, defaultPageSize, pageWindow } = pagerModule();
   const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
   const matching = sortQueueRows(queueRowsFor(rows, tab, filters, nowMs), sort, dir);
   const size = pageSize ?? defaultPageSize('paymentRequests');
@@ -500,7 +508,8 @@ export function PaymentRequestsQueue({
           </thead>
           <tbody>
             {shown.length === 0 ? (
-              <tr><td colSpan={columns.length}>No items available</td></tr>
+              // AB#ST-009, MSG-07: a queue with no rows shows the "No items available" message in the grid.
+              <tr><td colSpan={columns.length}><NoItemsMessage /></td></tr>
             ) : (
               shown.map((r) => (
                 <tr key={r.id}>
