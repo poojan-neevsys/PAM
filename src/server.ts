@@ -699,11 +699,14 @@ export function createServer(
           sendWorkbook(res, 'My Assigned Grants', table);
           return;
         }
+        // AB#ST-002, criterion 2 (FR-HOME-02): My Assigned Payment Requests is for the payment approval group (FEATURE_MPA) only.
+        const inPaymentGroup = currentGroups(req).has('FEATURE_MPA');
         const page = renderToStaticMarkup(
           createElement(HomePage, {
             assignedCount: all.length,
             // PERM-01: only FEATURE_MPA members receive payment-request data.
-            paymentRequests: currentGroups(req).has('FEATURE_MPA') ? store.listAssignedPaymentRequests(user.email) : [],
+            showPaymentRequests: inPaymentGroup,
+            paymentRequests: inPaymentGroup ? store.listAssignedPaymentRequests(user.email) : [],
             noted: /^\d{1,6}$/.test(url.searchParams.get('noted') ?? '') ? Number(url.searchParams.get('noted')) : undefined,
             noteError: url.searchParams.get('noteError') === '1' ? 'Select at least one grant and enter a note of up to 2000 characters.' : undefined,
             allGrants: all, grants, filters, sort, dir, showNav: false, // homeShell already renders the top nav

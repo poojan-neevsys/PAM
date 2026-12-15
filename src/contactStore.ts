@@ -1,6 +1,64 @@
 import { DatabaseSync } from 'node:sqlite';
-import { paymentRequestAlertTags } from './paymentRequestAlerts';
-import { roleSortOrder } from './gridColumns';
+
+// AB#ST-002 (BR-MPA-05, BR-MPA-70) and AB#ST-017 (BR-GEN-07): the decided-request, payment request alert and role sort
+// rules used by this store. They are kept here, not imported from paymentRequestAlerts.ts and gridColumns.ts, because
+// the tests load this module directly and its relative imports must not need a file extension. Keep these in step with
+// those modules.
+const PMT_REQ_TAGS = {
+  needsRouting: 'PmtReq Needs Routing',
+  overdue: 'PmtReq Overdue',
+  dueSoon: 'PmtReq Due Soon',
+  pending: 'PmtReq Pending',
+} as const;
+
+const DECIDED_STATUSES: readonly string[] = ['Approved', 'Rejected', 'Cancelled', 'Return of Funds'];
+
+// AB#ST-002, criterion 1 (BR-MPA-05): decided = a recorded decision, or a decided status (case and spaces ignored).
+function isDecidedRequest(input: { status: string; decision: string }): boolean {
+  if (input.decision.trim() !== '') return true;
+  const status = input.status.trim().toLowerCase();
+  return DECIDED_STATUSES.some((s) => s.toLowerCase() === status);
+}
+
+// BR-MPA-04 "Due Soon": the window ends at the same clock time on the next business day (Monday to Friday).
+function dueSoonWindowEnd(now: Date): Date {
+  const d = new Date(now.getTime());
+  do {
+    d.setUTCDate(d.getUTCDate() + 1);
+  } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+  return d;
+}
+
+// AB#ST-025, criteria 1-5 (BR-MPA-70): alert tags of one payment request; decided requests get none.
+function paymentRequestAlertTags(input: { status: string; decision: string; dueAt: string }, now: Date): string[] {
+  const status = input.status.trim();
+  if (input.decision.trim() !== '' || DECIDED_STATUSES.includes(status)) return [];
+  const tags: string[] = [];
+  if (status === 'Needs Routing') tags.push(PMT_REQ_TAGS.needsRouting);
+  const dueText = input.dueAt.trim();
+  const due = dueText === '' ? Number.NaN : Date.parse(dueText);
+  const nowMs = now.getTime();
+  if (!Number.isNaN(due)) {
+    if (due < nowMs) tags.push(PMT_REQ_TAGS.overdue);
+    if (due > nowMs) tags.push(due < dueSoonWindowEnd(now).getTime() ? PMT_REQ_TAGS.dueSoon : PMT_REQ_TAGS.pending);
+  }
+  return tags;
+}
+
+// AB#ST-017, BR-GEN-07: the sort rank of a role (GMS 1, GMO 2, PO 3, PAO 4, ADO/AO 5, PI/PD 6, others 7).
+const ROLE_SORT_RANK: ReadonlyMap<string, number> = new Map([
+  ['GMS', 1],
+  ['GMO', 2],
+  ['PO', 3],
+  ['PAO', 4],
+  ['ADO', 5],
+  ['AO', 5],
+  ['PI/PD', 6],
+]);
+
+function roleSortOrder(role: string): number {
+  return ROLE_SORT_RANK.get(role) ?? 7;
+}
 
 export interface Contact {
   id: number;
@@ -1161,8 +1219,10 @@ export class ContactStore {
     return new Set((wf?.ownerEmails ?? []).map((e) => e.trim().toLowerCase()));
   }
 
-  // Home dashboard: payment requests whose owner email is the signed-in user's, most recently received first.
+  // Home dashboard: undecided payment requests whose owner email is the signed-in user's, most recently received first
+  // (the Home panel sorts them oldest first).
   // AB#ST-029, criterion 1 (PERM-26): scoped by the request's owner email, not by the grant's assignments.
+  // AB#ST-002, criterion 1 (BR-MPA-20): My Assigned Payment Requests = undecided requests whose owner list contains the email.
   listAssignedPaymentRequests(userEmail: string, now: Date = new Date()): PaymentRequestRow[] {
     const email = userEmail.trim().toLowerCase();
     if (email === '') return [];
@@ -1174,7 +1234,9 @@ export class ContactStore {
          ORDER BY p.received_date DESC, p.id DESC`
       )
       .all() as unknown as (PaymentRequestRow & { decision: string })[])
-      .filter((r) => this.paymentRequestOwnerEmails(r.requestNumber).has(email));
+      .filter((r) => this.paymentRequestOwnerEmails(r.requestNumber).has(email))
+      // AB#ST-002, criterion 1 (BR-MPA-05): decided requests (recorded decision or decided status) are left out.
+      .filter((r) => !isDecidedRequest({ status: this.getPaymentRequestWorkflow(r.requestNumber)?.status ?? '', decision: r.decision ?? '' }));
     // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on Home.
     return rows.map((r) => ({
       id: r.id,

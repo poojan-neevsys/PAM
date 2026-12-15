@@ -43,6 +43,9 @@ export interface HomeProps {
   grantLimit?: number;
   // AB#ST-013, AC4: rows shown so far in the payment requests panel (3 at first); Load More adds rows in steps.
   paymentRequestLimit?: number;
+  // AB#ST-002, criterion 2 (FR-HOME-02, PERM-01): My Assigned Payment Requests is shown only to the payment approval
+  // feature group (FEATURE_MPA); the server sets this, and the panel is left out otherwise.
+  showPaymentRequests?: boolean;
 }
 
 export const QUICK_LINKS = [
@@ -101,7 +104,7 @@ export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
 export function PaymentRequestsPage({ rows }: { rows: PaymentRequestRow[] }) {
   return (
     <main>
-      <h1>My Assigned Payment Requests ({rows.length})</h1>
+      <h1>{`My Assigned Payment Requests (${rows.length})`}</h1>
       <table>
         <thead>
           <tr>
@@ -149,13 +152,15 @@ const TOP_NAV: { href: string; label: string }[] = [
 export function HomePage({
   assignedCount, paymentRequests, noted, noteError, earlierCounts, allGrants, grants, filters,
   sort = 'projectPeriodEnd', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
+  showPaymentRequests = true,
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#ST-005, AC4: a UEI tile reads pam.metrics.trendDays.uei (80 days by default); every other tile uses 30 days.
   const tileTrendDays = (item: string): number => trendDaysFor(/\bUEI\b/i.test(item) ? 'uei' : 'default');
-  // Most recent first by received date (ISO yyyy-mm-dd), then request number; show 3 at first (AB#ST-013, AC4: then Load More).
+  // AB#ST-002, criterion 1: oldest first by received date (ISO yyyy-mm-dd), then request number; show 3 at first
+  // (AB#ST-013, AC4: then Load More).
   const prShown = Math.min(paymentRequestLimit, paymentRequests.length);
-  const recent = [...paymentRequests]
-    .sort((a, b) => b.receivedDate.localeCompare(a.receivedDate) || b.requestNumber.localeCompare(a.requestNumber))
+  const oldestFirst = [...paymentRequests]
+    .sort((a, b) => a.receivedDate.localeCompare(b.receivedDate) || a.requestNumber.localeCompare(b.requestNumber))
     .slice(0, prShown);
   const sortAttr = (key: HomeSortKey) => (sort === key ? (dir === 'asc' ? 'ascending' : 'descending') : undefined);
   const sortHref = (key: HomeSortKey) => {
@@ -216,36 +221,41 @@ export function HomePage({
         <div className="home-left" style={{ flex: '3 1 0', minWidth: 0 }}>
           <AlertCharts items={chartItems} />
 
-          <section aria-labelledby="pr-h">
-            <h2 id="pr-h">My Assigned Payment Requests ({paymentRequests.length})</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Request ID</th>
-                  <th scope="col">Alerts</th>
-                  <th scope="col">FAIN</th>
-                  <th scope="col">Recipient</th>
-                  <th scope="col">Received Date</th>
-                  <th scope="col">Due Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                <PaymentRequestRows rows={recent} />
-              </tbody>
-            </table>
-            {/* AB#ST-013, AC4: Load More adds payment request rows in steps and stops at 500 with the message. */}
-            <LoadMore
-              idPrefix="home-pr"
-              shown={prShown}
-              total={paymentRequests.length}
-              hrefFor={(n) => {
-                const p = gridParams();
-                p.set('prLimit', String(n));
-                return `/home?${p.toString()}`;
-              }}
-            />
-            <a href="/payment-requests">See All</a>
-          </section>
+          {/* AB#ST-002, criteria 1-3 (FR-HOME-02): the panel is shown only to the payment approval feature group. */}
+          {showPaymentRequests && (
+            <section aria-labelledby="pr-h">
+              {/* Title built as one string so the count is a single text node (AB#ST-002, criterion 1). */}
+              <h2 id="pr-h">{`My Assigned Payment Requests (${paymentRequests.length})`}</h2>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Request ID</th>
+                    <th scope="col">Alerts</th>
+                    <th scope="col">FAIN</th>
+                    <th scope="col">Recipient</th>
+                    <th scope="col">Received Date</th>
+                    <th scope="col">Due Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <PaymentRequestRows rows={oldestFirst} />
+                </tbody>
+              </table>
+              {/* AB#ST-013, AC4: Load More adds payment request rows in steps and stops at 500 with the message. */}
+              <LoadMore
+                idPrefix="home-pr"
+                shown={prShown}
+                total={paymentRequests.length}
+                hrefFor={(n) => {
+                  const p = gridParams();
+                  p.set('prLimit', String(n));
+                  return `/home?${p.toString()}`;
+                }}
+              />
+              {/* AB#ST-002, criterion 3: "See All" opens the Payment Requests queue (FR-MPA-03). */}
+              <a href="/payment-requests">See All</a>
+            </section>
+          )}
 
           <section aria-labelledby="ag-h">
             <h2 id="ag-h">My Assigned Grants ({grants.length})</h2>
