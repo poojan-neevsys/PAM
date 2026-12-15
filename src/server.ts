@@ -21,6 +21,9 @@ import { parseRecipientGridTab, recipientGridRows } from './recipientGrid';
 import type { RecipientGridFilters, RecipientGridTab } from './recipientGrid';
 import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
+import { AssignmentAlertsReport } from './AssignmentAlertsReport';
+import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from './assignmentAlerts';
+import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab } from './assignmentAlerts';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardOrigin, WizardState } from './AddRecipientContact';
@@ -210,6 +213,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/contact-detail$/,
   // AB#ST-028, criterion 1 (PERM-25): the Reports page lists every report with no row-level restriction (ALL_USERS).
   /^\/reports$/,
+  // AB#ST-001, FR-RPT-01: the Assignment Alerts report (read-only page; its Edit Assignment action has its own policy).
+  /^\/reports\/assignment-alerts$/,
   /^\/grant-programs$/,
   /^\/program-offices$/,
   /^\/portfolios$/,
@@ -463,6 +468,41 @@ function recipientFilterOptions(store: ContactStore): Record<string, string[]> {
     // AB#ST-012, FR-GRID-02: State/Territory and Business Type choices of the not-closed grants.
     recipientState: distinctSorted(store.listGrantFilterValues('recipientState')),
     businessType: distinctSorted(store.listGrantFilterValues('businessType')),
+  };
+}
+
+// AB#ST-001, FR-RPT-01: the Assignment Alerts filters of a request (repeated parameters, see multiParam). The Alert filter is
+// pre-set to the report's alerts when the request has no Alert parameter (or only blank ones).
+function assignmentAlertFiltersFrom(p: URLSearchParams): AssignmentAlertFilters {
+  const alert = multiParam(p, 'alert');
+  return {
+    region: multiParam(p, 'region'),
+    grantProgram: multiParam(p, 'grantProgram'),
+    programOffice: multiParam(p, 'programOffice'),
+    recipient: multiParam(p, 'recipient'),
+    gsModule: multiParam(p, 'gsModule'),
+    gms: multiParam(p, 'gms'),
+    gmo: multiParam(p, 'gmo'),
+    po: multiParam(p, 'po'),
+    pao: multiParam(p, 'pao'),
+    alert: alert.length > 0 ? alert : [...ASSIGNMENT_ALERT_TYPES],
+  };
+}
+
+// AB#ST-001, FR-RPT-01: the choices of each Assignment Alerts filter, from the grants of the tab.
+function assignmentAlertOptions(grants: AssignmentAlertGrant[]): Record<string, string[]> {
+  const values = (pick: (g: AssignmentAlertGrant) => string[]) => distinctSorted(grants.flatMap(pick));
+  return {
+    region: values((g) => [g.region]),
+    grantProgram: values((g) => [g.grantProgram]),
+    programOffice: values((g) => [g.programOffice]),
+    recipient: values((g) => [g.recipient]),
+    gsModule: values((g) => [g.gsModule]),
+    gms: values((g) => g.people.GMS),
+    gmo: values((g) => g.people.GMO),
+    po: values((g) => g.people.PO),
+    pao: values((g) => g.people.PAO),
+    alert: [...ASSIGNMENT_ALERT_TYPES],
   };
 }
 
@@ -2432,6 +2472,44 @@ export function createServer(
       if (req.method === 'GET' && url.pathname === '/reports') {
         const page = renderToStaticMarkup(createElement(ReportsPage, { reports: store.listAllFfrReports() }));
         return send(200, htmlPage('Reports', page, '/reports'));
+      }
+
+      // AB#ST-001, FR-RPT-01 (criteria 1-5): the Assignment Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
+      // Active tab = grants not CLOSED (the grid's default statuses); All tab = every grant. Rows are the grants with an
+      // assignment alert; the tiles count the grants of the tab. Edit Assignment is a link to the FR-ASG-01 page.
+      if (req.method === 'GET' && url.pathname === '/reports/assignment-alerts') {
+        const tab: AssignmentAlertTab = parseAssignmentAlertTab(url.searchParams.get('tab'));
+        const alertsByGrant = grantAlertsByGrant(store);
+        // An explicit empty status (status: []) keeps every status, closed grants included (the All tab).
+        const scope: AssignmentAlertGrant[] = store
+          .listGrants(tab === 'all' ? { status: [] } : {})
+          .map((g) => ({ ...g, alerts: alertsByGrant.get(g.id) ?? [] }));
+        const filters = assignmentAlertFiltersFrom(url.searchParams);
+        const rows = assignmentAlertRows(scope, filters);
+        // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const tabBase = new URLSearchParams(url.searchParams);
+        tabBase.delete('tab');
+        tabBase.delete('page');
+        tabBase.delete('size');
+        const tabHref = (t: AssignmentAlertTab) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', t);
+          return `${url.pathname}?${p.toString()}`;
+        };
+        const page = renderToStaticMarkup(
+          createElement(AssignmentAlertsReport, {
+            rows,
+            tiles: assignmentAlertTiles(scope),
+            tab,
+            tabHref,
+            filters,
+            options: assignmentAlertOptions(scope),
+            paging,
+            path: url.pathname,
+          })
+        );
+        return send(200, htmlPage('Assignment Alerts', page, '/reports/assignment-alerts'));
       }
 
       // ST-005: read-only recipient Contact Detail.
