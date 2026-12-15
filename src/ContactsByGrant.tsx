@@ -1,20 +1,40 @@
+import type { ReactNode } from 'react';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, filterValues, parseRoles } from './contactStore';
+import type { Assignment, FfrReportView, GrantFilters, GrantRole, GrantRow } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref } from './RecordLinks';
 import { formatStoredDate } from './dataFreshness';
-import type { Assignment, GrantFilters, GrantRole, GrantRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from './gridColumns';
-import { AlertBadges } from './PaymentRequestsQueue';
-import { AlertCards, PaymentRequestAlertCards } from './PaymentRequestDetail';
+// Type-only imports are erased at run time. The components that draw the alerts, cards, tiles and rail are passed in
+// through GrantViewRenderers (see server.ts), so this module loads with the grid and filter code only.
 import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
-import { GrantMetricTiles } from './GrantMetricTiles';
 import type { GrantMetricTileData } from './grantMetricTiles';
-import { GrantDetailRightRail } from './GrantDetailRightRail';
 import type { GrantRailData } from './GrantDetailRightRail';
+
+// AB#ST-010, AC1 / AB#ST-004: render functions for the pieces of the grant views drawn by other modules.
+export interface GrantViewRenderers {
+  // The Alerts cell of a grant (alert badges).
+  alerts?: (alerts: string[]) => ReactNode;
+  // The payment request alert cards at the top of Grant Detail.
+  paymentAlerts?: (items: PaymentRequestAlertCardItem[]) => ReactNode;
+  // The metric tiles of the Grants page.
+  metricTiles?: (tiles: GrantMetricTileData) => ReactNode;
+  // The Grant Detail right rail.
+  rail?: (rail: GrantRailData, assignments: Assignment[]) => ReactNode;
+}
+
+// AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. Grant Information holds the grant's SF-425 reports (AB#ST-018).
+export type GrantDetailTab = 'info';
+export const GRANT_DETAIL_TABS: { key: GrantDetailTab; label: string }[] = [{ key: 'info', label: 'Grant Information' }];
+
+// AB#ST-013, criterion 1: the Grant Detail tab shown (Grant Information when none is given).
+export function parseGrantDetailTab(_value: string | null): GrantDetailTab {
+  return 'info';
+}
 
 export interface ContactsByGrantProps {
   grants?: GrantRow[];
@@ -48,8 +68,6 @@ export interface ContactsByGrantProps {
   saveOpen?: boolean;
   // AB#ST-004, criterion 1 (BR-ALR-02): the active alerts of each grant, by grant id (grid badges).
   alertsByGrant?: Map<number, string[]>;
-  // AB#ST-004, criterion 2 (BR-ALR-03): the active alerts of the selected grant, shown as alert cards on Grant Detail.
-  selectedAlerts?: string[];
   // AB#ST-015, criterion 1 (FR-GDP-04): the payment request alert cards of the selected grant (Grant Detail only).
   paymentRequestAlerts?: PaymentRequestAlertCardItem[];
   // AB#ST-008, criteria 1-2 (FR-GRT-01): the metric tiles of the Grants page; not shown when not given.
@@ -58,6 +76,12 @@ export interface ContactsByGrantProps {
   tab?: GrantDetailTab;
   // AB#ST-016, criteria 1-3 (FR-GDP-05): the Grant Detail right rail data; shown on Grant Detail only.
   rail?: GrantRailData;
+  // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the selected grant (Grant Information), and whether the
+  // "All" toggle shows the past reports too.
+  ffrReports?: FfrReportView[];
+  ffrShowAll?: boolean;
+  // The render functions of the parts drawn by other modules.
+  renderers?: GrantViewRenderers;
 }
 
 // AB#ST-016: the Grant Detail page is two columns (the content, then the right rail); the rail wraps below on narrow screens.
@@ -170,6 +194,8 @@ export interface GrantsGridProps {
   portfolios?: Record<number, string>;
   // AB#ST-004, criterion 1 (BR-ALR-02): the active alerts of each grant, by grant id.
   alertsByGrant?: Map<number, string[]>;
+  // AB#ST-004, criterion 1 (BR-ALR-02): draws the Alerts cell (alert badges); the alert names as text when not given.
+  renderAlerts?: (alerts: string[]) => ReactNode;
 }
 
 // AB#ST-017, FR-GRID-07 criterion 3: a role cell lists this many names; a longer list shows "show more".
@@ -228,7 +254,7 @@ function roleContactCellText(g: GrantRow, key: string, assignments: Assignment[]
 // show the same columns.
 export function GrantsGrid({
   caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {}, assignmentsByGrant = new Map<number, Assignment[]>(),
-  alertsByGrant = new Map<number, string[]>(),
+  alertsByGrant = new Map<number, string[]>(), renderAlerts,
 }: GrantsGridProps) {
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
   const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
@@ -256,9 +282,10 @@ export function GrantsGrid({
             {shown.map((c) => {
               // AB#ST-004, criterion 1 (BR-ALR-02) / AB#ST-010, AC1: the Alerts column has one colored badge per active alert, in display order.
               if (c.key === 'alerts') {
+                const alerts = alertsByGrant.get(g.id) ?? [];
                 return (
                   <td key={c.key}>
-                    <AlertBadges alerts={alertsByGrant.get(g.id) ?? []} />
+                    {renderAlerts ? renderAlerts(alerts) : (alerts.join(', ') || EMPTY_VALUE)}
                   </td>
                 );
               }
@@ -291,6 +318,64 @@ export function GrantsGrid({
     {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
     {grants.length === 0 && <NoItemsMessage />}
     </>
+  );
+}
+
+// AB#ST-015, FR-GRID-05: the Show/Select Grid Columns control. Closed, it is a link that opens the checklist (?columns=edit);
+// open, it is a form that saves the checked columns (POST /grants/columns) for this user and grid.
+export function GridColumnsPicker({
+  path,
+  query,
+  checked,
+  error = false,
+}: {
+  path: string;
+  query: string;
+  checked?: string[];
+  error?: boolean;
+}) {
+  const params = new URLSearchParams(query.replace(/^\?/, ''));
+  params.delete('columns');
+  params.delete('pick');
+  params.delete('colsError');
+  const hrefWith = (extra: Record<string, string>): string => {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(extra)) p.set(k, v);
+    const s = p.toString();
+    return `${path}${s ? `?${s}` : ''}`;
+  };
+  if (checked === undefined) {
+    return (
+      <p>
+        <a id="grid-columns-link" href={hrefWith({ columns: 'edit' })}>Show/Select Grid Columns</a>
+      </p>
+    );
+  }
+  const returnTo = hrefWith({});
+  return (
+    <section aria-labelledby="grid-columns-title" id="grid-columns">
+      <h2 id="grid-columns-title">Show/Select Grid Columns</h2>
+      {error && <p role="alert">The column choice could not be saved. Choose the columns again.</p>}
+      <p>
+        <a href={hrefWith({ columns: 'edit', pick: 'all' })}>Select All</a>{' '}
+        <a href={hrefWith({ columns: 'edit', pick: 'default' })}>Select Default</a>{' '}
+        <a href={hrefWith({ columns: 'edit', pick: 'none' })}>Select None</a>
+      </p>
+      <form method="post" action="/grants/columns">
+        <input type="hidden" name="returnTo" value={returnTo} />
+        <fieldset>
+          <legend>Columns</legend>
+          {GRANT_GRID_OPTIONAL_COLUMNS.map((c) => (
+            <p key={c.key}>
+              <label>
+                <input type="checkbox" name="col" value={c.key} defaultChecked={(checked ?? []).includes(c.key)} /> {c.label}
+              </label>
+            </p>
+          ))}
+        </fieldset>
+        <button type="submit">Save columns</button>
+      </form>
+    </section>
   );
 }
 
@@ -440,6 +525,46 @@ export function GrantFilterForm({
   );
 }
 
+// AB#ST-019, FR-FLT-01 / AB#ST-023, criteria 1-2: the "Save Filters As…" dialog. It posts the grid's filters under a name
+// (POST /saved-filters/save); returnTo is the page the dialog was opened on, which the server checks.
+function SaveFilterDialog({ returnTo, notice }: { returnTo: string; notice?: 'saved' | 'saveError' | 'duplicate' }) {
+  const error = notice === 'saveError'
+    ? 'Enter a filter name of up to 100 characters.'
+    : notice === 'duplicate'
+      ? 'A saved filter with this name already exists. Enter another name.'
+      : undefined;
+  return (
+    <section aria-labelledby="save-filter-title" id="save-filter">
+      <h2 id="save-filter-title">Save Filters As…</h2>
+      <form method="post" action="/saved-filters/save">
+        <input type="hidden" name="returnTo" value={returnTo} />
+        <p>
+          <label htmlFor="save-filter-name">Filter name</label>{' '}
+          <input
+            id="save-filter-name"
+            name="name"
+            type="text"
+            maxLength={100}
+            required
+            aria-invalid={error === undefined ? undefined : 'true'}
+            aria-describedby={error === undefined ? undefined : 'save-filter-error'}
+          />
+        </p>
+        {error !== undefined && <p id="save-filter-error" role="alert">{error}</p>}
+        <p>
+          <label>
+            <input type="checkbox" name="makeDefault" value="1" /> Make this my default filter
+          </label>
+        </p>
+        <p>
+          <button type="submit">Save filter</button>{' '}
+          <a href={returnTo}>Cancel</a>
+        </p>
+      </form>
+    </section>
+  );
+}
+
 // The Assignments pop-out panel of the selected grant. Shared by By Grant and the record pages (AB#ST-010, criterion 2).
 // closeHref is the page the Close link returns to (the same filters, without the selected grant).
 export function AssignmentsPanel({
@@ -461,21 +586,7 @@ export function AssignmentsPanel({
       <h2 id="assignments-title">Assignments - {selected.fain}</h2>
       {/* AB#ST-007, criterion 2: the Last Updated date of the grant record (yyyy-mm-dd). */}
       <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
-      {showActions && (
-        <>
-          {isContactEditEnabled() && (
-            <>
-              <a href={`/recipient-contacts/new?grant=${selected.id}`}>Add Recipient Contact</a>{' '}
-            </>
-          )}
-          {isAssignmentEditEnabled() && selected.gsModule === 'MGM' && (
-            <>
-              <a href={`/grants/${selected.id}/edit-assignment`}>Edit Grantor Assignment</a>{' '}
-            </>
-          )}
-          <a href={`/send-email?grant=${selected.id}`}>Send Email</a>{' '}
-        </>
-      )}
+      {showActions && <GrantActionLinks grant={selected} />}
       <a
         href={`/grants/${selected.id}/export`}
         aria-label="Export assignments"
@@ -514,285 +625,98 @@ export function AssignmentsPanel({
   );
 }
 
-// AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. Grant Information (default), Contacts and History; the Notes
-// tab is out of scope.
-export type GrantDetailTab = 'info' | 'contacts' | 'history';
-
-export const GRANT_DETAIL_TABS: { key: GrantDetailTab; label: string }[] = [
-  { key: 'info', label: 'Grant Information' },
-  { key: 'contacts', label: 'Contacts' },
-  { key: 'history', label: 'History' },
-];
-
-// AB#ST-013, criterion 1: a missing or unknown tab value is the default tab (Grant Information).
-export function parseGrantDetailTab(value: string | null): GrantDetailTab {
-  return value === 'contacts' || value === 'history' ? value : 'info';
-}
-
-// AB#ST-013, criterion 1: the tab links of Grant Detail (?tab=); the selected tab is marked with aria-current.
-// The current query (filters, keyword, paging) is carried into each tab link; only the tab parameter is replaced.
-export function GrantDetailTabs({ grantId, tab, query = '' }: { grantId: number; tab: GrantDetailTab; query?: string }) {
+// The action links of the selected grant (Add Recipient Contact, Edit Grantor Assignment, Send Email), each only when its
+// feature is on or it applies to the grant.
+function GrantActionLinks({ grant }: { grant: GrantRow }) {
   return (
-    <nav className="view-tabs" aria-label="Grant Detail sections">
-      {GRANT_DETAIL_TABS.map((t) => (
-        <a
-          key={t.key}
-          href={gridHref(`/grants/${grantId}`, query, { tab: t.key })}
-          className={t.key === tab ? 'active' : undefined}
-          aria-current={t.key === tab ? 'page' : undefined}
-        >
-          {t.label}
-        </a>
-      ))}
-    </nav>
+    <>
+      {isContactEditEnabled() && (
+        <>
+          <a href={`/recipient-contacts/new?grant=${grant.id}`}>Add Recipient Contact</a>{' '}
+        </>
+      )}
+      {isAssignmentEditEnabled() && grant.gsModule === 'MGM' && (
+        <>
+          <a href={`/grants/${grant.id}/edit-assignment`}>Edit Grantor Assignment</a>{' '}
+        </>
+      )}
+      <a href={`/send-email?grant=${grant.id}`}>Send Email</a>{' '}
+    </>
   );
 }
 
-// AB#ST-013, criterion 1: the Contacts tab lists the grant's assignments; the History tab shows the grant's Last Updated
-// date (PAM keeps no grant history events, so the History tab has none to list).
-function GrantDetailTabPanel({
-  tab,
-  assignments,
-  selectedUpdatedAt,
+// AB#ST-018, criteria 1-2 (FR-GDP-07): the column headers of the SF-425 reports grid, in the specified order.
+const FFR_HEADERS = [
+  'Document Number',
+  'Alerts',
+  'Report Type (SF-425)',
+  'Reporting Period',
+  'Frequency',
+  'Due Date',
+  'Submit Date',
+  'Agency Review Date',
+  'Status',
+];
+
+// AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the grant (Grant Information). The grid shows the open reports
+// (not yet submitted). The "All" toggle (?ffr=all) adds the past (submitted) reports. Dates show as yyyy-mm-dd text; an
+// empty value shows an en dash.
+export function FfrReportsSection({
+  grantId,
+  reports,
+  showAll,
+  renderAlerts,
 }: {
-  tab: GrantDetailTab;
-  assignments: Assignment[];
-  selectedUpdatedAt: string;
+  grantId: number;
+  reports: FfrReportView[];
+  showAll: boolean;
+  renderAlerts?: (alerts: string[]) => ReactNode;
 }) {
-  if (tab === 'contacts') {
-    return (
-      <section aria-labelledby="grant-contacts-title">
-        <h2 id="grant-contacts-title">Contacts</h2>
+  const openHref = `/grants/${grantId}?tab=info`;
+  const allHref = `${openHref}&ffr=all`;
+  const dateCell = (value: string): string => formatStoredDate(value) || EMPTY_VALUE;
+  return (
+    <section aria-labelledby="ffr-title" id="ffr-reports">
+      <h2 id="ffr-title">SF-425 Financial Reports</h2>
+      <nav aria-label="Which SF-425 reports to show">
+        <a href={openHref} aria-current={showAll ? undefined : 'true'}>Open</a>{' '}
+        <a href={allHref} aria-current={showAll ? 'true' : undefined}>All</a>
+      </nav>
+      {reports.length === 0 ? (
+        <NoItemsMessage />
+      ) : (
         <table>
+          <caption>{showAll ? 'All SF-425 reports' : 'Open SF-425 reports'}</caption>
           <thead>
             <tr>
-              <th scope="col">Role</th>
-              <th scope="col">Name</th>
-              <th scope="col">Phone</th>
-              <th scope="col">Email</th>
-              <th scope="col">Start Date</th>
-              <th scope="col">End Date</th>
+              {FFR_HEADERS.map((h) => (
+                <th scope="col" key={h}>{h}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {assignments.map((a, i) => (
-              <tr key={i}>
-                <td>{orEmptyDash(a.role)}</td>
-                <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
-                <td>{orEmptyDash(a.phone)}</td>
-                <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
-                <td>{orEmptyDash(a.startDate)}</td>
-                <td>{orEmptyDash(a.endDate)}</td>
+            {reports.map((r, i) => (
+              <tr key={`${r.documentNumber}-${i}`}>
+                <td>{orEmptyDash(r.documentNumber)}</td>
+                <td>{renderAlerts ? renderAlerts(r.alerts) : (r.alerts.join(', ') || EMPTY_VALUE)}</td>
+                <td>SF-425</td>
+                <td>{orEmptyDash(r.reportingPeriod)}</td>
+                <td>{orEmptyDash(r.frequency)}</td>
+                <td>{dateCell(r.dueDate)}</td>
+                <td>{dateCell(r.submitDate)}</td>
+                <td>{dateCell(r.agencyReviewDate)}</td>
+                <td>{orEmptyDash(r.status)}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        {assignments.length === 0 && <NoItemsMessage />}
-      </section>
-    );
-  }
-  return (
-    <section aria-labelledby="grant-history-title">
-      <h2 id="grant-history-title">History</h2>
-      <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
-      <NoItemsMessage />
-    </section>
-  );
-}
-
-// AB#ST-012, FR-GDP-01 (BR-GEN-08): the Grant Detail header. The title is the FAIN; the actions are at the top right and
-// shown on every Grant Detail tab. Send Email is always offered. Add Recipient Contact follows pam.feature.contactEdit
-// (AC2, FR-CON-00). Edit Grantor Assignment follows pam.feature.assignmentEdit (AC2, FR-ASG-00) and is for MGM grants only
-// (AC2 / BR-GEN-08: GMM assignments come from GrantSolutions and cannot be edited in PAM).
-export function GrantDetailHeader({ grant }: { grant: GrantRow }) {
-  return (
-    <div id="grant-header" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-      <h1>{grant.fain}</h1>
-      <div role="group" aria-label="Grant actions" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
-        <a href={`/send-email?grant=${grant.id}`}>Send Email</a>
-        {isContactEditEnabled() && <a href={`/recipient-contacts/new?grant=${grant.id}`}>Add Recipient Contact</a>}
-        {isAssignmentEditEnabled() && grant.gsModule === 'MGM' && (
-          <a href={`/grants/${grant.id}/edit-assignment`}>Edit Grantor Assignment</a>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// AB#ST-014, criterion 2 (FR-GDP-03): the grant's USASpending award page opens from the card's USA Spending link (a new tab).
-// The award page is /award/<generated unique award id>; for a grant that id is ASST_NON_<FAIN>_<awarding agency code>.
-// Assumption: the awarding agency code of ACF grants is 7530 (the ACF sub-tier code); confirm it before relying on the link.
-const USASPENDING_AWARD_URL = 'https://www.usaspending.gov/award/';
-const USASPENDING_AWARDING_AGENCY_CODE = '7530';
-
-// AB#ST-014, criterion 1: a period as "start – end"; a date PAM does not hold shows an en dash.
-function periodText(start: string, end: string): string {
-  const s = start.trim();
-  const e = end.trim();
-  if (s === '' && e === '') return EMPTY_VALUE;
-  return `${s || EMPTY_VALUE} – ${e || EMPTY_VALUE}`;
-}
-
-// AB#ST-014, FR-GDP-03 / criteria 1-2: the Grant Summary card of Grant Information (Grant Detail). Fields PAM does not hold
-// show an en dash. The current document and its PMS budget period come from the grant's budget rows; Last Updated is the
-// grant record's last change (yyyy-mm-dd). USA Spending opens in a new tab.
-export function GrantSummaryCard({ grant, portfolio, lastUpdated }: { grant: GrantRow; portfolio: string; lastUpdated: string }) {
-  const fain = grant.fain.trim();
-  return (
-    <section aria-labelledby="grant-summary-title" id="grant-summary">
-      <h2 id="grant-summary-title">Grant Summary</h2>
-      <dl>
-        <dt>FAIN</dt>
-        <dd>{orEmptyDash(grant.fain)}</dd>
-        <dt>Current Document Number</dt>
-        <dd>{orEmptyDash(grant.currentDocumentNumber)}</dd>
-        <dt>Current PMS Budget Period</dt>
-        <dd>{periodText(grant.currentBudgetStart ?? '', grant.currentBudgetEnd ?? '')}</dd>
-        <dt>Overall Project Period</dt>
-        <dd>{periodText(grant.projectPeriodStart ?? '', grant.projectPeriodEnd ?? '')}</dd>
-        <dt>GS Module</dt>
-        <dd>{orEmptyDash(grant.gsModule)}</dd>
-        <dt>Grant Program</dt>
-        <dd>{orEmptyDash(grant.grantProgram)}</dd>
-        <dt>ACF Program Office</dt>
-        <dd>{orEmptyDash(grant.programOffice)}</dd>
-        <dt>OGM Portfolio</dt>
-        <dd>{orEmptyDash(portfolio)}</dd>
-        <dt>Funding Opportunity Number</dt>
-        <dd>{orEmptyDash(grant.fundingOpportunityNumber)}</dd>
-        <dt>ACF Region</dt>
-        <dd>{orEmptyDash(grant.region)}</dd>
-        <dt>USA Spending</dt>
-        <dd>
-          {fain === '' ? EMPTY_VALUE : (
-            <a
-              href={`${USASPENDING_AWARD_URL}${encodeURIComponent(`ASST_NON_${fain}_${USASPENDING_AWARDING_AGENCY_CODE}`)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="USA Spending (opens in a new tab)"
-            >
-              USA Spending
-            </a>
-          )}
-        </dd>
-        <dt>Last Updated</dt>
-        <dd>{formatStoredDate(lastUpdated) || 'Not available'}</dd>
-      </dl>
-    </section>
-  );
-}
-
-// AB#ST-015, FR-GRID-05: a link to the grid's page (path) with the given query parameters added (the grid's own query is kept).
-function gridHref(path: string, query: string, extra: Record<string, string> = {}): string {
-  const p = new URLSearchParams(query.replace(/^\?/, ''));
-  for (const [k, v] of Object.entries(extra)) p.set(k, v);
-  const s = p.toString();
-  return `${path}${s ? `?${s}` : ''}`;
-}
-
-// AB#ST-015, FR-GRID-05: the "Show/Select Grid Columns" link under the grid, and the checklist it opens (?columns=edit).
-// path is the grid's page (/grants, or a record page's path). Select All and Select Default only pre-check the checklist;
-// the choice is saved by Save columns (POST /grants/columns).
-// AB#ST-015, AC4: the FAIN link column is always shown and cannot be unchecked, so a choice with no other column is saved.
-export function GridColumnsPicker({
-  query,
-  checked,
-  error = false,
-  path = '/grants',
-}: {
-  query: string;
-  checked?: string[];
-  error?: boolean;
-  path?: string;
-}) {
-  if (checked === undefined) {
-    return (
-      <p>
-        <a href={gridHref(path, query, { columns: 'edit' })}>Show/Select Grid Columns</a>
-      </p>
-    );
-  }
-  return (
-    <section aria-labelledby="columns-title" id="columns-panel">
-      <h2 id="columns-title">Show/Select Grid Columns</h2>
-      {error && (
-        <p role="alert" id="columns-error">
-          Deselecting all columns is not allowed. Select at least one column.
-        </p>
       )}
-      <p>
-        <a href={gridHref(path, query, { columns: 'edit', pick: 'all' })}>Select All</a>{' '}
-        <a href={gridHref(path, query, { columns: 'edit', pick: 'default' })}>Select Default</a>
-      </p>
-      <form method="post" action="/grants/columns">
-        <input type="hidden" name="returnTo" value={`${path}${query}`} />
-        <fieldset>
-          <legend>Columns</legend>
-          <p>
-            <label>
-              <input type="checkbox" defaultChecked disabled /> FAIN (always shown)
-            </label>
-          </p>
-          {GRANT_GRID_OPTIONAL_COLUMNS.map((c) => (
-            <p key={c.key}>
-              <label>
-                <input type="checkbox" name="col" value={c.key} defaultChecked={checked.includes(c.key)} /> {c.label}
-              </label>
-            </p>
-          ))}
-        </fieldset>
-        <button type="submit">Save columns</button>{' '}
-        <a href={gridHref(path, query)}>Cancel</a>
-      </form>
     </section>
   );
 }
 
-// AB#ST-023, criteria 1-2 (FR-FLT-05): the "Save filter" form of Grant Detail. The name is a visible labelled field; the
-// current filters travel as returnTo (the grid's own page URL), and the server saves them under the name (POST /saved-filters/save).
-// A saved filter then shows as a chip in the "Filters" row. Messages are announced (role="status" / role="alert").
-// AB#ST-019, VAL-22: the messages of a refused save (empty or over 100 characters; a name the user already has on this grid).
-export const DUPLICATE_SAVED_FILTER_MESSAGE = 'A filter with this name already exists';
-
-export function SaveFilterForm({ returnTo, notice }: { returnTo: string; notice?: 'saved' | 'saveError' | 'duplicate' }) {
-  const refused = notice === 'saveError' || notice === 'duplicate';
-  return (
-    <section aria-labelledby="save-filter-title" id="save-filter">
-      <h2 id="save-filter-title">Save Filters As…</h2>
-      {/* AB#ST-019, MSG-03: the saved filter appears as a chip in the Filters row; no pop-up. */}
-      {notice === 'saved' && <p role="status">Filter saved. It is listed in the Filters row above.</p>}
-      <form method="post" action="/saved-filters/save">
-        <input type="hidden" name="returnTo" value={returnTo} />
-        {refused && (
-          <p role="alert" id="save-filter-error">
-            {notice === 'duplicate' ? DUPLICATE_SAVED_FILTER_MESSAGE : 'Enter a filter name of up to 100 characters.'}
-          </p>
-        )}
-        <p>
-          <label htmlFor="save-filter-name">Filter name</label>{' '}
-          <input
-            id="save-filter-name"
-            name="name"
-            type="text"
-            maxLength={100}
-            required
-            aria-invalid={refused ? true : undefined}
-            aria-describedby={refused ? 'save-filter-error' : undefined}
-          />
-        </p>
-        {/* AB#ST-031, criterion 3 / AB#ST-019, FR-FLT-01: "Set as Default" makes the saved filter the user's default. */}
-        <p>
-          <label>
-            <input type="checkbox" name="makeDefault" value="1" /> Set as Default
-          </label>
-        </p>
-        <button type="submit">Save filter</button>
-      </form>
-    </section>
-  );
-}
-
-// ST-002 AC1-AC4: By Grant view with an Assignments pop-out panel.
+// The Grants page (By Grant), and Grant Detail (/grants/:id) when detail is set: the Filters form, the grid, paging,
+// the column choice and export, the Assignments panel (By Grant) or the Grant Detail tabs with the right rail (Grant Detail).
 export function ContactsByGrant({
   grants = [],
   filters = {},
@@ -802,130 +726,77 @@ export function ContactsByGrant({
   keyword = '',
   options = {},
   paging,
-  columns = defaultGridColumnKeys(),
+  columns,
   portfolios = {},
   columnPicker,
   savedFilters = [],
+  assignmentsByGrant = new Map<number, Assignment[]>(),
   detail = false,
   filterNotice,
-  assignmentsByGrant = new Map<number, Assignment[]>(),
-  alertsByGrant = new Map<number, string[]>(),
-  selectedAlerts = [],
-  paymentRequestAlerts = [],
   saveOpen = false,
+  alertsByGrant = new Map<number, string[]>(),
+  paymentRequestAlerts = [],
   metricTiles,
   tab = 'info',
   rail,
+  ffrReports = [],
+  ffrShowAll = false,
+  renderers = {},
 }: ContactsByGrantProps) {
-  // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
-  const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
-  const base = pageParams(paging);
-  // AB#ST-015, FR-GRID-05: the grid's current query (filters, page, keyword and selected grant) for the column picker.
-  const query = queryFor(filters, selected?.id, base, keyword);
-  // AB#ST-023, criterion 1 (FR-FLT-05): on Grant Detail the Filters form, its Clear/Refresh links and the saved-filter chips
-  // submit to /grants/:id, so the selected grant stays open. The By Grant view keeps /grants.
+  const pagingBase = pageParams(paging);
+  // Grant Detail keeps its grant in the path; the By Grant view keeps the selected grant in the grant parameter.
   const basePath = detail && selected ? `/grants/${selected.id}` : '/grants';
-  const filterQuery = queryFor(filters, detail ? undefined : selected?.id, base, keyword);
-  // AB#ST-013, criterion 1 (FR-GDP-02): the tab links keep the Grant Detail filters, keyword and paging; only ?tab= changes.
-  const tabQuery = queryFor(filters, undefined, base, keyword);
-  // AB#ST-016, criteria 1-3 (FR-GDP-05): the right rail of Grant Detail (every tab); it is not shown on the By Grant view.
-  const railPanel = detail && selected && rail ? <GrantDetailRightRail rail={rail} assignments={assignments} /> : null;
-  const layoutStyle = railPanel ? RAIL_LAYOUT_STYLE : undefined;
-  const mainStyle = railPanel ? RAIL_MAIN_STYLE : undefined;
-  // AB#ST-013, criterion 1 (FR-GDP-02): the Contacts and History tabs of Grant Detail show their own content, not the grid.
-  if (detail && selected && tab !== 'info') {
-    return (
-      <main>
-        <div style={layoutStyle}>
-          <div style={mainStyle}>
-            <GrantDetailHeader grant={selected} />
-            {/* AB#ST-015, criterion 1 (FR-GDP-04): payment request alert cards at the top of Grant Detail. */}
-            {paymentRequestAlerts.length > 0 && (
-              <div id="grant-payment-request-alerts">
-                <PaymentRequestAlertCards items={paymentRequestAlerts} />
-              </div>
-            )}
-            <GrantDetailTabs grantId={selected.id} tab={tab} query={tabQuery} />
-            <GrantDetailTabPanel tab={tab} assignments={assignments} selectedUpdatedAt={selectedUpdatedAt} />
-          </div>
-          {railPanel}
-        </div>
-      </main>
-    );
-  }
+  const gridGrantId = detail ? undefined : selected?.id;
+  const tabBase: Record<string, string> = detail ? { tab } : {};
+  const hiddenFields: Record<string, string> = detail ? { tab } : selected ? { grant: String(selected.id) } : {};
+  const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
+  const rowHref = (id: number): string => (detail ? grantDetailHref(id) : `/grants${queryFor(filters, id, pagingBase, keyword)}`);
+  const saveBack = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase }, keyword)}`;
+  const saveAsHref = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase, saveFilter: '1' }, keyword)}`;
+  const paymentAlertsNode = detail && selected && paymentRequestAlerts.length > 0 && renderers.paymentAlerts
+    ? renderers.paymentAlerts(paymentRequestAlerts)
+    : null;
   return (
     <main>
-      <div style={layoutStyle}>
-      <div style={mainStyle}>
-      {/* AB#ST-012, FR-GDP-01: Grant Detail titles the page with the FAIN and shows the header actions. */}
-      {detail && selected ? <GrantDetailHeader grant={selected} /> : <h1>Contacts - By Grant</h1>}
-      {/* AB#ST-015, criterion 1 (FR-GDP-04): payment request alert cards at the top of Grant Detail. */}
-      {detail && selected && paymentRequestAlerts.length > 0 && (
-        <div id="grant-payment-request-alerts">
-          <PaymentRequestAlertCards items={paymentRequestAlerts} />
-        </div>
-      )}
-      {/* AB#ST-013, criterion 1 (FR-GDP-02): Grant Information (default), Contacts and History tabs on Grant Detail. */}
-      {detail && selected && <GrantDetailTabs grantId={selected.id} tab={tab} query={tabQuery} />}
-      {/* AB#ST-014, criteria 1-2 (FR-GDP-03): the Grant Summary card on the Grant Information tab of Grant Detail. */}
-      {detail && selected && tab === 'info' && (
-        <GrantSummaryCard grant={selected} portfolio={portfolios[selected.id] ?? ''} lastUpdated={selectedUpdatedAt} />
-      )}
-      {/* AB#ST-008, criteria 1-2 (FR-GRT-01): the Grants metric tiles, with the 30-day trend on each alert tile. */}
-      {metricTiles && <GrantMetricTiles tiles={metricTiles} />}
-      {/* AB#ST-004, criterion 2 (BR-ALR-03): on Grant Detail the selected grant's alerts are shown as alert cards. */}
-      {detail && selected && selectedAlerts.length > 0 && (
-        <div id="grant-alerts">
-          <AlertCards alerts={selectedAlerts} />
-        </div>
-      )}
+      {paymentAlertsNode}
+      {!detail && metricTiles !== undefined && renderers.metricTiles ? renderers.metricTiles(metricTiles) : null}
+      <h1>{detail && selected ? selected.fain : 'Grants'}</h1>
       <GrantFilterForm
         filters={filters}
         action={basePath}
+        hiddenFields={hiddenFields}
         keyword={keyword}
         options={options}
         clearHref={`${basePath}?clear=1`}
-        refreshHref={`${basePath}${filterQuery}`}
+        refreshHref={`${basePath}${queryFor(filters, gridGrantId, pagingBase, keyword)}`}
         savedFilters={savedFilters}
         savedFilterHref={(next) => `${basePath}${savedFilterQuery(next, keyword)}`}
         manageHref="/saved-filters"
-        saveAsHref={`${basePath}${filterQuery}${filterQuery === '' ? '?' : '&'}saveFilter=1`}
+        saveAsHref={saveAsHref}
       />
-      {/* AB#ST-023, criteria 1-2 (FR-FLT-05): "Save filter" on Grant Detail saves the current filters under a name. */}
-      {/* AB#ST-019, FR-FLT-01: "Save Filters As…" opens the same dialog on the By Grant view (?saveFilter=1). */}
-      {((detail && selected) || saveOpen) && (
-        <SaveFilterForm returnTo={`${basePath}${filterQuery}`} notice={filterNotice} />
-      )}
-      {/* ST-011, ST-011-AC1 (FR-GRT-04): "Edit Assignment" above the grid is always offered on the Grants page. It opens the
-          assignment editor (FR-ASG-01) for the selected grant; the editor route itself enforces pam.feature.assignmentEdit
-          (FR-ASG-00) and the MGM rule. With no grant selected, the action stays visible and asks the user to select one. */}
-      {/* AB#ST-012, FR-GDP-01 / BR-GEN-08: on Grant Detail the Edit Grantor Assignment action is in the header (MGM grants only,
-          and only while pam.feature.assignmentEdit is on), so this grid link is not shown there. */}
-      {!(detail && selected) && (
-        <p>
-          <a id="grid-edit-assignment" href={selected ? `/grants/${selected.id}/edit-assignment` : `/grants${filterQuery}`}>
-            Edit Assignment
-          </a>
-          {!selected && <> Select a grant in the grid to edit its assignment.</>}
-        </p>
-      )}
+      {saveOpen && <SaveFilterDialog returnTo={saveBack} notice={filterNotice} />}
+      {filterNotice === 'saved' && <p role="status">Filter saved.</p>}
       <GrantsGrid
-        caption="Grants that are not closed"
+        caption="Grants"
         grants={shown}
         selectedId={selected?.id}
-        rowHref={(id) => `/grants${queryFor(filters, id, base, keyword)}`}
+        rowHref={rowHref}
         columns={columns}
         portfolios={portfolios}
         assignmentsByGrant={assignmentsByGrant}
         alertsByGrant={alertsByGrant}
+        renderAlerts={renderers.alerts}
       />
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
-      {paging && (
-        <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />
-      )}
-      {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid. */}
-      <GridColumnsPicker query={query} checked={columnPicker?.checked} error={columnPicker?.error} />
-      {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the rows that match the search and filters (every page). */}
+      {paging && <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />}
+      {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid (the grid's own saved choice). */}
+      <GridColumnsPicker
+        path={detail ? '/grants' : basePath}
+        query={queryFor(filters, detail ? undefined : selected?.id, pagingBase, keyword)}
+        checked={columnPicker?.checked}
+        error={columnPicker?.error}
+      />
+      {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the grants that match the filters. */}
       <p>
         <a
           id="grid-export"
@@ -936,18 +807,47 @@ export function ContactsByGrant({
           <span aria-hidden="true">&#x2B07;</span> Export
         </a>
       </p>
-      {selected && (
+      {!detail && selected && (
         <AssignmentsPanel
           selected={selected}
           assignments={assignments}
           selectedUpdatedAt={selectedUpdatedAt}
-          closeHref={`/grants${queryFor(filters, undefined, base, keyword)}`}
-          showActions={!(detail && selected)}
+          closeHref={`/grants${queryFor(filters, undefined, pagingBase, keyword)}`}
         />
       )}
-      </div>
-      {railPanel}
-      </div>
+      {detail && selected && (
+        <section aria-labelledby="grant-detail-title" id="grant-detail">
+          <h2 id="grant-detail-title">Grant Detail - {selected.fain}</h2>
+          {/* AB#ST-007, criterion 2: the Last Updated date of the grant record. */}
+          <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
+          <p>
+            <GrantActionLinks grant={selected} />
+          </p>
+          {/* AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. */}
+          <nav aria-label="Grant Detail tabs">
+            <ul>
+              {GRANT_DETAIL_TABS.map((t) => (
+                <li key={t.key}>
+                  <a href={`/grants/${selected.id}?tab=${t.key}`} aria-current={tab === t.key ? 'page' : undefined}>{t.label}</a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <div style={RAIL_LAYOUT_STYLE}>
+            <div style={RAIL_MAIN_STYLE}>
+              {tab === 'info' && (
+                <FfrReportsSection
+                  grantId={selected.id}
+                  reports={ffrReports}
+                  showAll={ffrShowAll}
+                  renderAlerts={renderers.alerts}
+                />
+              )}
+            </div>
+            {rail !== undefined && renderers.rail ? renderers.rail(rail, assignments) : null}
+          </div>
+        </section>
+      )}
     </main>
   );
 }

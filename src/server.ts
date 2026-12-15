@@ -4,6 +4,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
 import { ContactsByGrant, gridCellText, matchesGrantKeyword, parseGrantDetailTab, queryFor, savedFilterQuery } from './ContactsByGrant';
+import type { GrantViewRenderers } from './ContactsByGrant';
+import { GrantMetricTiles } from './GrantMetricTiles';
 import { grantMetricTiles } from './grantMetricTiles';
 import { SavedFiltersPage } from './SavedFilters';
 import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridColumnKeysFor, gridIdForPath, parseGridColumnKeys, pickerChecked } from './gridColumns';
@@ -27,7 +29,7 @@ import { ContactStore,validateContact, validateRecipientContact } from './contac
 import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters } from './contactStore';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_FILTER_GRID } from './contactStore';
 import { GroupRecordPage } from './GroupRecordPage';
-import { GRANT_ACTIVITY_LIMIT } from './GrantDetailRightRail';
+import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from './GrantDetailRightRail';
 import type { GrantRailData } from './GrantDetailRightRail';
 import { SentEmailView } from './SentEmailView';
 import { grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref } from './RecordLinks';
@@ -41,10 +43,10 @@ import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
-import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, QUEUE_SORT_KEYS, defaultQueueTab, parseQueueTab, queueExportTable, queueRowsFor, sortQueueRows } from './PaymentRequestsQueue';
+import { AlertBadges, PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, QUEUE_SORT_KEYS, defaultQueueTab, parseQueueTab, queueExportTable, queueRowsFor, sortQueueRows } from './PaymentRequestsQueue';
 import type { QueueFilters, QueueSortKey } from './PaymentRequestsQueue';
 import { LOAD_MORE_STEP, Pager, defaultPageSize, gridPaging, parseLoadMoreShown, parsePage, parsePageSize } from './Pager';
-import { PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
+import { PaymentRequestAlertCards, PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
 import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
 import { DECISION_SOURCE_IN_APP, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
 import { extractAddress } from './mpaIntake';
@@ -553,6 +555,15 @@ function grantRailData(store: ContactStore, grant: GrantRow): GrantRailData {
     activity: store.listGrantActivity(grant.id, GRANT_ACTIVITY_LIMIT),
   };
 }
+
+// The pieces of the grant views that ContactsByGrant draws through render functions (see GrantViewRenderers): the alert
+// badges, payment request alert cards, metric tiles and the Grant Detail right rail.
+const GRANT_VIEW_RENDERERS: GrantViewRenderers = {
+  alerts: (alerts) => createElement(AlertBadges, { alerts }),
+  paymentAlerts: (items) => createElement(PaymentRequestAlertCards, { items }),
+  metricTiles: (tiles) => createElement(GrantMetricTiles, { tiles }),
+  rail: (rail, assignments) => createElement(GrantDetailRightRail, { rail, assignments }),
+};
 
 export function createServer(
   store: ContactStore,
@@ -1888,6 +1899,7 @@ export function createServer(
             metricTiles: grantMetricTiles(store.listGrants({}).map((g) => g.id), store.listActiveGrantAlerts()),
             // AB#ST-010, AC1: the Alerts column of each grant.
             alertsByGrant: grantAlertsByGrant(store),
+            renderers: GRANT_VIEW_RENDERERS,
           })
         );
         return send(200, htmlPage('Contacts By Grant', page, '/grants'));
@@ -2014,7 +2026,10 @@ export function createServer(
             tab: parseGrantDetailTab(url.searchParams.get('tab')),
             // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
             assignmentsByGrant: store.listAssignmentsByGrant(),
-            filterNotice: url.searchParams.get('saved') === '1' ? 'saved' : url.searchParams.get('saveError') === '1' ? 'saveError' : undefined,
+            filterNotice: url.searchParams.get('saved') === '1' ? 'saved' : url.searchParams.get('saveError') === '1' ? 'saveError' : url.searchParams.get('saveError') === 'duplicate' ? 'duplicate' : undefined,
+            // AB#ST-019, FR-FLT-01: the "Save Filters As…" dialog opens from Grant Detail too (?saveFilter=1, or after a refused save).
+            saveOpen: url.searchParams.get('saveFilter') === '1' || url.searchParams.has('saveError'),
+            renderers: GRANT_VIEW_RENDERERS,
             // AB#ST-010, AC1: the Alerts column of each grant.
             alertsByGrant: grantAlertsByGrant(store),
             // AB#ST-015, criterion 1 (FR-GDP-04, ROLE ALL_USERS): payment request alert cards at the top of Grant Detail, shown to every
@@ -2022,6 +2037,9 @@ export function createServer(
             paymentRequestAlerts: paymentRequestAlertCardsFor(store, selected.fain),
             // AB#ST-016, criteria 1-3 (FR-GDP-05): the right rail (alerts, recipient and UEI details, recent activity).
             rail: grantRailData(store, selected),
+            // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the grant; the "All" toggle (?ffr=all) adds the past ones.
+            ffrShowAll: url.searchParams.get('ffr') === 'all',
+            ffrReports: store.listFfrReports(selected.id, url.searchParams.get('ffr') === 'all'),
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));

@@ -584,6 +584,20 @@ export interface GrantProgressCounts {
   ueisRenewed: number;
 }
 
+// AB#ST-018, FR-GDP-07: one SF-425 report of a grant as shown on the Grant Information grid.
+export interface FfrReportView {
+  documentNumber: string;
+  reportingPeriod: string;
+  frequency: string;
+  dueDate: string;
+  submitted: boolean;
+  submitDate: string;
+  agencyReviewDate: string;
+  status: string;
+  // Active alerts recorded on the report's document number.
+  alerts: string[];
+}
+
 // AB#ST-016, criterion 3: a grant history event with the id of its sent email (0 when none).
 export interface GrantActivityEntry extends EventLogEntry {
   emailId: number;
@@ -822,6 +836,14 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS grant_ffr_report (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL, reporting_period TEXT NOT NULL DEFAULT '', reporting_frequency TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL DEFAULT '', submitted INTEGER NOT NULL DEFAULT 0)"
     );
+    // AB#ST-018, FR-GDP-07: the Submit Date, Agency Review Date and Status of an SF-425 report, added for existing databases;
+    // empty when not recorded.
+    const frcols = this.db.prepare('PRAGMA table_info(grant_ffr_report)').all() as unknown as { name: string }[];
+    for (const col of ['submit_date', 'agency_review_date', 'status']) {
+      if (!frcols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE grant_ffr_report ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
     // ST-017 AC1: event log for grants, recipients and payment requests.
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, record_type TEXT NOT NULL, record_id TEXT NOT NULL, event_type_id INTEGER NOT NULL, event_type TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT 'System', old_value TEXT NOT NULL DEFAULT '', new_value TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
@@ -1871,10 +1893,44 @@ export class ContactStore {
       .run(grantId, documentNumber.trim(), budgetStart.trim(), budgetEnd.trim());
   }
 
-  addFfrReport(grantId: number, r: { documentNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string; submitted?: boolean }): void {
+  addFfrReport(grantId: number, r: {
+    documentNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string; submitted?: boolean;
+    submitDate?: string; agencyReviewDate?: string; status?: string;
+  }): void {
     this.db
-      .prepare('INSERT INTO grant_ffr_report (grant_id, document_number, reporting_period, reporting_frequency, due_date, submitted) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(grantId, r.documentNumber.trim(), r.reportingPeriod.trim(), r.reportingFrequency.trim(), r.dueDate.trim(), r.submitted ? 1 : 0);
+      .prepare('INSERT INTO grant_ffr_report (grant_id, document_number, reporting_period, reporting_frequency, due_date, submitted, submit_date, agency_review_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(grantId, r.documentNumber.trim(), r.reportingPeriod.trim(), r.reportingFrequency.trim(), r.dueDate.trim(), r.submitted ? 1 : 0,
+        (r.submitDate ?? '').trim(), (r.agencyReviewDate ?? '').trim(), (r.status ?? '').trim());
+  }
+
+  // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of a grant for the Grant Information grid. Open reports are the ones
+  // not yet submitted; includeAll (the "All" toggle) adds the past (submitted) reports. Each report carries the active alerts
+  // recorded on its document number. Parameterized; the grant id is a bound value.
+  listFfrReports(grantId: number, includeAll = false): FfrReportView[] {
+    const rows = this.db
+      .prepare(
+        `SELECT document_number AS documentNumber, reporting_period AS reportingPeriod, reporting_frequency AS frequency,
+                due_date AS dueDate, submitted, submit_date AS submitDate, agency_review_date AS agencyReviewDate, status
+         FROM grant_ffr_report WHERE grant_id = ? AND (? = 1 OR submitted = 0) ORDER BY due_date, id`
+      )
+      .all(grantId, includeAll ? 1 : 0) as unknown as {
+        documentNumber: string; reportingPeriod: string; frequency: string; dueDate: string; submitted: number;
+        submitDate: string; agencyReviewDate: string; status: string;
+      }[];
+    const alertRows = this.db
+      .prepare("SELECT alert_type AS alert, document_number AS documentNumber FROM grant_alert WHERE grant_id = ? AND active = 1 AND document_number <> '' ORDER BY id")
+      .all(grantId) as unknown as { alert: string; documentNumber: string }[];
+    return rows.map((r) => ({
+      documentNumber: String(r.documentNumber ?? ''),
+      reportingPeriod: String(r.reportingPeriod ?? ''),
+      frequency: String(r.frequency ?? ''),
+      dueDate: String(r.dueDate ?? ''),
+      submitted: Number(r.submitted) === 1,
+      submitDate: String(r.submitDate ?? ''),
+      agencyReviewDate: String(r.agencyReviewDate ?? ''),
+      status: String(r.status ?? ''),
+      alerts: [...new Set(alertRows.filter((a) => a.documentNumber === r.documentNumber).map((a) => a.alert))],
+    }));
   }
 
   // ST-009 AC5: active templates whose alert type matches an active alert on the grant.
