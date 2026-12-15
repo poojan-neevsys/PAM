@@ -747,6 +747,28 @@ function parseSavedFilterValues(raw: string): GrantFilters {
   return out;
 }
 
+// AB#ST-010, criterion 1 (NFR-AUD-02): an attachment of a sent email, stored with the email record.
+export interface SentEmailAttachment {
+  filename: string;
+  contentType: string;
+  content: Uint8Array;
+}
+
+// AB#ST-010, criterion 1 (NFR-AUD-02): a payment request email as logged (full text, HTML part and attachments).
+export interface PaymentRequestEmailLog {
+  senderName: string;
+  senderEmail: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  // The HTML part of the email (empty when none).
+  html?: string;
+  templateType: string;
+  testMode: boolean;
+  attachments?: SentEmailAttachment[];
+}
+
 // Contacts are saved to the PAM database (sqlite) with parameterized queries.
 export class ContactStore {
   private db: DatabaseSync;
@@ -964,6 +986,10 @@ export class ContactStore {
     if (!ecols.some((c) => c.name === 'body')) {
       this.db.exec("ALTER TABLE pam_email_sent ADD COLUMN body TEXT NOT NULL DEFAULT ''");
     }
+    // AB#ST-010, criterion 1 (NFR-AUD-02): the HTML part of a sent email is stored with its plain-text body (empty when none).
+    if (!ecols.some((c) => c.name === 'body_html')) {
+      this.db.exec("ALTER TABLE pam_email_sent ADD COLUMN body_html TEXT NOT NULL DEFAULT ''");
+    }
     // ST-012 (Emails tab): the Request ID of a payment request email (routing emails), empty for other emails.
     if (!ecols.some((c) => c.name === 'payment_request_ref')) {
       this.db.exec("ALTER TABLE pam_email_sent ADD COLUMN payment_request_ref TEXT NOT NULL DEFAULT ''");
@@ -987,6 +1013,10 @@ export class ContactStore {
       .run();
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS pam_email_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)"
+    );
+    // AB#ST-010, criterion 1 (NFR-AUD-02): the attachments of a sent email (filename, content type and bytes), kept with its record.
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS pam_email_sent_attachment (id INTEGER PRIMARY KEY AUTOINCREMENT, email_sent_id INTEGER NOT NULL REFERENCES pam_email_sent(id), file_name TEXT NOT NULL, content_type TEXT NOT NULL DEFAULT '', size_bytes INTEGER NOT NULL DEFAULT 0, content BLOB NOT NULL)"
     );
     // AB#ST-015, criteria 2-3 (FR-GRID-05): the grid columns each user chose for a grid (PAM_USER_GRID_PREFERENCE).
     this.db.exec(
@@ -1400,6 +1430,8 @@ export class ContactStore {
     bcc: string;
     subject: string;
     body?: string;
+    // AB#ST-010, criterion 1: the HTML part of the email, when it has one.
+    html?: string;
     templateType: string;
     testMode: boolean;
     sentAt?: string;
@@ -1442,7 +1474,16 @@ export class ContactStore {
         | { payload: string }
         | undefined;
       if (row) {
-        this.writeEmailAudit(JSON.parse(row.payload));
+        const payload = JSON.parse(row.payload);
+        if (payload.kind === 'paymentRequest') {
+          // AB#ST-010, criterion 1: a payment request email is completed with its attachments and history event.
+          const attachments = ((payload.attachments ?? []) as { filename: string; contentType: string; contentBase64: string }[]).map(
+            (a) => ({ filename: a.filename, contentType: a.contentType, content: Buffer.from(a.contentBase64, 'base64') })
+          );
+          this.insertPaymentRequestEmail(payload.ref, payload, payload.actor ?? '', payload.sentAt, attachments);
+        } else {
+          this.writeEmailAudit(payload);
+        }
         this.db.prepare('DELETE FROM pam_email_outbox WHERE id = ?').run(id);
       }
       this.db.exec('COMMIT');
@@ -1477,6 +1518,8 @@ export class ContactStore {
     bcc: string;
     subject: string;
     body?: string;
+    // AB#ST-010, criterion 1: the HTML part of the email, when it has one.
+    html?: string;
     templateType: string;
     testMode: boolean;
     sentAt?: string;
@@ -1490,11 +1533,11 @@ export class ContactStore {
       // ST-028 / BR-EML-03, criterion 1: sender, to, cc, bcc, subject, body, time, grant/recipient, template type.
       const sent = this.db
         .prepare(
-          `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, template_type, test_mode, sent_at, payment_request_ref)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, body_html, template_type, test_mode, sent_at, payment_request_ref)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(e.grantIds.length === 1 ? e.grantIds[0] : null, e.recipient, e.senderName, e.senderEmail, e.to, e.cc, e.bcc,
-          e.subject, e.body ?? '', e.templateType, e.testMode ? 1 : 0, now, e.paymentRequestRef ?? '');
+          e.subject, e.body ?? '', e.html ?? '', e.templateType, e.testMode ? 1 : 0, now, e.paymentRequestRef ?? '');
       // AB#ST-016, criterion 3: the sent email's id is kept on its grant Sent Email events (the "View Email" link).
       const emailId = Number(sent.lastInsertRowid);
       // ST-017 AC1: Sent Email is stored in the event log for each grant (and its recipient).
@@ -2001,11 +2044,7 @@ export class ContactStore {
   // ST-012 AC4: logs an email PAM sent for a payment request (routing assignment or dead-letter email).
   // AB#ST-009, criterion 1 (NFR-AUD-01): the log row and a "Sent Email" history event on the request are written in one
   // transaction, with the acting user (empty means "System"), the time, the subject as the new value and the sent email id.
-  recordPaymentRequestEmailSent(
-    requestId: number,
-    e: { senderName: string; senderEmail: string; to: string[]; cc: string[]; subject: string; body: string; templateType: string; testMode: boolean },
-    actor: string = ''
-  ): void {
+  recordPaymentRequestEmailSent(requestId: number, e: PaymentRequestEmailLog, actor: string = ''): void {
     const row = this.db
       .prepare('SELECT REQUEST_REF AS ref FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?')
       .get(requestId) as unknown as { ref: string | null } | undefined;
@@ -2013,19 +2052,74 @@ export class ContactStore {
     const sentAt = new Date().toISOString();
     this.db.exec('BEGIN');
     try {
-      const sent = this.db
-        .prepare(
-          `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, template_type, test_mode, sent_at, payment_request_ref)
-           VALUES (NULL, '', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
-        )
-        .run(e.senderName, e.senderEmail, e.to.join('; '), e.cc.join('; '), e.subject, e.body, e.templateType,
-          e.testMode ? 1 : 0, sentAt, row.ref);
-      this.recordPaymentRequestSentEvent(row.ref, Number(sent.lastInsertRowid), actor, e.subject, e.templateType);
+      this.insertPaymentRequestEmail(row.ref, e, actor, sentAt, e.attachments ?? []);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  // AB#ST-010, criterion 1 (NFR-AUD-02) with ST-028 / BR-EML-03, criterion 1: the outbox entry of a payment request email, written
+  // BEFORE the email is sent. It holds the full email and its attachments. completeEmailAudit writes the log row once the send
+  // has succeeded; a failed send removes the entry (abandonEmailAudit). Returns the outbox id.
+  beginPaymentRequestEmailAudit(requestId: number, e: PaymentRequestEmailLog, actor: string = ''): number {
+    const row = this.db
+      .prepare('SELECT REQUEST_REF AS ref FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?')
+      .get(requestId) as unknown as { ref: string | null } | undefined;
+    if (!row || !row.ref) throw new Error('Payment request not found.');
+    const now = new Date().toISOString();
+    const payload = {
+      kind: 'paymentRequest',
+      ref: row.ref,
+      senderName: e.senderName,
+      senderEmail: e.senderEmail,
+      to: e.to,
+      cc: e.cc,
+      subject: e.subject,
+      body: e.body,
+      html: e.html ?? '',
+      templateType: e.templateType,
+      testMode: e.testMode,
+      actor,
+      sentAt: now,
+      attachments: (e.attachments ?? []).map((a) => ({
+        filename: a.filename,
+        contentType: a.contentType,
+        contentBase64: Buffer.from(a.content).toString('base64'),
+      })),
+    };
+    const r = this.db
+      .prepare("INSERT INTO pam_email_outbox (payload, state, created_at) VALUES (?, 'pending', ?)")
+      .run(JSON.stringify(payload), now);
+    return Number(r.lastInsertRowid);
+  }
+
+  // Writes the log row of a payment request email, its attachments and its "Sent Email" history event. Runs inside the
+  // caller's transaction.
+  private insertPaymentRequestEmail(
+    ref: string,
+    e: PaymentRequestEmailLog,
+    actor: string,
+    sentAt: string,
+    attachments: SentEmailAttachment[]
+  ): void {
+    const sent = this.db
+      .prepare(
+        `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, body_html, template_type, test_mode, sent_at, payment_request_ref)
+         VALUES (NULL, '', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(e.senderName, e.senderEmail, e.to.join('; '), e.cc.join('; '), e.subject, e.body, e.html ?? '', e.templateType,
+        e.testMode ? 1 : 0, sentAt, ref);
+    const emailId = Number(sent.lastInsertRowid);
+    // AB#ST-010, criterion 1 (NFR-AUD-02): each attachment is kept with the sent email (filename, content type and bytes).
+    const insertAttachment = this.db.prepare(
+      'INSERT INTO pam_email_sent_attachment (email_sent_id, file_name, content_type, size_bytes, content) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (const a of attachments) {
+      insertAttachment.run(emailId, a.filename, a.contentType, a.content.byteLength, a.content);
+    }
+    this.recordPaymentRequestSentEvent(ref, emailId, actor, e.subject, e.templateType);
   }
 
   // AB#ST-009, criterion 1 (NFR-AUD-01) / AB#ST-012 AC4: a "Sent Email" event on a payment request (record = its Request ID).
