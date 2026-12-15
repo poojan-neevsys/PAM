@@ -172,6 +172,41 @@ function DailyUsageChart({ daily }: { daily: DailyUsage[] }) {
   );
 }
 
+// AB#ST-007, criterion 1 (FR-MGT-07): the 6-month trend of the User Metrics view (logins and distinct users per day, and the
+// monthly counts). Read-only; used by User Metrics and by the user part of Combined Metrics.
+export function UserMetricsSummary({ data }: { data: UserMetricsData }) {
+  return (
+    <section className="card" aria-labelledby="um-trend-h">
+      <h2 id="um-trend-h">6-month trend</h2>
+      <DailyUsageChart daily={data.daily} />
+      <TrendChartPeriod audience="management" />
+      <table>
+        <caption>Logins, interactions, page visits and record visits per month</caption>
+        <thead>
+          <tr>
+            <th scope="col">Month</th>
+            <th scope="col">Logins</th>
+            <th scope="col">Interactions</th>
+            <th scope="col">Page visits</th>
+            <th scope="col">Record visits</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.monthly.map((m) => (
+            <tr key={m.month}>
+              <th scope="row">{m.month}</th>
+              <td>{m.logins}</td>
+              <td>{m.interactions}</td>
+              <td>{m.pageVisits}</td>
+              <td>{m.recordVisits}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 // AB#ST-002, criteria 1-2: the User Metrics page. Read-only; administrators only (route policy in server.ts).
 // AB#ST-005, criteria 2-3: one filter of the User Activity grid as a select; the first choice shows every value.
 function ActivityFilterSelect({
@@ -204,7 +239,8 @@ function ActivityFilterSelect({
 
 // AB#ST-002, criteria 1-2: the page's props. accountFilters are the User Accounts grid's Status and Username filters.
 // AB#ST-005, criteria 2-3: activityFilters are the User Activity grid's filters and search.
-export function UserMetricsPage({
+// AB#ST-007, criterion 1 (FR-MGT-07): the complete User Metrics view without the page wrapper, so Combined Metrics can embed it.
+export function UserMetricsView({
   data,
   tab,
   path,
@@ -234,36 +270,8 @@ export function UserMetricsPage({
   const loginUsernames = userLoginUsernames(loginRows);
   const shownLoginRows = filterUserLoginRows(loginRows, loginFilters);
   return (
-    <main>
-      <h1>User Metrics</h1>
-      <section className="card" aria-labelledby="um-trend-h">
-        <h2 id="um-trend-h">6-month trend</h2>
-        <DailyUsageChart daily={data.daily} />
-        <TrendChartPeriod audience="management" />
-        <table>
-          <caption>Logins, interactions, page visits and record visits per month</caption>
-          <thead>
-            <tr>
-              <th scope="col">Month</th>
-              <th scope="col">Logins</th>
-              <th scope="col">Interactions</th>
-              <th scope="col">Page visits</th>
-              <th scope="col">Record visits</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.monthly.map((m) => (
-              <tr key={m.month}>
-                <th scope="row">{m.month}</th>
-                <td>{m.logins}</td>
-                <td>{m.interactions}</td>
-                <td>{m.pageVisits}</td>
-                <td>{m.recordVisits}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+    <>
+      <UserMetricsSummary data={data} />
       <nav aria-label="User Metrics views" className="view-tabs">
         {USER_METRICS_TABS.map((t) => (
           <a
@@ -619,6 +627,16 @@ export function UserMetricsPage({
           </div>
         </section>
       ) : null}
+    </>
+  );
+}
+
+// AB#ST-002, criteria 1-2: the User Metrics page (its heading and the view).
+export function UserMetricsPage(props: Parameters<typeof UserMetricsView>[0]) {
+  return (
+    <main>
+      <h1>User Metrics</h1>
+      <UserMetricsView {...props} />
     </main>
   );
 }

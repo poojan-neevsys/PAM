@@ -85,7 +85,8 @@ function AlertMetricTrendChart({ series, days }: { series: AlertMetricSeries[]; 
 }
 
 // AB#ST-001, FR-MGT-01 (criteria 1-3): the Alert Metrics view. `rows` is the current page of the filtered grid; `total` is the
-// number of filtered rows. Read-only; every value is rendered as text.
+// number of filtered rows. Read-only; every value is rendered as text. `embedded` renders it as a section (with an h2) inside
+// another page, such as Combined Metrics (AB#ST-007), instead of a page of its own.
 export function AlertMetricsPage({
   rows,
   total,
@@ -95,6 +96,7 @@ export function AlertMetricsPage({
   days,
   paging,
   path,
+  embedded = false,
 }: {
   rows: AlertMetricRow[];
   total: number;
@@ -104,10 +106,12 @@ export function AlertMetricsPage({
   days: string[];
   paging: GridPaging;
   path: string;
+  embedded?: boolean;
 }) {
+  const Root = embedded ? 'section' : 'main';
   return (
-    <main>
-      <h1>Alert Metrics</h1>
+    <Root aria-labelledby="am-page-h">
+      {embedded ? <h2 id="am-page-h">Alert Metrics</h2> : <h1 id="am-page-h">Alert Metrics</h1>}
       <section className="card" aria-labelledby="am-trend-h">
         <h2 id="am-trend-h">6-month trend</h2>
         <AlertMetricTrendChart series={series} days={days} />
@@ -175,6 +179,6 @@ export function AlertMetricsPage({
           <Pager idPrefix="am" label="Alert Metrics pages" total={total} {...paging} />
         </>
       )}
-    </main>
+    </Root>
   );
 }
