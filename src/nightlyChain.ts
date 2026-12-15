@@ -178,6 +178,24 @@ export interface NightlyChainOptions {
   waitUntil?: (dueAt: Date) => Promise<void>;
 }
 
+// Runs one step, logs its row in UPV2_LOG_DATASYNC and returns whether it succeeded.
+async function runStepAndLog(dbPath: string, step: NightlyChainStep, clock: () => Date): Promise<boolean> {
+  const start = clock();
+  let success = false;
+  let counts: object | null = null;
+  try {
+    if (!step.run) throw new Error('Job has no implementation.');
+    counts = await step.run(dbPath);
+    success = true;
+  } catch {
+    // The error text is not logged: it can contain database or mail details.
+    success = false;
+    counts = null;
+  }
+  writeLogRow(dbPath, step, success, counts, start, clock());
+  return success;
+}
+
 // AB#ST-015, criteria 1-2: runs the steps in order, waits for each scheduled time when options.waitUntil is given, logs each
 // step, and stops at the first failure.
 export async function runNightlyChain(
@@ -191,23 +209,100 @@ export async function runNightlyChain(
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index];
     if (options.waitUntil && dueTimes) await options.waitUntil(dueTimes[index]);
-    const start = clock();
-    let success = false;
-    let counts: object | null = null;
-    try {
-      if (!step.run) throw new Error('Job has no implementation.');
-      counts = await step.run(dbPath);
-      success = true;
-    } catch {
-      // The error text is not logged: it can contain database or mail details.
-      success = false;
-      counts = null;
-    }
-    writeLogRow(dbPath, step, success, counts, start, clock());
+    const success = await runStepAndLog(dbPath, step, clock);
     if (!success) return { completed, failedJob: step.code };
     completed.push(step.code);
   }
   return { completed, failedJob: null };
+}
+
+// AB#ST-016, criterion 2 (FR-ADM-04): the job codes of the nightly chain (the only jobs an administrator can re-run).
+export function isNightlyJobCode(code: string): boolean {
+  return NIGHTLY_CHAIN_STEPS.some((step) => step.code === code);
+}
+
+// AB#ST-016, criterion 2 (FR-ADM-04): re-runs one job of the nightly chain on its own, logs the run in UPV2_LOG_DATASYNC and
+// returns whether it succeeded. Throws when the code is not a job of the chain.
+export async function rerunNightlyJob(dbPath: string, code: string, clock: () => Date = () => new Date()): Promise<boolean> {
+  const step = NIGHTLY_CHAIN_STEPS.find((s) => s.code === code);
+  if (!step) throw new Error('Unknown job.');
+  return runStepAndLog(dbPath, step, clock);
+}
+
+export interface JobLastRun {
+  startedAt: string;
+  endedAt: string;
+  success: boolean;
+  // The counts the job logged; null when none were logged.
+  counts: Record<string, unknown> | null;
+  // AB#ST-016, criterion 1 (FR-ADM-04): the records written, taken from the logged counts key "recordsWritten". Null when the
+  // job did not log a records-written count. Other counts are not records written and are not shown as such.
+  recordsWritten: number | null;
+}
+
+// AB#ST-016, criterion 1: the records-written value of a logged count set (a non-negative whole number), or null.
+function recordsWrittenOf(counts: Record<string, unknown> | null): number | null {
+  const value = counts === null ? undefined : counts.recordsWritten;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+export interface NightlyJobStatus {
+  code: string;
+  name: string;
+  scheduledAt: string;
+  // undefined when the job has no run in UPV2_LOG_DATASYNC yet.
+  lastRun: JobLastRun | undefined;
+}
+
+function parseCounts(raw: string | null): Record<string, unknown> | null {
+  if (raw === null) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+// AB#ST-016, criterion 1 (FR-ADM-04): every job of the nightly chain with its latest run in UPV2_LOG_DATASYNC (start, end, success
+// flag and counts). The latest run is the row with the highest ID for the job code.
+export function readLastJobRuns(dbPath: string, steps: readonly NightlyChainStep[] = NIGHTLY_CHAIN_STEPS): NightlyJobStatus[] {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureDataSyncLogSchema(db);
+    const rows = db
+      .prepare(
+        `SELECT l.JOB_CODE AS code, l.SUCCESS AS success, l.COUNTS AS counts, l.START_TIME AS startTime, l.END_TIME AS endTime
+         FROM UPV2_LOG_DATASYNC l
+         WHERE l.ID = (SELECT MAX(x.ID) FROM UPV2_LOG_DATASYNC x WHERE x.JOB_CODE = l.JOB_CODE)`
+      )
+      .all() as unknown as {
+      code: string;
+      success: number;
+      counts: string | null;
+      startTime: string;
+      endTime: string;
+    }[];
+    const latest = new Map<string, JobLastRun>();
+    for (const r of rows) {
+      const counts = parseCounts(r.counts === null ? null : String(r.counts));
+      latest.set(String(r.code), {
+        startedAt: String(r.startTime),
+        endedAt: String(r.endTime),
+        success: Number(r.success) === 1,
+        counts,
+        recordsWritten: recordsWrittenOf(counts),
+      });
+    }
+    return steps.map((step) => ({
+      code: step.code,
+      name: step.name,
+      scheduledAt: step.scheduledAt,
+      lastRun: latest.get(step.code),
+    }));
+  } finally {
+    db.close();
+  }
 }
 
 const IDENTIFIER = /^[A-Z][A-Z0-9_]*$/;
