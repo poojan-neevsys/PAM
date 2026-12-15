@@ -4,7 +4,7 @@ import { ensureMpaIntakeSchema } from './mpaIntake';
 import { isActiveAssignment, parseRoles } from './contactStore';
 import { isActiveDocument, remainingAmount } from './financialSummary';
 import { sf425ReportTileCounts } from './alertCatalogue';
-import { daysSinceReceived } from './postAwardAmendments';
+import { daysSinceReceived, isClosedGrantStatus } from './postAwardAmendments';
 
 // AB#ST-012 (FR-ALR-01, PF-09): the nightly alert refresh. After the nightly load every alert is recalculated, the
 // active alerts are stored in GMPA_ALERT (one row per alert on a grant, document number, SF-425 report, application or
@@ -553,6 +553,61 @@ export function nccPastEndCandidates(
   return [...out.values()];
 }
 
+// AB#ST-031, criteria 1 (BR-ALR-50a): PAA Open / NCC Open. An open application (status Open) on a grant that is not CLOSED, that has
+// none of the other alerts for its type. The other PAA alerts are PAA Active 45+ Days, PAA Active 1+ Year and PAA Past End Date; the
+// other NCC alerts are NCC 90 Days Until Close, NCC 30 Days Until Close and NCC Past End Date. One candidate per application number.
+// Assumption: the open status is the stored status "Open" (as the former Open Application rule), compared after trimming.
+interface OpenApplicationRow {
+  applicationNumber: string;
+  fain: string;
+  status: string;
+  grantStatus: string | null;
+}
+
+// The open applications with no other alert (the other alerts are given as candidates of the same type).
+function openApplicationCandidates(rows: readonly OpenApplicationRow[], otherAlerts: readonly AlertCandidate[]): AlertCandidate[] {
+  const otherApps = new Set(otherAlerts.map((c) => c.subjectKey));
+  const out = new Map<string, AlertCandidate>();
+  for (const r of rows) {
+    const app = String(r.applicationNumber ?? '').trim();
+    if (app === '' || out.has(app) || otherApps.has(app)) continue;
+    if (String(r.status ?? '').trim() !== 'Open') continue;
+    if (isClosedGrantStatus(r.grantStatus)) continue;
+    out.set(app, { subjectKey: app, grantFain: r.fain });
+  }
+  return [...out.values()];
+}
+
+// AB#ST-031, criterion 1 (BR-ALR-50a): PAA Open. The PAA Active rules exclude CLOSED grants; PAA Past End Date does not.
+export interface PaaOpenRow extends PaaActiveRow, PaaPastEndRow {}
+
+export function paaOpenCandidates(rows: readonly PaaOpenRow[], today: string): AlertCandidate[] {
+  const notClosed = rows.filter((r) => !isClosedGrantStatus(r.grantStatus));
+  const others = [
+    ...paaActive45Candidates(notClosed, today),
+    ...paaActive1YearCandidates(notClosed, today),
+    ...paaPastEndCandidates(rows, today),
+  ];
+  return openApplicationCandidates(rows, others);
+}
+
+// AB#ST-031, criterion 1 (BR-ALR-50a): NCC Open. The NCC Days Until Close rules exclude CLOSED grants; NCC Past End Date does not.
+export interface NccOpenRow extends NccPastEndRow {}
+
+export function nccOpenCandidates(
+  nccs: readonly NccOpenRow[],
+  budgets: readonly CarryoverBudgetRow[],
+  today: string
+): AlertCandidate[] {
+  const notClosed = nccs.filter((n) => !isClosedGrantStatus(n.grantStatus));
+  const others = [
+    ...ncc90DaysCandidates(notClosed, budgets, today),
+    ...ncc30DaysCandidates(notClosed, budgets, today),
+    ...nccPastEndCandidates(nccs, budgets, today),
+  ];
+  return openApplicationCandidates(nccs, others);
+}
+
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
 export const ALERT_RULES: readonly AlertRule[] = [
   {
@@ -628,24 +683,47 @@ export const ALERT_RULES: readonly AlertRule[] = [
          GROUP BY g.fain, f.fy ORDER BY g.fain, f.fy`
       ).map((r) => ({ subjectKey: `${r.fain} FY${r.fy}`, grantFain: r.fain })),
   },
-  // AB#ST-012, criterion 1: application alert for an open Post-Award Amendment or Non-Competing Continuation.
-  // AB#ST-017, criterion 3: applications on a CLOSED grant do not raise an alert.
+  // AB#ST-031, criterion 1 (BR-ALR-50a): PAA Open on an open Post-Award Amendment that has none of the other PAA alerts
+  // (see paaOpenCandidates). Stored on the application number. Applications on a CLOSED grant do not raise it (AB#ST-017, criterion 3).
   {
-    code: 'APPLICATION_OPEN',
-    name: 'Open Application',
+    code: 'PAA_OPEN',
+    name: 'PAA Open',
     subjectKind: 'APPLICATION',
-    evaluate: (db) =>
-      selectAll<{ applicationNumber: string; fain: string }>(
-        db,
-        `SELECT p.application_number AS applicationNumber, g.fain AS fain FROM grant_paa p
-           JOIN grant_record g ON g.id = p.grant_id
-           WHERE p.status = 'Open' AND TRIM(p.application_number) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
-         UNION
-         SELECT n.application_number AS applicationNumber, g.fain AS fain FROM grant_ncc n
-           JOIN grant_record g ON g.id = n.grant_id
-           WHERE n.status = 'Open' AND TRIM(n.application_number) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
-         ORDER BY applicationNumber`
-      ).map((r) => ({ subjectKey: r.applicationNumber, grantFain: r.fain })),
+    evaluate: (db, now = new Date()) =>
+      paaOpenCandidates(
+        selectAll<PaaOpenRow>(
+          db,
+          `SELECT p.application_number AS applicationNumber, g.fain AS fain, p.date_received AS dateReceived, p.status AS status,
+                  g.status AS grantStatus, g.project_period_end AS projectEnd
+           FROM grant_paa p JOIN grant_record g ON g.id = p.grant_id
+           ORDER BY p.application_number`
+        ),
+        zonedDate(now)
+      ),
+  },
+  // AB#ST-031, criterion 1 (BR-ALR-50a): NCC Open on an open Non-Competing Continuation that has none of the other NCC alerts
+  // (see nccOpenCandidates). Stored on the application number.
+  {
+    code: 'NCC_OPEN',
+    name: 'NCC Open',
+    subjectKind: 'APPLICATION',
+    evaluate: (db, now = new Date()) =>
+      nccOpenCandidates(
+        selectAll<NccOpenRow>(
+          db,
+          `SELECT n.application_number AS applicationNumber, n.grant_id AS grantId, g.fain AS fain, n.status AS status,
+                  g.status AS grantStatus, g.project_period_end AS projectEnd
+           FROM grant_ncc n JOIN grant_record g ON g.id = n.grant_id
+           WHERE TRIM(n.application_number) <> ''
+           ORDER BY n.application_number`
+        ),
+        selectAll<CarryoverBudgetRow>(
+          db,
+          `SELECT grant_id AS grantId, document_number AS documentNumber, budget_start AS budgetStart, budget_end AS budgetEnd
+           FROM grant_document_budget WHERE TRIM(document_number) <> '' ORDER BY id`
+        ),
+        zonedDate(now)
+      ),
   },
   // AB#ST-025, criteria 1-2 (BR-ALR-44): PAA Active 45+ Days on a Post-Award Amendment (see paaActive45Candidates). The alert is
   // stored on the application number, so the Amendments report shows it with the amendment's alerts.
