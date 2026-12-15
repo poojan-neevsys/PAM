@@ -472,19 +472,48 @@ export function userLoginUsernames(rows: readonly UserLoginGridRow[]): string[] 
   return [...new Set(rows.map((r) => r.username).filter((u) => u !== ''))].sort((a, b) => a.localeCompare(b));
 }
 
-function ensureUserAccountSchema(db: DatabaseSync): void {
+// AB#ST-012: exported so the daily usage capture can read pam_user_account_group and pam_user_management_event.
+// pam_user_management_event is the durable log of user-management changes (written by recordUserAccount, read by the capture).
+export function ensureUserAccountSchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pam_user_account_group (
     user_email TEXT NOT NULL,
     license_group TEXT NOT NULL,
     status TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_email, license_group)
+  );
+  CREATE TABLE IF NOT EXISTS pam_user_management_event (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_email TEXT NOT NULL,
+    license_group TEXT NOT NULL,
+    change_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    occurred_at TEXT NOT NULL
   )`);
+}
+
+// AB#ST-012, criterion 1: the user-management changes of one user's memberships: a license group added, removed, or whose
+// account status changed. A group that is unchanged gives no change.
+function membershipChanges(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>
+): { group: string; type: 'added' | 'removed' | 'status_changed'; status: string }[] {
+  const changes: { group: string; type: 'added' | 'removed' | 'status_changed'; status: string }[] = [];
+  for (const [group, status] of after) {
+    const previous = before.get(group);
+    if (previous === undefined) changes.push({ group, type: 'added', status });
+    else if (previous !== status) changes.push({ group, type: 'status_changed', status });
+  }
+  for (const [group, status] of before) {
+    if (!after.has(group)) changes.push({ group, type: 'removed', status });
+  }
+  return changes;
 }
 
 // AB#ST-002, criterion 1 (BR-MET-02): records the account of a user at sign-in, once per license group the user belongs to.
 // The groups and the active flag come from the trusted SSO headers (server.ts). The rows of the user are replaced, so a group
-// the user no longer belongs to is removed. Every value is a bound parameter.
+// the user no longer belongs to is removed. AB#ST-012, criterion 1: each membership or status change is written to
+// pam_user_management_event in the same transaction as the membership rows. Every value is a bound parameter.
 export function recordUserAccount(dbPath: string, email: string, groups: string[], active: boolean, now: Date = new Date()): void {
   const userEmail = email.trim().toLowerCase().slice(0, 254);
   if (userEmail === '') return;
@@ -494,12 +523,34 @@ export function recordUserAccount(dbPath: string, email: string, groups: string[
   const db = new DatabaseSync(dbPath);
   try {
     ensureUserAccountSchema(db);
-    db.prepare('DELETE FROM pam_user_account_group WHERE user_email = ?').run(userEmail);
-    const insert = db.prepare(
-      'INSERT INTO pam_user_account_group (user_email, license_group, status, updated_at) VALUES (?, ?, ?, ?)'
-    );
-    for (const group of licenseGroups) {
-      insert.run(userEmail, group, status, now.toISOString());
+    db.exec('BEGIN');
+    try {
+      const before = new Map<string, string>();
+      const previousRows = db
+        .prepare('SELECT license_group AS licenseGroup, status FROM pam_user_account_group WHERE user_email = ?')
+        .all(userEmail) as unknown as { licenseGroup: string; status: string }[];
+      for (const r of previousRows) before.set(String(r.licenseGroup), String(r.status));
+
+      db.prepare('DELETE FROM pam_user_account_group WHERE user_email = ?').run(userEmail);
+      const insert = db.prepare(
+        'INSERT INTO pam_user_account_group (user_email, license_group, status, updated_at) VALUES (?, ?, ?, ?)'
+      );
+      for (const group of licenseGroups) {
+        insert.run(userEmail, group, status, now.toISOString());
+      }
+
+      // AB#ST-012, criterion 1: the change log that the daily usage capture copies into NEXUS_USER_MANAGEMENT.
+      const after = new Map(licenseGroups.map((g) => [g, status] as const));
+      const event = db.prepare(
+        'INSERT INTO pam_user_management_event (user_email, license_group, change_type, status, occurred_at) VALUES (?, ?, ?, ?, ?)'
+      );
+      for (const c of membershipChanges(before, after)) {
+        event.run(userEmail, c.group, c.type, c.status, now.toISOString());
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
     }
   } finally {
     db.close();

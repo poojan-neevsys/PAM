@@ -99,7 +99,8 @@ export function readSignInEvents(dbPath: string): SignInEventRow[] {
   }
 }
 
-function ensureLoginSchema(db: DatabaseSync): void {
+// AB#ST-012: exported so the daily usage capture can create pam_login_event on first use.
+export function ensureLoginSchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pam_login_event (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event TEXT NOT NULL,
