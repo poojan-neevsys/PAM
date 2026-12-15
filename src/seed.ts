@@ -62,8 +62,7 @@ function emailFor(name: string): string {
   return name.toLowerCase().replace(/[^a-z]+/g, '.') + '@example.org';
 }
 
-// AB#ST-019, FR-GDP-08 (criterion 1): demo Post-Award Amendments per grant (FAIN), stored in grant_paa. A grant gets these
-// only when it has no PAA rows yet, so re-running the seed does not duplicate them.
+// AB#ST-019, FR-GDP-08 (criterion 1): demo Post-Award Amendments per grant (FAIN), stored in grant_paa.
 interface SeedPaa {
   applicationNumber: string;
   paaType: string;
@@ -85,6 +84,24 @@ const SEED_PAAS: Record<string, SeedPaa[]> = {
   ],
 };
 
+// AB#ST-020, FR-GDP-09 (criterion 1): demo Non-Competing Continuations per grant (FAIN), stored in grant_ncc.
+interface SeedNcc {
+  applicationNumber: string;
+  dateReceived: string;
+  status: string;
+  substatus: string;
+}
+
+const SEED_NCCS: Record<string, SeedNcc[]> = {
+  '25-EAST-0002': [
+    { applicationNumber: 'NCC-25-EAST-0002-1', dateReceived: '2025-04-01', status: 'Open', substatus: 'In Review' },
+    { applicationNumber: 'NCC-25-EAST-0002-2', dateReceived: '2025-02-11', status: 'Complete', substatus: 'Funded' },
+  ],
+  '25-WEST-0004': [
+    { applicationNumber: 'NCC-25-WEST-0004-1', dateReceived: '2025-06-03', status: 'Open', substatus: 'Awaiting Documents' },
+  ],
+};
+
 // Idempotent: existing grants (by FAIN), contacts (by email) and assignments are skipped.
 export function seedDemoData(path: string): void {
   const { splitName } = loadStore();
@@ -103,27 +120,12 @@ export function seedDemoData(path: string): void {
     const addAssign = db.prepare(
       'INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
-    // Same table definition as ContactStore (AB#ST-019), so the seed also works on a database the store has not opened yet.
-    db.exec(
-      "CREATE TABLE IF NOT EXISTS grant_paa (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', paa_type TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
-    );
-    const countPaa = db.prepare('SELECT COUNT(*) AS c FROM grant_paa WHERE grant_id = ?');
-    const addPaa = db.prepare(
-      'INSERT INTO grant_paa (grant_id, application_number, paa_type, date_received, status, substatus) VALUES (?, ?, ?, ?, ?, ?)'
-    );
     let n = 0;
     for (const g of GRANTS) {
       let row = findGrant.get(g.fain) as { id: number } | undefined;
       if (!row) {
         const r = addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, MGM_FAINS.has(g.fain) ? 'MGM' : 'GMM', createdAt);
         row = { id: Number(r.lastInsertRowid) };
-      }
-      // AB#ST-019, FR-GDP-08: demo PAAs, only for a grant that has none yet.
-      const paas = SEED_PAAS[g.fain] ?? [];
-      if (paas.length > 0 && Number((countPaa.get(row.id) as unknown as { c: number }).c) === 0) {
-        for (const p of paas) {
-          addPaa.run(row.id, p.applicationNumber, p.paaType, p.dateReceived, p.status, p.substatus);
-        }
       }
       for (const [role, name] of g.people) {
         const email = emailFor(name);
@@ -211,6 +213,54 @@ export const FULL_DRAWDOWN_TEMPLATE = {
     'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
 };
 
+// AB#ST-019, FR-GDP-08 and AB#ST-020, FR-GDP-09 (criterion 1): demo Post-Award Amendments and Non-Competing Continuations
+// per grant, for the Grant Information grids. A grant gets them only when it has none of that kind yet, so re-running the
+// seed does not duplicate them. Run after seedDemoData (the grants must exist).
+export function seedDemoGrantDetails(path: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('BEGIN');
+    // Same table definitions as ContactStore, so this also works on a database the store has not opened yet.
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_paa (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', paa_type TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
+    );
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_ncc (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
+    );
+    const findGrant = db.prepare('SELECT id FROM grant_record WHERE fain = ?');
+    const countRows = db.prepare('SELECT COUNT(*) AS c FROM grant_paa WHERE grant_id = ?');
+    const countNcc = db.prepare('SELECT COUNT(*) AS c FROM grant_ncc WHERE grant_id = ?');
+    const addPaa = db.prepare(
+      'INSERT INTO grant_paa (grant_id, application_number, paa_type, date_received, status, substatus) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    const addNcc = db.prepare(
+      'INSERT INTO grant_ncc (grant_id, application_number, date_received, status, substatus) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (const g of GRANTS) {
+      const row = findGrant.get(g.fain) as { id: number } | undefined;
+      if (!row) continue;
+      const paas = SEED_PAAS[g.fain] ?? [];
+      if (paas.length > 0 && Number((countRows.get(row.id) as unknown as { c: number }).c) === 0) {
+        for (const p of paas) {
+          addPaa.run(row.id, p.applicationNumber, p.paaType, p.dateReceived, p.status, p.substatus);
+        }
+      }
+      const nccs = SEED_NCCS[g.fain] ?? [];
+      if (nccs.length > 0 && Number((countNcc.get(row.id) as unknown as { c: number }).c) === 0) {
+        for (const c of nccs) {
+          addNcc.run(row.id, c.applicationNumber, c.dateReceived, c.status, c.substatus);
+        }
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  } finally {
+    db.close();
+  }
+}
+
 // Idempotent: adds the email templates when no template has that name.
 export function seedEmailTemplates(path: string): void {
   const db = new DatabaseSync(path);
@@ -244,6 +294,7 @@ if (typeof require !== 'undefined' && require.main === module) {
   const { ContactStore } = loadStore();
   new ContactStore(path); // creates tables if missing
   seedDemoData(path);
+  seedDemoGrantDetails(path);
   seedEmailTemplates(path);
   console.log('Demo data seeded.');
 }

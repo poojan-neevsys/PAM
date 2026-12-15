@@ -32,9 +32,10 @@ import { GroupRecordPage } from './GroupRecordPage';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from './GrantDetailRightRail';
 import type { GrantRailData } from './GrantDetailRightRail';
 import { paaRowsFor } from './postAwardAmendments';
+import { nccRowsFor } from './ncc';
 import { SentEmailView } from './SentEmailView';
 import { grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref } from './RecordLinks';
-import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
+import { demoTablesEmpty, seedDemoData, seedDemoGrantDetails, seedEmailTemplates } from './seed';
 import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled } from './featureFlags';
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
@@ -2044,6 +2045,9 @@ export function createServer(
             // AB#ST-019, criteria 1-2 (FR-GDP-08): the PAAs of the grant, open ones first; the toggle (?paa=all) adds the completed ones.
             paaShowAll: url.searchParams.get('paa') === 'all',
             paa: paaRowsFor(store.listPostAwardAmendments(selected.id), url.searchParams.get('paa') === 'all', new Date()),
+            // AB#ST-020, criteria 1-2 (FR-GDP-09): the NCCs of the grant, open ones first; the toggle (?ncc=all) adds the completed ones.
+            nccShowAll: url.searchParams.get('ncc') === 'all',
+            ncc: nccRowsFor(store.listNonCompetingContinuations(selected.id), url.searchParams.get('ncc') === 'all', new Date()),
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));
@@ -2861,7 +2865,10 @@ if (require.main === module) {
   }
   const dbPath = process.env.PAM_DB_PATH ?? 'pam.db';
   const store = new ContactStore(dbPath);
-  if (demoTablesEmpty(dbPath)) seedDemoData(dbPath);
+  if (demoTablesEmpty(dbPath)) {
+    seedDemoData(dbPath);
+    seedDemoGrantDetails(dbPath);
+  }
   seedEmailTemplates(dbPath);
   const port = Number(process.env.PORT ?? 3000);
   createServer(store).listen(port);
