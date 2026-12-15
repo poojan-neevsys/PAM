@@ -24,6 +24,8 @@ import { ReportsPage } from './ReportsPage';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
 import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from './assignmentAlerts';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab } from './assignmentAlerts';
+import { CarryoverAlertsReport } from './CarryoverAlertsReport';
+import { carryoverAlertRows, carryoverTile, carryoverTotals } from './carryoverAlerts';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardOrigin, WizardState } from './AddRecipientContact';
@@ -215,6 +217,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports$/,
   // AB#ST-001, FR-RPT-01: the Assignment Alerts report (read-only page; its Edit Assignment action has its own policy).
   /^\/reports\/assignment-alerts$/,
+  // AB#ST-003, FR-RPT-02: the Carryover Alerts report (read-only page, ALL_USERS).
+  /^\/reports\/carryover-alerts$/,
   /^\/grant-programs$/,
   /^\/program-offices$/,
   /^\/portfolios$/,
@@ -2510,6 +2514,28 @@ export function createServer(
           })
         );
         return send(200, htmlPage('Assignment Alerts', page, '/reports/assignment-alerts'));
+      }
+
+      // AB#ST-003, criteria 1-2 (FR-RPT-02, BR-ALR-20): the Carryover Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
+      // Rows are the not-closed grants with the Carryover Available alert; the tile and totals are over those rows.
+      if (req.method === 'GET' && url.pathname === '/reports/carryover-alerts') {
+        const today = new Date().toISOString().slice(0, 10);
+        const rows = carryoverAlertRows(
+          store.listGrants({}),
+          grantAlertsByGrant(store),
+          (grantId) => store.listFinancialLines(grantId),
+          today
+        );
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const page = renderToStaticMarkup(
+          createElement(CarryoverAlertsReport, {
+            rows,
+            tile: carryoverTile(rows, store.listActiveGrantAlerts(), today),
+            totals: carryoverTotals(rows),
+            paging,
+          })
+        );
+        return send(200, htmlPage('Carryover Alerts', page, '/reports/carryover-alerts'));
       }
 
       // ST-005: read-only recipient Contact Detail.
