@@ -30,6 +30,10 @@ export const PAYMENT_APPROVAL_GROUP = 'FEATURE_MPA'; // AB#ST-002, criteria 2-3:
 export const MANAGEMENT_GROUPS: string[] = ['OGM_TECH_USERS'];
 // AB#ST-001, criterion 1 (FR-MGT-01): Alert Metrics is listed in Management only for OGM Tech users (the group of the route policy).
 export const OGM_TECH_GROUP = 'OGM_TECH_USERS';
+// AB#ST-024, criteria 1-3 (PERM-09, PERM-21): Payment Review Inboxes is viewable by OGM_TECH_USERS and changeable only by
+// FEATURE_MPA_ROUTING (route policy in server.ts). A user who can change the inboxes also gets the grid to reach the forms.
+export const FEATURE_MPA_ROUTING_GROUP = 'FEATURE_MPA_ROUTING';
+export const PAYMENT_REVIEW_INBOX_VIEW_GROUPS: string[] = [OGM_TECH_GROUP, FEATURE_MPA_ROUTING_GROUP];
 // AB#ST-021, criterion 2 (PERM-05): every Management page is OGM_TECH_USERS only, so the route policy (server.ts) refuses
 // other groups even when a page is requested directly. The groups below are the Management groups.
 // AB#ST-023, criteria 1-2 (PERM-07, PERM-22): User Metrics page and its grids are for ADMINISTRATORS only (route policy in server.ts).
