@@ -679,6 +679,10 @@ export const EVENT_TYPE_ADD_NOTE = 1;
 export const EVENT_TYPE_SENT_EMAIL = 4;
 export const EVENT_TYPE_EDIT_GMS = 6;
 export const EVENT_TYPE_EDIT_GMO = 7;
+// AB#ST-027, criterion 1 (FR-REC-05): UEI events on a grant (shown in the Recipient History).
+export const EVENT_TYPE_UEI_DATA_PULLED = 19;
+export const EVENT_TYPE_UEI_EXPIRATION_CHANGED = 20;
+export const EVENT_TYPE_UEI_EXPIRED = 22;
 // Grant records in the event log are keyed "g-<id>"; ids written as the bare number are still read.
 export const grantRecordId = (id: number): string => `g-${id}`;
 
@@ -1984,9 +1988,51 @@ export class ContactStore {
   setGrantUei(grantId: number, uei: string, expirationDate: string): boolean {
     const exp = expirationDate.trim();
     if (exp !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(exp)) throw new Error('Invalid expiration date.');
-    // AB#ST-007, criterion 2: a change to the grant record stamps its Last Updated time.
-    return Number(this.db.prepare('UPDATE grant_record SET uei = ?, uei_expiration_date = ?, updated_at = ? WHERE id = ?')
-      .run(uei.trim(), exp, new Date().toISOString(), grantId).changes) > 0;
+    const current = this.db.prepare('SELECT uei, uei_expiration_date AS exp FROM grant_record WHERE id = ?')
+      .get(grantId) as unknown as { uei: string; exp: string } | undefined;
+    if (current === undefined) return false;
+    const next = { uei: uei.trim(), exp };
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      // AB#ST-007, criterion 2: a change to the grant record stamps its Last Updated time.
+      const changed = Number(this.db.prepare('UPDATE grant_record SET uei = ?, uei_expiration_date = ?, updated_at = ? WHERE id = ?')
+        .run(next.uei, exp, now, grantId).changes) > 0;
+      // AB#ST-027, criterion 1 (FR-REC-05): the UEI events of the grant are written with the change.
+      if (changed) {
+        this.recordUeiChanges(grantId, { uei: String(current.uei ?? ''), exp: String(current.exp ?? '') }, next, now.slice(0, 10));
+      }
+      this.db.exec('COMMIT');
+      return changed;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  // AB#ST-027, criterion 1 (FR-REC-05): writes the UEI events for a change of the stored UEI data of a grant:
+  // UEI Data Pulled (the UEI or its expiration date changed), UEI Expiration Changed (the expiration date changed) and
+  // UEI Expired (the expiration date is now before today and was not before). Nothing is written when nothing changed.
+  private recordUeiChanges(
+    grantId: number,
+    before: { uei: string; exp: string },
+    after: { uei: string; exp: string },
+    today: string
+  ): void {
+    const recordId = grantRecordId(grantId);
+    if (after.uei === before.uei && after.exp === before.exp) return;
+    this.recordEvent({ recordType: 'grant', recordId, eventTypeId: EVENT_TYPE_UEI_DATA_PULLED, eventType: 'UEI Data Pulled',
+      field: 'UEI', oldValue: before.uei, newValue: after.uei });
+    if (after.exp !== before.exp) {
+      this.recordEvent({ recordType: 'grant', recordId, eventTypeId: EVENT_TYPE_UEI_EXPIRATION_CHANGED, eventType: 'UEI Expiration Changed',
+        field: 'UEI Expiration Date', oldValue: before.exp, newValue: after.exp });
+    }
+    const expiredNow = after.exp !== '' && after.exp < today;
+    const expiredBefore = before.exp !== '' && before.exp < today;
+    if (expiredNow && !expiredBefore) {
+      this.recordEvent({ recordType: 'grant', recordId, eventTypeId: EVENT_TYPE_UEI_EXPIRED, eventType: 'UEI Expired',
+        field: 'UEI Expiration Date', oldValue: before.exp, newValue: after.exp });
+    }
   }
 
   // Records (or updates) the active alert of the grant with the document number it is on.
@@ -2407,6 +2453,37 @@ export class ContactStore {
   // ST-017 AC2: History tab of a recipient (keyed by recipient name), minus excluded event types.
   listRecipientHistory(recipient: string): { event: string; createdAt: string }[] {
     return this.listEvents('recipient', recipient).map((e) => ({ event: e.eventType, createdAt: e.createdAt }));
+  }
+
+  // AB#ST-027, criteria 1-2 (FR-REC-05): the Recipient History event log, newest first. It holds the recipient's Sent Email
+  // events and its UEI events (UEI data pulled into PAM, UEI expiration changes, UEI expired), recorded on the recipient and
+  // on its grants. Grant Sent Email events are left out, since each one has a recipient event already. Excluded event types
+  // are left out as in the recipient and grant histories. Parameterized; the recipient name and grant keys are bound values.
+  listRecipientActivity(recipient: string): GrantActivityEntry[] {
+    const isUei = (eventType: string) => /\bUEI\b/i.test(eventType.trim());
+    const grantIds = (this.db
+      .prepare('SELECT id FROM grant_record WHERE recipient = ? ORDER BY id')
+      .all(recipient) as unknown as { id: number }[]).map((g) => Number(g.id));
+    const grantKeys = grantIds.flatMap((id) => [grantRecordId(id), String(id)]);
+    const columns = `SELECT id, record_type AS recordType, record_id AS recordId, event_type_id AS eventTypeId, event_type AS eventType,
+                user_name AS user, field, old_value AS oldValue, new_value AS newValue, comment, created_at AS createdAt,
+                email_id AS emailId FROM event_log WHERE`;
+    type Row = GrantActivityEntry & { id: number };
+    const recipientRows = this.db
+      .prepare(`${columns} record_type = 'recipient' AND record_id = ?`)
+      .all(recipient) as unknown as Row[];
+    const grantRows = grantKeys.length === 0
+      ? []
+      : (this.db
+          .prepare(`${columns} record_type = 'grant' AND record_id IN (${grantKeys.map(() => '?').join(', ')})`)
+          .all(...grantKeys) as unknown as Row[]);
+    const fromRecipient = recipientRows.filter((e) =>
+      !EXCLUDED_RECIPIENT_EVENTS.includes(Number(e.eventTypeId)) &&
+      (Number(e.eventTypeId) === EVENT_TYPE_SENT_EMAIL || isUei(e.eventType)));
+    const fromGrants = grantRows.filter((e) => !EXCLUDED_GRANT_EVENTS.includes(Number(e.eventTypeId)) && isUei(e.eventType));
+    return [...fromRecipient, ...fromGrants]
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : Number(b.id) - Number(a.id)))
+      .map((e) => ({ ...e, emailId: Number(e.emailId ?? 0) }));
   }
 
   // ST-004 AC1-AC3: By Contact rows (toggle + filters) and right-rail statistics.

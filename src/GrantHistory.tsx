@@ -4,9 +4,11 @@ import { formatStoredDate } from './dataFreshness';
 import { EMPTY_VALUE } from './emptyValue';
 import { activityDetail } from './GrantDetailRightRail';
 import { NoItemsMessage } from './Pager';
+import { recipientDetailHref } from './RecordLinks';
 
 // AB#ST-022, criteria 2-3 (FR-GDP-11, FR-HIS-01): the History tab of Grant Detail. It shows the event log of the grant with
 // the filters Start Date, End Date and Event Type, and Clear Filters.
+// AB#ST-027, criteria 1-2 (FR-REC-05): the same History tab for a recipient (Recipient Detail, ?tab=history), with the same filters.
 
 // The filters of the History tab (yyyy-mm-dd dates, or empty when not set; the event type text, or empty for all).
 export interface GrantHistoryFilter {
@@ -24,14 +26,21 @@ export interface GrantHistoryError {
 // AB#ST-022, criterion 3 (VAL-23): the message when the End Date is earlier than the Start Date.
 export const HISTORY_DATE_ORDER_MESSAGE = 'End date must be on or after start date';
 
-// The History tab as shown: the filters, the Event Type choices of the grant's log, the events after the filters, and the
-// field error (when the dates are refused).
-export interface GrantHistoryView {
-  grantId: number;
+// The History tab as shown: the page the filter form goes to with the hidden fields that keep the tab (and the record), the
+// filters, the Event Type choices of the log, the events after the filters, and the field error (when the dates are refused).
+export interface HistoryTabView {
+  action: string;
+  hidden: Record<string, string>;
+  caption: string;
   filter: GrantHistoryFilter;
   eventTypes: string[];
   entries: GrantActivityEntry[];
   error?: GrantHistoryError;
+}
+
+// The History tab of a grant.
+export interface GrantHistoryView extends HistoryTabView {
+  grantId: number;
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,19 +79,27 @@ export function filterGrantHistory(entries: GrantActivityEntry[], f: GrantHistor
   });
 }
 
-// The Event Type choices of a grant's log: distinct, non-empty, alphabetical.
+// The Event Type choices of a log: distinct, non-empty, alphabetical.
 export function grantHistoryEventTypes(entries: GrantActivityEntry[]): string[] {
   return [...new Set(entries.map((e) => e.eventType.trim()).filter((t) => t !== ''))].sort((a, b) => a.localeCompare(b));
 }
 
-// AB#ST-022, criteria 1-3: the History tab of a grant from its whole event log (newest first, excluded types already left
-// out). With an invalid date range the message is shown and the log keeps only the Event Type filter.
-export function grantHistoryView(grantId: number, p: URLSearchParams, all: GrantActivityEntry[]): GrantHistoryView {
+// AB#ST-022, criteria 1-3 / AB#ST-027, criteria 1-2: a History tab from its whole event log (newest first, excluded types already
+// left out). With an invalid date range the message is shown and the log keeps only the Event Type filter.
+function historyTabView(
+  action: string,
+  hidden: Record<string, string>,
+  caption: string,
+  p: URLSearchParams,
+  all: GrantActivityEntry[]
+): HistoryTabView {
   const filter = grantHistoryFilterFrom(p);
   const error = validateGrantHistoryFilter(filter);
   const applied: GrantHistoryFilter = error === undefined ? filter : { ...filter, startDate: '', endDate: '' };
   return {
-    grantId,
+    action,
+    hidden,
+    caption,
     filter,
     eventTypes: grantHistoryEventTypes(all),
     entries: filterGrantHistory(all, applied),
@@ -90,11 +107,24 @@ export function grantHistoryView(grantId: number, p: URLSearchParams, all: Grant
   };
 }
 
-// AB#ST-022, criteria 1-3: the History tab. The filter form is a GET form on the grant's page (tab=history); Clear Filters
+// AB#ST-022, criteria 1-3: the History tab of a grant from its whole event log.
+export function grantHistoryView(grantId: number, p: URLSearchParams, all: GrantActivityEntry[]): GrantHistoryView {
+  return {
+    grantId,
+    ...historyTabView(`/grants/${grantId}`, { tab: 'history' }, 'Event log of this grant', p, all),
+  };
+}
+
+// AB#ST-027, criteria 1-2 (FR-REC-05): the History tab of a recipient from its event log (Recipient Detail, ?tab=history).
+export function recipientHistoryView(recipient: string, p: URLSearchParams, all: GrantActivityEntry[]): HistoryTabView {
+  return historyTabView('/recipient-detail', { name: recipient, tab: 'history' }, 'Event log of this recipient', p, all);
+}
+
+// AB#ST-022, criteria 1-3: the History tab. The filter form is a GET form on the record's page (tab=history); Clear Filters
 // returns to the tab without filters. The error is a role="alert" and the field it belongs to is marked invalid.
-export function GrantHistorySection({ view }: { view: GrantHistoryView }) {
-  const { grantId, filter, error } = view;
-  const base = `/grants/${grantId}`;
+export function GrantHistorySection({ view }: { view: HistoryTabView }) {
+  const { filter, error } = view;
+  const base = view.action;
   // The selected Event Type stays in the list even when the log no longer offers it.
   const typeChoices = filter.eventType !== '' && !view.eventTypes.includes(filter.eventType)
     ? [...view.eventTypes, filter.eventType]
@@ -105,7 +135,9 @@ export function GrantHistorySection({ view }: { view: GrantHistoryView }) {
     <section aria-labelledby="history-title" id="grant-history">
       <h2 id="history-title">History</h2>
       <form method="get" action={base} aria-label="History filters">
-        <input type="hidden" name="tab" value="history" />
+        {Object.entries(view.hidden).map(([name, value]) => (
+          <input key={name} type="hidden" name={name} value={value} />
+        ))}
         <p>
           <label htmlFor="history-start">Start Date</label>{' '}
           <input
@@ -141,7 +173,7 @@ export function GrantHistorySection({ view }: { view: GrantHistoryView }) {
         </p>
         <p>
           <button type="submit">Apply history filters</button>{' '}
-          <a id="history-clear" href={`${base}?tab=history`}>Clear Filters</a>
+          <a id="history-clear" href={`${base}?${new URLSearchParams(view.hidden).toString()}`}>Clear Filters</a>
         </p>
         {error !== undefined && <p id={errorId} role="alert">{error.message}</p>}
       </form>
@@ -149,7 +181,7 @@ export function GrantHistorySection({ view }: { view: GrantHistoryView }) {
         <NoItemsMessage />
       ) : (
         <table>
-          <caption>Event log of this grant</caption>
+          <caption>{view.caption}</caption>
           <thead>
             <tr>
               <th scope="col">Date</th>
@@ -180,5 +212,32 @@ export function GrantHistorySection({ view }: { view: GrantHistoryView }) {
         </table>
       )}
     </section>
+  );
+}
+
+// AB#ST-027, criteria 1-2 (FR-REC-05): the Recipient Detail / History tab pair (the current tab is marked as the current page).
+export function RecipientDetailTabs({ name, active }: { name: string; active: 'detail' | 'history' }) {
+  const detail = recipientDetailHref(name);
+  const history = `${detail}&tab=history`;
+  return (
+    <nav className="view-tabs" aria-label="Recipient Detail views">
+      <a href={detail} className={active === 'detail' ? 'active' : undefined} aria-current={active === 'detail' ? 'page' : undefined}>
+        Recipient Detail
+      </a>
+      <a href={history} className={active === 'history' ? 'active' : undefined} aria-current={active === 'history' ? 'page' : undefined}>
+        History
+      </a>
+    </nav>
+  );
+}
+
+// AB#ST-027, criteria 1-2 (FR-REC-05): the History tab page of a recipient.
+export function RecipientHistoryPage({ name, view }: { name: string; view: HistoryTabView }) {
+  return (
+    <main className="recipients-page">
+      <h1>Recipient Detail: {name}</h1>
+      <RecipientDetailTabs name={name} active="history" />
+      <GrantHistorySection view={view} />
+    </main>
   );
 }
