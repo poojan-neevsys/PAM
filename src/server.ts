@@ -28,6 +28,9 @@ import { CarryoverAlertsReport } from './CarryoverAlertsReport';
 import { carryoverAlertRows, carryoverTile, carryoverTotals } from './carryoverAlerts';
 import { CloseoutAlertsReport } from './CloseoutAlertsReport';
 import { closeoutAlertRows, closeoutTiles } from './closeoutAlerts';
+import { DrawdownAlertsReport } from './DrawdownAlertsReport';
+import { drawdownAlertRows, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from './drawdownAlerts';
+import type { DrawdownAlertFilters, DrawdownTab } from './drawdownAlerts';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardOrigin, WizardState } from './AddRecipientContact';
@@ -223,6 +226,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports\/carryover-alerts$/,
   // AB#ST-004, FR-RPT-03: the Closeout Alerts report (read-only page, ALL_USERS).
   /^\/reports\/closeout-alerts$/,
+  // AB#ST-005, FR-RPT-04: the Drawdown Alerts report (read-only page, ALL_USERS).
+  /^\/reports\/drawdown-alerts$/,
   /^\/grant-programs$/,
   /^\/program-offices$/,
   /^\/portfolios$/,
@@ -2556,6 +2561,49 @@ export function createServer(
           })
         );
         return send(200, htmlPage('Closeout Alerts', page, '/reports/closeout-alerts'));
+      }
+
+      // AB#ST-005, criteria 1-3 (FR-RPT-04): the Drawdown Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
+      // Active tab = grants not CLOSED and their active document numbers; All tab = every grant and document number. Rows are one
+      // per document number with a drawdown alert; the tiles are counted over the tab (the grid filters do not change them).
+      if (req.method === 'GET' && url.pathname === '/reports/drawdown-alerts') {
+        const tab: DrawdownTab = parseDrawdownTab(url.searchParams.get('tab'));
+        const linesOf = (grantId: number) => store.listFinancialLines(grantId);
+        // An explicit empty status (status: []) keeps every status, closed grants included (the All tab).
+        const scope = store.listGrants(tab === 'all' ? { status: [] } : {});
+        const allRows = drawdownAlertRows(scope, linesOf, tab);
+        const filters: DrawdownAlertFilters = {
+          po: multiParam(url.searchParams, 'po'),
+          pao: multiParam(url.searchParams, 'pao'),
+        };
+        const rows = filterDrawdownRows(allRows, filters);
+        // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const tabBase = new URLSearchParams(url.searchParams);
+        tabBase.delete('tab');
+        tabBase.delete('page');
+        tabBase.delete('size');
+        const tabHref = (t: DrawdownTab) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', t);
+          return `${url.pathname}?${p.toString()}`;
+        };
+        const page = renderToStaticMarkup(
+          createElement(DrawdownAlertsReport, {
+            rows,
+            tiles: drawdownTiles(allRows, store.listGrants({}), linesOf),
+            tab,
+            tabHref,
+            filters,
+            options: {
+              po: distinctSorted(allRows.flatMap((r) => r.people.PO)),
+              pao: distinctSorted(allRows.flatMap((r) => r.people.PAO)),
+            },
+            paging,
+            path: url.pathname,
+          })
+        );
+        return send(200, htmlPage('Drawdown Alerts', page, '/reports/drawdown-alerts'));
       }
 
       // ST-005: read-only recipient Contact Detail.
