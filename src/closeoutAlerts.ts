@@ -64,6 +64,37 @@ export function closeoutAlertRows(
   return rows;
 }
 
+// AB#ST-020, criterion 1-2 (BR-ALR-20, closeout): the facts of one grant that decide closeout eligibility.
+export interface CloseoutGrantFacts {
+  // The grant status as stored (CLOSED, or the PMS code C, is a closed grant).
+  status: string | null | undefined;
+  // The grant end date (Project Period End Date), yyyy-mm-dd.
+  projectPeriodEnd: string | null | undefined;
+  // The document_status of each document number on the grant (CLOSED is a closed document number).
+  documentStatuses: readonly (string | null | undefined)[];
+  // true when every SF-425 report of the grant is complete.
+  allSf425ReportsComplete: boolean;
+}
+
+export interface CloseoutEligibility {
+  eligible: boolean;
+  // Days since the grant end date (today minus the end date); null when the end date is not a real day.
+  daysSinceEnd: number | null;
+}
+
+// AB#ST-020, criterion 1-2 (BR-ALR-20, closeout): the grant is eligible for the closeout alerts when it is not CLOSED, no
+// document number is CLOSED and all SF-425 reports are complete. Days since end = today - grant end date.
+// Assumption: the end date is not an eligibility condition (days since end is null when it is missing).
+export function closeoutEligibility(facts: CloseoutGrantFacts, today: string): CloseoutEligibility {
+  const isClosed = (status: string | null | undefined): boolean => ['CLOSED', 'C'].includes(String(status ?? '').trim().toUpperCase());
+  const grantClosed = isClosed(facts.status);
+  const documentClosed = facts.documentStatuses.some((s) => String(s ?? '').trim().toUpperCase() === 'CLOSED');
+  const eligible = !grantClosed && !documentClosed && facts.allSf425ReportsComplete;
+  const until = daysUntil(facts.projectPeriodEnd ?? undefined, today);
+  // 0 - x (not -x) so that a day count of zero is +0, not -0.
+  return { eligible, daysSinceEnd: until === null ? null : 0 - until };
+}
+
 // AB#ST-004, criterion 1 (FR-GEN-05): the tile count and the count that had the alert 30 days before (for the trend line).
 export interface CloseoutTile {
   label: string;
