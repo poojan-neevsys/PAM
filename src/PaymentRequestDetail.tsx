@@ -1,5 +1,5 @@
 import type { EventLogEntry, PaymentQueueRow, PaymentRequestEmail, PaymentRequestGrantLine } from './contactStore';
-import { formatEtDateTime } from './PaymentRequestsQueue';
+import { formatEtDateTime, sortAlertsByDisplayOrder } from './PaymentRequestsQueue';
 import {
   displayRequestStatus,
   isDecidedRequest,
@@ -19,6 +19,77 @@ const STATUS_BANNER_STYLE: Record<StatusBannerTone, { background: string; border
   blue: { background: '#dbeafe', borderLeft: '4px solid #1d4ed8' },
   red: { background: '#fee2e2', borderLeft: '4px solid #b91c1c' },
 };
+
+// AB#ST-004, criterion 2 (BR-ALR-03, detail-page alert cards): background, icon and icon colour per card.
+interface AlertCardStyle {
+  background: string;
+  icon: 'info-circle' | 'exclamation-triangle' | 'exclamation-circle';
+  iconColor: string;
+}
+const CARD_INFO: AlertCardStyle = { background: '#EAF6F8', icon: 'info-circle', iconColor: '#336A90' };
+const CARD_WARNING: AlertCardStyle = { background: '#FFFBF4', icon: 'exclamation-triangle', iconColor: '#FFA800' };
+const CARD_ERROR: AlertCardStyle = { background: '#FFF5F5', icon: 'exclamation-circle', iconColor: '#DE0037' };
+const CARD_SUCCESS: AlertCardStyle = { background: '#ECF3EC', icon: 'info-circle', iconColor: '#005C0F' };
+const CARD_NEUTRAL: AlertCardStyle = { background: '#E9E9E9', icon: 'info-circle', iconColor: '#555555' };
+const CARD_CLOSEOUT_PAST_DUE: AlertCardStyle = { background: '#FFF5F5', icon: 'exclamation-triangle', iconColor: '#DE0037' };
+const ALERT_CARD_STYLE: ReadonlyMap<string, AlertCardStyle> = new Map<string, AlertCardStyle>([
+  ...['SF-425 Delinquent', 'SF-425 Review', 'UEI Exp 30 Days', 'No Drawdown 180+ Days', 'PmtReq Pending', 'PmtReq Due Soon']
+    .map((n): [string, AlertCardStyle] => [n, CARD_WARNING]),
+  ...['SF-425 Delinquent 14+ Days', 'SF-425 Review 14+ Days', 'UEI Expired', 'PmtReq Overdue'].map((n): [string, AlertCardStyle] => [n, CARD_ERROR]),
+  ['Closeout Ready', CARD_SUCCESS],
+  ...['Closeout Period', 'UEI Exp 120 Days', 'No Drawdown 90 Days'].map((n): [string, AlertCardStyle] => [n, CARD_NEUTRAL]),
+  ['Closeout Past Due', CARD_CLOSEOUT_PAST_DUE],
+]);
+// AB#ST-004, criterion 2 (BR-ALR-03): alerts not listed use the info (blue) default card.
+const alertCardStyle = (alert: string): AlertCardStyle => ALERT_CARD_STYLE.get(alert) ?? CARD_INFO;
+
+// AB#ST-004, criterion 3: the full alert names used on detail-page cards (grids use the short names).
+// Assumption: only the two examples in the story are given; the other names follow the same pattern.
+const ALERT_FULL_NAME: ReadonlyMap<string, string> = new Map([
+  ['PmtReq Needs Routing', 'Payment Request Needs Routing'],
+  ['PmtReq Overdue', 'Payment Request Overdue'],
+  ['PmtReq Due Soon', 'Payment Request Due Soon'],
+  ['PmtReq Pending', 'Payment Request Pending'],
+  ['UEI Exp 30 Days', 'UEI Expiring in 30 Days'],
+  ['UEI Exp 60 Days', 'UEI Expiring in 60 Days'],
+  ['UEI Exp 120 Days', 'UEI Expiring in 120 Days'],
+]);
+const alertFullName = (alert: string): string => ALERT_FULL_NAME.get(alert) ?? alert;
+
+const ALERT_CARD_ICON: Record<AlertCardStyle['icon'], string> = {
+  'info-circle': 'ⓘ',
+  'exclamation-triangle': '⚠',
+  'exclamation-circle': '❗',
+};
+
+// AB#ST-004, criteria 2-3 (BR-ALR-01, BR-ALR-03): one alert card per alert, in display order, with its full name.
+export function AlertCards({ alerts }: { alerts: readonly string[] }) {
+  return (
+    <>
+      {sortAlertsByDisplayOrder(alerts).map((a, i) => {
+        const s = alertCardStyle(a);
+        return (
+          <div
+            key={`${i}-${a}`}
+            className="alert-card"
+            style={{
+              background: s.background,
+              borderLeft: `4px solid ${s.iconColor}`,
+              padding: '0.5rem 0.75rem',
+              marginBottom: '0.5rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <span aria-hidden="true" data-icon={s.icon} style={{ color: s.iconColor }}>{ALERT_CARD_ICON[s.icon]}</span>
+            <span>{alertFullName(a)}</span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
 
 // ST-012 (FR-MPA-04): Payment Request Detail. Tabs: Request Information (default), Emails, History.
 // The Notes tab is out of scope.
@@ -216,8 +287,11 @@ export function PaymentRequestDetail({
       <h1>{`Payment Request ${row.requestNumber}`}</h1>
       {/* FR-MPA-12: banners at the top of the page. */}
       <section aria-label="Banners" id="pr-banners">
+        {/* AB#ST-004, criteria 2-3: alert cards in display order, with full names. */}
         {alerts.length > 0 && (
-          <p role="status">{alerts.map((a) => <span key={a} className="badge">{a}</span>)}</p>
+          <div role="status" id="pr-alerts">
+            <AlertCards alerts={alerts} />
+          </div>
         )}
         {/* AB#ST-021, criteria 1-4 (BAN-01 to BAN-04): routing and due / overdue banners of an undecided request. */}
         {statusBanners({ status, decision: row.decision, dueAt: row.dueDate }, new Date(nowValue)).map((b) => (
@@ -397,11 +471,11 @@ export function PaymentRequestDetail({
 
           <section aria-labelledby="pr-grant">
             <h2 id="pr-grant">Grant Summary</h2>
+            {/* AB#ST-004, criterion 2 (BR-ALR-03): the related grant's alerts as alert cards, in display order, with full names. */}
             {alerts.length > 0 && (
-              <p>
-                <span>Alerts: </span>
-                {alerts.map((a) => <span key={a} className="badge">{a}</span>)}
-              </p>
+              <div id="pr-grant-alerts">
+                <AlertCards alerts={alerts} />
+              </div>
             )}
             <div className="table-scroll">
               <table aria-label="Grant Summary">

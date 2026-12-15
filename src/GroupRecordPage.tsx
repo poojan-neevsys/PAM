@@ -34,6 +34,8 @@ export interface GroupRecordPageProps {
   portfolios?: Record<number, string>;
   // AB#ST-030, criterion 1: the assignments of each grant (by grant id), for the email and phone of each role cell's names.
   assignmentsByGrant?: Map<number, Assignment[]>;
+  // AB#ST-004, criterion 1 (BR-ALR-02): the active alerts of each related grant, by grant id (grid badges).
+  alertsByGrant?: Map<number, string[]>;
   // AB#ST-015, FR-GRID-05: the open column checklist (its checked keys) and whether a refused save is shown.
   columnPicker?: { checked: string[]; error: boolean };
 }
@@ -68,6 +70,7 @@ export function GroupRecordPage({
   portfolios,
   columnPicker,
   assignmentsByGrant,
+  alertsByGrant,
 }: GroupRecordPageProps) {
   // The record's value travels with every link and with the filter form, so the page keeps its record.
   const base = { value: name };
@@ -119,6 +122,7 @@ export function GroupRecordPage({
           columns={columns}
           portfolios={portfolios}
           assignmentsByGrant={assignmentsByGrant}
+          alertsByGrant={alertsByGrant}
         />
         {/* AB#ST-013, FR-GRID-03: paging controls and the count of the related grants. */}
         {paging && <Pager idPrefix="related" label="Related grants pages" total={grants.length} {...paging} />}
