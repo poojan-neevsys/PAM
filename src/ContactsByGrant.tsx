@@ -57,24 +57,31 @@ const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
   { name: 'region', label: 'Region' },
   { name: 'grantProgram', label: 'Grant Program' },
   { name: 'programOffice', label: 'Program Office' },
-  { name: 'status', label: 'Grants Status' },
+  // AB#ST-010, AC5 (FR-GRT-03): Recipient and GMM/MGM filters.
+  { name: 'recipient', label: 'Recipient' },
+  { name: 'gsModule', label: 'GMM/MGM' },
   { name: 'gms', label: 'GMS' },
   { name: 'gmo', label: 'GMO' },
   { name: 'po', label: 'PO' },
   { name: 'pao', label: 'PAO' },
   { name: 'ao', label: 'AO' },
   { name: 'pipd', label: 'PI/PD' },
+  { name: 'status', label: 'Grants Status' },
+  // AB#ST-010, AC5 (FR-GRT-03): Project End Date and Alert filters.
+  { name: 'projectEnd', label: 'Project End Date' },
+  { name: 'alert', label: 'Alert' },
 ];
 
 // AB#ST-011, FR-GRID-01: placeholder of the keyword search box on the grids.
 export const KEYWORD_PLACEHOLDER = 'Search using keywords...';
 
-// AB#ST-011, criterion 2 (FR-GRID-01): keyword search over the Grants grid's searchable columns (FAIN and the names in each
-// role column). Case-insensitive, matches part of a value; an empty keyword matches every grant.
+// AB#ST-011, criterion 2 / AB#ST-010, AC5 (FR-GRID-01, FR-GRT-03): keyword search over the Grants grid's searchable columns:
+// FAIN, Recipient, Grant Program, and the GMS and GMO names. Case-insensitive, matches part of a value; an empty keyword
+// matches every grant.
 export function matchesGrantKeyword(g: GrantRow, keyword: string): boolean {
   const needle = keyword.trim().toLowerCase();
   if (needle === '') return true;
-  return [g.fain, ...GRANT_ROLES.flatMap((r) => g.people[r])].some((v) => v.toLowerCase().includes(needle));
+  return [g.fain, g.recipient, g.grantProgram, ...g.people.GMS, ...g.people.GMO].some((v) => (v ?? '').toLowerCase().includes(needle));
 }
 
 // Query string of a grants page: the filter values, the keyword, the grant selected (when given) and any base parameters first.
@@ -162,18 +169,31 @@ function roleNames(g: GrantRow, key: string): string[] {
 
 // AB#ST-015, FR-GRID-05: the text of one optional column of a grant row. Columns without a stored value show an en dash.
 // AB#ST-025, criterion 1: exported by the Excel export (same values as the screen).
-export function gridCellText(g: GrantRow, key: string, portfolios: Record<number, string>): string {
+export function gridCellText(g: GrantRow, key: string, portfolios: Record<number, string>, alerts: string[] = []): string {
   if ((GRANT_ROLES as readonly string[]).includes(key)) {
     // AB#ST-008, criterion 1: no contact in this role shows an en dash.
     // AB#ST-017, criteria 2-3: names are comma-separated and alphabetical; the first names only (see "show more").
     const names = roleNames(g, key).slice(0, ROLE_CELL_NAME_LIMIT);
     return names.length === 0 ? EMPTY_VALUE : names.join(', ');
   }
-  if (key === 'portfolio') {
-    const value = (portfolios[g.id] ?? '').trim();
-    return value === '' ? EMPTY_VALUE : value;
-  }
-  return EMPTY_VALUE;
+  // AB#ST-010, AC1 / FR-GRT-03: the other columns; an empty value shows an en dash.
+  const value = (() => {
+    switch (key) {
+      case 'alerts': return alerts.join(', ');
+      case 'portfolio': return portfolios[g.id] ?? '';
+      case 'recipient': return g.recipient;
+      case 'grantProgram': return g.grantProgram;
+      case 'programOffice': return g.programOffice;
+      case 'projectPeriod': return g.projectPeriodEnd ?? '';
+      // AB#ST-010, AC4 (BR-GEN-01): the readable status.
+      case 'status': return g.status ?? '';
+      case 'region': return g.region;
+      case 'gmmMgm': return g.gsModule;
+      case 'budgetPeriod': return g.budgetPeriodEnd ?? '';
+      default: return '';
+    }
+  })();
+  return value.trim() === '' ? EMPTY_VALUE : value.trim();
 }
 
 // AB#ST-030, criterion 1: the text of a role cell of the Grants grid: each contact name (the first names, as gridCellText)
@@ -217,12 +237,18 @@ export function GrantsGrid({
             {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
             <th scope="row">
               <a href={grantDetailHref(g.id)}>{g.fain}</a>
-              {/* AB#ST-004, criterion 1 (BR-ALR-02): one colored badge per active alert, in display order. */}
-              <AlertBadges alerts={alertsByGrant.get(g.id) ?? []} />
             </th>
             {/* Every cell links to the panel so the whole row is clickable; only the FAIN link is a tab stop,
                 keeping keyboard navigation simple. */}
             {shown.map((c) => {
+              // AB#ST-004, criterion 1 (BR-ALR-02) / AB#ST-010, AC1: the Alerts column has one colored badge per active alert, in display order.
+              if (c.key === 'alerts') {
+                return (
+                  <td key={c.key}>
+                    <AlertBadges alerts={alertsByGrant.get(g.id) ?? []} />
+                  </td>
+                );
+              }
               // AB#ST-017, criterion 3: a long list of names gets a "show more" link (the row's panel lists every name).
               const hasMore = (GRANT_ROLES as readonly string[]).includes(c.key) && roleNames(g, c.key).length > ROLE_CELL_NAME_LIMIT;
               return (
@@ -234,7 +260,7 @@ export function GrantsGrid({
                   >
                     {(GRANT_ROLES as readonly string[]).includes(c.key)
                       ? roleContactCellText(g, c.key, assignmentsByGrant.get(g.id) ?? [])
-                      : gridCellText(g, c.key, portfolios)}
+                      : gridCellText(g, c.key, portfolios, alertsByGrant.get(g.id) ?? [])}
                   </a>
                   {hasMore && (
                     <>
