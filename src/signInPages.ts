@@ -1,22 +1,14 @@
 import { homeShell, htmlPage } from './layout';
-import { EVENT_LABELS, RESULT_LABELS, supportMailboxError } from './signIn';
+import { EVENT_LABELS, RESULT_LABELS } from './signIn';
 import type { SignInEventRow } from './signIn';
 
 // AC2, AC1/AC3 and FR-MGT-06: the sign-in pages (no access, sign-in failed, User Logins). They are kept apart from signIn.ts,
 // which holds the sign-in logic and the record of sign-ins and sign-outs, so that the record can be loaded without the page shell.
+// The "no access" page is defined in signIn.ts (AC2) and re-exported here for existing imports.
+export { noAccessPage } from './signIn';
 
 const escapeText = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-
-// AC2: the "no access" page, with the PAM support mailbox from configuration. The mailbox is escaped before output.
-export function noAccessPage(supportMailbox: string): string {
-  const mailboxValue = supportMailbox.trim();
-  // The setting is checked at startup, so this only guards against a misconfigured caller.
-  if (supportMailboxError(mailboxValue)) throw new Error('pam.support.mailbox is not configured.');
-  const mailbox = `<p>Contact PAM support at <a href="mailto:${escapeText(mailboxValue)}">${escapeText(mailboxValue)}</a> for access.</p>`;
-  const body = `<main><h1>No access</h1><p>You are signed in, but you do not have access to PAM. Your account may not exist or may be deactivated.</p>${mailbox}</main>`;
-  return htmlPage('No access', body, '');
-}
 
 // AC1/AC3: the page shown when SSO or the sign-in callback reports a failed sign-in; the user can try again.
 export function signInFailedPage(nextPath: string): string {
