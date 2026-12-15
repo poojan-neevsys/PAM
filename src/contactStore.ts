@@ -584,6 +584,24 @@ export interface GrantProgressCounts {
   ueisRenewed: number;
 }
 
+// AB#ST-016, criterion 3: a grant history event with the id of its sent email (0 when none).
+export interface GrantActivityEntry extends EventLogEntry {
+  emailId: number;
+}
+
+// AB#ST-016, criterion 3: one sent email as shown by the "View Email" page.
+export interface SentEmailDetail {
+  id: number;
+  senderName: string;
+  senderEmail: string;
+  toAddresses: string;
+  ccAddresses: string;
+  subject: string;
+  body: string;
+  templateType: string;
+  sentAt: string;
+}
+
 export const EVENT_RECORD_TYPES = ['grant', 'recipient', 'paymentRequest'] as const;
 export type EventRecordType = (typeof EVENT_RECORD_TYPES)[number];
 
@@ -785,6 +803,12 @@ export class ContactStore {
       this.db.exec("ALTER TABLE grant_record ADD COLUMN uei_expiration_date TEXT NOT NULL DEFAULT ''");
     }
     const alcols = this.db.prepare('PRAGMA table_info(grant_alert)').all() as unknown as { name: string }[];
+    // AB#ST-016, criterion 2 (FR-GDP-05): the recipient's EIN and UEI registration status, empty when not recorded.
+    for (const col of ['recipient_ein', 'uei_registration_status']) {
+      if (!gcols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
     if (!alcols.some((c) => c.name === 'document_number')) {
       this.db.exec("ALTER TABLE grant_alert ADD COLUMN document_number TEXT NOT NULL DEFAULT ''");
     }
@@ -807,6 +831,10 @@ export class ContactStore {
     if (!evcols.some((c) => c.name === 'field')) {
       this.db.exec("ALTER TABLE event_log ADD COLUMN field TEXT NOT NULL DEFAULT ''");
     }
+    // AB#ST-016, criterion 3 (FR-HIS-01): the sent email (PAM_EMAIL_SENT id) of a Sent Email event, 0 when none; for "View Email".
+    if (!evcols.some((c) => c.name === 'email_id')) {
+      this.db.exec('ALTER TABLE event_log ADD COLUMN email_id INTEGER NOT NULL DEFAULT 0');
+    }
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS writeback_error_log(id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, attempt INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
@@ -823,6 +851,23 @@ export class ContactStore {
     if (!ecols.some((c) => c.name === 'payment_request_ref')) {
       this.db.exec("ALTER TABLE pam_email_sent ADD COLUMN payment_request_ref TEXT NOT NULL DEFAULT ''");
     }
+    // AB#ST-016, criterion 3 (FR-HIS-01): Sent Email events written before email_id existed get the id of their sent email
+    // when it can be established: the same grant, subject and template, sent within about a minute of the event (the closest
+    // one is taken). Events with no such email keep 0 (no "View Email" link). Only rows still at 0 are touched.
+    this.db
+      .prepare(
+        `UPDATE event_log SET email_id = COALESCE((
+           SELECT p.id FROM pam_email_sent p
+           WHERE p.grant_id = CAST(REPLACE(event_log.record_id, 'g-', '') AS INTEGER)
+             AND p.subject = event_log.new_value
+             AND p.template_type = event_log.comment
+             AND ABS(julianday(p.sent_at) - julianday(event_log.created_at)) < 0.001
+           ORDER BY ABS(julianday(p.sent_at) - julianday(event_log.created_at)), p.id
+           LIMIT 1
+         ), 0)
+         WHERE record_type = 'grant' AND event_type_id = ${EVENT_TYPE_SENT_EMAIL} AND email_id = 0`
+      )
+      .run();
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS pam_email_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)"
     );
@@ -974,15 +1019,87 @@ export class ContactStore {
     oldValue?: string;
     newValue?: string;
     comment?: string;
+    // AB#ST-016, criterion 3: the sent email of a Sent Email event (0 or omitted when none).
+    emailId?: number;
   }): void {
     if (!(EVENT_RECORD_TYPES as readonly string[]).includes(e.recordType)) throw new Error('Invalid record type.');
     if (!Number.isInteger(e.eventTypeId) || e.eventType.trim() === '') throw new Error('Invalid event type.');
     this.db
       .prepare(
-        'INSERT INTO event_log (record_type, record_id, event_type_id, event_type, user_name, field, old_value, new_value, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO event_log (record_type, record_id, event_type_id, event_type, user_name, field, old_value, new_value, comment, created_at, email_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
       .run(e.recordType, e.recordId, e.eventTypeId, e.eventType.trim(), e.user?.trim() || 'System', (e.field ?? '').trim(),
-        e.oldValue ?? '', e.newValue ?? '', e.comment ?? '', new Date().toISOString());
+        e.oldValue ?? '', e.newValue ?? '', e.comment ?? '', new Date().toISOString(), e.emailId ?? 0);
+  }
+
+  // AB#ST-016, criterion 3 (FR-HIS-01): the latest history events of a grant, newest first, with the excluded grant event
+  // types left out. Each entry carries the id of its sent email (0 when none), for the "View Email" link.
+  listGrantActivity(grantId: number, limit: number): GrantActivityEntry[] {
+    // AB#ST-016, criterion 3: grant events are keyed "g-<id>" or by the bare number (both are read); newest timestamp first,
+    // the row id breaks ties so the order is deterministic.
+    const rows = this.db
+      .prepare(
+        `SELECT event_type_id AS eventTypeId, event_type AS eventType, user_name AS user, field, old_value AS oldValue,
+                new_value AS newValue, comment, created_at AS createdAt, email_id AS emailId
+         FROM event_log WHERE record_type = 'grant' AND record_id IN (?, ?) ORDER BY created_at DESC, id DESC`
+      )
+      .all(grantRecordId(grantId), String(grantId)) as unknown as GrantActivityEntry[];
+    return rows
+      .filter((r) => !EXCLUDED_GRANT_EVENTS.includes(Number(r.eventTypeId)))
+      .slice(0, Math.max(0, limit))
+      .map((r) => ({ ...r, emailId: Number(r.emailId ?? 0) }));
+  }
+
+  // AB#ST-016, criterion 3: one sent email (PAM_EMAIL_SENT) for the "View Email" page; undefined when no email has the id.
+  getSentEmail(id: number): SentEmailDetail | undefined {
+    if (!Number.isInteger(id) || id <= 0) return undefined;
+    return this.db
+      .prepare(
+        `SELECT id, sender_name AS senderName, sender_email AS senderEmail, to_addresses AS toAddresses,
+                cc_addresses AS ccAddresses, subject, body, template_type AS templateType, sent_at AS sentAt
+         FROM pam_email_sent WHERE id = ?`
+      )
+      .get(id) as unknown as SentEmailDetail | undefined;
+  }
+
+  // AB#ST-016, criterion 2 (FR-GDP-05): the recipient state, EIN and UEI details of a grant, as recorded (empty when not recorded).
+  grantRecipientDetails(grantId: number): { recipientState: string; ein: string; uei: string; ueiRegistrationStatus: string; ueiExpirationDate: string } {
+    const row = this.db
+      .prepare(
+        `SELECT recipient_state AS recipientState, recipient_ein AS ein, uei, uei_registration_status AS ueiRegistrationStatus,
+                uei_expiration_date AS ueiExpirationDate FROM grant_record WHERE id = ?`
+      )
+      .get(grantId) as unknown as { recipientState: string; ein: string; uei: string; ueiRegistrationStatus: string; ueiExpirationDate: string } | undefined;
+    return {
+      recipientState: String(row?.recipientState ?? ''),
+      ein: String(row?.ein ?? ''),
+      uei: String(row?.uei ?? ''),
+      ueiRegistrationStatus: String(row?.ueiRegistrationStatus ?? ''),
+      ueiExpirationDate: String(row?.ueiExpirationDate ?? ''),
+    };
+  }
+
+  // AB#ST-016, criterion 2 (FR-GDP-05): records the recipient's EIN and UEI registration status of a grant (parameterized).
+  // Stamps the grant record's Last Updated time, as the other grant record writes do.
+  setGrantRecipientRegistration(grantId: number, ein: string, registrationStatus: string): boolean {
+    return Number(this.db
+      .prepare('UPDATE grant_record SET recipient_ein = ?, uei_registration_status = ?, updated_at = ? WHERE id = ?')
+      .run(ein.trim(), registrationStatus.trim(), new Date().toISOString(), grantId).changes) > 0;
+  }
+
+  // AB#ST-016, criterion 3 (BR-EML / FR-HIS-01): where a sent email is linked to a grant history event (View Email), and the
+  // payment request it belongs to ('' when none). Undefined when no sent email has the id.
+  sentEmailAccess(id: number): { onGrantHistory: boolean; paymentRequestRef: string } | undefined {
+    if (!Number.isInteger(id) || id <= 0) return undefined;
+    const row = this.db
+      .prepare(
+        `SELECT p.payment_request_ref AS paymentRequestRef,
+                EXISTS (SELECT 1 FROM event_log e WHERE e.record_type = 'grant' AND e.email_id = p.id) AS onGrantHistory
+         FROM pam_email_sent p WHERE p.id = ?`
+      )
+      .get(id) as unknown as { paymentRequestRef: string; onGrantHistory: number } | undefined;
+    if (row === undefined) return undefined;
+    return { onGrantHistory: Number(row.onGrantHistory) === 1, paymentRequestRef: String(row.paymentRequestRef ?? '') };
   }
 
   // ST-017 AC2: events of a record for its History tab; excluded event type ids are left out.
@@ -1114,18 +1231,20 @@ export class ContactStore {
     const now = e.sentAt ?? new Date().toISOString();
     {
       // ST-028 / BR-EML-03, criterion 1: sender, to, cc, bcc, subject, body, time, grant/recipient, template type.
-      this.db
+      const sent = this.db
         .prepare(
           `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, template_type, test_mode, sent_at, payment_request_ref)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(e.grantIds.length === 1 ? e.grantIds[0] : null, e.recipient, e.senderName, e.senderEmail, e.to, e.cc, e.bcc,
           e.subject, e.body ?? '', e.templateType, e.testMode ? 1 : 0, now, e.paymentRequestRef ?? '');
+      // AB#ST-016, criterion 3: the sent email's id is kept on its grant Sent Email events (the "View Email" link).
+      const emailId = Number(sent.lastInsertRowid);
       // ST-017 AC1: Sent Email is stored in the event log for each grant (and its recipient).
       const who = e.senderEmail || e.senderName;
       for (const id of e.grantIds) {
         this.recordEvent({ recordType: 'grant', recordId: grantRecordId(id), eventTypeId: EVENT_TYPE_SENT_EMAIL,
-          eventType: 'Sent Email', user: who, newValue: e.subject, comment: e.templateType });
+          eventType: 'Sent Email', user: who, newValue: e.subject, comment: e.templateType, emailId });
       }
       if (e.recipient.trim() !== '') {
         this.recordEvent({ recordType: 'recipient', recordId: e.recipient, eventTypeId: EVENT_TYPE_SENT_EMAIL,

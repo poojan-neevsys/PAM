@@ -27,6 +27,9 @@ import { ContactStore,validateContact, validateRecipientContact } from './contac
 import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters } from './contactStore';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_FILTER_GRID } from './contactStore';
 import { GroupRecordPage } from './GroupRecordPage';
+import { GRANT_ACTIVITY_LIMIT } from './GrantDetailRightRail';
+import type { GrantRailData } from './GrantDetailRightRail';
+import { SentEmailView } from './SentEmailView';
 import { grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref } from './RecordLinks';
 import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
 import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled } from './featureFlags';
@@ -176,6 +179,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/grants\/export$/,
   /^\/grants\/\d+$/,
   /^\/grants\/\d+\/export$/,
+  // AB#ST-016, criterion 3 (FR-HIS-01): the "View Email" page of a Sent Email history event (ALL_USERS, read-only).
+  /^\/sent-emails\/\d+$/,
   /^\/recipients$/,
   // AB#ST-025 (FR-EXP-01): the Excel exports of the Recipients and By Contact grids (ALL_USERS, the same grids as their pages).
   /^\/recipients\/export$/,
@@ -530,6 +535,22 @@ function contactFiltersFrom(p: URLSearchParams): { filters: ContactFilters; scop
       source: q('source'),
     },
     scope: p.get('scope') === 'all' ? 'all' : 'active',
+  };
+}
+
+// AB#ST-016, criteria 1-3 (FR-GDP-05): the Grant Detail right rail of a grant: its active alerts, its recipient's State and
+// UEI, and the latest history events (newest first).
+function grantRailData(store: ContactStore, grant: GrantRow): GrantRailData {
+  const details = store.grantRecipientDetails(grant.id);
+  return {
+    alerts: grantAlertsByGrant(store).get(grant.id) ?? [],
+    recipient: grant.recipient,
+    recipientState: details.recipientState,
+    ein: details.ein,
+    uei: details.uei,
+    ueiRegistrationStatus: details.ueiRegistrationStatus,
+    ueiExpirationDate: details.ueiExpirationDate,
+    activity: store.listGrantActivity(grant.id, GRANT_ACTIVITY_LIMIT),
   };
 }
 
@@ -1944,6 +1965,22 @@ export function createServer(
         return;
       }
 
+      // AB#ST-016, criterion 3 (FR-HIS-01): "View Email" on a Sent Email history event opens the sent email (read-only, ALL_USERS).
+      const sentEmailPath = /^\/sent-emails\/(\d{1,10})$/.exec(url.pathname);
+      if (req.method === 'GET' && sentEmailPath) {
+        const emailId = Number(sentEmailPath[1]);
+        // Only an email linked to a grant history event (its Sent Email event's "View Email") is shown; any other id is 404.
+        const access = store.sentEmailAccess(emailId);
+        if (!access || !access.onGrantHistory) return send(404, 'Not found');
+        // A payment request email follows the Payment Request Detail policy (FEATURE_MPA, PERM-01).
+        if (access.paymentRequestRef !== '' && !currentGroups(req).has('FEATURE_MPA')) {
+          return send(403, 'Forbidden');
+        }
+        const email = store.getSentEmail(emailId);
+        if (!email) return send(404, 'Not found');
+        return send(200, htmlPage('Sent Email', renderToStaticMarkup(createElement(SentEmailView, { email })), '/grants'));
+      }
+
       // ST-018 AC1: Grant Detail (read-only) is the By Grant view with the grant selected.
       const grantDetail = /^\/grants\/(\d+)$/.exec(url.pathname);
       if (req.method === 'GET' && grantDetail) {
@@ -1983,6 +2020,8 @@ export function createServer(
             // AB#ST-015, criterion 1 (FR-GDP-04, ROLE ALL_USERS): payment request alert cards at the top of Grant Detail, shown to every
             // user who can open Grant Detail. The Request ID link goes to the Payment Request Detail, which keeps its FEATURE_MPA check.
             paymentRequestAlerts: paymentRequestAlertCardsFor(store, selected.fain),
+            // AB#ST-016, criteria 1-3 (FR-GDP-05): the right rail (alerts, recipient and UEI details, recent activity).
+            rail: grantRailData(store, selected),
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));
