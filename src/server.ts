@@ -37,6 +37,9 @@ import type { AmendmentAlertFilters, AmendmentTab } from './amendmentAlerts';
 import { NccAlertsReport } from './NccAlertsReport';
 import { NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from './nccAlerts';
 import type { NccAlertFilters, NccAlertTab } from './nccAlerts';
+import { PaymentRequestAlertsReport } from './PaymentRequestAlertsReport';
+import { PR_ALERT_DECISIONS, PR_ALERT_STATUSES, dateFilterValue, filterPaymentRequestAlertRows, parsePaymentRequestAlertsTab, paymentRequestAlertRows, paymentRequestAlertTabRows, paymentRequestAlertTiles, paymentRequestDecisionBreakdown, paymentRequestStatusBreakdown } from './paymentRequestAlertsReport';
+import type { PaymentRequestAlertFilters, PaymentRequestAlertsTab } from './paymentRequestAlertsReport';
 import type { ChartItem } from './AlertCharts';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
@@ -239,6 +242,9 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports\/amendment-alerts$/,
   // AB#ST-007, FR-RPT-06: the NCC Alerts report (read-only page, ALL_USERS).
   /^\/reports\/ncc-alerts$/,
+  // AB#ST-009, FR-RPT-08: the Payment Request Alerts report (read-only page, ALL_USERS). Its rows are payment request data,
+  // which the handler shows to FEATURE_MPA members only (PERM-01).
+  /^\/reports\/payment-request-alerts$/,
   /^\/grant-programs$/,
   /^\/program-offices$/,
   /^\/portfolios$/,
@@ -2758,6 +2764,94 @@ export function createServer(
           })
         );
         return send(200, htmlPage('NCC Alerts', page, '/reports/ncc-alerts'));
+      }
+
+      // AB#ST-009, criteria 1-4 (FR-RPT-08): the Payment Request Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
+      // Rows are the payment requests of the queue; payment request data is shown to FEATURE_MPA members only (PERM-01), so other
+      // members see an empty report. Active tab = undecided requests; All tab = every request, with the decision filters.
+      if (req.method === 'GET' && url.pathname === '/reports/payment-request-alerts') {
+        const tab: PaymentRequestAlertsTab = parsePaymentRequestAlertsTab(url.searchParams.get('tab'));
+        const nowMs = Date.now();
+        const queueRows = currentGroups(req).has('FEATURE_MPA') ? store.listAllPaymentRequestQueue() : [];
+        const allRows = paymentRequestAlertRows(
+          queueRows,
+          (requestNumber) => store.getPaymentRequestWorkflow(requestNumber)?.status ?? '',
+          nowMs
+        );
+        const filters: PaymentRequestAlertFilters = {
+          portfolio: multiParam(url.searchParams, 'portfolio'),
+          region: multiParam(url.searchParams, 'region'),
+          grantProgram: multiParam(url.searchParams, 'grantProgram'),
+          programOffice: multiParam(url.searchParams, 'programOffice'),
+          gsModule: multiParam(url.searchParams, 'gsModule'),
+          status: multiParam(url.searchParams, 'status'),
+          gms: multiParam(url.searchParams, 'gms'),
+          gmo: multiParam(url.searchParams, 'gmo'),
+          alert: multiParam(url.searchParams, 'alert'),
+          // AB#ST-009, criterion 3: the decision filters apply on the All tab only (see filterPaymentRequestAlertRows).
+          decision: tab === 'all' ? multiParam(url.searchParams, 'decision') : [],
+          decisionBy: tab === 'all' ? multiParam(url.searchParams, 'decisionBy') : [],
+          decisionOnFrom: dateFilterValue(url.searchParams.get('decisionOnFrom')),
+          decisionOnTo: dateFilterValue(url.searchParams.get('decisionOnTo')),
+        };
+        const tabRows = paymentRequestAlertTabRows(allRows, tab);
+        const rows = filterPaymentRequestAlertRows(allRows, tab, filters);
+        // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const tabBase = new URLSearchParams(url.searchParams);
+        tabBase.delete('tab');
+        tabBase.delete('page');
+        tabBase.delete('size');
+        const tabHref = (t: PaymentRequestAlertsTab) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', t);
+          return `${url.pathname}?${p.toString()}`;
+        };
+        // AB#ST-009, criterion 1: a chart item filters the grid to its status or decision; selecting it again clears it.
+        const chartHref = (key: 'status' | 'decision', label: string, selected: boolean, chartTab: PaymentRequestAlertsTab) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', chartTab);
+          p.delete(key);
+          p.append(key, selected ? '' : label);
+          return `${url.pathname}?${p.toString()}`;
+        };
+        const selectedIn = (values: string[], label: string) =>
+          values.some((v) => v.trim().toLowerCase() === label.toLowerCase());
+        const statusChart: ChartItem[] = paymentRequestStatusBreakdown(tabRows).map((item) => {
+          const selected = selectedIn(filters.status, item.label);
+          return { label: item.label, value: item.value, href: chartHref('status', item.label, selected, tab), selected };
+        });
+        const decisionChart: ChartItem[] = paymentRequestDecisionBreakdown(allRows).map((item) => {
+          const selected = selectedIn(filters.decision, item.label);
+          return { label: item.label, value: item.value, href: chartHref('decision', item.label, selected, 'all'), selected };
+        });
+        const page = renderToStaticMarkup(
+          createElement(PaymentRequestAlertsReport, {
+            rows,
+            tiles: paymentRequestAlertTiles(allRows),
+            statusChart,
+            decisionChart,
+            tab,
+            tabHref,
+            filters,
+            options: {
+              portfolio: distinctSorted(allRows.map((r) => r.portfolio)),
+              region: distinctSorted(allRows.map((r) => r.region)),
+              grantProgram: distinctSorted(allRows.map((r) => r.grantProgram)),
+              programOffice: distinctSorted(allRows.map((r) => r.programOffice)),
+              gsModule: distinctSorted(allRows.map((r) => r.gsModule)),
+              status: [...PR_ALERT_STATUSES],
+              gms: distinctSorted(allRows.flatMap((r) => r.gms)),
+              gmo: distinctSorted(allRows.flatMap((r) => r.gmo)),
+              alert: distinctSorted(allRows.flatMap((r) => r.alerts)),
+              decision: [...PR_ALERT_DECISIONS],
+              decisionBy: distinctSorted(allRows.map((r) => r.decisionBy)),
+            },
+            paging,
+            path: url.pathname,
+          })
+        );
+        return send(200, htmlPage('Payment Request Alerts', page, '/reports/payment-request-alerts'));
       }
 
       // ST-005: read-only recipient Contact Detail.
