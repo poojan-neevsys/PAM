@@ -37,7 +37,10 @@ export interface ContactsByGrantProps {
   // AB#ST-023, FR-FLT-05: true when the grid is Grant Detail (/grants/:id); its filters and chips then stay on that grant.
   detail?: boolean;
   // AB#ST-023, criterion 2: result of the last "Save filter" (saved, or refused for an invalid name).
-  filterNotice?: 'saved' | 'saveError';
+  // AB#ST-019, AC4: 'duplicate' when the user already has a filter with that name on this grid.
+  filterNotice?: 'saved' | 'saveError' | 'duplicate';
+  // AB#ST-019, FR-FLT-01: the "Save Filters As…" dialog is open (?saveFilter=1).
+  saveOpen?: boolean;
   // AB#ST-004, criterion 1 (BR-ALR-02): the active alerts of each grant, by grant id (grid badges).
   alertsByGrant?: Map<number, string[]>;
   // AB#ST-004, criterion 2 (BR-ALR-03): the active alerts of the selected grant, shown as alert cards on Grant Detail.
@@ -291,6 +294,7 @@ export function GrantFilterForm({
   savedFilters = [],
   savedFilterHref,
   manageHref,
+  saveAsHref,
 }: {
   filters: GrantFilters;
   action: string;
@@ -304,6 +308,8 @@ export function GrantFilterForm({
   savedFilterHref?: (next: GrantFilters) => string;
   // AB#ST-022, FR-FLT-04: the "Manage My Filters" page (the link is shown when given).
   manageHref?: string;
+  // AB#ST-019, FR-FLT-01: the link that opens the "Save Filters As…" dialog (the item is shown when given).
+  saveAsHref?: string;
 }) {
   return (
     <form method="get" action={action} aria-label="Filters">
@@ -332,12 +338,31 @@ export function GrantFilterForm({
           })}
         </p>
       )}
-      {/* AB#ST-022, FR-FLT-04: the link to Manage My Filters. */}
-      {manageHref !== undefined && (
-        <p>
-          <a id="saved-filters-manage" href={manageHref}>Manage My Filters</a>
-        </p>
-      )}
+      {/* AB#ST-019, FR-FLT-01: the funnel icon opens the menu: Clear Filters, Save Filters As…, Manage My Filters.
+          A native details/summary, so it works with the keyboard. */}
+      <details id="filter-menu">
+        <summary aria-label="Filter menu" title="Filter menu">
+          {/* AB#ST-019, FR-FLT-01: funnel icon (SVG, decorative; the summary's aria-label names the control). */}
+          <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" style={{ verticalAlign: 'middle' }}>
+            <path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" fill="currentColor" />
+          </svg>{' '}Filter menu
+        </summary>
+        <ul>
+          <li>
+            <a id="grant-clear" href={clearHref}>Clear Filters</a>
+          </li>
+          {saveAsHref !== undefined && (
+            <li>
+              <a id="grid-save-as" href={saveAsHref}>Save Filters As…</a>
+            </li>
+          )}
+          {manageHref !== undefined && (
+            <li>
+              <a id="saved-filters-manage" href={manageHref}>Manage My Filters</a>
+            </li>
+          )}
+        </ul>
+      </details>
       {/* AB#ST-011, criterion 1 (FR-GRID-01): the keyword search box and its placeholder. */}
       <p>
         <label htmlFor="filter-q">Keyword</label>{' '}
@@ -360,7 +385,6 @@ export function GrantFilterForm({
         />
       ))}
       <button type="submit">Apply filters</button>{' '}
-      <a id="grant-clear" href={clearHref}>Clear Filters</a>
       {refreshHref !== undefined && (
         <>
           {' '}
@@ -507,16 +531,21 @@ export function GridColumnsPicker({
 // AB#ST-023, criteria 1-2 (FR-FLT-05): the "Save filter" form of Grant Detail. The name is a visible labelled field; the
 // current filters travel as returnTo (the grid's own page URL), and the server saves them under the name (POST /saved-filters/save).
 // A saved filter then shows as a chip in the "Filters" row. Messages are announced (role="status" / role="alert").
-export function SaveFilterForm({ returnTo, notice }: { returnTo: string; notice?: 'saved' | 'saveError' }) {
+// AB#ST-019, VAL-22: the messages of a refused save (empty or over 100 characters; a name the user already has on this grid).
+export const DUPLICATE_SAVED_FILTER_MESSAGE = 'A filter with this name already exists';
+
+export function SaveFilterForm({ returnTo, notice }: { returnTo: string; notice?: 'saved' | 'saveError' | 'duplicate' }) {
+  const refused = notice === 'saveError' || notice === 'duplicate';
   return (
     <section aria-labelledby="save-filter-title" id="save-filter">
-      <h2 id="save-filter-title">Save filter</h2>
+      <h2 id="save-filter-title">Save Filters As…</h2>
+      {/* AB#ST-019, MSG-03: the saved filter appears as a chip in the Filters row; no pop-up. */}
       {notice === 'saved' && <p role="status">Filter saved. It is listed in the Filters row above.</p>}
       <form method="post" action="/saved-filters/save">
         <input type="hidden" name="returnTo" value={returnTo} />
-        {notice === 'saveError' && (
+        {refused && (
           <p role="alert" id="save-filter-error">
-            Enter a filter name of up to 100 characters.
+            {notice === 'duplicate' ? DUPLICATE_SAVED_FILTER_MESSAGE : 'Enter a filter name of up to 100 characters.'}
           </p>
         )}
         <p>
@@ -527,14 +556,14 @@ export function SaveFilterForm({ returnTo, notice }: { returnTo: string; notice?
             type="text"
             maxLength={100}
             required
-            aria-invalid={notice === 'saveError' ? true : undefined}
-            aria-describedby={notice === 'saveError' ? 'save-filter-error' : undefined}
+            aria-invalid={refused ? true : undefined}
+            aria-describedby={refused ? 'save-filter-error' : undefined}
           />
         </p>
-        {/* AB#ST-031, criterion 3: optionally make the saved filter the default (loaded when a grid opens). */}
+        {/* AB#ST-031, criterion 3 / AB#ST-019, FR-FLT-01: "Set as Default" makes the saved filter the user's default. */}
         <p>
           <label>
-            <input type="checkbox" name="makeDefault" value="1" /> Make this my default filter
+            <input type="checkbox" name="makeDefault" value="1" /> Set as Default
           </label>
         </p>
         <button type="submit">Save filter</button>
@@ -562,6 +591,7 @@ export function ContactsByGrant({
   assignmentsByGrant = new Map<number, Assignment[]>(),
   alertsByGrant = new Map<number, string[]>(),
   selectedAlerts = [],
+  saveOpen = false,
 }: ContactsByGrantProps) {
   // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
@@ -591,9 +621,13 @@ export function ContactsByGrant({
         savedFilters={savedFilters}
         savedFilterHref={(next) => `${basePath}${savedFilterQuery(next, keyword)}`}
         manageHref="/saved-filters"
+        saveAsHref={`${basePath}${filterQuery}${filterQuery === '' ? '?' : '&'}saveFilter=1`}
       />
       {/* AB#ST-023, criteria 1-2 (FR-FLT-05): "Save filter" on Grant Detail saves the current filters under a name. */}
-      {detail && selected && <SaveFilterForm returnTo={`${basePath}${filterQuery}`} notice={filterNotice} />}
+      {/* AB#ST-019, FR-FLT-01: "Save Filters As…" opens the same dialog on the By Grant view (?saveFilter=1). */}
+      {((detail && selected) || saveOpen) && (
+        <SaveFilterForm returnTo={`${basePath}${filterQuery}`} notice={filterNotice} />
+      )}
       <GrantsGrid
         caption="Grants that are not closed"
         grants={shown}
