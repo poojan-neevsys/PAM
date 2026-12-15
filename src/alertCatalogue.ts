@@ -80,3 +80,28 @@ export function alertGridTag(name: string): string {
   const catalogue = ALERT_TYPE_CATALOGUE.find((t) => t.name === name);
   return catalogue ? catalogue.gridTag : name;
 }
+
+// AB#ST-024, criterion 2 (BR-ALR-33): the SF-425 report tiles. Each tile counts the same alert as its equivalent:
+// Submissions Overdue = Delinquent, Submissions Overdue 14+ Days = Delinquent 14+ Days, Approvals Overdue = Review,
+// Approvals Overdue 14+ Days = Review 14+ Days.
+export const SF425_REPORT_TILES: readonly { tile: string; alert: string }[] = [
+  { tile: 'Submissions Overdue', alert: 'SF-425 Delinquent' },
+  { tile: 'Submissions Overdue 14+ Days', alert: 'SF-425 Delinquent 14+ Days' },
+  { tile: 'Approvals Overdue', alert: 'SF-425 Review' },
+  { tile: 'Approvals Overdue 14+ Days', alert: 'SF-425 Review 14+ Days' },
+];
+
+// AB#ST-024, criterion 2: the alert name a SF-425 report tile counts, or undefined when the name is not a report tile.
+export function sf425TileAlert(tile: string): string | undefined {
+  return SF425_REPORT_TILES.find((t) => t.tile === tile)?.alert;
+}
+
+// AB#ST-024, criterion 2: the count of each SF-425 report tile. Each tile counts the active alerts whose name is the alert
+// that tile is mapped to (sf425TileAlert), so a tile and its equivalent alert always show the same number.
+// activeAlertNames holds one alert name per active alert.
+export function sf425ReportTileCounts(activeAlertNames: readonly string[]): { tile: string; count: number }[] {
+  return SF425_REPORT_TILES.map(({ tile }) => {
+    const alert = sf425TileAlert(tile);
+    return { tile, count: activeAlertNames.filter((name) => name === alert).length };
+  });
+}
