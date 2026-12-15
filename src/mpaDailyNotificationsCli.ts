@@ -30,7 +30,8 @@ function scheduleAt(dbPath: string, time: ReminderTime, at: number): void {
     setTimeout(() => scheduleAt(dbPath, time, at), Math.min(wait, MAX_TIMER_MS));
     return;
   }
-  void runJob(dbPath).then(() => scheduleAt(dbPath, time, nextReminderInstant(new Date(), time)));
+  // The run for `at` is done; look for the next instant after it so the same reminder time is not run twice.
+  void runJob(dbPath).then(() => scheduleAt(dbPath, time, nextReminderInstant(new Date(Math.max(Date.now(), at + 1)), time)));
 }
 
 if (require.main === module) {
