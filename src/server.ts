@@ -1157,12 +1157,17 @@ export function createServer(
         const body = await readBody(req, 20_000);
         const mode: 'add' | 'edit' = body.get('mode') === 'edit' ? 'edit' : 'add';
         const program = (body.get('grantProgram') ?? '').slice(0, 200);
-        // The values are not truncated, so an overlong email is refused by validation (the body itself is capped by readBody).
-        const emails = body.getAll('email').slice(0, MAX_INBOX_EMAIL_ROWS);
-        const rows = emails.length > 0 ? emails : [''];
+        // The submitted rows are never truncated: a submission over the row limit is refused and the form is shown again
+        // with its rows and an error (the body itself is capped by readBody).
+        const submittedEmails = body.getAll('email');
+        const rows = submittedEmails.length > 0 ? submittedEmails : [''];
         const step = body.get('step') ?? '';
         const showForm = (formRows: string[], errors: Record<string, string> = {}, code = 200) =>
           send(code, inboxesPage('', { mode, program, emails: formRows, errors }));
+        // AB#ST-008, criterion 4: more rows than the form can hold is refused before anything is saved.
+        if (submittedEmails.length > MAX_INBOX_EMAIL_ROWS) {
+          return showForm(rows, { form: `A grant program can have up to ${MAX_INBOX_EMAIL_ROWS} email addresses.` }, 400);
+        }
         // AB#ST-008, criterion 4: at the row limit Add New Email is refused with a message; the rows are kept.
         if (step === 'add-email') {
           if (rows.length >= MAX_INBOX_EMAIL_ROWS) {
