@@ -475,9 +475,13 @@ export async function retryPendingDecisionEmails(
     for (const entry of entries) {
       try {
         await sendOutboxEntry(dbPath, store, entry, mailer, env);
-      } catch {
+      } catch (err) {
         // The entry stays in the outbox for the next retry.
         failed += 1;
+        // AB#ST-022, criterion 1 (NFR-AVL-05): the failure is logged. Only the outbox id and the error message are logged
+        // (no addresses, subject or body).
+        const reason = err instanceof Error ? err.message : 'unknown error';
+        console.error(`Decision email ${entry.id} could not be sent and is queued for retry: ${reason}`);
       }
     }
   } finally {
