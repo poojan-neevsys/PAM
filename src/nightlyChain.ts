@@ -1,12 +1,16 @@
 import { DatabaseSync } from 'node:sqlite';
 import { ensureAlertSchema, refreshNightlyAlerts } from './nightlyAlertRefresh';
 import { sendDailyMpaNotifications } from './mpaDailyNotifications';
+import { isUsageCaptureEnabled } from './featureFlags';
+import { captureDailyUsage } from './usageCapture';
 
 // AB#ST-015 (FR-ALR-01, PF-09): the nightly load and alert refresh chain, run as `npm run nightly-chain`.
 // Assumption: the steps run in the order of NIGHTLY_CHAIN_STEPS, one pass per run. The times are Eastern time.
 // AB#ST-015, criterion 1: when runNightlyChain is given a waitUntil option (the CLI does this), each step waits for its
 // scheduled time before it runs, so a step never runs earlier than its slot in the nightly schedule.
 // Assumption: a failed step stops the chain, because each later step depends on the data of the earlier ones.
+// AB#ST-017, criterion 1: the usage capture and alert metrics steps are marked independent, so they still run at their
+// scheduled times when an earlier load step failed (they do not depend on those loads).
 // Assumption: no Upstream full-refresh feed is defined in this repository (no contract for these tables). The load jobs
 // therefore fail before they touch any table. The failure is logged, the chain stops, and the prior data is kept.
 
@@ -17,6 +21,9 @@ export interface NightlyChainStep {
   scheduledAt: string;
   // The job itself. Every step of the chain has one.
   run?: (dbPath: string) => Promise<object> | object;
+  // AB#ST-017, criterion 1: when true, the step still runs after an earlier step failed, because it does not depend on that
+  // step's data. Other steps are skipped once the chain has failed.
+  independent?: boolean;
 }
 
 const UPSTREAM_FULL_REFRESH_NOT_CONFIGURED = 'Upstream full refresh is not configured.';
@@ -29,8 +36,15 @@ function upstreamFullRefresh(): (dbPath: string) => never {
   };
 }
 
-// AB#ST-015, criterion 1: 5:30-6:15 AM. The alert metrics are stored by the alert refresh (AB#ST-014); this job checks the
-// stored alerts and records their count in the log.
+// AB#ST-017, criterion 1 (FR-JOB-03): usage capture starts at 5:30 AM ET and must finish within the 5:30-6:00 AM ET window.
+// It runs only when the usage capture is switched on (PAM_FEATURE_USAGECAPTURE); when it is off, nothing is captured.
+function usageCaptureJob(dbPath: string): object {
+  if (!isUsageCaptureEnabled()) return { captured: false };
+  return { captured: true, ...captureDailyUsage(dbPath) };
+}
+
+// AB#ST-015, criterion 1; AB#ST-017, criterion 1 (FR-JOB-03): alert metrics run at 6:15 AM ET. The alert metrics are stored by
+// the alert refresh (AB#ST-014); this job checks the stored alerts and records their count in the log.
 function usageAndAlertMetrics(dbPath: string): object {
   const db = new DatabaseSync(dbPath);
   try {
@@ -59,7 +73,16 @@ export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
     run: (dbPath) => refreshNightlyAlerts(dbPath),
   },
   { code: 'HISTORY', name: 'History', scheduledAt: '03:00', run: upstreamFullRefresh() },
-  { code: 'USAGE_AND_ALERT_METRICS', name: 'Usage and alert metrics', scheduledAt: '05:30', run: usageAndAlertMetrics },
+  // AB#ST-017, criterion 1 (FR-JOB-03): usage capture 5:30-6:00 AM ET, then alert metrics at 6:15 AM ET.
+  { code: 'USAGE_CAPTURE', name: 'Usage capture', scheduledAt: '05:30', run: usageCaptureJob, independent: true },
+  // The job code is kept from the earlier single step so the logged history still matches.
+  {
+    code: 'USAGE_AND_ALERT_METRICS',
+    name: 'Alert metrics',
+    scheduledAt: '06:15',
+    run: usageAndAlertMetrics,
+    independent: true,
+  },
   {
     code: 'MPA_NOTIFICATIONS',
     name: 'MPA notifications',
@@ -141,7 +164,8 @@ CREATE TABLE IF NOT EXISTS UPV2_LOG_DATASYNC (
 export interface NightlyChainResult {
   // Codes of the steps that finished successfully, in run order.
   completed: string[];
-  // Code of the step that failed (the chain stopped there), or null when every step succeeded.
+  // Code of the first step that failed, or null when every step that ran succeeded. Steps after a failure are skipped
+  // unless they are independent (AB#ST-017, criterion 1).
   failedJob: string | null;
 }
 
@@ -197,7 +221,7 @@ async function runStepAndLog(dbPath: string, step: NightlyChainStep, clock: () =
 }
 
 // AB#ST-015, criteria 1-2: runs the steps in order, waits for each scheduled time when options.waitUntil is given, logs each
-// step, and stops at the first failure.
+// step, and stops at the first failure. AB#ST-017, criterion 1: after a failure, only the independent steps still run.
 export async function runNightlyChain(
   dbPath: string,
   steps: readonly NightlyChainStep[] = NIGHTLY_CHAIN_STEPS,
@@ -205,15 +229,20 @@ export async function runNightlyChain(
   options: NightlyChainOptions = {}
 ): Promise<NightlyChainResult> {
   const completed: string[] = [];
+  let failedJob: string | null = null;
   const dueTimes = options.waitUntil ? scheduledInstants(steps, clock()) : null;
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index];
+    if (failedJob !== null && !step.independent) continue;
     if (options.waitUntil && dueTimes) await options.waitUntil(dueTimes[index]);
     const success = await runStepAndLog(dbPath, step, clock);
-    if (!success) return { completed, failedJob: step.code };
-    completed.push(step.code);
+    if (success) {
+      completed.push(step.code);
+    } else if (failedJob === null) {
+      failedJob = step.code;
+    }
   }
-  return { completed, failedJob: null };
+  return { completed, failedJob };
 }
 
 // AB#ST-016, criterion 2 (FR-ADM-04): the job codes of the nightly chain (the only jobs an administrator can re-run).
