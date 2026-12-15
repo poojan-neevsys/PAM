@@ -39,8 +39,13 @@ export const PAYMENT_REVIEW_INBOX_VIEW_GROUPS: string[] = [OGM_TECH_GROUP, FEATU
 // AB#ST-023, criteria 1-2 (PERM-07, PERM-22): User Metrics page and its grids are for ADMINISTRATORS only (route policy in server.ts).
 export const ADMINISTRATOR_GROUP = 'ADMINISTRATORS';
 export const USER_METRICS_GROUPS: string[] = [ADMINISTRATOR_GROUP];
-// AB#ST-013 (FR-ADM-01): User Administration (create, deactivate, reactivate, groups) (USER_MANAGEMENT); the admin pages too.
-export const USER_ADMIN_GROUPS: string[] = MANAGEMENT_GROUPS;
+// AB#ST-025, criteria 1-2 (PERM-10): User management, Settings and the Data load monitor (job monitor) are visible to
+// ADMINISTRATORS / USER_MANAGEMENT. AB#ST-013 (FR-ADM-01): User Administration (create, deactivate, reactivate, groups) is
+// for the same groups; the admin pages share this list (route policy in server.ts).
+export const USER_MANAGEMENT_GROUP = 'USER_MANAGEMENT';
+export const USER_ADMIN_GROUPS: string[] = [ADMINISTRATOR_GROUP, USER_MANAGEMENT_GROUP];
+// AB#ST-015, criterion 1 (FR-ADM-03): the Email templates link is kept on its own list, not on the ST-025 list above.
+export const EMAIL_TEMPLATES_GROUPS: string[] = [ADMINISTRATOR_GROUP];
 // AB#ST-007, criterion 1 / PERM-08 (FR-MGT-07): Combined Metrics page (route policy in server.ts). The user part of the page
 // is shown only to the user-metrics group.
 export const COMBINED_METRICS_GROUPS: string[] = MANAGEMENT_GROUPS;
@@ -167,16 +172,6 @@ export function topNav(fallbackPath: string): string {
   if (groups.has(OGM_TECH_GROUP)) {
     managementItems.push({ href: '/alert-metrics', label: 'Alert Metrics', on: p === '/alert-metrics' });
   }
-  // AB#ST-013, criterion 1 (FR-ADM-01): User Administration for administrators.
-  if (USER_ADMIN_GROUPS.some((g) => groups.has(g))) {
-    managementItems.push({ href: '/admin/users', label: 'User Administration', on: p === '/admin/users' });
-    // AB#ST-014, criterion 1 (FR-ADM-02): Settings for administrators.
-    managementItems.push({ href: '/admin/settings', label: 'Settings', on: p === '/admin/settings' });
-    // AB#ST-015, criterion 1 (FR-ADM-03): Email templates for administrators.
-    managementItems.push({ href: '/admin/email-templates', label: 'Email templates', on: p === '/admin/email-templates' });
-    // AB#ST-016, criterion 1 (FR-ADM-04): Data load monitor for administrators.
-    managementItems.push({ href: '/admin/data-load', label: 'Data load monitor', on: p === '/admin/data-load' });
-  }
   // AB#ST-007, criterion 1 (PERM-08): Combined Metrics for the metrics feature groups.
   if (COMBINED_METRICS_GROUPS.some((g) => groups.has(g))) {
     managementItems.push({ href: '/combined-metrics', label: 'Combined Metrics', on: p === '/combined-metrics' });
@@ -184,6 +179,23 @@ export function topNav(fallbackPath: string): string {
   // AB#ST-021, criterion 1 (PERM-05): the tab itself is shown only to OGM_TECH_USERS, whatever other groups the user has.
   if (managementItems.length > 0 && MANAGEMENT_GROUPS.some((g) => groups.has(g))) {
     parts.push(navMenu('Management', managementItems));
+  }
+  // AB#ST-025, criteria 1-2 (PERM-10) / AB#ST-013, criterion 1 (FR-ADM-01): the administration pages are listed in their own
+  // menu for ADMINISTRATORS / USER_MANAGEMENT, not in the OGM_TECH_USERS Management tab (PERM-05).
+  const adminItems: NavItem[] = [];
+  if (USER_ADMIN_GROUPS.some((g) => groups.has(g))) {
+    adminItems.push({ href: '/admin/users', label: 'User Administration', on: p === '/admin/users' });
+    // AB#ST-014, criterion 1 (FR-ADM-02): Settings.
+    adminItems.push({ href: '/admin/settings', label: 'Settings', on: p === '/admin/settings' });
+    // AB#ST-016, criterion 1 (FR-ADM-04): Data load monitor (job monitor).
+    adminItems.push({ href: '/admin/data-load', label: 'Data load monitor', on: p === '/admin/data-load' });
+  }
+  // AB#ST-015, criterion 1 (FR-ADM-03): Email templates has its own group list (EMAIL_TEMPLATES_GROUPS).
+  if (EMAIL_TEMPLATES_GROUPS.some((g) => groups.has(g))) {
+    adminItems.push({ href: '/admin/email-templates', label: 'Email templates', on: p === '/admin/email-templates' });
+  }
+  if (adminItems.length > 0) {
+    parts.push(navMenu('Administration', adminItems));
   }
   // AB#ST-023, criterion 1 (PERM-07, PERM-22): User Metrics is shown to administrators (USER_METRICS_GROUPS) as its own top
   // navigation item, outside the Management menu, which stays OGM_TECH_USERS only (PERM-05). The server checks the same groups.
