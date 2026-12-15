@@ -31,8 +31,8 @@ function zonedDate(instant: Date): string {
 function ensureAlertMetricSchema(db: DatabaseSync): void {
   alertMetricsSnapshotModule().ensureAlertMetricSchema(db);
 }
-function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string): void {
-  alertMetricsSnapshotModule().storeAlertMetricsSnapshot(db, metricDate);
+function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string, capturedAt: Date): void {
+  alertMetricsSnapshotModule().storeAlertMetricsSnapshot(db, metricDate, capturedAt);
 }
 function ensureMpaIntakeSchema(db: DatabaseSync): void {
   mpaIntakeModule().ensureMpaIntakeSchema(db);
@@ -1332,6 +1332,8 @@ export function refreshNightlyAlerts(
       }
     }
 
+    // AB#ST-038, criterion 3: set while the daily MPA metric capture runs, so a failed capture can be told apart from a failed refresh.
+    let capturing = false;
     db.exec('BEGIN');
     try {
       const upsertType = db.prepare(
@@ -1377,12 +1379,21 @@ export function refreshNightlyAlerts(
       }
 
       // AB#ST-014, criteria 1-2 (FR-ALR-03, BR-MET-06): the daily snapshot is stored after the refresh, in the same transaction.
-      storeAlertMetricsSnapshot(db, zonedDate(now));
+      // AB#ST-038, criteria 1-2: the capture timestamp and the Overdue / Due Soon split use the run's instant.
+      capturing = true;
+      storeAlertMetricsSnapshot(db, zonedDate(now), now);
+      capturing = false;
 
       db.exec('COMMIT');
       return { raised, cleared, active: current.size };
     } catch (e) {
       db.exec('ROLLBACK');
+      // AB#ST-038, criterion 3 (BR-MET-06): a failed daily capture is logged. The error text is not logged (it can contain
+      // database details); the log names the Eastern day of the capture only. The error is still rethrown, so the chain
+      // records the failed ALERT_REFRESH step.
+      if (capturing) {
+        console.error(`MPA metric capture failed for ${zonedDate(now)}; the capture and the alert refresh were rolled back.`);
+      }
       throw e;
     }
   } finally {
