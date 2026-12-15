@@ -67,7 +67,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
     if (q.has('recipient')) return 'recipients';
     return 'contacts';
   }
-  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/user-metrics', '/combined-metrics', '/admin/users', '/admin/settings', '/admin/email-templates'].includes(path)) return 'management';
+  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/user-metrics', '/combined-metrics', '/admin/users', '/admin/settings', '/admin/email-templates', '/admin/data-load'].includes(path)) return 'management';
   return undefined;
 }
 
@@ -171,6 +171,8 @@ export function topNav(fallbackPath: string): string {
     managementItems.push({ href: '/admin/settings', label: 'Settings', on: p === '/admin/settings' });
     // AB#ST-015, criterion 1 (FR-ADM-03): Email templates for administrators.
     managementItems.push({ href: '/admin/email-templates', label: 'Email templates', on: p === '/admin/email-templates' });
+    // AB#ST-016, criterion 1 (FR-ADM-04): Data load monitor for administrators.
+    managementItems.push({ href: '/admin/data-load', label: 'Data load monitor', on: p === '/admin/data-load' });
   }
   // AB#ST-007, criterion 1 (PERM-08): Combined Metrics for the metrics feature groups.
   if (COMBINED_METRICS_GROUPS.some((g) => groups.has(g))) {

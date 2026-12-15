@@ -27,6 +27,8 @@ import { CombinedMetricsPage } from './CombinedMetricsPage';
 import { createUser, normalizeEmail, savedAccessFor, setUserGroups, setUserStatus, UserAdminError, userAdminPage } from './userAdmin';
 import { SETTINGS, applySavedSettings, saveSettings, settingsPage } from './settings';
 import { emailTemplatesPage } from './emailTemplateAdmin';
+import { dataLoadMonitorPage } from './dataLoadMonitor';
+import { isNightlyJobCode, rerunNightlyJob } from './nightlyChain';
 import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
@@ -371,6 +373,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/admin\/settings$/, groups: USER_ADMIN_GROUPS },
   // AB#ST-015, criterion 2 (FR-ADM-03): turning an email template on or off is for administrators.
   { method: 'POST', path: /^\/admin\/email-templates$/, groups: USER_ADMIN_GROUPS },
+  // AB#ST-016, criterion 2 (FR-ADM-04): re-running a nightly job from the Data load monitor is for administrators.
+  { method: 'POST', path: /^\/admin\/data-load\/rerun$/, groups: USER_ADMIN_GROUPS },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -393,6 +397,8 @@ function allowedGroups(method: string, pathname: string, search = ''): string[] 
   if (isRead && pathname === '/admin/settings') return USER_ADMIN_GROUPS;
   // AB#ST-015, criterion 1 (FR-ADM-03): Email templates is for administrators (read-only page here; the on/off change is in ACTION_POLICY).
   if (isRead && pathname === '/admin/email-templates') return USER_ADMIN_GROUPS;
+  // AB#ST-016, criterion 1 (FR-ADM-04): the Data load monitor is for administrators (read-only page here; the re-run is in ACTION_POLICY).
+  if (isRead && pathname === '/admin/data-load') return USER_ADMIN_GROUPS;
   // AB#ST-007, criterion 3 (PERM-08, FR-MGT-07): Combined Metrics is visible to the metrics feature groups; the server refuses
   // every other user (403 from the check in onRequest).
   if (isRead && pathname === '/combined-metrics') return COMBINED_METRICS_GROUPS;
@@ -2719,6 +2725,32 @@ export function createServer(
         if (!Number.isInteger(id) || id <= 0 || (value !== 'true' && value !== 'false')) return send(400, 'Bad request');
         if (!store.setEmailTemplateActive(id, value === 'true')) return send(404, 'Not found');
         return send(303, '', { Location: '/admin/email-templates?saved=1' });
+      }
+
+      // AB#ST-016, criteria 1-2 (FR-ADM-04): the Data load monitor shows each nightly job's last run (UPV2_LOG_DATASYNC); POST
+      // re-runs one job of the nightly chain and returns to the monitor with the result.
+      if (url.pathname === '/admin/data-load' && req.method === 'GET') {
+        const rerun = url.searchParams.get('rerun');
+        const job = (url.searchParams.get('job') ?? '').slice(0, 100);
+        return send(
+          200,
+          dataLoadMonitorPage(store.path, {
+            rerun: rerun === 'ok' || rerun === 'failed' ? rerun : undefined,
+            job: isNightlyJobCode(job) ? job : undefined,
+          })
+        );
+      }
+      if (url.pathname === '/admin/data-load/rerun' && req.method === 'POST') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        // CSRF: a POST must come from this site.
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const job = ((await readBody(req)).get('job') ?? '').slice(0, 100);
+        // Server-side check: only a job code of the nightly chain can be re-run.
+        if (!isNightlyJobCode(job)) return send(400, 'Bad request');
+        const ok = await rerunNightlyJob(store.path, job);
+        const qs = new URLSearchParams({ rerun: ok ? 'ok' : 'failed', job });
+        return send(303, '', { Location: `/admin/data-load?${qs.toString()}` });
       }
 
       // ST-004: read-only By Contact view with statistics.
