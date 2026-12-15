@@ -621,7 +621,9 @@ export function createServer(
           params.set('saveError', '1');
         } else {
           // AB#ST-024, AC1: a completed save stores the filter in PAM_USER_SAVED_FILTER (via addSavedFilter).
-          store.addSavedFilter(user.email, name, grantFiltersFrom(new URLSearchParams(back.search)).filters);
+          // AB#ST-031, criterion 3: the optional "make default" box makes the saved filter the user's default.
+          const makeDefault = body.get('makeDefault') === '1';
+          store.addSavedFilter(user.email, name, grantFiltersFrom(new URLSearchParams(back.search)).filters, makeDefault);
           params.set('saved', '1');
         }
         const qs = params.toString();
