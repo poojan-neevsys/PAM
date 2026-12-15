@@ -34,7 +34,7 @@ import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_
 import { GroupRecordPage } from './GroupRecordPage';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from './GrantDetailRightRail';
 import type { GrantRailData } from './GrantDetailRightRail';
-import { GrantHistorySection, grantHistoryView } from './GrantHistory';
+import { GrantHistorySection, RecipientDetailTabs, RecipientHistoryPage, grantHistoryView, recipientHistoryView } from './GrantHistory';
 import { paaRowsFor } from './postAwardAmendments';
 import { nccRowsFor } from './ncc';
 import { SentEmailView } from './SentEmailView';
@@ -2245,17 +2245,29 @@ export function createServer(
         const filters = { recipient: name, region: '', grantProgram: '', programOffice: '' };
         const recipient = store.listRecipients(filters).find((r) => r.name === name);
         if (!recipient) return send(404, 'Not found');
-        const page = renderToStaticMarkup(
-          createElement(ContactsByRecipient, {
-            recipients: [recipient],
-            filters,
-            options: recipientFilterOptions(store),
-            expanded: [name],
-            selected: name,
-            assignmentsByFain: store.listRecipientAssignments(name),
-            assignmentsByGrant: store.listAssignmentsByGrant(),
-          })
-        );
+        // AB#ST-027, criteria 1-2 (FR-REC-05): the Recipient History tab (?tab=history) is the recipient's event log, with the
+        // same filters as the Grant Detail History tab (FR-GDP-11). Read only.
+        if (url.searchParams.get('tab') === 'history') {
+          const historyPage = renderToStaticMarkup(
+            createElement(RecipientHistoryPage, {
+              name,
+              view: recipientHistoryView(name, url.searchParams, store.listRecipientActivity(name)),
+            })
+          );
+          return send(200, contactsShell('Recipient Detail', historyPage));
+        }
+        const page = renderToStaticMarkup(createElement(RecipientDetailTabs, { name, active: 'detail' })) +
+          renderToStaticMarkup(
+            createElement(ContactsByRecipient, {
+              recipients: [recipient],
+              filters,
+              options: recipientFilterOptions(store),
+              expanded: [name],
+              selected: name,
+              assignmentsByFain: store.listRecipientAssignments(name),
+              assignmentsByGrant: store.listAssignmentsByGrant(),
+            })
+          );
         return send(200, contactsShell('Recipient Detail', page));
       }
 
