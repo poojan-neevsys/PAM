@@ -24,6 +24,13 @@ export function isUsageCaptureEnabled(
   return env.PAM_FEATURE_USAGECAPTURE?.trim().toLowerCase() === 'true';
 }
 
+// AB#ST-029, criterion 1 (N-08): the inactivity emails (the 30-day deactivation warning) are off unless explicitly enabled.
+export function isInactivityEmailsEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return env.PAM_FEATURE_INACTIVITYEMAILS?.trim().toLowerCase() === 'true';
+}
+
 export function isContactEditEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
