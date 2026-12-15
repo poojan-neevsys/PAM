@@ -58,6 +58,13 @@ export function loadMoreLimit(shown: number, total: number): number {
   return Math.min(shown + LOAD_MORE_STEP, total, LOAD_MORE_MAX_ROWS);
 }
 
+// AB#ST-017, criterion 2 (NFR-PRF-05): the rows a Load More list shows, never more than the total or the 500-row cap, whatever
+// count is supplied (a direct or oversized value is clamped here as well as where the request is read).
+export function clampLoadMoreShown(shown: number, total: number): number {
+  const n = Number.isFinite(shown) ? Math.floor(shown) : 0;
+  return Math.max(0, Math.min(n, total, LOAD_MORE_MAX_ROWS));
+}
+
 // AB#ST-013, AC4: the number of rows a Load More list asks for (from its query parameter), kept between 1 and 500.
 // Anything that is not a whole number in that range gives the initial count.
 export function parseLoadMoreShown(raw: string | null | undefined, initial: number): number {
