@@ -1,9 +1,23 @@
 import { DatabaseSync } from 'node:sqlite';
+import { htmlPage } from './layout';
 
 // ST-001 (FR-GEN-01): sign-in is done by HHS single sign-on with the PIV card. The reverse proxy performs SSO and sets
-// the trusted identity headers (see server.ts currentUser); this module holds the sign-in redirects and the record of every
-// sign-in and sign-out (FR-MGT-06). The pages of sign-in (no access, sign-in failed, User Logins) are in signInPages.ts.
-// This module has no relative imports at load time, so the tests can load it directly.
+// the trusted identity headers (see server.ts currentUser); this module holds the sign-in redirects, the "no access" page
+// and the record of every sign-in and sign-out (FR-MGT-06). The other sign-in pages are in signInPages.ts.
+// The only relative import is ./layout (no database or server code), so the tests can load this module directly.
+
+const escapeMailboxText = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+// AC2: the "no access" page, with the PAM support mailbox from configuration. The mailbox is escaped before output.
+export function noAccessPage(supportMailbox: string): string {
+  const mailboxValue = supportMailbox.trim();
+  // The setting is checked at startup, so this only guards against a misconfigured caller.
+  if (supportMailboxError(mailboxValue)) throw new Error('pam.support.mailbox is not configured.');
+  const mailbox = `<p>Contact PAM support at <a href="mailto:${escapeMailboxText(mailboxValue)}">${escapeMailboxText(mailboxValue)}</a> for access.</p>`;
+  const body = `<main><h1>No access</h1><p>You are signed in, but you do not have access to PAM. Your account may not exist or may be deactivated.</p>${mailbox}</main>`;
+  return htmlPage('No access', body, '');
+}
 
 // Settings come from configuration, never from code.
 // pam.support.mailbox -> PAM_SUPPORT_MAILBOX; SSO entry and exit points -> PAM_SSO_LOGIN_URL / PAM_SSO_LOGOUT_URL.

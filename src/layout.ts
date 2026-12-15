@@ -275,14 +275,23 @@ export function topNav(fallbackPath: string): string {
   return `<nav class="topnav" aria-label="Main">${parts.join('')}</nav>`;
 }
 
+// AB#ST-007, criterion 2 (NFR-SEC-08): the CSRF meta tag and script for the home and contacts shells, the same as htmlPage.
+function csrfHead(): string {
+  const csrfToken = navContextSource()?.csrfToken;
+  return csrfToken ? `<meta name="csrf-token" content="${esc(csrfToken)}">` : '';
+}
+function csrfScriptBlock(): string {
+  return navContextSource()?.csrfToken ? `<script>${CSRF_SCRIPT}</script>` : '';
+}
+
 // Home dashboard shell: top navigation bar only (no sidebar).
 export function homeShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${freshnessLine()}${body}</div>${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // Contacts shell (matches 12_Contacts_By_Recipient.png): dark top navigation bar, no sidebar.
 export function contactsShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${freshnessLine()}${body}</div>${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 export const PAM_CSS = `
