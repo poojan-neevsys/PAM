@@ -1046,11 +1046,38 @@ export class ContactStore {
     if (!sfcols.some((c) => c.name === 'TAB')) {
       this.db.exec("ALTER TABLE PAM_USER_SAVED_FILTER ADD COLUMN TAB TEXT NOT NULL DEFAULT ''");
     }
+    // AB#ST-015, criterion 1 (NFR-PRF-02): about 42,000 to 65,000 grants and a few hundred thousand rows in the largest tables.
+    // Indexes on the columns every per-grant, per-contact and history lookup filters on, so those reads do not scan whole
+    // tables. Created with IF NOT EXISTS, so existing databases get them on the next start; no stored data is changed.
+    this.installVolumeIndexes();
     // AB#ST-012, criterion 1 (NFR-AUD-04): history and email log rows are write-once. Installed after the migrations above.
     this.installLogImmutability();
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
     // only rows marked 'sent' whose log write did not finish are completed now.
     this.flushEmailAudits();
+  }
+
+  // AB#ST-015, criterion 1 (NFR-PRF-02): indexes for the volumes in the requirement. Only indexes are added; no rows change.
+  private installVolumeIndexes(): void {
+    const indexes = [
+      'CREATE INDEX IF NOT EXISTS idx_grant_record_fain ON grant_record (fain)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_grant ON grant_assignment (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_email ON grant_assignment (email)',
+      'CREATE INDEX IF NOT EXISTS idx_contact_email ON contact (email)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_history_grant ON grant_history (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_note_grant ON grant_note (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_alert_grant ON grant_alert (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_document_budget_grant ON grant_document_budget (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_ffr_report_grant ON grant_ffr_report (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_paa_grant ON grant_paa (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_ncc_grant ON grant_ncc (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_pms_fco_line_grant ON grant_pms_fco_line (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_payment_request_grant ON payment_request (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_event_log_record ON event_log (record_type, record_id)',
+      'CREATE INDEX IF NOT EXISTS idx_pam_email_sent_grant ON pam_email_sent (grant_id)',
+      'CREATE INDEX IF NOT EXISTS idx_contact_history_email ON contact_history (email)',
+    ];
+    for (const sql of indexes) this.db.exec(sql);
   }
 
   // AB#ST-012, criterion 1 (NFR-AUD-04): the database refuses any UPDATE or DELETE of the history and email log tables, so a
@@ -3104,7 +3131,14 @@ export class ContactStore {
     const assignments = this.db
       .prepare('SELECT grant_id AS grantId, role, name FROM grant_assignment ORDER BY name')
       .all() as unknown as { grantId: number; role: string; name: string }[];
-    const expanded = expandRoles(assignments);
+    // AB#ST-015, criterion 1 (NFR-PRF-02): the expanded assignments grouped by grant in one pass, so each grant reads only its
+    // own assignments (the work grows with grants plus assignments, not grants times assignments).
+    const expandedByGrant = new Map<number, { role: string; name: string }[]>();
+    for (const a of expandRoles(assignments)) {
+      const list = expandedByGrant.get(a.grantId) ?? [];
+      list.push(a);
+      expandedByGrant.set(a.grantId, list);
+    }
     // AB#ST-012, criterion 1: when no status filter is given, the page defaults apply (closed grants are left out). A
     // given status filter shows the grants of the selected statuses; an empty selection applies no status restriction.
     const statusValues: string[] = filters.status === undefined ? [...GRANT_STATUS_DEFAULTS] : filterValues(filters.status);
@@ -3128,8 +3162,8 @@ export class ContactStore {
       })
       .map((g) => {
         const people = { GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>;
-        for (const a of expanded) {
-          if (a.grantId === g.id && a.role in people) people[a.role as GrantRole].push(a.name);
+        for (const a of expandedByGrant.get(g.id) ?? []) {
+          if (a.role in people) people[a.role as GrantRole].push(a.name);
         }
         for (const r of GRANT_ROLES) people[r].sort((x, y) => x.localeCompare(y));
         return {
