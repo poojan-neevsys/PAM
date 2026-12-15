@@ -494,7 +494,7 @@ export function ensureUserAccountSchema(db: DatabaseSync): void {
 
 // AB#ST-012, criterion 1: the user-management changes of one user's memberships: a license group added, removed, or whose
 // account status changed. A group that is unchanged gives no change.
-function membershipChanges(
+export function membershipChanges(
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>
 ): { group: string; type: 'added' | 'removed' | 'status_changed'; status: string }[] {

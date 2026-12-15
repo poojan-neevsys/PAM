@@ -24,6 +24,7 @@ import { ReportsPage } from './ReportsPage';
 import { AlertMetricsPage } from './AlertMetricsPage';
 import { UserMetricsPage, UserMetricsSummary, UserMetricsView } from './UserMetricsPage';
 import { CombinedMetricsPage } from './CombinedMetricsPage';
+import { createUser, normalizeEmail, savedAccessFor, setUserGroups, setUserStatus, UserAdminError, userAdminPage } from './userAdmin';
 import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
@@ -79,7 +80,7 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, COMBINED_METRICS_GROUPS, COMBINED_METRICS_USERS_GROUP, OGM_TECH_GROUP, PAM_CSS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
+import { htmlPage, homeShell, contactsShell, COMBINED_METRICS_GROUPS, COMBINED_METRICS_USERS_GROUP, OGM_TECH_GROUP, PAM_CSS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
@@ -176,11 +177,42 @@ function currentUser(req: http.IncomingMessage): { name: string; email: string }
 }
 
 // ST-018: group membership comes from the same trusted proxy as the identity (comma-separated header).
-function currentGroups(req: http.IncomingMessage): Set<string> {
+function headerGroups(req: http.IncomingMessage): Set<string> {
   if (!currentUser(req)) return new Set();
   const v = req.headers['x-pam-user-groups'];
   const raw = (Array.isArray(v) ? v.join(',') : v ?? '').slice(0, 2000);
   return new Set(raw.split(',').map((g) => g.trim()).filter((g) => g !== ''));
+}
+
+// AB#ST-013, criteria 2-4 (FR-ADM-01): the account status and groups that decide access for one request. A user the administrator
+// manages (has a row in PAM_APP_USER) uses the status and groups saved there; any other signed-in user keeps the trusted SSO values.
+// The access is resolved once per request (createServer) and read by every check below.
+interface RequestAccess {
+  active: boolean;
+  groups: Set<string>;
+}
+const requestAccess = new WeakMap<http.IncomingMessage, RequestAccess>();
+
+// Fails closed: when the saved access cannot be read, the user has no access.
+function resolveAccess(req: http.IncomingMessage, dbPath: string): RequestAccess {
+  const user = currentUser(req);
+  if (!user) return { active: false, groups: new Set() };
+  try {
+    const saved = savedAccessFor(dbPath, user.email);
+    if (saved !== undefined) return { active: saved.active, groups: new Set(saved.groups) };
+  } catch {
+    return { active: false, groups: new Set() };
+  }
+  const v = req.headers[PAM_ACCOUNT_STATUS_HEADER];
+  return {
+    active: (Array.isArray(v) ? v[0] : v ?? '').trim().toLowerCase() === 'active',
+    groups: headerGroups(req),
+  };
+}
+
+// ST-018: the groups of the signed-in user for this request (see resolveAccess).
+function currentGroups(req: http.IncomingMessage): Set<string> {
+  return requestAccess.get(req)?.groups ?? new Set<string>();
 }
 
 // AB#ST-002, criteria 1-4: the top navigation needs the signed-in user, the groups and the request path of the request
@@ -273,10 +305,9 @@ const OGM_EDIT_GROUPS = ['ROLE_GMS', 'ROLE_GMO', 'ROLE_PORTFOLIO_DIRECTOR', 'ROL
 // the user's PAM account in x-pam-account-status. Only "active" lets the user in. A missing value, "none" (no PAM account)
 // or "deactivated" gives the "no access" page. Group membership is separate: it is checked by the route policy (403).
 const PAM_ACCOUNT_STATUS_HEADER = 'x-pam-account-status';
+// AB#ST-013, criterion 2: the account status for this request (saved status for managed users, see resolveAccess).
 function hasActivePamAccount(req: http.IncomingMessage): boolean {
-  if (!currentUser(req)) return false;
-  const v = req.headers[PAM_ACCOUNT_STATUS_HEADER];
-  return (Array.isArray(v) ? v[0] : v ?? '').trim().toLowerCase() === 'active';
+  return requestAccess.get(req)?.active === true;
 }
 const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> = [
   { method: 'POST', path: /^\/home\/note$/, groups: ['ALL_USERS'] },
@@ -332,6 +363,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'GET', path: /^\/payment-review-inboxes(\/add)?$/, groups: ['FEATURE_MPA'] },
   // AB#ST-008 (FR-MGT-08, AC5): saving the Grant Program Routing form (add or update a program's emails) belongs to FEATURE_MPA.
   { method: 'POST', path: /^\/payment-review-inboxes\/save$/, groups: ['FEATURE_MPA'] },
+  // AB#ST-013 (FR-ADM-01): creating a user, deactivating or reactivating it and saving its groups are for administrators (USER_MANAGEMENT).
+  { method: 'POST', path: /^\/admin\/users(\/(status|groups))?$/, groups: USER_ADMIN_GROUPS },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -348,6 +381,8 @@ function allowedGroups(method: string, pathname: string, search = ''): string[] 
   if (isRead && pathname === '/alert-metrics') return [OGM_TECH_GROUP];
   // AB#ST-002, criterion 1 (FR-MGT-02): User Metrics is for administrators only (read-only page).
   if (isRead && pathname === '/user-metrics') return USER_METRICS_GROUPS;
+  // AB#ST-013, criterion 1 (FR-ADM-01): User Administration is for administrators (read-only page here; changes are in ACTION_POLICY).
+  if (isRead && pathname === '/admin/users') return USER_ADMIN_GROUPS;
   // AB#ST-007, criterion 3 (PERM-08, FR-MGT-07): Combined Metrics is visible to the metrics feature groups; the server refuses
   // every other user (403 from the check in onRequest).
   if (isRead && pathname === '/combined-metrics') return COMBINED_METRICS_GROUPS;
@@ -843,6 +878,73 @@ export function createServer(
         if (req.method === 'GET' && !url.pathname.endsWith('/export')) {
           recordUserActivity(store.path, isRecordPagePath(url.pathname) ? 'record_visit' : 'page_visit', url.pathname, user.email);
         }
+      }
+
+      // AB#ST-013 (FR-ADM-01): User Administration (ADMINISTRATORS, see allowedGroups and ACTION_POLICY). Every change is recorded
+      // in pam_user_management_event by userAdmin.ts (criterion 5). Each POST checks the same-site rule (CSRF) first.
+      if (req.method === 'GET' && url.pathname === '/admin/users') {
+        return send(
+          200,
+          userAdminPage(store.path, {
+            selected: url.searchParams.get('user') ?? undefined,
+            notice: url.searchParams.get('notice') ?? undefined,
+          })
+        );
+      }
+
+      // AB#ST-013, criterion 1: creates a user (lowercase email as username, names in proper case, Basic or Administrator).
+      if (req.method === 'POST' && url.pathname === '/admin/users') {
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const form = await readBody(req);
+        const values = {
+          email: form.get('email') ?? '',
+          firstName: form.get('firstName') ?? '',
+          lastName: form.get('lastName') ?? '',
+          userType: form.get('userType') ?? '',
+        };
+        try {
+          const username = createUser(store.path, values, new Date());
+          return send(303, '', { Location: `/admin/users?user=${encodeURIComponent(username)}&notice=created` });
+        } catch (e) {
+          if (!(e instanceof UserAdminError)) throw e;
+          return send(e.httpStatus, userAdminPage(store.path, { error: e.message, errorField: e.field, values }));
+        }
+      }
+
+      // AB#ST-013, criteria 2 and 5: deactivates or reactivates the user.
+      if (req.method === 'POST' && url.pathname === '/admin/users/status') {
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const form = await readBody(req);
+        const action = form.get('action');
+        if (action !== 'deactivate' && action !== 'reactivate') return send(400, 'Bad request');
+        const username = normalizeEmail(form.get('email') ?? '');
+        try {
+          setUserStatus(store.path, username, action === 'deactivate' ? 'inactive' : 'active', new Date());
+        } catch (e) {
+          if (!(e instanceof UserAdminError)) throw e;
+          return send(e.httpStatus, userAdminPage(store.path, { selected: username, error: e.message, errorField: e.field }));
+        }
+        const notice = action === 'deactivate' ? 'deactivated' : 'reactivated';
+        return send(303, '', { Location: `/admin/users?user=${encodeURIComponent(username)}&notice=${notice}` });
+      }
+
+      // AB#ST-013, criteria 3-5: saves the user's role group, portfolio group and feature groups.
+      if (req.method === 'POST' && url.pathname === '/admin/users/groups') {
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const form = await readBody(req);
+        const username = normalizeEmail(form.get('email') ?? '');
+        try {
+          setUserGroups(
+            store.path,
+            username,
+            { role: form.get('role') ?? '', portfolio: form.get('portfolio') ?? '', features: form.getAll('feature') },
+            new Date()
+          );
+        } catch (e) {
+          if (!(e instanceof UserAdminError)) throw e;
+          return send(e.httpStatus, userAdminPage(store.path, { selected: username, error: e.message, errorField: e.field }));
+        }
+        return send(303, '', { Location: `/admin/users?user=${encodeURIComponent(username)}&notice=groups` });
       }
 
       // ST-001 AC3 (FR-MGT-06): the User Logins grid, read from the recorded sign-in and sign-out events (ALL_USERS, see ALL_USERS_PAGES).
@@ -3584,7 +3686,11 @@ export function createServer(
       return send(500, 'Something went wrong.');
     }
   };
-  return http.createServer((req, res) => navContextStorage.run(navContextFor(req), () => onRequest(req, res)));
+  return http.createServer((req, res) => {
+    // AB#ST-013, criteria 2-4: the access of this request is resolved before any check or page reads it.
+    requestAccess.set(req, resolveAccess(req, store.path));
+    return navContextStorage.run(navContextFor(req), () => onRequest(req, res));
+  });
 }
 
 if (require.main === module) {
