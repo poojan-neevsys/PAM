@@ -40,6 +40,12 @@ export const smtpMailer: Mailer = (mail) =>
     // Refuse to send when it is not configured, so no email goes out without the BCC.
     const shared = clean(process.env.PAM_EMAIL_BCC ?? '');
     if (!shared) return reject(new Error('shared mailbox not configured'));
+    // AB#ST-005, criterion 2 (NFR-SEC-05): the mailbox credentials are read from the environment (PAM_SMTP_USER and
+    // PAM_SMTP_PASSWORD), never from the repository. A relay that needs them is only used with both; a partial setting is
+    // refused so that mail is never sent with a half-configured login.
+    const smtpUser = clean(process.env.PAM_SMTP_USER ?? '');
+    const smtpPassword = process.env.PAM_SMTP_PASSWORD ?? '';
+    if ((smtpUser === '') !== (smtpPassword === '')) return reject(new Error('mail relay credentials not configured'));
     const port = Number(process.env.PAM_SMTP_PORT ?? 25);
     const sock = net.connect({ host, port });
     sock.setTimeout(15_000, () => sock.destroy(new Error('timeout')));
@@ -98,7 +104,16 @@ export const smtpMailer: Mailer = (mail) =>
       ...messageLines,
     ].join('\r\n');
     const steps = [
-      ...[`EHLO pam`, `MAIL FROM:<${clean(mail.from.email)}>`, ...rcpts.map((r) => `RCPT TO:<${clean(r)}>`), 'DATA'],
+      // AB#ST-005, criterion 2: AUTH PLAIN with the mailbox credentials from the environment, only when they are set.
+      ...[
+        `EHLO pam`,
+        ...(smtpUser !== ''
+          ? [`AUTH PLAIN ${Buffer.from(`\0${smtpUser}\0${smtpPassword}`, 'utf8').toString('base64')}`]
+          : []),
+        `MAIL FROM:<${clean(mail.from.email)}>`,
+        ...rcpts.map((r) => `RCPT TO:<${clean(r)}>`),
+        'DATA',
+      ],
       `${data}\r\n.`,
       'QUIT',
     ];
