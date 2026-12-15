@@ -26,6 +26,7 @@ import { UserMetricsPage, UserMetricsSummary, UserMetricsView } from './UserMetr
 import { CombinedMetricsPage } from './CombinedMetricsPage';
 import { createUser, normalizeEmail, savedAccessFor, setUserGroups, setUserStatus, UserAdminError, userAdminPage } from './userAdmin';
 import { SETTINGS, applySavedSettings, saveSettings, settingsPage } from './settings';
+import { emailTemplatesPage } from './emailTemplateAdmin';
 import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
@@ -368,6 +369,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/admin\/users(\/(status|groups))?$/, groups: USER_ADMIN_GROUPS },
   // AB#ST-014 (FR-ADM-02): saving the Settings screen is for administrators.
   { method: 'POST', path: /^\/admin\/settings$/, groups: USER_ADMIN_GROUPS },
+  // AB#ST-015, criterion 2 (FR-ADM-03): turning an email template on or off is for administrators.
+  { method: 'POST', path: /^\/admin\/email-templates$/, groups: USER_ADMIN_GROUPS },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -388,6 +391,8 @@ function allowedGroups(method: string, pathname: string, search = ''): string[] 
   if (isRead && pathname === '/admin/users') return USER_ADMIN_GROUPS;
   // AB#ST-014, criterion 1 (FR-ADM-02): Settings is for administrators (read-only page here; changes are in ACTION_POLICY).
   if (isRead && pathname === '/admin/settings') return USER_ADMIN_GROUPS;
+  // AB#ST-015, criterion 1 (FR-ADM-03): Email templates is for administrators (read-only page here; the on/off change is in ACTION_POLICY).
+  if (isRead && pathname === '/admin/email-templates') return USER_ADMIN_GROUPS;
   // AB#ST-007, criterion 3 (PERM-08, FR-MGT-07): Combined Metrics is visible to the metrics feature groups; the server refuses
   // every other user (403 from the check in onRequest).
   if (isRead && pathname === '/combined-metrics') return COMBINED_METRICS_GROUPS;
@@ -2694,6 +2699,26 @@ export function createServer(
         ];
         sendWorkbook(res, 'Contacts By Contact', table);
         return;
+      }
+
+      // AB#ST-015, criteria 1-2 (FR-ADM-03): the Email templates screen (administrators, see allowedGroups and ACTION_POLICY).
+      // GET lists every template with its on/off state; POST turns one template on or off and returns to the list.
+      if (url.pathname === '/admin/email-templates' && (req.method === 'GET' || req.method === 'POST')) {
+        if (req.method === 'GET') {
+          const notice = url.searchParams.get('saved') === '1' ? 'saved' : undefined;
+          return send(200, emailTemplatesPage(store.listAllEmailTemplates(), { notice }));
+        }
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        // CSRF: a POST must come from this site.
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        const id = Number(body.get('id'));
+        const value = (body.get('active') ?? '').trim();
+        // Server-side check of the submitted values: a whole-number id and an On (true) or Off (false) choice.
+        if (!Number.isInteger(id) || id <= 0 || (value !== 'true' && value !== 'false')) return send(400, 'Bad request');
+        if (!store.setEmailTemplateActive(id, value === 'true')) return send(404, 'Not found');
+        return send(303, '', { Location: '/admin/email-templates?saved=1' });
       }
 
       // ST-004: read-only By Contact view with statistics.

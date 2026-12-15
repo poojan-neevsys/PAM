@@ -264,6 +264,17 @@ export interface EmailTemplate {
   body: string;
 }
 
+// AB#ST-015 (FR-ADM-03): one email template as the Email templates admin screen shows it (its on/off state included).
+export interface AdminEmailTemplate {
+  id: number;
+  name: string;
+  alertType: string;
+  subject: string;
+  // The stored template text (read-only on this screen; shown so the administrator can view it).
+  body: string;
+  active: boolean;
+}
+
 // ST-027 / BR-EML-02: GMPA_EMAIL_TEMPLATE id of Custom Email.
 const CUSTOM_EMAIL_TEMPLATE_ID = 9;
 
@@ -990,6 +1001,29 @@ export class ContactStore {
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
     // only rows marked 'sent' whose log write did not finish are completed now.
     this.flushEmailAudits();
+  }
+
+  // AB#ST-015, criterion 1 (FR-ADM-03): every email template with its on/off state, for the Email templates screen.
+  listAllEmailTemplates(): AdminEmailTemplate[] {
+    const rows = this.db
+      .prepare('SELECT id, name, alert_type AS alertType, subject, body, active FROM gmpa_email_template ORDER BY name, id')
+      .all() as unknown as { id: number; name: string; alertType: string; subject: string; body: string; active: number }[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      name: String(r.name),
+      alertType: String(r.alertType),
+      subject: String(r.subject),
+      body: String(r.body ?? ''),
+      active: Number(r.active) === 1,
+    }));
+  }
+
+  // AB#ST-015, criterion 2 (FR-ADM-03): turns one template on or off. Returns false when no template has that id.
+  setEmailTemplateActive(id: number, active: boolean): boolean {
+    const result = this.db
+      .prepare('UPDATE gmpa_email_template SET active = ? WHERE id = ?')
+      .run(active ? 1 : 0, id);
+    return Number(result.changes) > 0;
   }
 
   // AB#ST-019, FR-GDP-08: stores one Post-Award Amendment of a grant (grant_paa). Values are bound parameters.
