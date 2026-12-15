@@ -101,6 +101,8 @@ export interface UserMetricsData {
   monthly: MonthlyUsage[];
   activity: UserActivityRow[];
   logins: SignInEventRow[];
+  // AB#ST-006, criterion 1: every user activity event (email and time), used to correlate the User Logins grid's sessions.
+  loginActivity?: LoginActivityRef[];
 }
 
 // Newest user activity rows shown on the User Activity grid.
@@ -333,6 +335,143 @@ export function userActivityFilterOptions(rows: readonly UserActivityGridRow[]):
   };
 }
 
+// AB#ST-006, criteria 1-2 (FR-MGT-06): the Status filter of the User Logins grid. Succeeded is the default.
+export type UserLoginStatusFilter = 'succeeded' | 'failed' | 'no_access' | 'all';
+export const USER_LOGIN_STATUS_FILTERS: readonly UserLoginStatusFilter[] = ['succeeded', 'failed', 'no_access', 'all'];
+export const USER_LOGIN_STATUS_LABELS: Record<UserLoginStatusFilter, string> = {
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  no_access: 'No access',
+  all: 'All statuses',
+};
+// The pam_login_event result each Status choice matches.
+const LOGIN_RESULT_FOR_STATUS: Record<Exclude<UserLoginStatusFilter, 'all'>, string> = {
+  succeeded: 'success',
+  failed: 'failed',
+  no_access: 'no_access',
+};
+// The Status column label of each stored result.
+const LOGIN_STATUS_LABELS: Record<string, string> = { success: 'Succeeded', failed: 'Failed', no_access: 'No access' };
+
+// AB#ST-006, criteria 1-2: the Timestamp (a yyyy-mm-dd day), Username and Status filters of the User Logins grid.
+export interface UserLoginFilters {
+  timestamp: string; // yyyy-mm-dd (UTC day), or '' for every time
+  username: string; // '' for every username
+  status: UserLoginStatusFilter;
+}
+
+// AB#ST-006, criteria 1-2: the filters are read from the query string. A timestamp that is not a yyyy-mm-dd day is ignored; a
+// missing or unknown status is Succeeded (the default).
+export function userLoginFiltersFrom(p: URLSearchParams): UserLoginFilters {
+  const day = (p.get('loginTimestamp') ?? '').trim();
+  const status = (p.get('loginStatus') ?? '').trim();
+  return {
+    timestamp: METRIC_DATE_PATTERN.test(day) ? day : '',
+    username: (p.get('loginUsername') ?? '').trim().slice(0, 254),
+    status: (USER_LOGIN_STATUS_FILTERS as readonly string[]).includes(status) ? (status as UserLoginStatusFilter) : 'succeeded',
+  };
+}
+
+// AB#ST-006, criterion 1 (FR-MGT-06): one user activity event of pam_user_activity, used to find the last activity of a session.
+export interface LoginActivityRef {
+  email: string;
+  at: string;
+}
+
+// AB#ST-006, criterion 1: one row of the User Logins grid, with the thirteen columns in grid order.
+export interface UserLoginGridRow {
+  username: string;
+  loginAt: string;
+  lastActivityAt: string;
+  logoutAt: string;
+  userActivityDuration: string;
+  sessionDuration: string;
+  logoutReason: string;
+  status: string;
+  sourceIp: string;
+  location: string;
+  browserInfo: string;
+  userUuid: string;
+  sessionUuid: string;
+  result: string; // the stored result, used by the Status filter
+}
+
+// AB#ST-006, criterion 1: the duration as hh:mm:ss (hours may exceed 24).
+function formatLoginDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+}
+
+// AB#ST-006, criterion 1: one grid row per sign-in event (event sign_in), newest first as given. Sign-out events are not shown as
+// rows; each successful sign-in is correlated with the sign-out of the same user that ends its session, and with the user activity
+// recorded in the session. The session ends at the user's first sign-out after the sign-in and before the user's next sign-in;
+// without a sign-out the session has no logout. Last activity is the latest user activity from the sign-in up to the session end.
+// PAM does not record a Source IP, Location, Browser Info or session/user UUID, so those columns stay empty.
+export function userLoginGridRows(rows: readonly SignInEventRow[], activity: readonly LoginActivityRef[] = []): UserLoginGridRow[] {
+  const norm = (e: string) => e.trim().toLowerCase();
+  const time = (iso: string) => Date.parse(iso);
+  const signInTimes = new Map<string, number[]>();
+  const signOutTimes = new Map<string, number[]>();
+  for (const r of rows) {
+    const bucket = r.event === 'sign_in' ? signInTimes : r.event === 'sign_out' ? signOutTimes : undefined;
+    if (bucket === undefined) continue;
+    const key = norm(r.userEmail);
+    bucket.set(key, [...(bucket.get(key) ?? []), time(r.occurredAt)]);
+  }
+  const activityTimes = new Map<string, number[]>();
+  for (const a of activity) {
+    const key = norm(a.email);
+    activityTimes.set(key, [...(activityTimes.get(key) ?? []), time(a.at)]);
+  }
+
+  return rows
+    .filter((r) => r.event === 'sign_in')
+    .map((r) => {
+      const key = norm(r.userEmail);
+      const loginMs = time(r.occurredAt);
+      const sessionEnd = Math.min(...(signInTimes.get(key) ?? []).filter((t) => t > loginMs), Number.POSITIVE_INFINITY);
+      const logoutMs = Math.min(...(signOutTimes.get(key) ?? []).filter((t) => t >= loginMs && t < sessionEnd), Number.POSITIVE_INFINITY);
+      const hasLogout = Number.isFinite(logoutMs);
+      const windowEnd = hasLogout ? logoutMs : sessionEnd;
+      const actions = (activityTimes.get(key) ?? []).filter((t) => t >= loginMs && t <= windowEnd);
+      const lastMs = actions.length > 0 ? Math.max(...actions) : undefined;
+      const iso = (ms: number) => new Date(ms).toISOString();
+      return {
+        username: r.userEmail,
+        loginAt: r.occurredAt,
+        lastActivityAt: lastMs === undefined ? '' : iso(lastMs),
+        logoutAt: hasLogout ? iso(logoutMs) : '',
+        userActivityDuration: lastMs === undefined ? '' : formatLoginDuration(lastMs - loginMs),
+        sessionDuration: hasLogout ? formatLoginDuration(logoutMs - loginMs) : '',
+        logoutReason: hasLogout ? 'Sign out' : '',
+        status: LOGIN_STATUS_LABELS[r.result] ?? r.result,
+        sourceIp: '',
+        location: '',
+        browserInfo: '',
+        userUuid: '',
+        sessionUuid: '',
+        result: r.result,
+      };
+    });
+}
+
+// AB#ST-006, criterion 2: only the rows that match every filter that is set (the Timestamp day as a prefix of the login time,
+// the exact Username and the Status choice).
+export function filterUserLoginRows(rows: readonly UserLoginGridRow[], f: UserLoginFilters): UserLoginGridRow[] {
+  return rows.filter(
+    (r) =>
+      (f.timestamp === '' || r.loginAt.startsWith(f.timestamp)) &&
+      (f.username === '' || r.username === f.username) &&
+      (f.status === 'all' || r.result === LOGIN_RESULT_FOR_STATUS[f.status])
+  );
+}
+
+// AB#ST-006, criterion 2: the choices of the Username filter (sorted, no blanks).
+export function userLoginUsernames(rows: readonly UserLoginGridRow[]): string[] {
+  return [...new Set(rows.map((r) => r.username).filter((u) => u !== ''))].sort((a, b) => a.localeCompare(b));
+}
+
 function ensureUserAccountSchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pam_user_account_group (
     user_email TEXT NOT NULL,
@@ -494,7 +633,15 @@ export function readUserMetrics(dbPath: string, now: Date = new Date()): UserMet
       row.recordVisits += d.recordVisits;
     }
 
-    return { range, accountBars, accounts, daily, monthly, activity, logins };
+    // AB#ST-006, criterion 1: the activity times of each user (a fixed query with no user input).
+    const loginActivity = (
+      db.prepare('SELECT user_email AS email, occurred_at AS at FROM pam_user_activity').all() as unknown as {
+        email: string;
+        at: string;
+      }[]
+    ).map((a) => ({ email: String(a.email), at: String(a.at) }));
+
+    return { range, accountBars, accounts, daily, monthly, activity, logins, loginActivity };
   } finally {
     db.close();
   }

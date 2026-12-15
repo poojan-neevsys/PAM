@@ -23,7 +23,7 @@ import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
 import { AlertMetricsPage } from './AlertMetricsPage';
 import { UserMetricsPage } from './UserMetricsPage';
-import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom } from './userMetrics';
+import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
 import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from './assignmentAlerts';
@@ -2560,6 +2560,8 @@ export function createServer(
             // AB#ST-005, criteria 2-3: the User Activity grid's Timestamp, Username, Environment, Site URL Stub and Record Type Name
             // filters and its search.
             activityFilters: userActivityFiltersFrom(url.searchParams),
+            // AB#ST-006, criteria 1-2 (FR-MGT-06): the User Logins grid's Timestamp, Username and Status filters (default Succeeded).
+            loginFilters: userLoginFiltersFrom(url.searchParams),
           })
         );
         return send(200, htmlPage('User Metrics', page, '/user-metrics'));
