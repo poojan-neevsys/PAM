@@ -160,6 +160,9 @@ function navContextFor(req: http.IncomingMessage): NavContext {
 // ALL_USERS. Everything else (write actions, edit forms, search) has no permitted group defined in
 // PERM-01 yet, so it is refused for everyone (empty list) rather than defaulting open. When a
 // group is defined for an action, add it to the groups list of that rule.
+// AB#ST-026, criteria 1-2 (PERM-11): search, filter, sort and choose columns on the grids are GET requests to these pages
+// (query string) or POST /grants/columns, and the grid exports are the /export paths below. All are ALL_USERS. A caller
+// outside ALL_USERS gets 403 from the check in onRequest, even when the request is made directly.
 const ALL_USERS_PAGES: RegExp[] = [
   /^\/home$/,
   /^\/home\/export$/,
@@ -257,11 +260,12 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
 // numeric database ID or the Request ID (PA-NNNNNNNN-YYYYMMDD, the "View this request" link of the email).
 const PAYMENT_REQUEST_DETAIL_PATH = /^\/payment-requests\/(\d+|PA-\d{8}-\d{8})$/;
 
-function allowedGroups(method: string, pathname: string): string[] {
-  // PERM-01: Payment Requests belong to FEATURE_MPA, not ALL_USERS.
-  if ((method === 'GET' || method === 'HEAD') && pathname === '/payment-requests') return ['FEATURE_MPA'];
-  // AB#ST-025 (FR-EXP-01): the Excel export of the Payment Requests Queue belongs to FEATURE_MPA, like its page.
-  if ((method === 'GET' || method === 'HEAD') && pathname === '/payment-requests/export') return ['FEATURE_MPA'];
+function allowedGroups(method: string, pathname: string, search = ''): string[] {
+  const isRead = method === 'GET' || method === 'HEAD';
+  // AB#ST-026, criteria 1-2 (PERM-11): the Payment Requests grid's search, filter, sort and export are ALL_USERS actions.
+  // The page itself (no query string) keeps its PERM-01 policy (FEATURE_MPA); any query on it is a grid action.
+  if (isRead && pathname === '/payment-requests/export') return ['ALL_USERS'];
+  if (isRead && pathname === '/payment-requests') return search === '' ? ['FEATURE_MPA'] : ['ALL_USERS'];
   // ST-012: Payment Request Detail belongs to FEATURE_MPA as well.
   if ((method === 'GET' || method === 'HEAD') && PAYMENT_REQUEST_DETAIL_PATH.test(pathname)) return ['FEATURE_MPA'];
   if ((method === 'GET' || method === 'HEAD') && ALL_USERS_PAGES.some((p) => p.test(pathname))) {
@@ -544,7 +548,7 @@ export function createServer(
         const groups = currentGroups(req);
         // ST-001 AC2: a signed-in user without an active PAM account gets the "no access" page.
         if (!hasActivePamAccount(req)) return send(403, noAccessPage(readSupportMailbox()));
-        const allowed = allowedGroups(req.method ?? 'GET', url.pathname);
+        const allowed = allowedGroups(req.method ?? 'GET', url.pathname, url.search);
         if (!allowed.some((g) => groups.has(g))) return send(403, 'Forbidden');
       }
 
@@ -703,7 +707,8 @@ export function createServer(
           decision: qs('decision'), decisionBy: qs('decisionBy'), decisionOn: qs('decisionOn'),
         };
         const nowMs = Date.now();
-        const allRows = store.listPaymentRequestQueue(user.email);
+        // PERM-01: payment-request rows are data of FEATURE_MPA members; the export of an ALL_USERS member has none.
+        const allRows = currentGroups(req).has('FEATURE_MPA') ? store.listPaymentRequestQueue(user.email) : [];
         const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(allRows, filters, nowMs);
         const [orderCol, orderDir] = (url.searchParams.get('order') ?? '').split(':');
         const sort = (QUEUE_SORT_KEYS as readonly string[]).includes(orderCol) ? (orderCol as QueueSortKey) : undefined;
@@ -731,7 +736,9 @@ export function createServer(
           decision: qs('decision'), decisionBy: qs('decisionBy'), decisionOn: qs('decisionOn'),
         };
         const nowMs = Date.now();
-        const rows = store.listPaymentRequestQueue(user.email).filter((r) => id === null || String(r.id) === id);
+        // PERM-01: payment-request rows are data of FEATURE_MPA members; an ALL_USERS member without it sees an empty grid.
+        const allRows = currentGroups(req).has('FEATURE_MPA') ? store.listPaymentRequestQueue(user.email) : [];
+        const rows = allRows.filter((r) => id === null || String(r.id) === id);
         const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(rows, filters, nowMs);
         // AB#ST-014, FR-GRID-04: "order=<column>:<asc|desc>" from the header links; an unknown column leaves the default order.
         const [orderCol, orderDir] = (url.searchParams.get('order') ?? '').split(':');
