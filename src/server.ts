@@ -23,7 +23,7 @@ import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
 import { AlertMetricsPage } from './AlertMetricsPage';
 import { UserMetricsPage } from './UserMetricsPage';
-import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom } from './userMetrics';
+import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
 import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from './assignmentAlerts';
@@ -2555,6 +2555,8 @@ export function createServer(
             path: url.pathname,
             // AB#ST-003, criteria 1-2: the User Accounts grid's Status filter (default Active) and Username search.
             accountFilters: userAccountFiltersFrom(url.searchParams),
+            // AB#ST-004, criteria 1-2: the User Account metrics grid's Date, Category and Sub-Category filters.
+            metricFilters: userAccountMetricFiltersFrom(url.searchParams),
           })
         );
         return send(200, htmlPage('User Metrics', page, '/user-metrics'));

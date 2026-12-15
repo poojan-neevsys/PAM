@@ -1,9 +1,21 @@
 import { DatabaseSync } from 'node:sqlite';
-import { alertMetricRange } from './alertMetrics';
+import type * as AlertMetrics from './alertMetrics';
+import type * as SignIn from './signIn';
+import type * as UserActivity from './userActivity';
 import type { AlertMetricRange } from './alertMetrics';
-import { readSignInEvents } from './signIn';
 import type { SignInEventRow } from './signIn';
-import { ensureActivitySchema } from './userActivity';
+
+// Loading rule (the same as alertMetrics.ts): the helpers of other modules are required on first use, so this file has no
+// relative import at load time. The pure grid functions below can then be loaded and tested on their own.
+function alertMetricsModule(): typeof AlertMetrics {
+  return require('./alertMetrics');
+}
+function signInModule(): typeof SignIn {
+  return require('./signIn');
+}
+function userActivityModule(): typeof UserActivity {
+  return require('./userActivity');
+}
 
 // AB#ST-002, FR-MGT-02 (criteria 1-2): User Metrics, shown to administrators only (route policy in server.ts).
 // - User Account Status per license group (BR-MET-02): Active and Inactive accounts; total = all accounts of the group.
@@ -136,6 +148,72 @@ export function filterUserAccountRows(rows: UserAccountRow[], filters: UserAccou
   );
 }
 
+// AB#ST-004, criterion 1 (FR-MGT-04): one row of the User Account metrics grid: the count of one sub-category on one day.
+export interface UserAccountMetricRow {
+  date: string; // yyyy-mm-dd (UTC)
+  category: string;
+  subCategory: string;
+  count: number;
+}
+
+// AB#ST-004, criteria 1-2: the Date, Category and Sub-Category filters of the User Account metrics grid (see filterUserAccountMetricRows).
+export interface UserAccountMetricFilters {
+  date: string; // yyyy-mm-dd, or '' for every date
+  category: string; // '' for every category
+  subCategory: string; // '' for every sub-category
+}
+
+// AB#ST-004, criterion 1: the grid rows of the 6-month window, newest day first. Each day gives its logins and distinct users
+// (Category Logins) and its interactions, page visits and record visits (Category User Activity). A zero count has no row.
+export function userAccountMetricRows(daily: readonly DailyUsage[]): UserAccountMetricRow[] {
+  const rows: UserAccountMetricRow[] = [];
+  for (const d of [...daily].reverse()) {
+    const counts: [string, string, number][] = [
+      ['Logins', 'Successful sign-ins', d.logins],
+      ['Logins', 'Distinct users', d.users],
+      ['User Activity', 'Interactions', d.interactions],
+      ['User Activity', 'Page visits', d.pageVisits],
+      ['User Activity', 'Record visits', d.recordVisits],
+    ];
+    for (const [category, subCategory, count] of counts) {
+      if (count > 0) rows.push({ date: d.date, category, subCategory, count });
+    }
+  }
+  return rows;
+}
+
+const METRIC_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+// AB#ST-004, criteria 1-2: the filters are read from the query string (date, category, subCategory). A date that is not a
+// yyyy-mm-dd day is ignored (no date filter).
+export function userAccountMetricFiltersFrom(p: URLSearchParams): UserAccountMetricFilters {
+  const date = (p.get('date') ?? '').trim();
+  return {
+    date: METRIC_DATE_PATTERN.test(date) ? date : '',
+    category: (p.get('category') ?? '').trim().slice(0, 200),
+    subCategory: (p.get('subCategory') ?? '').trim().slice(0, 200),
+  };
+}
+
+// AB#ST-004, criterion 2: only the rows that match every filter that is set (exact match on Category and Sub-Category).
+export function filterUserAccountMetricRows(rows: readonly UserAccountMetricRow[], f: UserAccountMetricFilters): UserAccountMetricRow[] {
+  return rows.filter(
+    (r) =>
+      (f.date === '' || r.date === f.date) &&
+      (f.category === '' || r.category === f.category) &&
+      (f.subCategory === '' || r.subCategory === f.subCategory)
+  );
+}
+
+// AB#ST-004, criterion 2: the choices of the Category and Sub-Category filters.
+export function userAccountMetricOptions(rows: readonly UserAccountMetricRow[]): { categories: string[]; subCategories: string[] } {
+  const sorted = (values: string[]) => [...new Set(values)].sort((a, b) => a.localeCompare(b));
+  return {
+    categories: sorted(rows.map((r) => r.category)),
+    subCategories: sorted(rows.map((r) => r.subCategory)),
+  };
+}
+
 function ensureUserAccountSchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pam_user_account_group (
     user_email TEXT NOT NULL,
@@ -172,12 +250,12 @@ export function recordUserAccount(dbPath: string, email: string, groups: string[
 
 // AB#ST-002, criteria 1-2: every figure of the User Metrics page for the 6-month window ending now. Every value is a bound parameter.
 export function readUserMetrics(dbPath: string, now: Date = new Date()): UserMetricsData {
-  const range = alertMetricRange(now);
+  const range = alertMetricsModule().alertMetricRange(now);
   // Opening the sign-in log creates pam_login_event when it is missing; the logins are read through it.
-  const logins = readSignInEvents(dbPath);
+  const logins = signInModule().readSignInEvents(dbPath);
   const db = new DatabaseSync(dbPath);
   try {
-    ensureActivitySchema(db);
+    userActivityModule().ensureActivitySchema(db);
     ensureUserAccountSchema(db);
 
     // BR-MET-02: Active counted per license group; Inactive is the rest of the group, so the total is every account.
