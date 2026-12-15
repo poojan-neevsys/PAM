@@ -2099,6 +2099,37 @@ export class ContactStore {
     return rows.filter((g) => roleFilters.every(([r, f]) => filterValues(f).length === 0 || g.people[r].some((n) => filterMatches(n, f))));
   }
 
+  // AB#ST-028, criterion 1 (PERM-25): every SF-425 report of every grant, with no row-level restriction by portfolio or
+  // assignment. Read-only; the query has no parameters.
+  listAllFfrReports(): {
+    fain: string;
+    recipient: string;
+    documentNumber: string;
+    reportingPeriod: string;
+    reportingFrequency: string;
+    dueDate: string;
+    submitted: boolean;
+  }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT g.fain AS fain, g.recipient AS recipient, r.document_number AS documentNumber,
+                r.reporting_period AS reportingPeriod, r.reporting_frequency AS reportingFrequency,
+                r.due_date AS dueDate, r.submitted AS submitted
+         FROM grant_ffr_report r JOIN grant_record g ON g.id = r.grant_id
+         ORDER BY r.due_date, g.fain, r.id`
+      )
+      .all() as unknown as {
+      fain: string;
+      recipient: string;
+      documentNumber: string;
+      reportingPeriod: string;
+      reportingFrequency: string;
+      dueDate: string;
+      submitted: number;
+    }[];
+    return rows.map((r) => ({ ...r, submitted: Number(r.submitted) === 1 }));
+  }
+
   // AB#ST-012, criterion 1: distinct Portfolio values of the not-closed grants (the choices of the Portfolio filter).
   listGrantPortfolios(): string[] {
     return (this.db

@@ -12,6 +12,7 @@ import { EMPTY_VALUE } from './emptyValue';
 import { recordUserActivity } from './userActivity';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
+import { ReportsPage } from './ReportsPage';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardOrigin, WizardState } from './AddRecipientContact';
@@ -182,6 +183,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/grant-detail$/,
   /^\/contacts-by-contact$/,
   /^\/contact-detail$/,
+  // AB#ST-028, criterion 1 (PERM-25): the Reports page lists every report with no row-level restriction (ALL_USERS).
+  /^\/reports$/,
   /^\/grant-programs$/,
   /^\/program-offices$/,
   /^\/portfolios$/,
@@ -1882,9 +1885,12 @@ export function createServer(
         const user = currentUser(req);
         if (!user) return send(401, 'Sign in required.');
         const kind = groupPage[1];
+        // AB#ST-028, criterion 1 (PERM-25): no row-level restriction by portfolio or by assignment. The Portfolio values come
+        // from every not-closed grant, like the Grant Program and Program Office values below (not only the user's grants).
+        const portfolioOf: Record<number, string> = store.grantPortfolios();
         const values: string[] =
           kind === 'portfolios'
-            ? store.listAssignedGrants(user.email).map((g) => g.portfolio)
+            ? store.listGrants({}).map((g) => portfolioOf[g.id] ?? '')
             : store.listGrants({}).map((g) => (kind === 'grant-programs' ? g.grantProgram : g.programOffice));
         // AB#ST-003, criterion 2 (FR-GEN-09): ?value= is the record of the clicked value; the value is shown even with no grants.
         const selectedValue = (url.searchParams.get('value') ?? '').slice(0, 200);
@@ -2072,6 +2078,13 @@ export function createServer(
           createElement(ContactsByContact, { result, filters, scope, paging })
         );
         return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
+      }
+
+      // AB#ST-028, criterion 1 (PERM-25): Reports (read-only). Every SF-425 report of every grant is listed, with no
+      // row-level restriction by portfolio or assignment. The group check is in ALL_USERS_PAGES (ALL_USERS).
+      if (req.method === 'GET' && url.pathname === '/reports') {
+        const page = renderToStaticMarkup(createElement(ReportsPage, { reports: store.listAllFfrReports() }));
+        return send(200, htmlPage('Reports', page, '/reports'));
       }
 
       // ST-005: read-only recipient Contact Detail.
