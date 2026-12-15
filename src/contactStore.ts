@@ -1085,19 +1085,27 @@ export class ContactStore {
     return null;
   }
 
-  // Home dashboard: payment requests on grants assigned to the user, most recently received first.
+  // AB#ST-029, criterion 1 (PERM-26): the owner emails of a payment request, lower-cased (ASSIGNED_EMAILS of its MPA
+  // workflow record). Empty when the request has no owner yet.
+  private paymentRequestOwnerEmails(requestRef: string): Set<string> {
+    const wf = this.getPaymentRequestWorkflow(requestRef);
+    return new Set((wf?.ownerEmails ?? []).map((e) => e.trim().toLowerCase()));
+  }
+
+  // Home dashboard: payment requests whose owner email is the signed-in user's, most recently received first.
+  // AB#ST-029, criterion 1 (PERM-26): scoped by the request's owner email, not by the grant's assignments.
   listAssignedPaymentRequests(userEmail: string, now: Date = new Date()): PaymentRequestRow[] {
     const email = userEmail.trim().toLowerCase();
     if (email === '') return [];
-    const rows = this.db
+    const rows = (this.db
       .prepare(
         `SELECT p.id AS id, p.request_number AS requestNumber, p.alert AS alert, p.decision AS decision, g.fain AS fain, g.recipient AS recipient,
                 p.received_date AS receivedDate, p.due_date AS dueDate
          FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
-         WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
          ORDER BY p.received_date DESC, p.id DESC`
       )
-      .all(email) as unknown as (PaymentRequestRow & { decision: string })[];
+      .all() as unknown as (PaymentRequestRow & { decision: string })[])
+      .filter((r) => this.paymentRequestOwnerEmails(r.requestNumber).has(email));
     // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on Home.
     return rows.map((r) => ({
       id: r.id,
@@ -1133,6 +1141,20 @@ export class ContactStore {
   listPaymentRequestQueue(userEmail: string, now: Date = new Date()): PaymentQueueRow[] {
     const email = userEmail.trim().toLowerCase();
     if (email === '') return [];
+    return this.paymentRequestQueueRows(email, now);
+  }
+
+  // AB#ST-029, criterion 2: every payment request for the Payment Requests Queue and the request pages (no row-level
+  // restriction by assignment, as on the other pages). Read-only; the query has no parameters.
+  listAllPaymentRequestQueue(now: Date = new Date()): PaymentQueueRow[] {
+    return this.paymentRequestQueueRows(undefined, now);
+  }
+
+  // Queue rows; limited to grants assigned to the email when one is given (undefined: every grant).
+  private paymentRequestQueueRows(email: string | undefined, now: Date): PaymentQueueRow[] {
+    const scope = email === undefined
+      ? ''
+      : 'WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)';
     const rows = this.db
       .prepare(
         `SELECT p.id AS id, p.request_number AS requestNumber, p.alert AS alert, p.decision AS decision,
@@ -1141,10 +1163,10 @@ export class ContactStore {
                 g.grant_program AS grantProgram, g.program_office AS programOffice, g.gs_module AS gsModule,
                 p.received_date AS receivedDate, p.due_date AS dueDate
          FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
-         WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
+         ${scope}
          ORDER BY p.received_date DESC, p.id DESC`
       )
-      .all(email) as unknown as (Omit<PaymentQueueRow, 'gms' | 'gmo' | 'owners' | 'alertTags'> & { grantId: number })[];
+      .all(...(email === undefined ? [] : [email])) as unknown as (Omit<PaymentQueueRow, 'gms' | 'gmo' | 'owners' | 'alertTags'> & { grantId: number })[];
     const namesStmt = this.db.prepare(
       "SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE ? ORDER BY name"
     );
@@ -1192,6 +1214,19 @@ export class ContactStore {
   listPaymentRequestGrants(userEmail: string, requestNumber: string): PaymentRequestGrantLine[] {
     const email = userEmail.trim().toLowerCase();
     if (email === '') return [];
+    return this.paymentRequestGrantLines(requestNumber, email);
+  }
+
+  // AB#ST-029, criterion 2: grant lines of one Request ID with no assignment restriction (Payment Request Detail page).
+  listAllPaymentRequestGrants(requestNumber: string): PaymentRequestGrantLine[] {
+    return this.paymentRequestGrantLines(requestNumber, undefined);
+  }
+
+  // Grant lines of one Request ID; limited to grants assigned to the email when one is given (undefined: every grant).
+  private paymentRequestGrantLines(requestNumber: string, email: string | undefined): PaymentRequestGrantLine[] {
+    const scope = email === undefined
+      ? ''
+      : ' AND EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)';
     const rows = this.db
       .prepare(
         `SELECT g.id AS grantId, g.fain AS fain, g.recipient AS recipient, g.grant_program AS grantProgram,
@@ -1199,10 +1234,10 @@ export class ContactStore {
                 COALESCE((SELECT a.document_number FROM grant_alert a WHERE a.grant_id = g.id AND a.alert_type = p.alert
                           AND a.document_number <> '' ORDER BY a.id LIMIT 1), '') AS documentNumber
          FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
-         WHERE p.request_number = ? AND EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
+         WHERE p.request_number = ?${scope}
          ORDER BY g.fain, g.id`
       )
-      .all(requestNumber, email) as unknown as Omit<PaymentRequestGrantLine, 'ownerEmails'>[];
+      .all(...(email === undefined ? [requestNumber] : [requestNumber, email])) as unknown as Omit<PaymentRequestGrantLine, 'ownerEmails'>[];
     const ownersStmt = this.db.prepare(
       "SELECT DISTINCT TRIM(email) AS e FROM grant_assignment WHERE grant_id = ? AND TRIM(email) <> '' AND ((',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMS,%' OR (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%') ORDER BY e"
     );
