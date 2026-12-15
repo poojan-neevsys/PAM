@@ -892,8 +892,6 @@ export function createServer(
             ownerEmails: workflow?.ownerEmails ?? [],
             requestReason: workflow?.requestReason ?? '',
             otherDetail: workflow?.otherDetail ?? '',
-            subaccountNumber: workflow?.subaccountNumber ?? '',
-            payeeAccountNumber: workflow?.payeeAccountNumber ?? '',
             originalEmail: store.getPaymentRequestOriginalEmail(row.requestNumber),
             // AB#ST-020, criterion 7: the chosen response, read only for a Return of Funds request.
             returnOfFundsResponse:
@@ -1773,6 +1771,8 @@ export function createServer(
             ...gridColumnProps(store, req, url),
             // AB#ST-020, criterion 1 (FR-FLT-02): the signed-in user's own saved filters, shown in the "Filters" row.
             savedFilters: savedFiltersFor(store, req),
+            // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
+            assignmentsByGrant: store.listAssignmentsByGrant(),
           })
         );
         return send(200, htmlPage('Contacts By Grant', page, '/grants'));
@@ -1877,6 +1877,8 @@ export function createServer(
             savedFilters: savedFiltersFor(store, req),
             // AB#ST-023, FR-FLT-05: Filters, chips and Save filter on this page keep the grant open (/grants/:id).
             detail: true,
+            // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
+            assignmentsByGrant: store.listAssignmentsByGrant(),
             filterNotice: url.searchParams.get('saved') === '1' ? 'saved' : url.searchParams.get('saveError') === '1' ? 'saveError' : undefined,
           })
         );
@@ -1933,6 +1935,8 @@ export function createServer(
               selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
               // AB#ST-015, FR-GRID-05: the Related Grants grid has its own column choice (grid id = its page).
               ...gridColumnProps(store, req, url, gridIdForPath(`/${kind}`)),
+              // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
+              assignmentsByGrant: store.listAssignmentsByGrant(),
             })
           );
           // The page title is a fixed label (the value is shown escaped in the page body).

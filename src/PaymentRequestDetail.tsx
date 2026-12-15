@@ -164,7 +164,7 @@ export function formatEtDate(value: string): string {
 
 export function PaymentRequestDetail({
   row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
-  requestReason = '', otherDetail = '', subaccountNumber = '', payeeAccountNumber = '', nowMs, returnOfFundsResponse = '',
+  requestReason = '', otherDetail = '', nowMs, returnOfFundsResponse = '',
   decisionUser = '', decisionAt = '', rejectionReason = '', cancellationReason = '',
 }: {
   row: PaymentQueueRow;
@@ -178,11 +178,10 @@ export function PaymentRequestDetail({
   requestedAmount: string;
   // Routed owner emails; when none are stored, the GMS and GMO assignment emails of the grants.
   ownerEmails: string[];
-  // ST-012 criterion 3: request reason, other detail, subaccount and payee account numbers from the intake details.
+  // ST-012 criterion 3: request reason and other detail from the intake details.
+  // AB#ST-030, criterion 2: bank account numbers (subaccount, payee account) are not shown on any PAM page.
   requestReason?: string;
   otherDetail?: string;
-  subaccountNumber?: string;
-  payeeAccountNumber?: string;
   // The PMS email as received (ST-012 criterion 3).
   originalEmail?: PaymentRequestEmail;
   // ST-013: current time for the Overdue rule (defaults to now).
@@ -412,8 +411,6 @@ export function PaymentRequestDetail({
                     <th scope="col">Recipient</th>
                     <th scope="col">Grant Program</th>
                     <th scope="col">Document Number</th>
-                    <th scope="col">Subaccount Number</th>
-                    <th scope="col">Payee Account Number</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -425,9 +422,6 @@ export function PaymentRequestDetail({
                       {/* AB#ST-003, criterion 2 (FR-GEN-09): the Grant Program opens the record of that value. */}
                       <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
                       <td>{shown(g.documentNumber)}</td>
-                      {/* The subaccount and payee account numbers belong to the request (ST-012 criterion 3). */}
-                      <td>{shown(subaccountNumber)}</td>
-                      <td>{shown(payeeAccountNumber)}</td>
                     </tr>
                   ))}
                 </tbody>

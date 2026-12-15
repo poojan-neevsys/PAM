@@ -1,4 +1,4 @@
-import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, filterValues } from './contactStore';
+import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, filterValues, parseRoles } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref } from './RecordLinks';
@@ -30,6 +30,8 @@ export interface ContactsByGrantProps {
   columnPicker?: { checked: string[]; error: boolean };
   // AB#ST-020, FR-FLT-02: the saved filters shown as the "Filters" row above the search box.
   savedFilters?: SavedFilter[];
+  // AB#ST-030, criterion 1: the assignments of each grant (by grant id), so each staff name in a role cell shows its email and phone.
+  assignmentsByGrant?: Map<number, Assignment[]>;
   // AB#ST-023, FR-FLT-05: true when the grid is Grant Detail (/grants/:id); its filters and chips then stay on that grant.
   detail?: boolean;
   // AB#ST-023, criterion 2: result of the last "Save filter" (saved, or refused for an invalid name).
@@ -123,6 +125,8 @@ export function savedFilterToggled(current: GrantFilters, saved: GrantFilters): 
 export interface GrantsGridProps {
   caption: string;
   grants: GrantRow[];
+  // AB#ST-030, criterion 1: the assignments of each grant (by grant id) for the email and phone of each role cell's names.
+  assignmentsByGrant?: Map<number, Assignment[]>;
   // The grant currently selected in the grid (its row is marked aria-selected).
   selectedId?: number;
   // Where the cells of a row link (the whole row is clickable; only the FAIN link is a tab stop).
@@ -157,10 +161,26 @@ export function gridCellText(g: GrantRow, key: string, portfolios: Record<number
   return EMPTY_VALUE;
 }
 
+// AB#ST-030, criterion 1: the text of a role cell of the Grants grid: each contact name (the first names, as gridCellText)
+// with its email and phone; an en dash for a value not recorded. The details come from the grant's assignments, matched by
+// name and role (a name with no assignment shows en dashes).
+function roleContactCellText(g: GrantRow, key: string, assignments: Assignment[]): string {
+  const names = roleNames(g, key).slice(0, ROLE_CELL_NAME_LIMIT);
+  if (names.length === 0) return EMPTY_VALUE;
+  return names
+    .map((name) => {
+      const a = assignments.find((x) => x.name === name && parseRoles(x.role).includes(key)) ?? assignments.find((x) => x.name === name);
+      return `${name} (${orEmptyDash(a?.email)}, ${orEmptyDash(a?.phone)})`;
+    })
+    .join(', ');
+}
+
 // The Grants grid: FAIN (opens Grant Detail) and the chosen columns (by default one column per GRANT_ROLES role).
 // Shared by By Grant and the Grant Program / Program Office / Portfolio record pages (AB#ST-010, criterion 2), so both
 // show the same columns.
-export function GrantsGrid({ caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {} }: GrantsGridProps) {
+export function GrantsGrid({
+  caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {}, assignmentsByGrant = new Map<number, Assignment[]>(),
+}: GrantsGridProps) {
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
   const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
   return (
@@ -193,7 +213,9 @@ export function GrantsGrid({ caption, grants, selectedId, rowHref, columns = def
                     tabIndex={-1}
                     style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
                   >
-                    {gridCellText(g, c.key, portfolios)}
+                    {(GRANT_ROLES as readonly string[]).includes(c.key)
+                      ? roleContactCellText(g, c.key, assignmentsByGrant.get(g.id) ?? [])
+                      : gridCellText(g, c.key, portfolios)}
                   </a>
                   {hasMore && (
                     <>
@@ -514,6 +536,7 @@ export function ContactsByGrant({
   savedFilters = [],
   detail = false,
   filterNotice,
+  assignmentsByGrant = new Map<number, Assignment[]>(),
 }: ContactsByGrantProps) {
   // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
@@ -547,6 +570,7 @@ export function ContactsByGrant({
         rowHref={(id) => `/grants${queryFor(filters, id, base, keyword)}`}
         columns={columns}
         portfolios={portfolios}
+        assignmentsByGrant={assignmentsByGrant}
       />
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
       {paging && (
