@@ -1,6 +1,42 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Mailer, OutgoingAttachment, OutgoingEmail } from './mailer';
-import { isActiveAssignment, isPrimaryAssignment, parseRoles } from './contactStore';
+// Role and assignment-activity rules, the same as in contactStore.ts (ST-023 / ST-025). They are kept here, not imported,
+// because the tests load this module directly as TypeScript, and its relative imports must not need a file extension.
+const PRIMARY_ASSIGNMENT_ROLES: readonly string[] = ['GMS Assignment', 'GMO Assignment', 'PO Assignment', 'PAO Assignment', 'Grant PI/PD', 'Grant ADO'];
+// Stored role values (GRANT_ROLES codes, plus ADO) of the primary assignment roles.
+const PRIMARY_ROLE_CODES: readonly string[] = ['GMS', 'GMO', 'PO', 'PAO', 'PI/PD', 'AO', 'ADO'];
+
+// Roles may be a list or a comma-separated string.
+function parseRoles(roles: string | null | undefined): string[] {
+  if (roles === null || roles === undefined) return [];
+  return roles.split(',').map((r) => r.trim()).filter((r) => r !== '');
+}
+
+// ST-025 criterion 1: primary if any held role is a primary assignment role.
+function isPrimaryAssignment(roles: string | null | undefined): boolean {
+  return parseRoles(roles).some((r) => PRIMARY_ASSIGNMENT_ROLES.includes(r) || PRIMARY_ROLE_CODES.includes(r));
+}
+
+// Calendar day (YYYY-MM-DD) of a date value, or null when there is none.
+function dayKey(d: string | Date | null | undefined): string | null {
+  if (d === null || d === undefined || d === '') return null;
+  if (d instanceof Date) return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  return d.trim().slice(0, 10) || null;
+}
+
+// ST-023 / BR-ASG-01: active when flagged active and (start <= today and (no end or end >= today)) or (no start and end >= today).
+function isActiveAssignment(
+  a: { active: boolean; startDate?: string | Date | null; endDate?: string | Date | null },
+  today: string | Date = new Date()
+): boolean {
+  if (a.active !== true) return false;
+  const t = dayKey(today);
+  if (t === null) return false;
+  const start = dayKey(a.startDate);
+  const end = dayKey(a.endDate);
+  if (start !== null) return start <= t && (end === null || end >= t);
+  return end !== null && end >= t;
+}
 
 // ST-008 (FR-MPA-02, PF-02, BR-MPA-10 to 14, N-01): routing of a payment request to its owners and the
 // "You Have a Payment Request Assignment" email. The routing is run by the caller; this module does not
@@ -853,8 +889,15 @@ export function routePaymentRequest(
 }
 
 // Sends the emails built by routePaymentRequest, in order, through the mailer.
-export async function sendRoutingEmails(emails: readonly OutgoingEmail[], mailer: Mailer): Promise<void> {
+// AB#ST-010, criterion 1 (NFR-AUD-02): onSent runs after each email is sent, before the next one, so every email that
+// went out can be logged even when a later send fails.
+export async function sendRoutingEmails(
+  emails: readonly OutgoingEmail[],
+  mailer: Mailer,
+  onSent?: (email: OutgoingEmail) => void
+): Promise<void> {
   for (const email of emails) {
     await mailer(email);
+    onSent?.(email);
   }
 }

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { smtpMailer } from './mailer';
 import type { Mailer, OutgoingEmail } from './mailer';
 import { ContactStore } from './contactStore';
+import type { PaymentRequestEmailLog } from './contactStore';
 import {
   fetchMissingGrant,
   isValidEmailAddress,
@@ -311,6 +312,20 @@ function insertReceivedEmail(
   return { emailId, attachmentIds };
 }
 
+// AB#ST-010, criterion 1 (NFR-AUD-02): an inbound email whose processing failed is still stored with its full content.
+// The intake transaction was rolled back, so this runs in its own transaction. The email is not processed and has no
+// payment request.
+function storeFailedInboundEmail(db: DatabaseSync, email: MpaInboundEmail, receivedAt: Date): void {
+  db.exec('BEGIN');
+  try {
+    insertReceivedEmail(db, email, receivedAt.toISOString(), false, 'processing-failed');
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 // ST-012 AC4: stores an email received in reply to a payment request (for example an already-decided reply) and
 // associates it with that request explicitly, so the request's Emails tab lists it. The caller runs it inside a
 // transaction and makes sure the intake schema exists.
@@ -331,28 +346,76 @@ export function recordPaymentRequestReply(
   return emailId;
 }
 
-// ST-012 (Emails tab, AC4): the routing emails that were sent are logged against the payment request. Runs after
-// the emails were sent; the log is written with its own store handle.
-// AB#ST-009, criterion 1: each logged email is also a history event of the request, with the acting user ("System" for intake).
-function logRoutingEmails(dbPath: string, requestId: number, emails: OutgoingEmail[], testMode: boolean, actor: string = 'System'): void {
-  if (emails.length === 0) return;
+// The log of one routing email: full text, HTML part and attachments (AB#ST-010, criterion 1, NFR-AUD-02).
+function routingEmailLog(e: OutgoingEmail, testMode: boolean): PaymentRequestEmailLog {
+  return {
+    senderName: e.from.name,
+    senderEmail: e.from.email,
+    to: e.to,
+    cc: e.cc,
+    subject: e.subject,
+    body: e.text,
+    // AB#ST-010, criterion 1 (NFR-AUD-02): the HTML part is stored with the plain-text body.
+    html: e.html ?? '',
+    templateType: e.subject.startsWith('[Action Required]') ? 'Unable to Process Payment Request' : 'Payment Request Assignment',
+    testMode,
+    attachments: (e.attachments ?? []).map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content })),
+  };
+}
+
+// Runs one store action on its own store handle and closes it.
+function withContactStore<T>(dbPath: string, action: (store: ContactStore) => T): T {
   const store = new ContactStore(dbPath);
   try {
-    for (const e of emails) {
-      store.recordPaymentRequestEmailSent(requestId, {
-        senderName: e.from.name,
-        senderEmail: e.from.email,
-        to: e.to,
-        cc: e.cc,
-        subject: e.subject,
-        body: e.text,
-        templateType: e.subject.startsWith('[Action Required]') ? 'Unable to Process Payment Request' : 'Payment Request Assignment',
-        testMode,
-      }, actor);
-    }
+    return action(store);
   } finally {
     store.close();
   }
+}
+
+// ST-012 (Emails tab, AC4), AB#ST-009 criterion 1, AB#ST-010 criterion 1 (NFR-AUD-02): sends the routing emails of a
+// payment request and logs each one against the request (log row, attachments, "Sent Email" history event, with the acting
+// user, "System" for intake). The audit entry is written to the outbox before each send. A failed send removes its entry,
+// because nothing was sent. After a successful send the entry is completed; if completing fails it stays in the outbox
+// as sent, and ContactStore completes it the next time it opens the database. So a sent email always gets its record.
+async function sendAuditedRoutingEmails(
+  dbPath: string,
+  requestId: number,
+  emails: OutgoingEmail[],
+  mailer: Mailer,
+  testMode: boolean,
+  actor: string = 'System'
+): Promise<void> {
+  const auditIds = new Map<OutgoingEmail, number>();
+  await sendRoutingEmails(
+    emails,
+    async (email) => {
+      const auditId = withContactStore(dbPath, (store) =>
+        store.beginPaymentRequestEmailAudit(requestId, routingEmailLog(email, testMode), actor)
+      );
+      auditIds.set(email, auditId);
+      try {
+        await mailer(email);
+      } catch (err) {
+        try {
+          withContactStore(dbPath, (store) => store.abandonEmailAudit(auditId));
+        } catch {
+          // The entry stays pending and is never completed, so no record is written for an email that was not sent.
+        }
+        throw err;
+      }
+      withContactStore(dbPath, (store) => store.markEmailSent(auditId));
+    },
+    (email) => {
+      const auditId = auditIds.get(email);
+      if (auditId === undefined) return;
+      try {
+        withContactStore(dbPath, (store) => store.completeEmailAudit(auditId));
+      } catch {
+        // Details of the email are not kept in the job log. The sent entry stays in the outbox and is completed on the next open.
+      }
+    }
+  );
 }
 
 // ST-003 AC3 (BR-MPA-66): Request ID "PA-NNNNNNNN-YYYYMMDD" = 8-digit zero-padded database ID
@@ -761,12 +824,24 @@ export async function processMpaIntakeMessage(
       });
       pending.push(...routing.emails);
     });
+  } catch (err) {
+    // AB#ST-010, criterion 1 (NFR-AUD-02): the email is kept even when its processing failed (the intake was rolled back).
+    // A failure to keep it does not hide the original error.
+    try {
+      storeFailedInboundEmail(db, email, new Date());
+    } catch {
+      // Details of the message are not kept in the job log.
+    }
+    throw err;
   } finally {
     db.close();
   }
   // The transaction has committed; only now are the routing emails sent (PF-02, N-01).
-  await sendRoutingEmails(pending, mailer);
-  if (result.requestId !== null) logRoutingEmails(dbPath, result.requestId, pending, routingSettings.testMode);
+  // AB#ST-010, criterion 1 (NFR-AUD-02): each routing email is audited through the outbox, before and after its send.
+  // Routing emails exist only for a processed email, which always has a payment request.
+  if (result.requestId !== null) {
+    await sendAuditedRoutingEmails(dbPath, result.requestId, pending, mailer, routingSettings.testMode);
+  }
   return result;
 }
 
@@ -898,7 +973,7 @@ export async function rerouteMpaPaymentRequest(
   } finally {
     db.close();
   }
-  await sendRoutingEmails(emails, mailer);
-  logRoutingEmails(dbPath, requestId, emails, routingSettings.testMode, actor);
+  // AB#ST-010, criterion 1 (NFR-AUD-02): each routing email is audited through the outbox, before and after its send.
+  await sendAuditedRoutingEmails(dbPath, requestId, emails, mailer, routingSettings.testMode, actor);
   return outcome;
 }
