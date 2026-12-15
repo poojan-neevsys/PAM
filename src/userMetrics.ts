@@ -89,6 +89,8 @@ export interface UserActivityRow {
   email: string;
   activity: string;
   detail: string;
+  environment?: string; // AB#ST-005, criterion 1: the Environment stored with the activity
+  siteUrlStub?: string; // AB#ST-005, criterion 1: the Site URL Stub stored with the activity
 }
 
 export interface UserMetricsData {
@@ -214,6 +216,123 @@ export function userAccountMetricOptions(rows: readonly UserAccountMetricRow[]):
   };
 }
 
+// AB#ST-005, criterion 1 (FR-MGT-05): the labels of the Type column.
+export const USER_ACTIVITY_LABELS: Record<string, string> = { export: 'Export', page_visit: 'Page visit', record_visit: 'Record visit' };
+
+// AB#ST-005, criterion 1: the record type of a record page, by its first path segment (the record pages of ST-002).
+const RECORD_TYPE_NAMES = new Map<string, string>([
+  ['grants', 'Grant'],
+  ['recipient-detail', 'Recipient'],
+  ['contact-detail', 'Contact'],
+  ['payment-requests', 'Payment Request'],
+  ['sent-emails', 'Sent Email'],
+]);
+
+// AB#ST-005, criterion 1: one row of the User Activity grid, with the ten columns in grid order.
+export interface UserActivityGridRow {
+  timestamp: string;
+  username: string;
+  type: string;
+  recordTypeName: string;
+  recordTypeUrlStub: string;
+  identifier: string;
+  view: string;
+  filter: string;
+  environment: string;
+  siteUrlStub: string;
+}
+
+// AB#ST-005, criterion 1: the record type, URL stub and identifier of a record visit, read from its page path (e.g. /grants/5).
+// The path is the page path only (no query string); a record page of the application has its type in the first segment.
+function recordPathParts(path: string): { name: string; stub: string; identifier: string } | undefined {
+  const pathOnly = path.split(/[?#]/)[0];
+  const parts = pathOnly.split('/');
+  const seg = parts[1] ?? '';
+  const name = RECORD_TYPE_NAMES.get(seg);
+  if (name === undefined) return undefined;
+  return { name, stub: `/${seg}`, identifier: parts[2] ?? '' };
+}
+
+// AB#ST-005, criterion 1: the grid rows of the recorded activity, in the order given (newest first). PAM records the time, the user,
+// the type, the page path, the Environment and the Site URL Stub of a visit. A page visit shows its page in View; a record visit
+// shows its record type, URL stub and identifier. Filter is not recorded by PAM, so it is empty.
+export function userActivityGridRows(rows: readonly UserActivityRow[]): UserActivityGridRow[] {
+  return rows.map((r) => {
+    const record = r.activity === 'record_visit' ? recordPathParts(r.detail) : undefined;
+    return {
+      timestamp: r.at,
+      username: r.email,
+      type: USER_ACTIVITY_LABELS[r.activity] ?? r.activity,
+      recordTypeName: record?.name ?? '',
+      recordTypeUrlStub: record?.stub ?? '',
+      identifier: record?.identifier ?? '',
+      view: r.activity === 'page_visit' ? r.detail : '',
+      filter: '',
+      environment: r.environment ?? '',
+      siteUrlStub: r.siteUrlStub ?? '',
+    };
+  });
+}
+
+// AB#ST-005, criteria 2-3: the Timestamp, Username, Environment, Site URL Stub and Record Type Name filters, and the search text.
+export interface UserActivityFilters {
+  timestamp: string; // yyyy-mm-dd (UTC day), or '' for every time
+  username: string;
+  environment: string;
+  siteUrlStub: string;
+  recordTypeName: string;
+  search: string;
+}
+
+// AB#ST-005, criteria 2-3: the filters are read from the query string. A timestamp that is not a yyyy-mm-dd day is ignored.
+export function userActivityFiltersFrom(p: URLSearchParams): UserActivityFilters {
+  const text = (k: string, max: number) => (p.get(k) ?? '').trim().slice(0, max);
+  const day = text('activityTimestamp', 10);
+  return {
+    timestamp: METRIC_DATE_PATTERN.test(day) ? day : '',
+    username: text('activityUsername', 254),
+    environment: text('activityEnvironment', 200),
+    siteUrlStub: text('activitySiteUrlStub', 200),
+    recordTypeName: text('activityRecordTypeName', 200),
+    search: text('activitySearch', 100),
+  };
+}
+
+// AB#ST-005, criteria 2-3: rows that match every filter that is set (exact match on the selected values, the Timestamp day as a
+// prefix of the time), and whose Username, Type, Record Type Name, Record Type URL Stub, Identifier, View, Environment or
+// Site URL Stub contains the search text (case-insensitive).
+export function filterUserActivityRows(rows: readonly UserActivityGridRow[], f: UserActivityFilters): UserActivityGridRow[] {
+  const q = f.search.toLowerCase();
+  return rows.filter(
+    (r) =>
+      (f.timestamp === '' || r.timestamp.startsWith(f.timestamp)) &&
+      (f.username === '' || r.username === f.username) &&
+      (f.environment === '' || r.environment === f.environment) &&
+      (f.siteUrlStub === '' || r.siteUrlStub === f.siteUrlStub) &&
+      (f.recordTypeName === '' || r.recordTypeName === f.recordTypeName) &&
+      (q === '' ||
+        [r.username, r.type, r.recordTypeName, r.recordTypeUrlStub, r.identifier, r.view, r.environment, r.siteUrlStub].some((v) =>
+          v.toLowerCase().includes(q)
+        ))
+  );
+}
+
+// AB#ST-005, criteria 2: the choices of the Username, Environment, Site URL Stub and Record Type Name filters (sorted, no blanks).
+export function userActivityFilterOptions(rows: readonly UserActivityGridRow[]): {
+  usernames: string[];
+  environments: string[];
+  siteUrlStubs: string[];
+  recordTypeNames: string[];
+} {
+  const sorted = (values: string[]) => [...new Set(values.filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
+  return {
+    usernames: sorted(rows.map((r) => r.username)),
+    environments: sorted(rows.map((r) => r.environment)),
+    siteUrlStubs: sorted(rows.map((r) => r.siteUrlStub)),
+    recordTypeNames: sorted(rows.map((r) => r.recordTypeName)),
+  };
+}
+
 function ensureUserAccountSchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pam_user_account_group (
     user_email TEXT NOT NULL,
@@ -322,14 +441,31 @@ export function readUserMetrics(dbPath: string, now: Date = new Date()): UserMet
       )
     );
 
+    // AB#ST-005, criterion 1: the Environment and Site URL Stub stored with each activity. Rows recorded before they were stored
+    // (empty values) show the deployment's current values.
+    const context = userActivityModule().userActivityContext();
     const activity = (
       db
         .prepare(
-          `SELECT occurred_at AS at, user_email AS email, activity, detail
+          `SELECT occurred_at AS at, user_email AS email, activity, detail, environment, site_url_stub AS siteUrlStub
            FROM pam_user_activity ORDER BY id DESC LIMIT ?`
         )
-        .all(ACTIVITY_ROW_LIMIT) as unknown as { at: string; email: string; activity: string; detail: string }[]
-    ).map((a) => ({ at: String(a.at), email: String(a.email), activity: String(a.activity), detail: String(a.detail) }));
+        .all(ACTIVITY_ROW_LIMIT) as unknown as {
+        at: string;
+        email: string;
+        activity: string;
+        detail: string;
+        environment: string;
+        siteUrlStub: string;
+      }[]
+    ).map((a) => ({
+      at: String(a.at),
+      email: String(a.email),
+      activity: String(a.activity),
+      detail: String(a.detail),
+      environment: String(a.environment ?? '') || context.environment,
+      siteUrlStub: String(a.siteUrlStub ?? '') || context.siteUrlStub,
+    }));
 
     const daily: DailyUsage[] = range.days.map((date) => {
       const login = loginDays.get(date);

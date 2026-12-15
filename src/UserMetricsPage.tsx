@@ -1,19 +1,24 @@
 import { TrendChartPeriod } from './MetricTrend';
 import { NoItemsMessage } from './Pager';
+import { EMPTY_VALUE } from './emptyValue';
 import { EVENT_LABELS, RESULT_LABELS } from './signIn';
 import {
   USER_METRICS_TABS,
   USER_METRICS_TAB_LABELS,
   filterUserAccountMetricRows,
   filterUserAccountRows,
+  filterUserActivityRows,
   userAccountMetricOptions,
   userAccountMetricRows,
+  userActivityFilterOptions,
+  userActivityGridRows,
 } from './userMetrics';
 import type {
   AccountStatusBar,
   DailyUsage,
   UserAccountFilters,
   UserAccountMetricFilters,
+  UserActivityFilters,
   UserMetricsData,
   UserMetricsTab,
 } from './userMetrics';
@@ -22,8 +27,6 @@ const LOGIN_COLOR = '#1f6feb';
 const USER_COLOR = '#2da44e';
 const ACTIVE_COLOR = '#2da44e';
 const INACTIVE_COLOR = '#9D9D9D';
-// AB#ST-002, criterion 2: labels of the activity events on the User Activity grid.
-const ACTIVITY_LABELS: Record<string, string> = { export: 'Export', page_visit: 'Page visit', record_visit: 'Record visit' };
 const CHART_W = 720;
 const CHART_H = 260;
 const PAD_L = 56; // room for the count scale and its labels
@@ -166,20 +169,56 @@ function DailyUsageChart({ daily }: { daily: DailyUsage[] }) {
 }
 
 // AB#ST-002, criteria 1-2: the User Metrics page. Read-only; administrators only (route policy in server.ts).
+// AB#ST-005, criteria 2-3: one filter of the User Activity grid as a select; the first choice shows every value.
+function ActivityFilterSelect({
+  id,
+  name,
+  label,
+  allLabel,
+  values,
+  value,
+}: {
+  id: string;
+  name: string;
+  label: string;
+  allLabel: string;
+  values: string[];
+  value: string;
+}) {
+  return (
+    <div>
+      <label htmlFor={id}>{label}</label>{' '}
+      <select id={id} name={name} defaultValue={value}>
+        <option value="">{allLabel}</option>
+        {values.map((v) => (
+          <option key={v} value={v}>{v}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 // AB#ST-002, criteria 1-2: the page's props. accountFilters are the User Accounts grid's Status and Username filters.
+// AB#ST-005, criteria 2-3: activityFilters are the User Activity grid's filters and search.
 export function UserMetricsPage({
   data,
   tab,
   path,
   accountFilters = { status: 'active', username: '' },
   metricFilters = { date: '', category: '', subCategory: '' },
+  activityFilters = { timestamp: '', username: '', environment: '', siteUrlStub: '', recordTypeName: '', search: '' },
 }: {
   data: UserMetricsData;
   tab: UserMetricsTab;
   path: string;
   accountFilters?: UserAccountFilters;
   metricFilters?: UserAccountMetricFilters;
+  activityFilters?: UserActivityFilters;
 }) {
+  // AB#ST-005, criteria 1-3: the User Activity grid rows, the filter choices and the rows that match the filters.
+  const activityRows = userActivityGridRows(data.activity);
+  const activityOptions = userActivityFilterOptions(activityRows);
+  const shownActivityRows = filterUserActivityRows(activityRows, activityFilters);
   // AB#ST-004, criteria 1-2: the User Account metrics grid rows, the filter choices and the rows that match the filters.
   const metricRows = userAccountMetricRows(data.daily);
   const metricOptions = userAccountMetricOptions(metricRows);
@@ -389,33 +428,100 @@ export function UserMetricsPage({
       {tab === 'activity' ? (
         <section aria-labelledby="um-activity-h">
           <h2 id="um-activity-h">User Activity</h2>
-          {data.activity.length === 0 ? (
-            <NoItemsMessage />
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <caption>User Activity, newest first</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Date and time (UTC)</th>
-                    <th scope="col">User</th>
-                    <th scope="col">Activity</th>
-                    <th scope="col">Detail</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.activity.map((a, i) => (
-                    <tr key={`${a.at}-${i}`}>
-                      <td>{a.at}</td>
-                      <td>{a.email}</td>
-                      <td>{ACTIVITY_LABELS[a.activity] ?? a.activity}</td>
-                      <td>{a.detail}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {/* AB#ST-005, criteria 2-3 (FR-MGT-05): Timestamp, Username, Environment, Site URL Stub and Record Type Name filters and
+              a search; a GET form keeps the tab. */}
+          <form method="get" action={path} role="search" aria-label="Filter and search User Activity">
+            <input type="hidden" name="tab" value="activity" />
+            <div>
+              <label htmlFor="ua-activity-ts">Timestamp</label>{' '}
+              <input id="ua-activity-ts" type="date" name="activityTimestamp" defaultValue={activityFilters.timestamp} />
             </div>
-          )}
+            <ActivityFilterSelect
+              id="ua-activity-username"
+              name="activityUsername"
+              label="Username"
+              allLabel="All usernames"
+              values={activityOptions.usernames}
+              value={activityFilters.username}
+            />
+            <ActivityFilterSelect
+              id="ua-activity-environment"
+              name="activityEnvironment"
+              label="Environment"
+              allLabel="All environments"
+              values={activityOptions.environments}
+              value={activityFilters.environment}
+            />
+            <ActivityFilterSelect
+              id="ua-activity-site"
+              name="activitySiteUrlStub"
+              label="Site URL Stub"
+              allLabel="All site URL stubs"
+              values={activityOptions.siteUrlStubs}
+              value={activityFilters.siteUrlStub}
+            />
+            <ActivityFilterSelect
+              id="ua-activity-record-type"
+              name="activityRecordTypeName"
+              label="Record Type Name"
+              allLabel="All record types"
+              values={activityOptions.recordTypeNames}
+              value={activityFilters.recordTypeName}
+            />
+            <div>
+              <label htmlFor="ua-activity-q">Search User Activity</label>{' '}
+              <input id="ua-activity-q" type="search" name="activitySearch" defaultValue={activityFilters.search} />
+            </div>
+            <p>
+              <button type="submit">Apply</button>{' '}
+              <a href={`${path}?tab=activity`}>Clear filters</a>
+            </p>
+          </form>
+          <div className="table-scroll">
+            <table>
+              <caption>User Activity, newest first</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Timestamp</th>
+                  <th scope="col">Username</th>
+                  <th scope="col">Type</th>
+                  <th scope="col">Record Type Name</th>
+                  <th scope="col">Record Type URL Stub</th>
+                  <th scope="col">Identifier</th>
+                  <th scope="col">View</th>
+                  <th scope="col">Filter</th>
+                  <th scope="col">Environment</th>
+                  <th scope="col">Site URL Stub</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activityRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} role="status">No user activity has been recorded.</td>
+                  </tr>
+                ) : shownActivityRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} role="status">No user activity matches the filters.</td>
+                  </tr>
+                ) : (
+                  shownActivityRows.map((a, i) => (
+                    <tr key={`${a.timestamp}-${i}`}>
+                      <td>{a.timestamp}</td>
+                      <td>{a.username}</td>
+                      <td>{a.type}</td>
+                      <td>{a.recordTypeName || EMPTY_VALUE}</td>
+                      <td>{a.recordTypeUrlStub || EMPTY_VALUE}</td>
+                      <td>{a.identifier || EMPTY_VALUE}</td>
+                      <td>{a.view || EMPTY_VALUE}</td>
+                      <td>{a.filter || EMPTY_VALUE}</td>
+                      <td>{a.environment || EMPTY_VALUE}</td>
+                      <td>{a.siteUrlStub || EMPTY_VALUE}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </section>
       ) : null}
       {tab === 'logins' ? (
