@@ -46,7 +46,7 @@ function namesForRole(assignments: Assignment[], code: string): Assignment[] {
 }
 
 // AB#ST-016, criterion 3: the detail text of a history event (a field change, else the new value or comment).
-function activityDetail(e: GrantActivityEntry): string {
+export function activityDetail(e: GrantActivityEntry): string {
   const field = (e.field ?? '').trim();
   if (field !== '') return `${field} changed from ${e.oldValue || EMPTY_VALUE} to ${e.newValue || EMPTY_VALUE}`;
   return e.newValue || e.comment || '';

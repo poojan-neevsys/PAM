@@ -16,6 +16,7 @@ import type { GrantMetricTileData } from './grantMetricTiles';
 import type { GrantRailData } from './GrantDetailRightRail';
 import type { PostAwardAmendmentRow } from './postAwardAmendments';
 import type { NccRow } from './ncc';
+import type { GrantHistoryView } from './GrantHistory';
 
 // AB#ST-010, AC1 / AB#ST-004: render functions for the pieces of the grant views drawn by other modules.
 export interface GrantViewRenderers {
@@ -27,15 +28,21 @@ export interface GrantViewRenderers {
   metricTiles?: (tiles: GrantMetricTileData) => ReactNode;
   // The Grant Detail right rail.
   rail?: (rail: GrantRailData, assignments: Assignment[]) => ReactNode;
+  // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab of Grant Detail.
+  history?: (view: GrantHistoryView) => ReactNode;
 }
 
 // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. Grant Information holds the grant's SF-425 reports (AB#ST-018).
-export type GrantDetailTab = 'info';
-export const GRANT_DETAIL_TABS: { key: GrantDetailTab; label: string }[] = [{ key: 'info', label: 'Grant Information' }];
+// AB#ST-022, criterion 1 (FR-GDP-11): History is the event log of the grant.
+export type GrantDetailTab = 'info' | 'history';
+export const GRANT_DETAIL_TABS: { key: GrantDetailTab; label: string }[] = [
+  { key: 'info', label: 'Grant Information' },
+  { key: 'history', label: 'History' },
+];
 
 // AB#ST-013, criterion 1: the Grant Detail tab shown (Grant Information when none is given).
-export function parseGrantDetailTab(_value: string | null): GrantDetailTab {
-  return 'info';
+export function parseGrantDetailTab(value: string | null): GrantDetailTab {
+  return value === 'history' ? 'history' : 'info';
 }
 
 export interface ContactsByGrantProps {
@@ -90,6 +97,8 @@ export interface ContactsByGrantProps {
   // display order, and whether the toggle shows the completed ones too.
   ncc?: NccRow[];
   nccShowAll?: boolean;
+  // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab's event log, filters and field error (History tab only).
+  history?: GrantHistoryView;
   // The render functions of the parts drawn by other modules.
   renderers?: GrantViewRenderers;
 }
@@ -871,6 +880,7 @@ export function ContactsByGrant({
   paaShowAll = false,
   ncc = [],
   nccShowAll = false,
+  history,
   renderers = {},
 }: ContactsByGrantProps) {
   const pagingBase = pageParams(paging);
@@ -989,6 +999,8 @@ export function ContactsByGrant({
                   />
                 </>
               )}
+              {/* AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab (event log with filters). */}
+              {tab === 'history' && history !== undefined && renderers.history ? renderers.history(history) : null}
             </div>
             {rail !== undefined && renderers.rail ? renderers.rail(rail, assignments) : null}
           </div>

@@ -31,6 +31,7 @@ import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_
 import { GroupRecordPage } from './GroupRecordPage';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from './GrantDetailRightRail';
 import type { GrantRailData } from './GrantDetailRightRail';
+import { GrantHistorySection, grantHistoryView } from './GrantHistory';
 import { paaRowsFor } from './postAwardAmendments';
 import { nccRowsFor } from './ncc';
 import { SentEmailView } from './SentEmailView';
@@ -565,6 +566,7 @@ const GRANT_VIEW_RENDERERS: GrantViewRenderers = {
   paymentAlerts: (items) => createElement(PaymentRequestAlertCards, { items }),
   metricTiles: (tiles) => createElement(GrantMetricTiles, { tiles }),
   rail: (rail, assignments) => createElement(GrantDetailRightRail, { rail, assignments }),
+  history: (view) => createElement(GrantHistorySection, { view }),
 };
 
 export function createServer(
@@ -2048,6 +2050,11 @@ export function createServer(
             // AB#ST-020, criteria 1-2 (FR-GDP-09): the NCCs of the grant, open ones first; the toggle (?ncc=all) adds the completed ones.
             nccShowAll: url.searchParams.get('ncc') === 'all',
             ncc: nccRowsFor(store.listNonCompetingContinuations(selected.id), url.searchParams.get('ncc') === 'all', new Date()),
+            // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab's event log (all events of the grant, newest first) with its
+            // Start Date, End Date and Event Type filters; read only on the History tab.
+            history: parseGrantDetailTab(url.searchParams.get('tab')) === 'history'
+              ? grantHistoryView(selected.id, url.searchParams, store.listGrantActivity(selected.id, Number.MAX_SAFE_INTEGER))
+              : undefined,
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));
