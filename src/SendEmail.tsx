@@ -230,11 +230,11 @@ export function SendEmail(p: SendEmailProps) {
           <div role="alertdialog" aria-modal="true" aria-labelledby="no-contacts-message" aria-describedby="no-contacts-message"
             style={{ border: '1px solid var(--muted)', borderRadius: 8, padding: 16, background: '#fff', maxWidth: 480 }}>
             <p id="no-contacts-message">{NO_RECIPIENT_CONTACTS_MESSAGE}</p>
-            <form method="get" action="/recipient-contacts/new" style={{ display: 'flex', gap: 8 }}>
-              <input type="hidden" name={p.recordQuery.key} value={p.recordQuery.value} />
+            {/* AB#ST-012, AC3: the message links to Add Recipient Contact for this grant or recipient. */}
+            <p style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <button type="button" id="no-contacts-close" className="btn-secondary" autoFocus>Close</button>
-              <button type="submit" id="no-contacts-add">Add Recipient Contact</button>
-            </form>
+              <a id="no-contacts-add" href={`/recipient-contacts/new?${p.recordQuery.key}=${encodeURIComponent(p.recordQuery.value)}`}>Add Recipient Contact</a>
+            </p>
           </div>
         </div>
       )}

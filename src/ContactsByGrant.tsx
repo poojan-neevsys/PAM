@@ -434,26 +434,35 @@ export function AssignmentsPanel({
   assignments,
   selectedUpdatedAt,
   closeHref,
+  showActions = true,
 }: {
   selected: GrantRow;
   assignments: Assignment[];
   selectedUpdatedAt: string;
   closeHref: string;
+  // AB#ST-012: Grant Detail shows these actions in its header instead, so the panel leaves them out there.
+  showActions?: boolean;
 }) {
   return (
     <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
       <h2 id="assignments-title">Assignments - {selected.fain}</h2>
       {/* AB#ST-007, criterion 2: the Last Updated date of the grant record (yyyy-mm-dd). */}
       <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
-      {isContactEditEnabled() && (
-        <a href={`/recipient-contacts/new?grant=${selected.id}`}>Add Recipient Contact</a>
-      )}{' '}
-      {isAssignmentEditEnabled() && selected.gsModule === 'MGM' && (
+      {showActions && (
         <>
-          <a href={`/grants/${selected.id}/edit-assignment`}>Edit Grantor Assignment</a>{' '}
+          {isContactEditEnabled() && (
+            <>
+              <a href={`/recipient-contacts/new?grant=${selected.id}`}>Add Recipient Contact</a>{' '}
+            </>
+          )}
+          {isAssignmentEditEnabled() && selected.gsModule === 'MGM' && (
+            <>
+              <a href={`/grants/${selected.id}/edit-assignment`}>Edit Grantor Assignment</a>{' '}
+            </>
+          )}
+          <a href={`/send-email?grant=${selected.id}`}>Send Email</a>{' '}
         </>
       )}
-      <a href={`/send-email?grant=${selected.id}`}>Send Email</a>{' '}
       <a
         href={`/grants/${selected.id}/export`}
         aria-label="Export assignments"
@@ -489,6 +498,25 @@ export function AssignmentsPanel({
       {assignments.length === 0 && <NoItemsMessage />}
       <a href={closeHref}>Close</a>
     </aside>
+  );
+}
+
+// AB#ST-012, FR-GDP-01 (BR-GEN-08): the Grant Detail header. The title is the FAIN; the actions are at the top right and
+// shown on every Grant Detail tab. Send Email is always offered. Add Recipient Contact follows pam.feature.contactEdit
+// (AC2, FR-CON-00). Edit Grantor Assignment follows pam.feature.assignmentEdit (AC2, FR-ASG-00) and is for MGM grants only
+// (AC2 / BR-GEN-08: GMM assignments come from GrantSolutions and cannot be edited in PAM).
+export function GrantDetailHeader({ grant }: { grant: GrantRow }) {
+  return (
+    <div id="grant-header" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+      <h1>{grant.fain}</h1>
+      <div role="group" aria-label="Grant actions" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+        <a href={`/send-email?grant=${grant.id}`}>Send Email</a>
+        {isContactEditEnabled() && <a href={`/recipient-contacts/new?grant=${grant.id}`}>Add Recipient Contact</a>}
+        {isAssignmentEditEnabled() && grant.gsModule === 'MGM' && (
+          <a href={`/grants/${grant.id}/edit-assignment`}>Edit Grantor Assignment</a>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -635,7 +663,8 @@ export function ContactsByGrant({
   const filterQuery = queryFor(filters, detail ? undefined : selected?.id, base, keyword);
   return (
     <main>
-      <h1>Contacts - By Grant</h1>
+      {/* AB#ST-012, FR-GDP-01: Grant Detail titles the page with the FAIN and shows the header actions. */}
+      {detail && selected ? <GrantDetailHeader grant={selected} /> : <h1>Contacts - By Grant</h1>}
       {/* AB#ST-008, criteria 1-2 (FR-GRT-01): the Grants metric tiles, with the 30-day trend on each alert tile. */}
       {metricTiles && <GrantMetricTiles tiles={metricTiles} />}
       {/* AB#ST-004, criterion 2 (BR-ALR-03): on Grant Detail the selected grant's alerts are shown as alert cards. */}
@@ -664,12 +693,16 @@ export function ContactsByGrant({
       {/* ST-011, ST-011-AC1 (FR-GRT-04): "Edit Assignment" above the grid is always offered on the Grants page. It opens the
           assignment editor (FR-ASG-01) for the selected grant; the editor route itself enforces pam.feature.assignmentEdit
           (FR-ASG-00) and the MGM rule. With no grant selected, the action stays visible and asks the user to select one. */}
-      <p>
-        <a id="grid-edit-assignment" href={selected ? `/grants/${selected.id}/edit-assignment` : `/grants${filterQuery}`}>
-          Edit Assignment
-        </a>
-        {!selected && <> Select a grant in the grid to edit its assignment.</>}
-      </p>
+      {/* AB#ST-012, FR-GDP-01 / BR-GEN-08: on Grant Detail the Edit Grantor Assignment action is in the header (MGM grants only,
+          and only while pam.feature.assignmentEdit is on), so this grid link is not shown there. */}
+      {!(detail && selected) && (
+        <p>
+          <a id="grid-edit-assignment" href={selected ? `/grants/${selected.id}/edit-assignment` : `/grants${filterQuery}`}>
+            Edit Assignment
+          </a>
+          {!selected && <> Select a grant in the grid to edit its assignment.</>}
+        </p>
+      )}
       <GrantsGrid
         caption="Grants that are not closed"
         grants={shown}
@@ -703,6 +736,7 @@ export function ContactsByGrant({
           assignments={assignments}
           selectedUpdatedAt={selectedUpdatedAt}
           closeHref={`/grants${queryFor(filters, undefined, base, keyword)}`}
+          showActions={!(detail && selected)}
         />
       )}
     </main>
