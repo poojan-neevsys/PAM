@@ -743,6 +743,15 @@ export function ueiExp30Candidates(rows: readonly UeiGrantRow[], today: string):
   return ueiExpWindowCandidates(rows, today, UEI_EXP_30_MIN_DAYS_EXCLUSIVE, UEI_EXP_30_MAX_DAYS);
 }
 
+// AB#ST-035, criterion 1 (BR-ALR-53): UEI Expired. A recipient whose UEI expiration is 0 or fewer days after today (Eastern day of
+// the run), i.e. the expiration is today or earlier, raises the alert on every grant of that recipient. Same assumptions as UEI Exp 120 Days.
+const UEI_EXPIRED_MAX_DAYS = 0;
+
+export function ueiExpiredCandidates(rows: readonly UeiGrantRow[], today: string): AlertCandidate[] {
+  // No lower bound: any expiration on or before today counts as expired.
+  return ueiExpWindowCandidates(rows, today, -Infinity, UEI_EXPIRED_MAX_DAYS);
+}
+
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
 export const ALERT_RULES: readonly AlertRule[] = [
   {
@@ -1069,6 +1078,23 @@ export const ALERT_RULES: readonly AlertRule[] = [
     subjectKind: 'GRANT',
     evaluate: (db, now = new Date()) =>
       ueiExp30Candidates(
+        selectAll<UeiGrantRow>(
+          db,
+          `SELECT g.fain AS fain, g.recipient AS recipient, g.uei AS uei, g.uei_expiration_date AS expiration
+           FROM grant_record g
+           WHERE g.recipient IS NOT NULL
+           ORDER BY g.fain`
+        ),
+        zonedDate(now)
+      ),
+  },
+  // AB#ST-035, criterion 1 (BR-ALR-53): UEI Expired, stored on each grant of an expired recipient (see ueiExpiredCandidates).
+  {
+    code: 'UEI_EXPIRED',
+    name: 'UEI Expired',
+    subjectKind: 'GRANT',
+    evaluate: (db, now = new Date()) =>
+      ueiExpiredCandidates(
         selectAll<UeiGrantRow>(
           db,
           `SELECT g.fain AS fain, g.recipient AS recipient, g.uei AS uei, g.uei_expiration_date AS expiration
