@@ -496,6 +496,24 @@ export interface RecipientRow {
   grants: GrantRow[];
 }
 
+// AB#ST-024, FR-REC-02: one grant as the Recipients grid reads it (closed grants included, for the counts).
+export interface RecipientGridGrant {
+  id: number;
+  recipient: string;
+  recipientState: string;
+  businessType: string;
+  uei: string;
+  ueiExpirationDate: string;
+  // Readable Grants Status (grantStatusValue): "Closed" for a CLOSED grant.
+  status: string;
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  // Active alert types of the grant.
+  alerts: string[];
+}
+
 export type ContactType = 'Grantor' | 'Recipient';
 // Assumption: recipient-side roles; all other roles are grantor staff.
 const RECIPIENT_ROLES: string[] = ['AO', 'PI/PD'];
@@ -2573,6 +2591,40 @@ export class ContactStore {
         }
         return { name, activeGrants: gs.length, people, grants: gs };
       });
+  }
+
+  // AB#ST-024, FR-REC-02 / BR-GEN-11: every grant (CLOSED ones included) with the fields of the Recipients grid. Read-only;
+  // the queries have no parameters.
+  listRecipientGridGrants(): RecipientGridGrant[] {
+    const alertsByGrant = new Map<number, string[]>();
+    for (const a of this.listActiveGrantAlerts()) {
+      alertsByGrant.set(a.grantId, [...(alertsByGrant.get(a.grantId) ?? []), a.alert]);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT id, recipient, recipient_state AS recipientState, business_type AS businessType, uei,
+                uei_expiration_date AS ueiExpirationDate, status, portfolio, region,
+                grant_program AS grantProgram, program_office AS programOffice
+         FROM grant_record ORDER BY recipient, fain, id`
+      )
+      .all() as unknown as {
+      id: number; recipient: string; recipientState: string; businessType: string; uei: string;
+      ueiExpirationDate: string; status: string; portfolio: string; region: string; grantProgram: string; programOffice: string;
+    }[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      recipient: String(r.recipient ?? ''),
+      recipientState: String(r.recipientState ?? ''),
+      businessType: String(r.businessType ?? ''),
+      uei: String(r.uei ?? ''),
+      ueiExpirationDate: String(r.ueiExpirationDate ?? ''),
+      status: grantStatusValue(r.status),
+      portfolio: String(r.portfolio ?? ''),
+      region: String(r.region ?? ''),
+      grantProgram: String(r.grantProgram ?? ''),
+      programOffice: String(r.programOffice ?? ''),
+      alerts: alertsByGrant.get(Number(r.id)) ?? [],
+    }));
   }
 
   // ST-003 AC5: assignments for every active grant of a recipient, grouped by FAIN.
