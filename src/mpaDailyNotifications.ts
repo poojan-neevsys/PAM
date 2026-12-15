@@ -135,11 +135,12 @@ export function readReminderTime(env: Record<string, string | undefined> = proce
   return { hour: Number(match[1]), minute: Number(match[2]) };
 }
 
-// AB#ST-023, criterion 1 (BR-MPA-50): the next instant (ms) at which the daily run is due, strictly after `now`.
+// AB#ST-018 / AB#ST-023, criterion 1 (BR-MPA-50, FR-MPA-14): the next instant (ms) at which the daily run is due.
+// An instant exactly equal to `now` is due now (today's 8:00 AM ET run is not skipped).
 export function nextReminderInstant(now: Date, time: ReminderTime): number {
   const today = etDate(etParts(now));
   const todayAt = etWallClock(today, time.hour, time.minute);
-  return todayAt > now.getTime() ? todayAt : etWallClock(addDays(today, 1), time.hour, time.minute);
+  return todayAt >= now.getTime() ? todayAt : etWallClock(addDays(today, 1), time.hour, time.minute);
 }
 
 function inWindow(dueAt: string, window: { start: number; end: number }): boolean {
