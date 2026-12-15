@@ -223,6 +223,7 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // ST-015 (FR-GRID-05): saving the Grants grid columns is open to ALL_USERS (each user saves their own choice).
   { method: 'POST', path: /^\/grants\/columns$/, groups: ['ALL_USERS'] },
   // AB#ST-022 (FR-FLT-04): the star (set or unset default) and the confirmed delete of the user's own saved filters.
+  // AB#ST-027, criteria 1-2 (PERM-12): ALL_USERS; the store matches USER_EMAIL, so another user's filter id answers 404.
   { method: 'POST', path: /^\/saved-filters\/(default|delete)$/, groups: ['ALL_USERS'] },
   // AB#ST-023 (FR-FLT-05): "Save filter" on Grant Detail saves the user's own filter under a name (ALL_USERS).
   { method: 'POST', path: /^\/saved-filters\/save$/, groups: ['ALL_USERS'] },
