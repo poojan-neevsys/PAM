@@ -439,16 +439,20 @@ function filterMatches(field: string, v: FilterValue | undefined): boolean {
   return !v || field.toLowerCase().includes(v.trim().toLowerCase());
 }
 
-// AB#ST-010, AC5 (Alert filter): a multi-select matches when any of the grant's values (e.g. its alerts) is selected.
-function anyValueMatches(values: string[], v: FilterValue | undefined): boolean {
-  const wanted = filterValues(v).map((x) => x.toLowerCase());
-  return wanted.length === 0 || values.some((x) => wanted.includes(x.trim().toLowerCase()));
-}
-
 // AB#ST-012, criterion 1 (Grants Status): the status values of the Grants filter. A missing (blank) status is Unknown.
 export const GRANT_STATUS_OPTIONS: readonly string[] = ['Open', 'Pending', 'Reopened', 'Unknown', 'Closed'];
 // AB#ST-012, criterion 1: the Grants Status values a Grants page starts with (Closed is not among them).
 export const GRANT_STATUS_DEFAULTS: readonly string[] = ['Open', 'Pending', 'Reopened', 'Unknown'];
+
+// AB#ST-015, criterion 1 (NFR-PRF-02): the stored values (lower-case, trimmed) that grantStatusValue reads as each readable
+// status, for the status filter in SQL. Unknown is every stored value not listed here (see grantWhere).
+const GRANT_STATUS_STORED_VALUES: Record<string, string[]> = {
+  open: ['o', 'open'],
+  pending: ['p', 'pending'],
+  reopened: ['r', 'reopened'],
+  closed: ['c', 'closed'],
+};
+const KNOWN_STORED_STATUS_VALUES: string[] = Object.values(GRANT_STATUS_STORED_VALUES).flat();
 
 // AB#ST-010, BR-GEN-01 (criterion 4 / AC4): PMS status codes and their readable status (O Open, P Pending, R Reopened, C Closed).
 const PMS_STATUS_CODES: ReadonlyMap<string, string> = new Map([
@@ -1061,6 +1065,8 @@ export class ContactStore {
   private installVolumeIndexes(): void {
     const indexes = [
       'CREATE INDEX IF NOT EXISTS idx_grant_record_fain ON grant_record (fain)',
+      // AB#ST-015, criterion 1 (NFR-PRF-02): the Recipients filter and recipient grouping read grants by recipient.
+      'CREATE INDEX IF NOT EXISTS idx_grant_record_recipient ON grant_record (recipient)',
       'CREATE INDEX IF NOT EXISTS idx_grant_assignment_grant ON grant_assignment (grant_id)',
       'CREATE INDEX IF NOT EXISTS idx_grant_assignment_email ON grant_assignment (email)',
       'CREATE INDEX IF NOT EXISTS idx_contact_email ON contact (email)',
@@ -3089,10 +3095,15 @@ export class ContactStore {
   // AB#ST-014, criterion 1 (FR-GDP-03): the current document of each grant, with its PMS budget period (grant_document_budget).
   // The current document is the one whose budget period holds today; otherwise the most recently added one. Grants with no
   // budget row have none. Parameterized; no input is read here.
-  private currentBudgetByGrant(today: string = new Date().toISOString().slice(0, 10)): Map<number, { documentNumber: string; budgetStart: string; budgetEnd: string }> {
-    const rows = this.db
-      .prepare('SELECT grant_id AS grantId, document_number AS documentNumber, budget_start AS budgetStart, budget_end AS budgetEnd FROM grant_document_budget ORDER BY id')
-      .all() as unknown as { grantId: number; documentNumber: string; budgetStart: string; budgetEnd: string }[];
+  // AB#ST-015, criterion 1 (NFR-PRF-02): with a scope (the grant id subquery and its bound values) only the budgets of those grants are read.
+  private currentBudgetByGrant(
+    today: string = new Date().toISOString().slice(0, 10),
+    scope?: { sql: string; params: unknown[] }
+  ): Map<number, { documentNumber: string; budgetStart: string; budgetEnd: string }> {
+    const select = 'SELECT grant_id AS grantId, document_number AS documentNumber, budget_start AS budgetStart, budget_end AS budgetEnd FROM grant_document_budget';
+    const rows = (scope
+      ? this.db.prepare(`${select} WHERE grant_id IN (${scope.sql}) ORDER BY id`).all(...scope.params)
+      : this.db.prepare(`${select} ORDER BY id`).all()) as unknown as { grantId: number; documentNumber: string; budgetStart: string; budgetEnd: string }[];
     const picked = new Map<number, { row: { documentNumber: string; budgetStart: string; budgetEnd: string }; holds: boolean }>();
     for (const r of rows) {
       const start = String(r.budgetStart ?? '').trim().slice(0, 10);
@@ -3111,26 +3122,94 @@ export class ContactStore {
 
   // ST-002 AC1/AC2: By Grant rows, excluding CLOSED grants, with filters.
   listGrants(filters: GrantFilters = {}): GrantRow[] {
+    return this.grantRows(filters);
+  }
+
+  // AB#ST-015, criterion 1 (NFR-PRF-02): the grant filters are applied by the database (bound parameters, indexed where a
+  // lookup applies), so a request reads only the grants that match, and only their own assignments, budgets and alerts.
+  // Matching rules are the same as the in-memory ones they replace (filterMatches, the alert any-match, grantStatusValue).
+  private grantWhere(filters: GrantFilters, grantId?: number): { where: string; params: unknown[] } {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (grantId !== undefined) {
+      clauses.push('g.id = ?');
+      params.push(grantId);
+    }
+    // AB#ST-012, criterion 1: when no status filter is given, the page defaults apply (closed grants are left out). A
+    // given status filter shows the grants of the selected statuses; an empty selection applies no status restriction.
+    // Readable statuses map to the stored PMS codes or names (grantStatusValue); Unknown is every other stored value.
+    const statusValues: string[] = filters.status === undefined ? [...GRANT_STATUS_DEFAULTS] : filterValues(filters.status);
+    const statuses = statusValues.map((s) => s.toLowerCase());
+    if (statuses.length > 0) {
+      const raw: string[] = [];
+      let unknown = false;
+      for (const s of statuses) {
+        if (s === 'unknown') unknown = true;
+        else raw.push(...(GRANT_STATUS_STORED_VALUES[s] ?? []));
+      }
+      const parts: string[] = [];
+      if (raw.length > 0) {
+        parts.push(`LOWER(TRIM(g.status)) IN (${raw.map(() => '?').join(', ')})`);
+        params.push(...raw);
+      }
+      if (unknown) {
+        parts.push(`LOWER(TRIM(g.status)) NOT IN (${KNOWN_STORED_STATUS_VALUES.map(() => '?').join(', ')})`);
+        params.push(...KNOWN_STORED_STATUS_VALUES);
+      }
+      clauses.push(parts.length === 0 ? '0 = 1' : `(${parts.join(' OR ')})`);
+    }
+    // AB#ST-010, AC5 / AB#ST-012, FR-GRID-02: multi-select (exact, any of the selected values) or text (contains) filters.
+    const textFilter = (column: string, v: FilterValue | undefined): void => {
+      if (Array.isArray(v)) {
+        const wanted = filterValues(v).map((x) => x.toLowerCase());
+        if (wanted.length === 0) return;
+        clauses.push(`LOWER(TRIM(${column})) IN (${wanted.map(() => '?').join(', ')})`);
+        params.push(...wanted);
+      } else if (v) {
+        // '!' is the LIKE escape character.
+        const term = v.trim().toLowerCase().replace(/[!%_]/g, (m) => `!${m}`);
+        clauses.push(`LOWER(${column}) LIKE ? ESCAPE '!'`);
+        params.push(`%${term}%`);
+      }
+    };
+    textFilter('g.portfolio', filters.portfolio);
+    textFilter('g.region', filters.region);
+    textFilter('g.grant_program', filters.grantProgram);
+    textFilter('g.program_office', filters.programOffice);
+    textFilter('g.recipient', filters.recipient);
+    textFilter('g.gs_module', filters.gsModule);
+    textFilter('g.project_period_end', filters.projectEnd);
+    textFilter('g.recipient_state', filters.recipientState);
+    textFilter('g.business_type', filters.businessType);
+    // AB#ST-010, AC5 (Alert filter): a grant matches when one of its active alert types is selected.
+    const alertWanted = filterValues(filters.alert).map((x) => x.toLowerCase());
+    if (alertWanted.length > 0) {
+      clauses.push(
+        `g.id IN (SELECT a.grant_id FROM grant_alert a WHERE a.active = 1 AND LOWER(TRIM(a.alert_type)) IN (${alertWanted.map(() => '?').join(', ')}))`
+      );
+      params.push(...alertWanted);
+    }
+    return { where: clauses.length === 0 ? '1 = 1' : clauses.join(' AND '), params };
+  }
+
+  // Grant rows of the filters (or of one grant id), CLOSED grants left out by the status defaults.
+  private grantRows(filters: GrantFilters, grantId?: number): GrantRow[] {
+    const { where, params } = this.grantWhere(filters, grantId);
+    const scope = { sql: `SELECT g.id FROM grant_record g WHERE ${where}`, params };
     const grants = this.db
       .prepare(
-        `SELECT id, fain, recipient, region, grant_program AS grantProgram, program_office AS programOffice, gs_module AS gsModule, status, portfolio,
-                recipient_state AS recipientState, business_type AS businessType,
-                project_period_end AS projectPeriodEnd, budget_period_end AS budgetPeriodEnd,
-                project_period_start AS projectPeriodStart, funding_opportunity_number AS fundingOpportunityNumber
-         FROM grant_record ORDER BY fain, id`
+        `SELECT g.id AS id, g.fain AS fain, g.recipient AS recipient, g.region AS region, g.grant_program AS grantProgram,
+                g.program_office AS programOffice, g.gs_module AS gsModule, g.status AS status, g.portfolio AS portfolio,
+                g.recipient_state AS recipientState, g.business_type AS businessType,
+                g.project_period_end AS projectPeriodEnd, g.budget_period_end AS budgetPeriodEnd,
+                g.project_period_start AS projectPeriodStart, g.funding_opportunity_number AS fundingOpportunityNumber
+         FROM grant_record g WHERE ${where} ORDER BY g.fain, g.id`
       )
-      .all() as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
-    const currentBudget = this.currentBudgetByGrant();
-    // AB#ST-010, AC5 (Alert filter): the active alert types of each grant; read only when the Alert filter is set.
-    const alertTypesByGrant = new Map<number, string[]>();
-    if (filterValues(filters.alert).length > 0) {
-      for (const a of this.listActiveGrantAlerts()) {
-        alertTypesByGrant.set(a.grantId, [...(alertTypesByGrant.get(a.grantId) ?? []), a.alert]);
-      }
-    }
+      .all(...params) as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
+    const currentBudget = this.currentBudgetByGrant(undefined, scope);
     const assignments = this.db
-      .prepare('SELECT grant_id AS grantId, role, name FROM grant_assignment ORDER BY name')
-      .all() as unknown as { grantId: number; role: string; name: string }[];
+      .prepare(`SELECT grant_id AS grantId, role, name FROM grant_assignment WHERE grant_id IN (${scope.sql}) ORDER BY name`)
+      .all(...params) as unknown as { grantId: number; role: string; name: string }[];
     // AB#ST-015, criterion 1 (NFR-PRF-02): the expanded assignments grouped by grant in one pass, so each grant reads only its
     // own assignments (the work grows with grants plus assignments, not grants times assignments).
     const expandedByGrant = new Map<number, { role: string; name: string }[]>();
@@ -3139,49 +3218,29 @@ export class ContactStore {
       list.push(a);
       expandedByGrant.set(a.grantId, list);
     }
-    // AB#ST-012, criterion 1: when no status filter is given, the page defaults apply (closed grants are left out). A
-    // given status filter shows the grants of the selected statuses; an empty selection applies no status restriction.
-    const statusValues: string[] = filters.status === undefined ? [...GRANT_STATUS_DEFAULTS] : filterValues(filters.status);
-    const statuses = statusValues.map((s) => s.toLowerCase());
-    const rows: GrantRow[] = grants
-      .filter((g) => {
-        const status = grantStatusValue(g.status);
-        return (statuses.length === 0 || statuses.includes(status.toLowerCase())) &&
-          filterMatches(g.portfolio, filters.portfolio) &&
-          filterMatches(g.region, filters.region) &&
-          filterMatches(g.grantProgram, filters.grantProgram) &&
-          filterMatches(g.programOffice, filters.programOffice) &&
-          // AB#ST-010, AC5 (FR-GRT-03): Recipient, GMM/MGM, Project End Date and Alert multi-selects (OR within each).
-          filterMatches(g.recipient, filters.recipient) &&
-          filterMatches(g.gsModule, filters.gsModule) &&
-          filterMatches(g.projectPeriodEnd ?? '', filters.projectEnd) &&
-          anyValueMatches(alertTypesByGrant.get(g.id) ?? [], filters.alert) &&
-          // AB#ST-012, FR-GRID-02: Recipients State/Territory and Business Type (multi-select, OR within each).
-          filterMatches(g.recipientState, filters.recipientState) &&
-          filterMatches(g.businessType, filters.businessType);
-      })
-      .map((g) => {
-        const people = { GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>;
-        for (const a of expandedByGrant.get(g.id) ?? []) {
-          if (a.role in people) people[a.role as GrantRole].push(a.name);
-        }
-        for (const r of GRANT_ROLES) people[r].sort((x, y) => x.localeCompare(y));
-        return {
-          id: g.id, fain: g.fain, recipient: g.recipient, region: g.region, grantProgram: g.grantProgram,
-          programOffice: g.programOffice, gsModule: g.gsModule, people,
-          // AB#ST-010, AC4 (BR-GEN-01): the readable status; AC1 / FR-GRT-03: the period end dates.
-          status: grantStatusValue(g.status),
-          projectPeriodEnd: g.projectPeriodEnd ?? '',
-          budgetPeriodEnd: g.budgetPeriodEnd ?? '',
-          // AB#ST-014, criterion 1 (FR-GDP-03): the Grant Summary card's fields. Without a budget row the grant's own
-          // budget period end is the current one (no start is recorded).
-          fundingOpportunityNumber: g.fundingOpportunityNumber ?? '',
-          projectPeriodStart: g.projectPeriodStart ?? '',
-          currentDocumentNumber: currentBudget.get(g.id)?.documentNumber ?? '',
-          currentBudgetStart: currentBudget.get(g.id)?.budgetStart ?? '',
-          currentBudgetEnd: currentBudget.has(g.id) ? (currentBudget.get(g.id)?.budgetEnd ?? '') : (g.budgetPeriodEnd ?? ''),
-        };
-      });
+    const rows: GrantRow[] = grants.map((g) => {
+      const people = { GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>;
+      for (const a of expandedByGrant.get(g.id) ?? []) {
+        if (a.role in people) people[a.role as GrantRole].push(a.name);
+      }
+      for (const r of GRANT_ROLES) people[r].sort((x, y) => x.localeCompare(y));
+      return {
+        id: g.id, fain: g.fain, recipient: g.recipient, region: g.region, grantProgram: g.grantProgram,
+        programOffice: g.programOffice, gsModule: g.gsModule, people,
+        // AB#ST-010, AC4 (BR-GEN-01): the readable status; AC1 / FR-GRT-03: the period end dates.
+        status: grantStatusValue(g.status),
+        projectPeriodEnd: g.projectPeriodEnd ?? '',
+        budgetPeriodEnd: g.budgetPeriodEnd ?? '',
+        // AB#ST-014, criterion 1 (FR-GDP-03): the Grant Summary card's fields. Without a budget row the grant's own
+        // budget period end is the current one (no start is recorded).
+        fundingOpportunityNumber: g.fundingOpportunityNumber ?? '',
+        projectPeriodStart: g.projectPeriodStart ?? '',
+        currentDocumentNumber: currentBudget.get(g.id)?.documentNumber ?? '',
+        currentBudgetStart: currentBudget.get(g.id)?.budgetStart ?? '',
+        currentBudgetEnd: currentBudget.has(g.id) ? (currentBudget.get(g.id)?.budgetEnd ?? '') : (g.budgetPeriodEnd ?? ''),
+      };
+    });
+    // The role filters look at the names held in each role, so they are applied to the matched grants.
     const roleFilters: [GrantRole, FilterValue | undefined][] = [
       ['GMS', filters.gms],
       ['GMO', filters.gmo],
@@ -3273,8 +3332,9 @@ export class ContactStore {
     return Object.fromEntries(rows.map((r) => [r.id, r.portfolio]));
   }
 
+  // AB#ST-015, criterion 1 (NFR-PRF-02): one grant, read by its id (the same status defaults as listGrants).
   getGrant(id: number): GrantRow | undefined {
-    return this.listGrants().find((g) => g.id === id);
+    return this.grantRows({}, id)[0];
   }
 
   listAssignments(grantId: number): Assignment[] {
