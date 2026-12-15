@@ -1,4 +1,5 @@
 import type { UpstreamGrant, UpstreamGrantAssignment, UpstreamGrantSource } from './mpaRouting';
+import { isHeldInPam } from './grantDataScope';
 
 // AB#ST-005, criterion 1 (FR-MPA-01, BR-MPA-64): the Upstream source ("Upstream Ingest Ad Hoc") used by the MPA intake and
 // routing flows to load a grant that is not in PAM yet. The endpoint comes from PAM_UPSTREAM_INGEST_URL. Unset means no
@@ -108,6 +109,16 @@ export function createUpstreamGrantSource(
       } catch {
         // The parser message is not passed on: it can contain part of the response.
         throw new Error('Upstream grant response is invalid.');
+      }
+      // AB#ST-028, criterion 1 (BR-GEN-06): only a grant whose project period starts on or after October 1, 2019 is held in
+      // PAM. A grant with a missing or invalid start date is not verified as in scope, so it is not held (fail closed).
+      if (
+        typeof parsed !== 'object' ||
+        parsed === null ||
+        Array.isArray(parsed) ||
+        !isHeldInPam((parsed as Record<string, unknown>).projectStartDate)
+      ) {
+        return null;
       }
       return parseUpstreamGrant(parsed);
     },
