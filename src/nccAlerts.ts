@@ -1,6 +1,6 @@
 // AB#ST-007, FR-RPT-06: the NCC Alerts report. One row per Non-Competing Continuation (grant_ncc) of every grant.
 import type { GrantRow, NonCompetingContinuationRecord } from './contactStore';
-import { daysSinceReceived } from './postAwardAmendments';
+import { shownDaysSinceReceived } from './postAwardAmendments';
 
 // AB#ST-007, criterion 1 (NCC Alert Breakdown): the alert names of the chart. Assumption: the stored alert names are these texts.
 export const NCC_ALERT_TYPES: readonly string[] = ['90 Days Until Close', '30 Days Until Close', 'Past End Date'];
@@ -36,7 +36,7 @@ export interface NccAlertRow {
   applicationNumber: string;
   alerts: string[];
   dateReceived: string;
-  // Null when no valid Date Received is recorded.
+  // AB#ST-031, criteria 2-3: null (blank) when the NCC is COMPLETE or its grant is CLOSED, or when no valid Date Received is recorded.
   daysSinceReceived: number | null;
   substatus: string;
   status: string;
@@ -52,6 +52,7 @@ export function nccAlertRows(
   const rows: NccAlertRow[] = [];
   for (const g of grants) {
     for (const n of nccsOf(g.id)) {
+      const completed = norm(n.status) === COMPLETE_STATUS;
       rows.push({
         grantId: g.id,
         fain: g.fain,
@@ -60,10 +61,11 @@ export function nccAlertRows(
         applicationNumber: n.applicationNumber,
         alerts: [...n.alerts],
         dateReceived: n.dateReceived,
-        daysSinceReceived: daysSinceReceived(n.dateReceived, today),
+        // AB#ST-031, criteria 2-3: blank for a COMPLETE NCC or one on a CLOSED grant.
+        daysSinceReceived: shownDaysSinceReceived(n.dateReceived, today, completed, g.status),
         substatus: n.substatus,
         status: n.status,
-        completed: norm(n.status) === COMPLETE_STATUS,
+        completed,
       });
     }
   }
