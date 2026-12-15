@@ -14,8 +14,11 @@ import type { JobFailure } from './jobFailureEmail';
 // Assumption: a failed step stops the chain, because each later step depends on the data of the earlier ones.
 // AB#ST-017, criterion 1: the usage capture and alert metrics steps are marked independent, so they still run at their
 // scheduled times when an earlier load step failed (they do not depend on those loads).
-// Assumption: no Upstream full-refresh feed is defined in this repository (no contract for these tables). The load jobs
-// therefore fail before they touch any table. The failure is logged, the chain stops, and the prior data is kept.
+// Assumption: no Upstream full-refresh feed is defined in this repository (no contract for these tables). A load job with
+// no registered feed fails before it touches any table. The failure is logged, the chain stops, and the prior data is kept.
+// AB#ST-021, criterion 1: a load job whose feed is registered (UPSTREAM_FULL_REFRESH_FEEDS) loads its rows through the
+// staged full refresh (replaceTableFromStaging): a failed load keeps the last good data, and the job is then logged as failed.
+// AB#ST-021, criterion 2: a full refresh replaces the table content in one transaction, so a re-run never duplicates rows.
 
 export interface NightlyChainStep {
   code: string;
@@ -31,11 +34,36 @@ export interface NightlyChainStep {
 
 const UPSTREAM_FULL_REFRESH_NOT_CONFIGURED = 'Upstream full refresh is not configured.';
 
-// AB#ST-015, criterion 3: a full-refresh load (load to staging, validate, replace) needs the Upstream rows. Until the
-// Upstream feed is defined, the load job fails with this error before any table is written.
-function upstreamFullRefresh(): (dbPath: string) => never {
-  return () => {
-    throw new Error(UPSTREAM_FULL_REFRESH_NOT_CONFIGURED);
+type FullRefreshRow = ReadonlyArray<string | number | null>;
+
+// AB#ST-015, criterion 3: a full-refresh feed for one load job. loadRows returns the complete current set of rows from
+// Upstream; validateRows rejects an invalid set before any live row is replaced.
+export interface FullRefreshFeed {
+  table: string;
+  columns: readonly string[];
+  loadRows: (dbPath: string) => Promise<ReadonlyArray<FullRefreshRow>> | ReadonlyArray<FullRefreshRow>;
+  validateRows: (rows: ReadonlyArray<FullRefreshRow>) => void;
+}
+
+// AB#ST-015, criterion 3 / AB#ST-021, criterion 1: the registered feeds by job code. None is defined in this repository yet
+// (no Upstream contract for these tables), so every load job currently fails before it writes a table.
+export const UPSTREAM_FULL_REFRESH_FEEDS: Partial<Record<string, FullRefreshFeed>> = {};
+
+// AB#ST-015, criterion 3; AB#ST-021, criteria 1-2: a full-refresh load job. It loads the rows into staging, validates them and
+// replaces the table content in one transaction (replaceTableFromStaging). With no feed registered for the job code, it
+// fails with this error before any table is written, so the prior data is kept.
+function upstreamFullRefresh(code: string): (dbPath: string) => Promise<object> {
+  return async (dbPath) => {
+    const feed = UPSTREAM_FULL_REFRESH_FEEDS[code];
+    if (!feed) throw new Error(UPSTREAM_FULL_REFRESH_NOT_CONFIGURED);
+    const rows = await feed.loadRows(dbPath);
+    const db = new DatabaseSync(dbPath);
+    try {
+      const recordsWritten = replaceTableFromStaging(db, feed.table, feed.columns, rows, feed.validateRows);
+      return { recordsWritten };
+    } finally {
+      db.close();
+    }
   };
 }
 
@@ -61,21 +89,26 @@ function usageAndAlertMetrics(dbPath: string): object {
 
 // AB#ST-015, criterion 1: the chain in the order of PF-09.
 export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
-  { code: 'REFERENCE_DATA', name: 'Reference data', scheduledAt: '23:00', run: upstreamFullRefresh() },
-  { code: 'GRANTS_AND_LINKS', name: 'Grants and links', scheduledAt: '00:00', run: upstreamFullRefresh() },
-  { code: 'PMS_DOCUMENTS_AND_LINES', name: 'PMS documents and lines', scheduledAt: '00:30', run: upstreamFullRefresh() },
-  { code: 'ASSIGNMENTS', name: 'Assignments', scheduledAt: '00:45', run: upstreamFullRefresh() },
-  { code: 'CONTACTS', name: 'Contacts', scheduledAt: '00:45', run: upstreamFullRefresh() },
-  { code: 'APPLICATIONS', name: 'Applications', scheduledAt: '01:00', run: upstreamFullRefresh() },
-  { code: 'RECIPIENTS', name: 'Recipients', scheduledAt: '01:00', run: upstreamFullRefresh() },
-  { code: 'REGISTRATION', name: 'Registration', scheduledAt: '01:00', run: upstreamFullRefresh() },
+  { code: 'REFERENCE_DATA', name: 'Reference data', scheduledAt: '23:00', run: upstreamFullRefresh('REFERENCE_DATA') },
+  { code: 'GRANTS_AND_LINKS', name: 'Grants and links', scheduledAt: '00:00', run: upstreamFullRefresh('GRANTS_AND_LINKS') },
+  {
+    code: 'PMS_DOCUMENTS_AND_LINES',
+    name: 'PMS documents and lines',
+    scheduledAt: '00:30',
+    run: upstreamFullRefresh('PMS_DOCUMENTS_AND_LINES'),
+  },
+  { code: 'ASSIGNMENTS', name: 'Assignments', scheduledAt: '00:45', run: upstreamFullRefresh('ASSIGNMENTS') },
+  { code: 'CONTACTS', name: 'Contacts', scheduledAt: '00:45', run: upstreamFullRefresh('CONTACTS') },
+  { code: 'APPLICATIONS', name: 'Applications', scheduledAt: '01:00', run: upstreamFullRefresh('APPLICATIONS') },
+  { code: 'RECIPIENTS', name: 'Recipients', scheduledAt: '01:00', run: upstreamFullRefresh('RECIPIENTS') },
+  { code: 'REGISTRATION', name: 'Registration', scheduledAt: '01:00', run: upstreamFullRefresh('REGISTRATION') },
   {
     code: 'ALERT_REFRESH',
     name: 'Alert refresh',
     scheduledAt: '02:00',
     run: (dbPath) => refreshNightlyAlerts(dbPath),
   },
-  { code: 'HISTORY', name: 'History', scheduledAt: '03:00', run: upstreamFullRefresh() },
+  { code: 'HISTORY', name: 'History', scheduledAt: '03:00', run: upstreamFullRefresh('HISTORY') },
   // AB#ST-017, criterion 1 (FR-JOB-03): usage capture 5:30-6:00 AM ET, then alert metrics at 6:15 AM ET.
   { code: 'USAGE_CAPTURE', name: 'Usage capture', scheduledAt: '05:30', run: usageCaptureJob, independent: true },
   // The job code is kept from the earlier single step so the logged history still matches.
@@ -389,8 +422,9 @@ export function isNightlyJobCode(code: string): boolean {
 // AB#ST-020, criterion 3 (FR-JOB-07): a run that repeats a period writes no duplicate data. The jobs that write data are
 // idempotent: usage capture copies each source row once (NEXUS_* tables keyed by SOURCE_ID, INSERT OR IGNORE); the alert
 // refresh recalculates the stored alerts from the current data; the overdue MPA notice is recorded once per request
-// (OVERDUE_NOTIFIED_AT). The load jobs write nothing (see upstreamFullRefresh). Assumption: a pending-action MPA email is a
-// notification, not stored data, so a repeated run of that step sends its email again.
+// (OVERDUE_NOTIFIED_AT). The load jobs replace their table content in full (see upstreamFullRefresh), so a re-run leaves
+// one copy of each row. Assumption: a pending-action MPA email is a notification, not stored data, so a repeated run of
+// that step sends its email again.
 // AB#ST-016, criterion 2 (FR-ADM-04): re-runs one job of the nightly chain on its own, logs the run in UPV2_LOG_DATASYNC and
 // returns whether it succeeded. Throws when the code is not a job of the chain, or when the job is switched off (AB#ST-020,
 // criterion 1). A re-run that is requested while the job is running waits until that run has finished (AB#ST-020, criterion 4).
