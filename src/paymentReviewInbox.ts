@@ -1,5 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
-import { EMAIL_PATTERN, EVENT_TYPE_INBOX_CREATED, EVENT_TYPE_INBOX_MODIFIED } from './contactStore';
+
+// The tests load this module directly, so it has no relative runtime imports (they need file extensions there). The values
+// below are the same as in contactStore.ts (EMAIL_PATTERN, EVENT_TYPE_INBOX_CREATED, EVENT_TYPE_INBOX_MODIFIED); keep them in step.
+const EMAIL_PATTERN = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+// AB#ST-011, criterion 1 (AC4): the inbox event type ids of the grant program event history (see contactStore.ts).
+const EVENT_TYPE_INBOX_CREATED = 101;
+const EVENT_TYPE_INBOX_MODIFIED = 102;
 
 // AB#ST-031 (BR-MPA-80): Payment Review Inboxes per grant program.
 // One row per grant program and email; ID = grant program key + "###" + email. Removing sets the row inactive

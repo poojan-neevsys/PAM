@@ -9,19 +9,24 @@ export interface PaymentReviewInboxesProps {
   groups: PaymentReviewInboxGroup[];
   // Status message after a change ("" when none).
   notice: string;
+  // AB#ST-024, criterion 1 (PERM-09): false for a viewer who is not FEATURE_MPA_ROUTING; the Add and Update controls are not
+  // shown. The server refuses the change pages and the save action for them anyway.
+  canChange?: boolean;
 }
 
 // AB#ST-008, criterion 1: the grid grouped by grant program.
-export function PaymentReviewInboxes({ groups, notice }: PaymentReviewInboxesProps) {
+export function PaymentReviewInboxes({ groups, notice, canChange = true }: PaymentReviewInboxesProps) {
   return (
     <main>
       <h1>Payment Review Inboxes</h1>
       {notice !== '' && <p role="status">{notice}</p>}
-      <p>
-        <a href="/payment-review-inboxes?add=1" role="button">
-          Add Inbox
-        </a>
-      </p>
+      {canChange && (
+        <p>
+          <a href="/payment-review-inboxes?add=1" role="button">
+            Add Inbox
+          </a>
+        </p>
+      )}
       {groups.length === 0 ? (
         <p>No Payment Review Inboxes are active.</p>
       ) : (
@@ -33,9 +38,11 @@ export function PaymentReviewInboxes({ groups, notice }: PaymentReviewInboxesPro
               <th scope="col">Email</th>
               <th scope="col">Last Updated By</th>
               <th scope="col">Last Updated On</th>
-              <th scope="col">
-                <span className="visually-hidden">Action</span>
-              </th>
+              {canChange && (
+                <th scope="col">
+                  <span className="visually-hidden">Action</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -51,16 +58,18 @@ export function PaymentReviewInboxes({ groups, notice }: PaymentReviewInboxesPro
                 </td>
                 <td>{g.lastUpdatedBy}</td>
                 <td>{g.lastUpdatedAt}</td>
-                <td>
-                  {/* AB#ST-008, criterion 6: the pencil opens the Update form for this program (tooltip = title). */}
-                  <a
-                    href={`/payment-review-inboxes?edit=${encodeURIComponent(g.grantProgram)}`}
-                    title="Update this Grant Program Routing"
-                    aria-label={`Update this Grant Program Routing for ${g.grantProgram}`}
-                  >
-                    <span aria-hidden="true">{'✎'}</span>
-                  </a>
-                </td>
+                {canChange && (
+                  <td>
+                    {/* AB#ST-008, criterion 6: the pencil opens the Update form for this program (tooltip = title). */}
+                    <a
+                      href={`/payment-review-inboxes?edit=${encodeURIComponent(g.grantProgram)}`}
+                      title="Update this Grant Program Routing"
+                      aria-label={`Update this Grant Program Routing for ${g.grantProgram}`}
+                    >
+                      <span aria-hidden="true">{'✎'}</span>
+                    </a>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

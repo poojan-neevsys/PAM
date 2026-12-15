@@ -84,7 +84,7 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, COMBINED_METRICS_GROUPS, OGM_TECH_GROUP, PAM_CSS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
+import { htmlPage, homeShell, contactsShell, COMBINED_METRICS_GROUPS, FEATURE_MPA_ROUTING_GROUP, OGM_TECH_GROUP, PAM_CSS, PAYMENT_REVIEW_INBOX_VIEW_GROUPS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
@@ -358,10 +358,9 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // ST-015 (FR-MPA-07): the Update Routing Info pop-up (GET shows it, POST steps through it and saves) belongs to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-routing$/, groups: ['FEATURE_MPA'] },
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-routing$/, groups: ['FEATURE_MPA'] },
-  // ST-031 (BR-MPA-80): Payment Review Inboxes (list, Add pop-up, add and remove) belong to FEATURE_MPA.
-  { method: 'GET', path: /^\/payment-review-inboxes(\/add)?$/, groups: ['FEATURE_MPA'] },
-  // AB#ST-008 (FR-MGT-08, AC5): saving the Grant Program Routing form (add or update a program's emails) belongs to FEATURE_MPA.
-  { method: 'POST', path: /^\/payment-review-inboxes\/save$/, groups: ['FEATURE_MPA'] },
+  // AB#ST-024, criterion 2-3 (PERM-21) / ST-031 (BR-MPA-80): saving the Grant Program Routing form (add, update or remove
+  // inboxes) is changeable only by FEATURE_MPA_ROUTING. The Add and Update forms are GET pages, see allowedGroups.
+  { method: 'POST', path: /^\/payment-review-inboxes\/save$/, groups: [FEATURE_MPA_ROUTING_GROUP] },
   // AB#ST-013 (FR-ADM-01): creating a user, deactivating or reactivating it and saving its groups are for administrators (USER_MANAGEMENT).
   { method: 'POST', path: /^\/admin\/users(\/(status|groups))?$/, groups: USER_ADMIN_GROUPS },
   // AB#ST-014 (FR-ADM-02): saving the Settings screen is for administrators.
@@ -402,6 +401,13 @@ function allowedGroups(method: string, pathname: string, search = ''): string[] 
   // AB#ST-007, criterion 3 (PERM-08, FR-MGT-07): Combined Metrics is visible to the metrics feature groups; the server refuses
   // every other user (403 from the check in onRequest).
   if (isRead && pathname === '/combined-metrics') return COMBINED_METRICS_GROUPS;
+  // AB#ST-024, criteria 1-3 (PERM-09): Payment Review Inboxes is viewable by OGM_TECH_USERS (and FEATURE_MPA_ROUTING, which
+  // reaches the forms from it). The Add and Update forms (?add=1, ?edit=) are changes, so they belong to FEATURE_MPA_ROUTING only.
+  if (isRead && pathname === '/payment-review-inboxes') {
+    const q = new URLSearchParams(search);
+    return q.has('add') || q.has('edit') ? [FEATURE_MPA_ROUTING_GROUP] : PAYMENT_REVIEW_INBOX_VIEW_GROUPS;
+  }
+  if (isRead && pathname === '/payment-review-inboxes/add') return [FEATURE_MPA_ROUTING_GROUP];
   // ST-012: Payment Request Detail belongs to FEATURE_MPA as well.
   if ((method === 'GET' || method === 'HEAD') && PAYMENT_REQUEST_DETAIL_PATH.test(pathname)) return ['FEATURE_MPA'];
   if ((method === 'GET' || method === 'HEAD') && ALL_USERS_PAGES.some((p) => p.test(pathname))) {
@@ -1236,7 +1242,7 @@ export function createServer(
       // email and domain). The list is the All Payment Review Inboxes grid; ?add=1 opens Add Grant Program Routing and
       // ?edit=<grant program> opens Update Grant Program Routing.
       type InboxFormState = { mode: 'add' | 'edit'; program: string; emails: string[]; errors: Record<string, string> };
-      const inboxesPage = (notice: string, form?: InboxFormState) => {
+      const inboxesPage = (notice: string, form?: InboxFormState, canChange = true) => {
         if (form) {
           const title = form.mode === 'add' ? 'Add Grant Program Routing' : 'Update Grant Program Routing';
           return homeShell(
@@ -1256,7 +1262,7 @@ export function createServer(
         }
         return homeShell(
           'Payment Review Inboxes',
-          renderToStaticMarkup(createElement(PaymentReviewInboxes, { groups: readPaymentReviewInboxGroups(store.path), notice })),
+          renderToStaticMarkup(createElement(PaymentReviewInboxes, { groups: readPaymentReviewInboxGroups(store.path), notice, canChange })),
           ''
         );
       };
@@ -1276,7 +1282,8 @@ export function createServer(
         }
         const notice = url.searchParams.get('notice');
         const statusNotice = notice === 'saved' ? 'Grant Program Routing saved.' : '';
-        return send(200, inboxesPage(statusNotice));
+        // AB#ST-024, criterion 1: the grid is shown to viewers; the Add and Update controls only to FEATURE_MPA_ROUTING.
+        return send(200, inboxesPage(statusNotice, undefined, currentGroups(req).has(FEATURE_MPA_ROUTING_GROUP)));
       }
 
       // The former standalone Add page now opens the Add Grant Program Routing form.
