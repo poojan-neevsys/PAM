@@ -15,6 +15,7 @@ import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
 import type { GrantMetricTileData } from './grantMetricTiles';
 import type { GrantRailData } from './GrantDetailRightRail';
 import type { PostAwardAmendmentRow } from './postAwardAmendments';
+import type { NccRow } from './ncc';
 
 // AB#ST-010, AC1 / AB#ST-004: render functions for the pieces of the grant views drawn by other modules.
 export interface GrantViewRenderers {
@@ -85,6 +86,10 @@ export interface ContactsByGrantProps {
   // display order, and whether the toggle shows the completed ones too.
   paa?: PostAwardAmendmentRow[];
   paaShowAll?: boolean;
+  // AB#ST-020, criteria 1-2 (FR-GDP-09): the Non-Competing Continuations of the selected grant (Grant Information), already in
+  // display order, and whether the toggle shows the completed ones too.
+  ncc?: NccRow[];
+  nccShowAll?: boolean;
   // The render functions of the parts drawn by other modules.
   renderers?: GrantViewRenderers;
 }
@@ -570,6 +575,9 @@ function SaveFilterDialog({ returnTo, notice }: { returnTo: string; notice?: 'sa
   );
 }
 
+// AB#ST-019, FR-FLT-01 / AB#ST-023, criterion 2: the "Save Filters As…" form, exported under its form name.
+export { SaveFilterDialog as SaveFilterForm };
+
 // The Assignments pop-out panel of the selected grant. Shared by By Grant and the record pages (AB#ST-010, criterion 2).
 // closeHref is the page the Close link returns to (the same filters, without the selected grant).
 export function AssignmentsPanel({
@@ -777,6 +785,62 @@ export function PostAwardAmendmentsSection({
   );
 }
 
+// AB#ST-020, criteria 1-2 (FR-GDP-09): the column headers of the Non-Competing Continuations grid, in the specified order.
+const NCC_HEADERS = ['Application Number', 'Alerts', 'Date Received', 'Days Since Received', 'Status', 'Substatus'];
+
+// AB#ST-020, criteria 1-2 (FR-GDP-09): the Non-Competing Continuations of the grant (Grant Information). Open items come first
+// (rows are already ordered). The toggle (?ncc=all) adds the completed items. Dates show as yyyy-mm-dd text; an empty value
+// shows an en dash.
+export function NccSection({
+  grantId,
+  rows,
+  showAll,
+  renderAlerts,
+}: {
+  grantId: number;
+  rows: NccRow[];
+  showAll: boolean;
+  renderAlerts?: (alerts: string[]) => ReactNode;
+}) {
+  const openHref = `/grants/${grantId}?tab=info`;
+  const allHref = `${openHref}&ncc=all`;
+  return (
+    <section aria-labelledby="ncc-title" id="ncc">
+      <h2 id="ncc-title">Non-Competing Continuations</h2>
+      {/* AB#ST-020, criterion 2: the toggle shows the completed items or hides them again. */}
+      <p>
+        <a id="ncc-toggle" href={showAll ? openHref : allHref}>{showAll ? 'Hide completed' : 'Show completed'}</a>
+      </p>
+      {rows.length === 0 ? (
+        <NoItemsMessage />
+      ) : (
+        <table>
+          <caption>{showAll ? 'All Non-Competing Continuations' : 'Open Non-Competing Continuations'}</caption>
+          <thead>
+            <tr>
+              {NCC_HEADERS.map((h) => (
+                <th scope="col" key={h}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>{orEmptyDash(r.applicationNumber)}</td>
+                <td>{renderAlerts ? renderAlerts(r.alerts) : (r.alerts.join(', ') || EMPTY_VALUE)}</td>
+                <td>{formatStoredDate(r.dateReceived) || EMPTY_VALUE}</td>
+                <td>{r.daysSinceReceived === null ? EMPTY_VALUE : String(r.daysSinceReceived)}</td>
+                <td>{orEmptyDash(r.status)}</td>
+                <td>{orEmptyDash(r.substatus)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 // The Grants page (By Grant), and Grant Detail (/grants/:id) when detail is set: the Filters form, the grid, paging,
 // the column choice and export, the Assignments panel (By Grant) or the Grant Detail tabs with the right rail (Grant Detail).
 export function ContactsByGrant({
@@ -805,6 +869,8 @@ export function ContactsByGrant({
   ffrShowAll = false,
   paa = [],
   paaShowAll = false,
+  ncc = [],
+  nccShowAll = false,
   renderers = {},
 }: ContactsByGrantProps) {
   const pagingBase = pageParams(paging);
@@ -912,6 +978,13 @@ export function ContactsByGrant({
                     grantId={selected.id}
                     rows={paa}
                     showAll={paaShowAll}
+                    renderAlerts={renderers.alerts}
+                  />
+                  {/* AB#ST-020, criteria 1-2 (FR-GDP-09): the Non-Competing Continuations grid with its completed-items toggle. */}
+                  <NccSection
+                    grantId={selected.id}
+                    rows={ncc}
+                    showAll={nccShowAll}
                     renderAlerts={renderers.alerts}
                   />
                 </>

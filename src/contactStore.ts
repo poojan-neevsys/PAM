@@ -610,6 +610,17 @@ export interface PostAwardAmendmentRecord {
   alerts: string[];
 }
 
+// AB#ST-020, FR-GDP-09: one Non-Competing Continuation (NCC) of a grant as stored (grant_ncc); alerts are the active alerts
+// recorded on its application number.
+export interface NonCompetingContinuationRecord {
+  id: number;
+  applicationNumber: string;
+  dateReceived: string;
+  status: string;
+  substatus: string;
+  alerts: string[];
+}
+
 // AB#ST-016, criterion 3: a grant history event with the id of its sent email (0 when none).
 export interface GrantActivityEntry extends EventLogEntry {
   emailId: number;
@@ -860,6 +871,10 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS grant_paa (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', paa_type TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
     );
+    // AB#ST-020, FR-GDP-09: the Non-Competing Continuations (NCCs) of a grant (Grant Information grid).
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_ncc (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
+    );
     // ST-017 AC1: event log for grants, recipients and payment requests.
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, record_type TEXT NOT NULL, record_id TEXT NOT NULL, event_type_id INTEGER NOT NULL, event_type TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT 'System', old_value TEXT NOT NULL DEFAULT '', new_value TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
@@ -968,6 +983,42 @@ export class ContactStore {
         id: Number(r.id),
         applicationNumber,
         paaType: String(r.paaType),
+        dateReceived: String(r.dateReceived),
+        status: String(r.status),
+        substatus: String(r.substatus),
+        alerts,
+      };
+    });
+  }
+
+  // AB#ST-020, FR-GDP-09: stores one Non-Competing Continuation of a grant (grant_ncc). Values are bound parameters.
+  addNonCompetingContinuation(
+    grantId: number,
+    p: { applicationNumber: string; dateReceived: string; status: string; substatus: string }
+  ): number {
+    const result = this.db
+      .prepare('INSERT INTO grant_ncc (grant_id, application_number, date_received, status, substatus) VALUES (?, ?, ?, ?, ?)')
+      .run(grantId, p.applicationNumber.trim(), p.dateReceived.trim(), p.status.trim(), p.substatus.trim());
+    return Number(result.lastInsertRowid);
+  }
+
+  // AB#ST-020, criterion 1 (FR-GDP-09): the Non-Competing Continuations of a grant, with the active alerts of each application
+  // number. Order and the open/completed choice are applied by the caller (ncc.ts).
+  listNonCompetingContinuations(grantId: number): NonCompetingContinuationRecord[] {
+    const rows = this.db
+      .prepare('SELECT id, application_number AS applicationNumber, date_received AS dateReceived, status, substatus FROM grant_ncc WHERE grant_id = ? ORDER BY id')
+      .all(grantId) as unknown as Omit<NonCompetingContinuationRecord, 'alerts'>[];
+    const alertRows = this.db
+      .prepare('SELECT alert_type AS alert FROM grant_alert WHERE grant_id = ? AND document_number = ? AND active = 1 ORDER BY id');
+    return rows.map((r) => {
+      const applicationNumber = String(r.applicationNumber);
+      // An NCC without an application number has no alerts of its own.
+      const alerts = applicationNumber.trim() === ''
+        ? []
+        : (alertRows.all(grantId, applicationNumber) as unknown as { alert: string }[]).map((a) => String(a.alert));
+      return {
+        id: Number(r.id),
+        applicationNumber,
         dateReceived: String(r.dateReceived),
         status: String(r.status),
         substatus: String(r.substatus),
