@@ -9,7 +9,7 @@ import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridColumn
 import { buildXlsx, dateOrText, exportFileName, readExportMaxRows } from './xlsxExport';
 import type { XlsxCell } from './xlsxExport';
 import { EMPTY_VALUE } from './emptyValue';
-import { recordUserActivity } from './userActivity';
+import { MY_PAM_ACTIVITY_LIMIT, readMyPamActivity, recordUserActivity } from './userActivity';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
@@ -728,6 +728,9 @@ export function createServer(
             grantLimit: parseLoadMoreShown(url.searchParams.get('grantLimit'), LOAD_MORE_STEP),
             // AB#ST-013, AC4: the payment requests panel shows 3 rows at first; Load More asks for more (up to 500).
             paymentRequestLimit: parseLoadMoreShown(url.searchParams.get('prLimit'), 3),
+            // AB#ST-007, criterion 1 (FR-HOME-07): the user's own recent PAM actions, newest first, with links to their records.
+            // Payment request decisions are included only for FEATURE_MPA members (PERM-01).
+            myActivity: readMyPamActivity(store.path, user, MY_PAM_ACTIVITY_LIMIT, inPaymentGroup),
           })
         );
         return send(200, homeShell('Home', page, `<script>${HOME_SCRIPT}</script>`));
