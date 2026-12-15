@@ -536,6 +536,7 @@ export function createServer(
         if (name === '' || name.length > 100) {
           params.set('saveError', '1');
         } else {
+          // AB#ST-024, AC1: a completed save stores the filter in PAM_USER_SAVED_FILTER (via addSavedFilter).
           store.addSavedFilter(user.email, name, grantFiltersFrom(new URLSearchParams(back.search)).filters);
           params.set('saved', '1');
         }
