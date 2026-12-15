@@ -11,8 +11,9 @@ import { isActiveDocument, remainingAmount } from './financialSummary';
 // the due time and status (paymentRequestAlerts.ts, contactStore.ts).
 // Assumption: the BR-ALR rule text and GMPA_METRIC are not in the repository, so the alert types below are demo rules
 // over grant_record, grant_assignment, grant_pms_fco_line (documents and SF-425 reports), grant_paa and grant_ncc
-// (applications). There is no SF-425 table, so an SF-425 report is identified by its grant (FAIN) and fiscal year on
-// the PMS financial lines. A rule is added by adding an entry to ALERT_RULES.
+// (applications). SF-425 reports are read from grant_sf425_report (created by ensureAlertSchema); the SOURCE that fills it
+// is not defined in this repository, so SF425_DELINQUENT returns nothing until such an ingestion exists. A rule is added
+// by adding an entry to ALERT_RULES.
 
 export type AlertSubjectKind = 'GRANT' | 'DOCUMENT' | 'SF425' | 'APPLICATION' | 'RECIPIENT';
 
@@ -132,7 +133,11 @@ function oneYearBefore(day: string): string {
 function isoDay(value: unknown): string {
   if (typeof value !== 'string') return '';
   const s = value.trim().slice(0, 10);
-  if (!ISO_DAY.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`))) return '';
+  if (!ISO_DAY.test(s)) return '';
+  // Date.parse normalizes impossible dates (2025-02-30 becomes 2025-03-02), so the parsed UTC date must give back the
+  // same yyyy-mm-dd value, otherwise the day is rejected.
+  const parsed = new Date(`${s}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== s) return '';
   return s;
 }
 
@@ -212,6 +217,41 @@ function carryoverAvailableCandidates(db: DatabaseSync): AlertCandidate[] {
     if (carriesOver) out.push({ subjectKey: g.fain, grantFain: g.fain });
   }
   return out;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// AB#ST-021, BR-ALR-30 (criterion 1-2): SF-425 Delinquent. The report has no submit date, its due date is present, the due
+// date is on or before today and after today minus 14 days (a due date of exactly today minus 14 days is not delinquent).
+// Dates are yyyy-mm-dd days; today is the Eastern day of the run.
+export function isSf425Delinquent(submitDate: unknown, dueDate: unknown, today: string): boolean {
+  if (typeof submitDate === 'string' && submitDate.trim() !== '') return false;
+  if (submitDate !== null && submitDate !== undefined && typeof submitDate !== 'string') return false;
+  const due = isoDay(dueDate);
+  const todayDay = isoDay(today);
+  if (due === '' || todayDay === '') return false;
+  const dueMs = Date.parse(`${due}T00:00:00Z`);
+  const todayMs = Date.parse(`${todayDay}T00:00:00Z`);
+  return dueMs <= todayMs && dueMs > todayMs - 14 * DAY_MS;
+}
+
+export interface Sf425ReportRow {
+  documentNumber: string;
+  grantFain: string | null;
+  submitDate: string | null;
+  dueDate: string | null;
+}
+
+// AB#ST-021, criterion 1: one SF-425 Delinquent candidate per document number (a document number can sit on several grants).
+export function sf425DelinquentCandidates(rows: readonly Sf425ReportRow[], today: string): AlertCandidate[] {
+  const out = new Map<string, AlertCandidate>();
+  for (const r of rows) {
+    const doc = String(r.documentNumber ?? '').trim();
+    if (doc === '' || out.has(doc)) continue;
+    if (!isSf425Delinquent(r.submitDate, r.dueDate, today)) continue;
+    out.set(doc, { subjectKey: doc, grantFain: null });
+  }
+  return [...out.values()];
 }
 
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
@@ -315,6 +355,24 @@ export const ALERT_RULES: readonly AlertRule[] = [
     subjectKind: 'GRANT',
     evaluate: (db) => carryoverAvailableCandidates(db),
   },
+  // AB#ST-021, criterion 1 (BR-ALR-30): SF-425 Delinquent on a document number (see isSf425Delinquent).
+  // Data gap: grant_sf425_report has no writer in this repository (no SF-425 ingestion source is defined), so this rule
+  // raises nothing on a live database until that ingestion is added.
+  {
+    code: 'SF425_DELINQUENT',
+    name: 'SF-425 Delinquent',
+    subjectKind: 'DOCUMENT',
+    evaluate: (db, now = new Date()) =>
+      sf425DelinquentCandidates(
+        selectAll<Sf425ReportRow>(
+          db,
+          `SELECT r.document_number AS documentNumber, g.fain AS grantFain, r.submit_date AS submitDate, r.due_date AS dueDate
+           FROM grant_sf425_report r JOIN grant_record g ON g.id = r.grant_id
+           ORDER BY r.document_number`
+        ),
+        zonedDate(now)
+      ),
+  },
 ];
 
 // AB#ST-012, criterion 1: the alert store. GMPA_ALERT holds the active alerts only; a cleared alert is removed from it
@@ -343,6 +401,13 @@ CREATE TABLE IF NOT EXISTS GMPA_ALERT_EVENT (
   GRANT_FAIN TEXT NULL,
   EVENT_TYPE TEXT NOT NULL CHECK (EVENT_TYPE IN ('RAISED', 'CLEARED')),
   EVENT_AT TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grant_sf425_report (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  grant_id INTEGER NOT NULL,
+  document_number TEXT NOT NULL,
+  submit_date TEXT NULL,
+  due_date TEXT NULL
 );
 `);
 }
