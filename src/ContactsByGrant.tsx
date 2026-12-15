@@ -49,6 +49,8 @@ export interface ContactsByGrantProps {
   selectedAlerts?: string[];
   // AB#ST-008, criteria 1-2 (FR-GRT-01): the metric tiles of the Grants page; not shown when not given.
   metricTiles?: GrantMetricTileData;
+  // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tab shown (Grant Information when not given).
+  tab?: GrantDetailTab;
 }
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Grants Status is the grant's status field).
@@ -501,6 +503,92 @@ export function AssignmentsPanel({
   );
 }
 
+// AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. Grant Information (default), Contacts and History; the Notes
+// tab is out of scope.
+export type GrantDetailTab = 'info' | 'contacts' | 'history';
+
+export const GRANT_DETAIL_TABS: { key: GrantDetailTab; label: string }[] = [
+  { key: 'info', label: 'Grant Information' },
+  { key: 'contacts', label: 'Contacts' },
+  { key: 'history', label: 'History' },
+];
+
+// AB#ST-013, criterion 1: a missing or unknown tab value is the default tab (Grant Information).
+export function parseGrantDetailTab(value: string | null): GrantDetailTab {
+  return value === 'contacts' || value === 'history' ? value : 'info';
+}
+
+// AB#ST-013, criterion 1: the tab links of Grant Detail (?tab=); the selected tab is marked with aria-current.
+// The current query (filters, keyword, paging) is carried into each tab link; only the tab parameter is replaced.
+export function GrantDetailTabs({ grantId, tab, query = '' }: { grantId: number; tab: GrantDetailTab; query?: string }) {
+  return (
+    <nav className="view-tabs" aria-label="Grant Detail sections">
+      {GRANT_DETAIL_TABS.map((t) => (
+        <a
+          key={t.key}
+          href={gridHref(`/grants/${grantId}`, query, { tab: t.key })}
+          className={t.key === tab ? 'active' : undefined}
+          aria-current={t.key === tab ? 'page' : undefined}
+        >
+          {t.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+// AB#ST-013, criterion 1: the Contacts tab lists the grant's assignments; the History tab shows the grant's Last Updated
+// date (PAM keeps no grant history events, so the History tab has none to list).
+function GrantDetailTabPanel({
+  tab,
+  assignments,
+  selectedUpdatedAt,
+}: {
+  tab: GrantDetailTab;
+  assignments: Assignment[];
+  selectedUpdatedAt: string;
+}) {
+  if (tab === 'contacts') {
+    return (
+      <section aria-labelledby="grant-contacts-title">
+        <h2 id="grant-contacts-title">Contacts</h2>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Role</th>
+              <th scope="col">Name</th>
+              <th scope="col">Phone</th>
+              <th scope="col">Email</th>
+              <th scope="col">Start Date</th>
+              <th scope="col">End Date</th>
+            </tr>
+          </thead>
+          <tbody>
+            {assignments.map((a, i) => (
+              <tr key={i}>
+                <td>{orEmptyDash(a.role)}</td>
+                <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+                <td>{orEmptyDash(a.phone)}</td>
+                <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
+                <td>{orEmptyDash(a.startDate)}</td>
+                <td>{orEmptyDash(a.endDate)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {assignments.length === 0 && <NoItemsMessage />}
+      </section>
+    );
+  }
+  return (
+    <section aria-labelledby="grant-history-title">
+      <h2 id="grant-history-title">History</h2>
+      <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
+      <NoItemsMessage />
+    </section>
+  );
+}
+
 // AB#ST-012, FR-GDP-01 (BR-GEN-08): the Grant Detail header. The title is the FAIN; the actions are at the top right and
 // shown on every Grant Detail tab. Send Email is always offered. Add Recipient Contact follows pam.feature.contactEdit
 // (AC2, FR-CON-00). Edit Grantor Assignment follows pam.feature.assignmentEdit (AC2, FR-ASG-00) and is for MGM grants only
@@ -651,6 +739,7 @@ export function ContactsByGrant({
   selectedAlerts = [],
   saveOpen = false,
   metricTiles,
+  tab = 'info',
 }: ContactsByGrantProps) {
   // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
@@ -661,10 +750,24 @@ export function ContactsByGrant({
   // submit to /grants/:id, so the selected grant stays open. The By Grant view keeps /grants.
   const basePath = detail && selected ? `/grants/${selected.id}` : '/grants';
   const filterQuery = queryFor(filters, detail ? undefined : selected?.id, base, keyword);
+  // AB#ST-013, criterion 1 (FR-GDP-02): the tab links keep the Grant Detail filters, keyword and paging; only ?tab= changes.
+  const tabQuery = queryFor(filters, undefined, base, keyword);
+  // AB#ST-013, criterion 1 (FR-GDP-02): the Contacts and History tabs of Grant Detail show their own content, not the grid.
+  if (detail && selected && tab !== 'info') {
+    return (
+      <main>
+        <GrantDetailHeader grant={selected} />
+        <GrantDetailTabs grantId={selected.id} tab={tab} query={tabQuery} />
+        <GrantDetailTabPanel tab={tab} assignments={assignments} selectedUpdatedAt={selectedUpdatedAt} />
+      </main>
+    );
+  }
   return (
     <main>
       {/* AB#ST-012, FR-GDP-01: Grant Detail titles the page with the FAIN and shows the header actions. */}
       {detail && selected ? <GrantDetailHeader grant={selected} /> : <h1>Contacts - By Grant</h1>}
+      {/* AB#ST-013, criterion 1 (FR-GDP-02): Grant Information (default), Contacts and History tabs on Grant Detail. */}
+      {detail && selected && <GrantDetailTabs grantId={selected.id} tab={tab} query={tabQuery} />}
       {/* AB#ST-008, criteria 1-2 (FR-GRT-01): the Grants metric tiles, with the 30-day trend on each alert tile. */}
       {metricTiles && <GrantMetricTiles tiles={metricTiles} />}
       {/* AB#ST-004, criterion 2 (BR-ALR-03): on Grant Detail the selected grant's alerts are shown as alert cards. */}
