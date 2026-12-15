@@ -28,6 +28,8 @@ export const PAYMENT_APPROVAL_GROUP = 'FEATURE_MPA'; // AB#ST-002, criteria 2-3:
 // AB#ST-002, criterion 1 (FR-MGT-01): groups allowed to see the Management menu. The same group check as the Management
 // pages in server.ts (ALL_USERS_PAGES, PERM-01): a user sees the menu when the trusted SSO groups include one of these.
 export const MANAGEMENT_GROUPS: string[] = ['ALL_USERS'];
+// AB#ST-001, criterion 1 (FR-MGT-01): Alert Metrics is listed in Management only for OGM Tech users (the group of the route policy).
+export const OGM_TECH_GROUP = 'OGM_TECH_USERS';
 
 export interface NavContext {
   path: string; // request path, used to highlight the selected page (AB#ST-002, criterion 4)
@@ -57,7 +59,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
     if (q.has('recipient')) return 'recipients';
     return 'contacts';
   }
-  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins'].includes(path)) return 'management';
+  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics'].includes(path)) return 'management';
   return undefined;
 }
 
@@ -137,16 +139,20 @@ export function topNav(fallbackPath: string): string {
   parts.push(navLink({ href: '/', label: 'Contacts', on: section === 'contacts' }));
   parts.push(reportsMenu(p));
   // AB#ST-002, criterion 1 (FR-MGT-01): Management only for users in an allowed group.
+  const managementItems: NavItem[] = [];
   if (MANAGEMENT_GROUPS.some((g) => groups.has(g))) {
-    parts.push(
-      navMenu('Management', [
-        { href: '/grant-programs', label: 'Grant Programs', on: p === '/grant-programs' },
-        { href: '/program-offices', label: 'Program Offices', on: p === '/program-offices' },
-        { href: '/portfolios', label: 'Portfolios', on: p === '/portfolios' },
-        { href: '/user-logins', label: 'User Logins', on: p === '/user-logins' },
-      ])
+    managementItems.push(
+      { href: '/grant-programs', label: 'Grant Programs', on: p === '/grant-programs' },
+      { href: '/program-offices', label: 'Program Offices', on: p === '/program-offices' },
+      { href: '/portfolios', label: 'Portfolios', on: p === '/portfolios' },
+      { href: '/user-logins', label: 'User Logins', on: p === '/user-logins' }
     );
   }
+  // AB#ST-001, criterion 1 (FR-MGT-01): Alert Metrics has its own OGM Tech check, independent of the general Management items.
+  if (groups.has(OGM_TECH_GROUP)) {
+    managementItems.push({ href: '/alert-metrics', label: 'Alert Metrics', on: p === '/alert-metrics' });
+  }
+  if (managementItems.length > 0) parts.push(navMenu('Management', managementItems));
   if (ctx.userName !== '') {
     parts.push(
       `<details class="nav-menu user-menu"><summary>${esc(ctx.userName)}</summary><div class="menu"><span aria-disabled="true">Settings</span><a href="/sign-out">Sign out</a></div></details>`
