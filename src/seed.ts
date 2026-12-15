@@ -213,6 +213,36 @@ export const FULL_DRAWDOWN_TEMPLATE = {
     'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
 };
 
+// AB#ST-017, FR-GDP-06 (criterion 1): demo PMS document number lines per grant (FAIN), stored in grant_pms_fco_line. A document
+// number shared by two grants (BR-GEN-12) is listed for both, each with its own PMS status (BR-MPA-31).
+interface SeedFinancialLine {
+  documentNumber: string;
+  documentStatus: string;
+  pmsStatus: string;
+  fy: string;
+  can: string;
+  obligationStart: string;
+  obligationEnd: string;
+  authorized: number;
+  charged: number;
+  disbursed: number;
+  expired: number | null;
+}
+
+const SEED_FINANCIAL_LINES: Record<string, SeedFinancialLine[]> = {
+  '25-EAST-0001': [
+    { documentNumber: 'DOC-ENT-0001', documentStatus: 'OPEN', pmsStatus: 'Open', fy: '2025', can: 'CAN-EAST0001', obligationStart: '2025-10-01', obligationEnd: '2026-09-30', authorized: 150000, charged: 62000.5, disbursed: 48000, expired: null },
+    { documentNumber: 'DOC-25-EAST-0001-A', documentStatus: 'OPEN', pmsStatus: 'Open', fy: '2025', can: 'CAN-EAST0002', obligationStart: '2025-10-01', obligationEnd: '2026-09-30', authorized: 25000, charged: 9100.25, disbursed: 9100.25, expired: 1500 },
+  ],
+  '25-EAST-0002': [
+    { documentNumber: 'DOC-ENT-0001', documentStatus: 'OPEN', pmsStatus: 'Pending', fy: '2025', can: 'CAN-EAST0003', obligationStart: '2025-10-01', obligationEnd: '2026-09-30', authorized: 80000, charged: 0, disbursed: 0, expired: 0 },
+  ],
+  '25-WEST-0003': [
+    { documentNumber: 'DOC-25-WEST-0003-A', documentStatus: 'CLOSED', pmsStatus: 'Closed', fy: '2024', can: 'CAN-WEST0001', obligationStart: '2024-10-01', obligationEnd: '2025-09-30', authorized: 40000, charged: 40000, disbursed: 40000, expired: 0 },
+    { documentNumber: 'DOC-25-WEST-0003-B', documentStatus: 'OPEN', pmsStatus: 'Open', fy: '2025', can: 'CAN-WEST0002', obligationStart: '', obligationEnd: '', authorized: 0, charged: 0, disbursed: 0, expired: null },
+  ],
+};
+
 // AB#ST-019, FR-GDP-08 and AB#ST-020, FR-GDP-09 (criterion 1): demo Post-Award Amendments and Non-Competing Continuations
 // per grant, for the Grant Information grids. A grant gets them only when it has none of that kind yet, so re-running the
 // seed does not duplicate them. Run after seedDemoData (the grants must exist).
@@ -227,7 +257,15 @@ export function seedDemoGrantDetails(path: string): void {
     db.exec(
       "CREATE TABLE IF NOT EXISTS grant_ncc (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
     );
+    // AB#ST-017, FR-GDP-06: the same table definition as ContactStore.
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_pms_fco_line (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL DEFAULT '', document_status TEXT NOT NULL DEFAULT '', pms_status TEXT NOT NULL DEFAULT '', fy TEXT NOT NULL DEFAULT '', can TEXT NOT NULL DEFAULT '', obligation_start TEXT NOT NULL DEFAULT '', obligation_end TEXT NOT NULL DEFAULT '', authorized REAL NOT NULL DEFAULT 0, charged REAL NOT NULL DEFAULT 0, disbursed REAL NOT NULL DEFAULT 0, expired REAL)"
+    );
     const findGrant = db.prepare('SELECT id FROM grant_record WHERE fain = ?');
+    const countLines = db.prepare('SELECT COUNT(*) AS c FROM grant_pms_fco_line WHERE grant_id = ?');
+    const addLine = db.prepare(
+      'INSERT INTO grant_pms_fco_line (grant_id, document_number, document_status, pms_status, fy, can, obligation_start, obligation_end, authorized, charged, disbursed, expired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
     const countRows = db.prepare('SELECT COUNT(*) AS c FROM grant_paa WHERE grant_id = ?');
     const countNcc = db.prepare('SELECT COUNT(*) AS c FROM grant_ncc WHERE grant_id = ?');
     const addPaa = db.prepare(
@@ -239,6 +277,12 @@ export function seedDemoGrantDetails(path: string): void {
     for (const g of GRANTS) {
       const row = findGrant.get(g.fain) as { id: number } | undefined;
       if (!row) continue;
+      const lines = SEED_FINANCIAL_LINES[g.fain] ?? [];
+      if (lines.length > 0 && Number((countLines.get(row.id) as unknown as { c: number }).c) === 0) {
+        for (const l of lines) {
+          addLine.run(row.id, l.documentNumber, l.documentStatus, l.pmsStatus, l.fy, l.can, l.obligationStart, l.obligationEnd, l.authorized, l.charged, l.disbursed, l.expired);
+        }
+      }
       const paas = SEED_PAAS[g.fain] ?? [];
       if (paas.length > 0 && Number((countRows.get(row.id) as unknown as { c: number }).c) === 0) {
         for (const p of paas) {

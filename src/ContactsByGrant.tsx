@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, filterValues, parseRoles } from './contactStore';
 import type { Assignment, FfrReportView, GrantFilters, GrantRole, GrantRow } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
@@ -17,8 +17,10 @@ import type { GrantRailData } from './GrantDetailRightRail';
 import type { PostAwardAmendmentRow } from './postAwardAmendments';
 import type { NccRow } from './ncc';
 import type { GrantHistoryView } from './GrantHistory';
-import { ObligationPeriodChart } from './ObligationPeriodChart';
+import type { ObligationPeriodChart } from './ObligationPeriodChart';
 import type { ObligationKey } from './grantObligationPeriod';
+import type { FinancialSummaryProps } from './FinancialSummary';
+import type { FinancialFilter, PmsFinancialLine } from './financialSummary';
 
 // AB#ST-010, AC1 / AB#ST-004: render functions for the pieces of the grant views drawn by other modules.
 export interface GrantViewRenderers {
@@ -32,6 +34,10 @@ export interface GrantViewRenderers {
   rail?: (rail: GrantRailData, assignments: Assignment[]) => ReactNode;
   // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab of Grant Detail.
   history?: (view: GrantHistoryView) => ReactNode;
+  // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary of Grant Information.
+  financialSummary?: (props: FinancialSummaryProps) => ReactNode;
+  // AB#ST-009, criteria 1-4 (FR-GRT-02): the obligation period chart of the Grants page.
+  obligationChart?: (props: ComponentProps<typeof ObligationPeriodChart>) => ReactNode;
 }
 
 // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. Grant Information holds the grant's SF-425 reports (AB#ST-018).
@@ -103,6 +109,11 @@ export interface ContactsByGrantProps {
   // display order, and whether the toggle shows the completed ones too.
   ncc?: NccRow[];
   nccShowAll?: boolean;
+  // AB#ST-017, criteria 1-7 (FR-GDP-06): the PMS document number lines of the selected grant (Grant Information), the Active /
+  // All toggle, and whether the toggle was just saved.
+  financialLines?: PmsFinancialLine[];
+  financialFilter?: FinancialFilter;
+  financialSaved?: boolean;
   // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab's event log, filters and field error (History tab only).
   history?: GrantHistoryView;
   // The render functions of the parts drawn by other modules.
@@ -888,6 +899,9 @@ export function ContactsByGrant({
   paaShowAll = false,
   ncc = [],
   nccShowAll = false,
+  financialLines = [],
+  financialFilter = 'active',
+  financialSaved = false,
   history,
   renderers = {},
 }: ContactsByGrantProps) {
@@ -914,13 +928,13 @@ export function ContactsByGrant({
       {!detail && metricTiles !== undefined && renderers.metricTiles ? renderers.metricTiles(metricTiles) : null}
       <h1>{detail && selected ? selected.fain : 'Grants'}</h1>
       {/* AB#ST-009, criteria 1-4 (FR-GRT-02): the stacked bar of active grants by obligation period; a segment filters the grid. */}
-      {!detail && obligationCounts !== undefined && (
-        <ObligationPeriodChart
-          counts={obligationCounts}
-          selected={obligation}
-          hrefFor={(key) => `/grants${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`}
-        />
-      )}
+      {!detail && obligationCounts !== undefined && renderers.obligationChart
+        ? renderers.obligationChart({
+            counts: obligationCounts,
+            selected: obligation,
+            hrefFor: (key) => `/grants${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`,
+          })
+        : null}
       <GrantFilterForm
         filters={filters}
         action={basePath}
@@ -997,6 +1011,18 @@ export function ContactsByGrant({
             <div style={RAIL_MAIN_STYLE}>
               {tab === 'info' && (
                 <>
+                  {/* AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary, its Active / All toggle, export and saved filter. */}
+                  {renderers.financialSummary
+                    ? renderers.financialSummary({
+                        lines: financialLines,
+                        filter: financialFilter,
+                        hrefFor: (f) => `/grants/${selected.id}?tab=info&fin=${f}`,
+                        exportHref: `/grants/${selected.id}/financial-summary/export?fin=${financialFilter}`,
+                        saveAction: `/grants/${selected.id}/financial-summary/filter`,
+                        saved: financialSaved,
+                        renderAlerts: renderers.alerts,
+                      })
+                    : null}
                   <FfrReportsSection
                     grantId={selected.id}
                     reports={ffrReports}
