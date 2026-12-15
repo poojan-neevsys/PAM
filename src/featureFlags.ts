@@ -17,6 +17,13 @@ export function isAssignmentEditEnabled(
   return env.PAM_FEATURE_ASSIGNMENTEDIT?.trim().toLowerCase() === 'true';
 }
 
+// AB#ST-012, criterion 1 (FR-MET-01): the daily usage capture jobs are off unless explicitly enabled.
+export function isUsageCaptureEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return env.PAM_FEATURE_USAGECAPTURE?.trim().toLowerCase() === 'true';
+}
+
 export function isContactEditEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
