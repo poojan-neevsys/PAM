@@ -46,7 +46,8 @@ export const ALERT_RULES: readonly AlertRule[] = [
     name: 'Closed Grant',
     subjectKind: 'GRANT',
     evaluate: (db) =>
-      selectAll<FainRow>(db, "SELECT fain AS fain FROM grant_record WHERE status = 'CLOSED' ORDER BY fain").map((r) => ({
+      // AB#ST-017, criterion 3: a closed grant is stored as CLOSED or as the PMS code C (same rule as contactStore.ts).
+      selectAll<FainRow>(db, "SELECT fain AS fain FROM grant_record WHERE UPPER(TRIM(status)) IN ('CLOSED', 'C') ORDER BY fain").map((r) => ({
         subjectKey: r.fain,
         grantFain: r.fain,
       })),
@@ -74,7 +75,7 @@ export const ALERT_RULES: readonly AlertRule[] = [
     evaluate: (db) =>
       selectAll<RecipientRow>(
         db,
-        "SELECT recipient AS recipient FROM grant_record WHERE status = 'CLOSED' AND recipient IS NOT NULL GROUP BY recipient ORDER BY recipient"
+        "SELECT recipient AS recipient FROM grant_record WHERE UPPER(TRIM(status)) IN ('CLOSED', 'C') AND recipient IS NOT NULL GROUP BY recipient ORDER BY recipient"
       ).map((r) => ({ subjectKey: r.recipient, grantFain: null })),
   },
   // AB#ST-012, criterion 1: document number alert. A document number can sit on several grants (BR-GEN-12), so the
@@ -92,6 +93,7 @@ export const ALERT_RULES: readonly AlertRule[] = [
       ).map((r) => ({ subjectKey: r.documentNumber, grantFain: null })),
   },
   // AB#ST-012, criterion 1: SF-425 report alert, one report per grant and fiscal year with an open PMS line.
+  // AB#ST-017, criterion 3: no alert is raised on a CLOSED grant (only CLOSED_GRANT itself is an exception).
   {
     code: 'SF425_OPEN',
     name: 'Open SF-425 Report',
@@ -101,11 +103,12 @@ export const ALERT_RULES: readonly AlertRule[] = [
         db,
         `SELECT g.fain AS fain, f.fy AS fy FROM grant_pms_fco_line f
          JOIN grant_record g ON g.id = f.grant_id
-         WHERE f.document_status = 'OPEN' AND TRIM(f.fy) <> ''
+         WHERE f.document_status = 'OPEN' AND TRIM(f.fy) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
          GROUP BY g.fain, f.fy ORDER BY g.fain, f.fy`
       ).map((r) => ({ subjectKey: `${r.fain} FY${r.fy}`, grantFain: r.fain })),
   },
   // AB#ST-012, criterion 1: application alert for an open Post-Award Amendment or Non-Competing Continuation.
+  // AB#ST-017, criterion 3: applications on a CLOSED grant do not raise an alert.
   {
     code: 'APPLICATION_OPEN',
     name: 'Open Application',
@@ -115,11 +118,11 @@ export const ALERT_RULES: readonly AlertRule[] = [
         db,
         `SELECT p.application_number AS applicationNumber, g.fain AS fain FROM grant_paa p
            JOIN grant_record g ON g.id = p.grant_id
-           WHERE p.status = 'Open' AND TRIM(p.application_number) <> ''
+           WHERE p.status = 'Open' AND TRIM(p.application_number) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
          UNION
          SELECT n.application_number AS applicationNumber, g.fain AS fain FROM grant_ncc n
            JOIN grant_record g ON g.id = n.grant_id
-           WHERE n.status = 'Open' AND TRIM(n.application_number) <> ''
+           WHERE n.status = 'Open' AND TRIM(n.application_number) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
          ORDER BY applicationNumber`
       ).map((r) => ({ subjectKey: r.applicationNumber, grantFain: r.fain })),
   },
