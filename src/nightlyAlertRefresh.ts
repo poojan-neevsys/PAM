@@ -4,6 +4,7 @@ import { ensureMpaIntakeSchema } from './mpaIntake';
 import { isActiveAssignment, parseRoles } from './contactStore';
 import { isActiveDocument, remainingAmount } from './financialSummary';
 import { sf425ReportTileCounts } from './alertCatalogue';
+import { daysSinceReceived } from './postAwardAmendments';
 
 // AB#ST-012 (FR-ALR-01, PF-09): the nightly alert refresh. After the nightly load every alert is recalculated, the
 // active alerts are stored in GMPA_ALERT (one row per alert on a grant, document number, SF-425 report, application or
@@ -351,6 +352,41 @@ function selectSf425ReviewRows(db: DatabaseSync): Sf425ReviewRow[] {
   );
 }
 
+// AB#ST-025, BR-ALR-44 (criteria 1-2): PAA Active 45+ Days. A Post-Award Amendment that is not complete, on a grant that is not
+// CLOSED, whose days since Date Received (Eastern day of the run) are 45 or more and less than 365. A stored date that is not
+// a real calendar day gives no alert.
+// Assumption: "complete" is the status "Complete" or "Completed" (any letter case), as in amendmentAlerts.ts.
+const PAA_COMPLETE_STATUSES: readonly string[] = ['complete', 'completed'];
+const PAA_ACTIVE_MIN_DAYS = 45;
+const PAA_ACTIVE_MAX_DAYS = 365;
+
+interface PaaActiveRow {
+  applicationNumber: string;
+  fain: string;
+  dateReceived: string;
+  status: string;
+}
+
+export function paaActive45Candidates(rows: readonly PaaActiveRow[], today: string): AlertCandidate[] {
+  // The Eastern run day must be a real calendar day; otherwise no day count can be trusted and no alert is raised.
+  const todayDay = isoDay(today);
+  if (todayDay === '') return [];
+  // The Eastern day of the run as a UTC midnight, the form daysSinceReceived reads its calendar day from.
+  const todayDate = new Date(`${todayDay}T00:00:00Z`);
+  const out = new Map<string, AlertCandidate>();
+  for (const r of rows) {
+    const app = String(r.applicationNumber ?? '').trim();
+    if (app === '' || out.has(app)) continue;
+    if (PAA_COMPLETE_STATUSES.includes(String(r.status ?? '').trim().toLowerCase())) continue;
+    // daysSinceReceived gives null for an invalid Date Received (not a real calendar day); a null or non-finite count is never alerted.
+    const days = daysSinceReceived(String(r.dateReceived ?? ''), todayDate);
+    if (days === null || !Number.isFinite(days)) continue;
+    if (days < PAA_ACTIVE_MIN_DAYS || days >= PAA_ACTIVE_MAX_DAYS) continue;
+    out.set(app, { subjectKey: app, grantFain: r.fain });
+  }
+  return [...out.values()];
+}
+
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
 export const ALERT_RULES: readonly AlertRule[] = [
   {
@@ -444,6 +480,24 @@ export const ALERT_RULES: readonly AlertRule[] = [
            WHERE n.status = 'Open' AND TRIM(n.application_number) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
          ORDER BY applicationNumber`
       ).map((r) => ({ subjectKey: r.applicationNumber, grantFain: r.fain })),
+  },
+  // AB#ST-025, criteria 1-2 (BR-ALR-44): PAA Active 45+ Days on a Post-Award Amendment (see paaActive45Candidates). The alert is
+  // stored on the application number, so the Amendments report shows it with the amendment's alerts.
+  {
+    code: 'PAA_ACTIVE_45',
+    name: 'Active 45+ Days',
+    subjectKind: 'APPLICATION',
+    evaluate: (db, now = new Date()) =>
+      paaActive45Candidates(
+        selectAll<PaaActiveRow>(
+          db,
+          `SELECT p.application_number AS applicationNumber, g.fain AS fain, p.date_received AS dateReceived, p.status AS status
+           FROM grant_paa p JOIN grant_record g ON g.id = p.grant_id
+           WHERE UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
+           ORDER BY p.application_number`
+        ),
+        zonedDate(now)
+      ),
   },
   // AB#ST-019, criterion 1 (BR-ALR-20): Carryover Available on a grant that qualifies (see carryoverAvailableCandidates).
   {
