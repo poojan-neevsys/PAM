@@ -13,6 +13,8 @@ import { AlertCards, PaymentRequestAlertCards } from './PaymentRequestDetail';
 import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
 import { GrantMetricTiles } from './GrantMetricTiles';
 import type { GrantMetricTileData } from './grantMetricTiles';
+import { GrantDetailRightRail } from './GrantDetailRightRail';
+import type { GrantRailData } from './GrantDetailRightRail';
 
 export interface ContactsByGrantProps {
   grants?: GrantRow[];
@@ -54,7 +56,13 @@ export interface ContactsByGrantProps {
   metricTiles?: GrantMetricTileData;
   // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tab shown (Grant Information when not given).
   tab?: GrantDetailTab;
+  // AB#ST-016, criteria 1-3 (FR-GDP-05): the Grant Detail right rail data; shown on Grant Detail only.
+  rail?: GrantRailData;
 }
+
+// AB#ST-016: the Grant Detail page is two columns (the content, then the right rail); the rail wraps below on narrow screens.
+const RAIL_LAYOUT_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-start' } as const;
+const RAIL_MAIN_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Grants Status is the grant's status field).
 const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
@@ -807,6 +815,7 @@ export function ContactsByGrant({
   saveOpen = false,
   metricTiles,
   tab = 'info',
+  rail,
 }: ContactsByGrantProps) {
   // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
@@ -819,24 +828,35 @@ export function ContactsByGrant({
   const filterQuery = queryFor(filters, detail ? undefined : selected?.id, base, keyword);
   // AB#ST-013, criterion 1 (FR-GDP-02): the tab links keep the Grant Detail filters, keyword and paging; only ?tab= changes.
   const tabQuery = queryFor(filters, undefined, base, keyword);
+  // AB#ST-016, criteria 1-3 (FR-GDP-05): the right rail of Grant Detail (every tab); it is not shown on the By Grant view.
+  const railPanel = detail && selected && rail ? <GrantDetailRightRail rail={rail} assignments={assignments} /> : null;
+  const layoutStyle = railPanel ? RAIL_LAYOUT_STYLE : undefined;
+  const mainStyle = railPanel ? RAIL_MAIN_STYLE : undefined;
   // AB#ST-013, criterion 1 (FR-GDP-02): the Contacts and History tabs of Grant Detail show their own content, not the grid.
   if (detail && selected && tab !== 'info') {
     return (
       <main>
-        <GrantDetailHeader grant={selected} />
-        {/* AB#ST-015, criterion 1 (FR-GDP-04): payment request alert cards at the top of Grant Detail. */}
-        {paymentRequestAlerts.length > 0 && (
-          <div id="grant-payment-request-alerts">
-            <PaymentRequestAlertCards items={paymentRequestAlerts} />
+        <div style={layoutStyle}>
+          <div style={mainStyle}>
+            <GrantDetailHeader grant={selected} />
+            {/* AB#ST-015, criterion 1 (FR-GDP-04): payment request alert cards at the top of Grant Detail. */}
+            {paymentRequestAlerts.length > 0 && (
+              <div id="grant-payment-request-alerts">
+                <PaymentRequestAlertCards items={paymentRequestAlerts} />
+              </div>
+            )}
+            <GrantDetailTabs grantId={selected.id} tab={tab} query={tabQuery} />
+            <GrantDetailTabPanel tab={tab} assignments={assignments} selectedUpdatedAt={selectedUpdatedAt} />
           </div>
-        )}
-        <GrantDetailTabs grantId={selected.id} tab={tab} query={tabQuery} />
-        <GrantDetailTabPanel tab={tab} assignments={assignments} selectedUpdatedAt={selectedUpdatedAt} />
+          {railPanel}
+        </div>
       </main>
     );
   }
   return (
     <main>
+      <div style={layoutStyle}>
+      <div style={mainStyle}>
       {/* AB#ST-012, FR-GDP-01: Grant Detail titles the page with the FAIN and shows the header actions. */}
       {detail && selected ? <GrantDetailHeader grant={selected} /> : <h1>Contacts - By Grant</h1>}
       {/* AB#ST-015, criterion 1 (FR-GDP-04): payment request alert cards at the top of Grant Detail. */}
@@ -925,6 +945,9 @@ export function ContactsByGrant({
           showActions={!(detail && selected)}
         />
       )}
+      </div>
+      {railPanel}
+      </div>
     </main>
   );
 }
