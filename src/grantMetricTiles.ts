@@ -19,6 +19,14 @@ export const GRANT_ALERT_TILES: { key: string; label: string; alerts: readonly s
   { key: 'uei', label: 'Grants with UEI Alerts', alerts: ['UEI Exp 120 Days', 'UEI Expired'] },
 ];
 
+// AB#ST-037, criterion 1 (BR-MET-03): the Drawdown and SF-425 counts exist at document-number and grant level; each tile says which.
+// The counts in these tiles are grant counts (distinct grants with the alert).
+export type CountLevel = 'grant' | 'document number';
+
+export function countLevelLabel(level: CountLevel): string {
+  return `Level: ${level === 'grant' ? 'Grant' : 'Document number'}`;
+}
+
 export interface GrantAlertTile {
   key: string;
   label: string;

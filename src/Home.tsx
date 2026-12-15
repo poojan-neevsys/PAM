@@ -4,6 +4,8 @@ import { percentOver30Days } from './alertCards';
 import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
 import { trendDaysFor } from './metricTrends';
+import { countLevelLabel } from './grantMetricTiles';
+import type { CountLevel } from './grantMetricTiles';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { LOAD_MORE_STEP, LoadMore, pageRangeLabel } from './Pager';
@@ -70,10 +72,11 @@ export const QUICK_LINKS = readQuickLinks();
 // AB#ST-004, criterion 1 (FR-HOME-04): one alert card per alert family, in this order. Counts are grants with an active
 // alert of the listed type. The optional cards are shown only when the user has an alerted grant in them.
 // Assumption: the alert names of Assignments and Carryover & Closeout are not in the repository; the names here are assumed.
-export const METRIC_CARDS: { title: string; icon: string; items: string[]; optional?: boolean }[] = [
-  { title: 'Drawdowns', icon: '$', items: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days'] },
+// AB#ST-037, criterion 1 (BR-MET-03): the Drawdown and SF-425 cards state the level they count at (grant).
+export const METRIC_CARDS: { title: string; icon: string; items: string[]; optional?: boolean; level?: CountLevel }[] = [
+  { title: 'Drawdowns', icon: '$', items: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days'], level: 'grant' },
   { title: 'PAAs & NCCs', icon: '✎', items: ['PAA Active 45+ Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'NCC 30 Days Until Close'] },
-  { title: 'SF-425s', icon: '§', items: ['SF-425 Delinquent'] },
+  { title: 'SF-425s', icon: '§', items: ['SF-425 Delinquent'], level: 'grant' },
   { title: 'UEIs', icon: '#', items: ['UEI Exp 120 Days', 'UEI Expired'] },
   { title: 'Assignments', icon: '⚑', items: ['No GMS', 'No GMO'], optional: true },
   { title: 'Carryover & Closeout', icon: '↻', items: ['Closeout Ready'], optional: true },
@@ -93,6 +96,7 @@ interface AlertCardView {
   icon: string;
   items: readonly string[];
   optional: boolean;
+  level?: CountLevel;
   total: number;
   over: number;
   countOf: (label: string) => number;
@@ -274,6 +278,7 @@ export function HomePage({
       icon: c.icon,
       items: c.items,
       optional: c.optional === true,
+      level: c.level,
       total: allGrants.filter((g) => g.alerts.some((a) => c.items.includes(a))).length,
       over: percentOver30Days(allGrants, c.items, today),
       countOf: grantCount,
@@ -476,6 +481,8 @@ export function HomePage({
               </h2>
               {/* AB#ST-004, criterion 2 (BR-MET-05): the grants with an alert, and the share of them with an alert over 30 days. */}
               <p><strong>{c.total}</strong> Grants with Alerts</p>
+              {/* AB#ST-037, criterion 1 (BR-MET-03): the Drawdown and SF-425 cards say which level they count. */}
+              {c.level && <p>{countLevelLabel(c.level)}</p>}
               <p><strong>{c.over}%</strong> over 30 days</p>
               <ul>
                 {c.items.map((i) => {
