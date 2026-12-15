@@ -25,6 +25,7 @@ import { AlertMetricsPage } from './AlertMetricsPage';
 import { UserMetricsPage, UserMetricsSummary, UserMetricsView } from './UserMetricsPage';
 import { CombinedMetricsPage } from './CombinedMetricsPage';
 import { createUser, normalizeEmail, savedAccessFor, setUserGroups, setUserStatus, UserAdminError, userAdminPage } from './userAdmin';
+import { SETTINGS, applySavedSettings, saveSettings, settingsPage } from './settings';
 import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
@@ -365,6 +366,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/payment-review-inboxes\/save$/, groups: ['FEATURE_MPA'] },
   // AB#ST-013 (FR-ADM-01): creating a user, deactivating or reactivating it and saving its groups are for administrators (USER_MANAGEMENT).
   { method: 'POST', path: /^\/admin\/users(\/(status|groups))?$/, groups: USER_ADMIN_GROUPS },
+  // AB#ST-014 (FR-ADM-02): saving the Settings screen is for administrators.
+  { method: 'POST', path: /^\/admin\/settings$/, groups: USER_ADMIN_GROUPS },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -383,6 +386,8 @@ function allowedGroups(method: string, pathname: string, search = ''): string[] 
   if (isRead && pathname === '/user-metrics') return USER_METRICS_GROUPS;
   // AB#ST-013, criterion 1 (FR-ADM-01): User Administration is for administrators (read-only page here; changes are in ACTION_POLICY).
   if (isRead && pathname === '/admin/users') return USER_ADMIN_GROUPS;
+  // AB#ST-014, criterion 1 (FR-ADM-02): Settings is for administrators (read-only page here; changes are in ACTION_POLICY).
+  if (isRead && pathname === '/admin/settings') return USER_ADMIN_GROUPS;
   // AB#ST-007, criterion 3 (PERM-08, FR-MGT-07): Combined Metrics is visible to the metrics feature groups; the server refuses
   // every other user (403 from the check in onRequest).
   if (isRead && pathname === '/combined-metrics') return COMBINED_METRICS_GROUPS;
@@ -945,6 +950,26 @@ export function createServer(
           return send(e.httpStatus, userAdminPage(store.path, { selected: username, error: e.message, errorField: e.field }));
         }
         return send(303, '', { Location: `/admin/users?user=${encodeURIComponent(username)}&notice=groups` });
+      }
+
+      // AB#ST-014, criterion 1 (FR-ADM-02): the Settings screen (switches, mailbox addresses, test lists, thresholds).
+      if (req.method === 'GET' && url.pathname === '/admin/settings') {
+        return send(200, settingsPage({ notice: url.searchParams.get('notice') === 'saved' ? 'saved' : undefined }));
+      }
+
+      // AB#ST-014, criteria 2 and FR-ADM-02 (changes are audited): saves every setting. A refused value keeps the page with its
+      // message and nothing is stored; the change is audited by saveSettings with the signed-in user.
+      if (req.method === 'POST' && url.pathname === '/admin/settings') {
+        const actor = currentUser(req);
+        if (!actor) return send(401, 'Sign in required.');
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const form = await readBody(req, 20_000);
+        const submitted: Record<string, string> = Object.fromEntries(
+          SETTINGS.map((def) => [def.key, (form.get(def.key) ?? '').slice(0, 2000)])
+        );
+        const errors = saveSettings(store.path, submitted, actor.email, new Date());
+        if (Object.keys(errors).length > 0) return send(400, settingsPage({ values: submitted, errors }));
+        return send(303, '', { Location: '/admin/settings?notice=saved' });
       }
 
       // ST-001 AC3 (FR-MGT-06): the User Logins grid, read from the recorded sign-in and sign-out events (ALL_USERS, see ALL_USERS_PAGES).
@@ -3694,6 +3719,8 @@ export function createServer(
 }
 
 if (require.main === module) {
+  // AB#ST-014, criterion 2: the settings saved by an administrator take effect again at start-up, before the checks below.
+  applySavedSettings(process.env.PAM_DB_PATH ?? 'pam.db');
   // AC1: PAM does not start without a valid HHS SSO login address, so an unauthenticated page request is always sent to SSO.
   const ssoProblem = ssoLoginUrlError(readSsoLoginUrl());
   if (ssoProblem) {
