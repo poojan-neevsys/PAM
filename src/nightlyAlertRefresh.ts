@@ -692,7 +692,14 @@ interface UeiGrantRow {
   expiration: string | null;
 }
 
-export function ueiExp120Candidates(rows: readonly UeiGrantRow[], today: string): AlertCandidate[] {
+// The recipients with a UEI whose expiration is more than minDaysExclusive and at most maxDays after today, with every grant of
+// those recipients as a candidate (one per grant FAIN).
+function ueiExpWindowCandidates(
+  rows: readonly UeiGrantRow[],
+  today: string,
+  minDaysExclusive: number,
+  maxDays: number
+): AlertCandidate[] {
   const todayDay = isoDay(today);
   if (todayDay === '') return [];
   const alertedRecipients = new Set<string>();
@@ -702,7 +709,7 @@ export function ueiExp120Candidates(rows: readonly UeiGrantRow[], today: string)
     const expiration = isoDay(r.expiration);
     if (expiration === '') continue;
     const days = wholeDaysBetween(todayDay, expiration);
-    if (days > UEI_EXP_120_MIN_DAYS_EXCLUSIVE && days <= UEI_EXP_120_MAX_DAYS) alertedRecipients.add(recipient);
+    if (days > minDaysExclusive && days <= maxDays) alertedRecipients.add(recipient);
   }
   const out = new Map<string, AlertCandidate>();
   for (const r of rows) {
@@ -712,6 +719,19 @@ export function ueiExp120Candidates(rows: readonly UeiGrantRow[], today: string)
     out.set(fain, { subjectKey: fain, grantFain: fain });
   }
   return [...out.values()];
+}
+
+export function ueiExp120Candidates(rows: readonly UeiGrantRow[], today: string): AlertCandidate[] {
+  return ueiExpWindowCandidates(rows, today, UEI_EXP_120_MIN_DAYS_EXCLUSIVE, UEI_EXP_120_MAX_DAYS);
+}
+
+// AB#ST-033, criterion 1 (BR-ALR-51): UEI Exp 60 Days. A recipient whose UEI expiration is more than 30 and at most 60 days after
+// today (Eastern day of the run) raises the alert on every grant of that recipient. Same assumptions as UEI Exp 120 Days.
+const UEI_EXP_60_MIN_DAYS_EXCLUSIVE = 30;
+const UEI_EXP_60_MAX_DAYS = 60;
+
+export function ueiExp60Candidates(rows: readonly UeiGrantRow[], today: string): AlertCandidate[] {
+  return ueiExpWindowCandidates(rows, today, UEI_EXP_60_MIN_DAYS_EXCLUSIVE, UEI_EXP_60_MAX_DAYS);
 }
 
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
@@ -1006,6 +1026,23 @@ export const ALERT_RULES: readonly AlertRule[] = [
     subjectKind: 'GRANT',
     evaluate: (db, now = new Date()) =>
       ueiExp120Candidates(
+        selectAll<UeiGrantRow>(
+          db,
+          `SELECT g.fain AS fain, g.recipient AS recipient, g.uei AS uei, g.uei_expiration_date AS expiration
+           FROM grant_record g
+           WHERE g.recipient IS NOT NULL
+           ORDER BY g.fain`
+        ),
+        zonedDate(now)
+      ),
+  },
+  // AB#ST-033, criterion 1 (BR-ALR-51): UEI Exp 60 Days, stored on each grant of an alerted recipient (see ueiExp60Candidates).
+  {
+    code: 'UEI_EXP_60',
+    name: 'UEI Exp 60 Days',
+    subjectKind: 'GRANT',
+    evaluate: (db, now = new Date()) =>
+      ueiExp60Candidates(
         selectAll<UeiGrantRow>(
           db,
           `SELECT g.fain AS fain, g.recipient AS recipient, g.uei AS uei, g.uei_expiration_date AS expiration
