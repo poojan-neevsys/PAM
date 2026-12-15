@@ -46,11 +46,29 @@ export const smtpMailer: Mailer = (mail) =>
     const smtpUser = clean(process.env.PAM_SMTP_USER ?? '');
     const smtpPassword = process.env.PAM_SMTP_PASSWORD ?? '';
     if ((smtpUser === '') !== (smtpPassword === '')) return reject(new Error('mail relay credentials not configured'));
+    // AB#ST-008, criterion 1 (NFR-SEC-09, TR-INT-06): real recipients are used only when the deployment is positively
+    // identified as production (PAM_DEPLOYMENT_ENVIRONMENT=production). Any other value, or none, is test-only: every email
+    // goes only to the fixed test address list (PAM_EMAIL_ADMINS). NODE_ENV is deliberately not used for this decision.
+    // Real recipients, Cc and the shared mailbox are dropped from the envelope and the headers. Refused when test mode is
+    // on and no test address is configured.
+    const testMode = (process.env.PAM_DEPLOYMENT_ENVIRONMENT ?? '').trim().toLowerCase() !== 'production';
+    const testList = (process.env.PAM_EMAIL_ADMINS ?? '')
+      .split(/[;,]/)
+      .map((a) => clean(a))
+      .filter((a, i, all) => a !== '' && all.findIndex((b) => b.toLowerCase() === a.toLowerCase()) === i);
+    if (testMode && testList.length === 0) return reject(new Error('test mode is on but no test address is configured'));
     const port = Number(process.env.PAM_SMTP_PORT ?? 25);
     const sock = net.connect({ host, port });
     sock.setTimeout(15_000, () => sock.destroy(new Error('timeout')));
-    const bcc = mail.bcc.some((b) => clean(b).toLowerCase() === shared.toLowerCase()) ? mail.bcc : [...mail.bcc, shared];
-    const rcpts = [...mail.to, ...mail.cc, ...bcc];
+    // AB#ST-008, criterion 1: in test mode the recipients are the test list only.
+    const toList = testMode ? testList : mail.to;
+    const ccList = testMode ? [] : mail.cc;
+    const bcc = testMode
+      ? []
+      : mail.bcc.some((b) => clean(b).toLowerCase() === shared.toLowerCase())
+        ? mail.bcc
+        : [...mail.bcc, shared];
+    const rcpts = [...toList, ...ccList, ...bcc];
     // Body: text/plain, or multipart/alternative when HTML is present (N-01: HTML with plain-text alternative).
     const bodyType =
       mail.html !== undefined
@@ -97,8 +115,8 @@ export const smtpMailer: Mailer = (mail) =>
           ];
     const data = [
       `From: ${clean(mail.from.name).replace(/[<>"]/g, '')} <${clean(mail.from.email)}>`,
-      `To: ${mail.to.map(clean).join(', ')}`,
-      ...(mail.cc.length ? [`Cc: ${mail.cc.map(clean).join(', ')}`] : []),
+      `To: ${toList.map(clean).join(', ')}`,
+      ...(ccList.length ? [`Cc: ${ccList.map(clean).join(', ')}`] : []),
       `Subject: ${clean(mail.subject)}`,
       'MIME-Version: 1.0',
       ...messageLines,
