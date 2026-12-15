@@ -17,7 +17,8 @@ import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridColumn
 import { buildXlsx, dateOrText, exportFileName, readExportMaxRows } from './xlsxExport';
 import type { XlsxCell } from './xlsxExport';
 import { EMPTY_VALUE } from './emptyValue';
-import { MY_PAM_ACTIVITY_LIMIT, isRecordPagePath, readMyPamActivity, recordUserActivity } from './userActivity';
+import { MY_PAM_ACTIVITY_LIMIT, isRecordPagePath, recordUserActivity } from './userActivity';
+import { readMyPamActivity } from './myPamActivity';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { RecipientGrid } from './RecipientGrid';
 import { parseRecipientGridTab, recipientGridRows } from './recipientGrid';
@@ -116,7 +117,8 @@ import type { UpdateRoutingValues } from './mpaUpdateRouting';
 import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
 import { GrantProgramRoutingForm, PaymentReviewInboxes } from './PaymentReviewInboxes';
 import { MAX_INBOX_EMAIL_ROWS, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxGroups, saveGrantProgramInboxes } from './paymentReviewInbox';
-import { noAccessPage, readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, signInFailedPage, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError, userLoginsPage } from './signIn';
+import { readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError } from './signIn';
+import { noAccessPage, signInFailedPage, userLoginsPage } from './signInPages';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {

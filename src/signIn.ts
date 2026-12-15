@@ -1,9 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
-import { homeShell, htmlPage } from './layout';
 
 // ST-001 (FR-GEN-01): sign-in is done by HHS single sign-on with the PIV card. The reverse proxy performs SSO and sets
-// the trusted identity headers (see server.ts currentUser); this module holds the sign-in redirects, the "no access"
-// page and the record of every sign-in and sign-out (FR-MGT-06).
+// the trusted identity headers (see server.ts currentUser); this module holds the sign-in redirects and the record of every
+// sign-in and sign-out (FR-MGT-06). The pages of sign-in (no access, sign-in failed, User Logins) are in signInPages.ts.
+// This module has no relative imports at load time, so the tests can load it directly.
 
 // Settings come from configuration, never from code.
 // pam.support.mailbox -> PAM_SUPPORT_MAILBOX; SSO entry and exit points -> PAM_SSO_LOGIN_URL / PAM_SSO_LOGOUT_URL.
@@ -48,9 +48,6 @@ export function ssoRedirectLocation(loginUrl: string, requestedPath: string): st
   return `${loginUrl}${separator}returnTo=${encodeURIComponent(callback)}`;
 }
 
-const escapeText = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-
 // AC2 (pam.support.mailbox): the no access page always shows the PAM support mailbox, so PAM does not start without a usable one
 // (checked at startup in server.ts). Returns the problem to report, or undefined when the setting is usable.
 export function supportMailboxError(mailbox: string): string | undefined {
@@ -59,24 +56,6 @@ export function supportMailboxError(mailbox: string): string | undefined {
     return 'PAM_SUPPORT_MAILBOX must be an email address.';
   }
   return undefined;
-}
-
-// AC2: the "no access" page, with the PAM support mailbox from configuration. The mailbox is escaped before output.
-export function noAccessPage(supportMailbox: string): string {
-  const mailboxValue = supportMailbox.trim();
-  // The setting is checked at startup, so this only guards against a misconfigured caller.
-  if (supportMailboxError(mailboxValue)) throw new Error('pam.support.mailbox is not configured.');
-  const mailbox = `<p>Contact PAM support at <a href="mailto:${escapeText(mailboxValue)}">${escapeText(mailboxValue)}</a> for access.</p>`;
-  const body = `<main><h1>No access</h1><p>You are signed in, but you do not have access to PAM. Your account may not exist or may be deactivated.</p>${mailbox}</main>`;
-  return htmlPage('No access', body, '');
-}
-
-// AC1/AC3: the page shown when SSO or the sign-in callback reports a failed sign-in; the user can try again.
-export function signInFailedPage(nextPath: string): string {
-  const esc = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  const body = `<main><h1>Sign in failed</h1><p>PAM could not sign you in.</p><p><a href="${esc(nextPath)}">Try again</a></p></main>`;
-  return htmlPage('Sign in failed', body, '');
 }
 
 // AC3 (FR-MGT-06): every sign-in (success, failed, no access) and every sign-out is recorded for the User Logins grid.
@@ -114,23 +93,8 @@ export function ensureLoginSchema(db: DatabaseSync): void {
 export const EVENT_LABELS: Record<string, string> = { sign_in: 'Sign in', sign_out: 'Sign out' };
 export const RESULT_LABELS: Record<string, string> = { success: 'Success', failed: 'Failed', no_access: 'No access' };
 
-// AC3 (FR-MGT-06): the User Logins grid, newest first, built from the rows of pam_login_event. Every value is escaped.
-export function userLoginsPage(rows: SignInEventRow[]): string {
-  const bodyRows = rows
-    .map(
-      (r) =>
-        `<tr><td>${escapeText(r.occurredAt)}</td><td>${escapeText(r.userEmail)}</td>` +
-        `<td>${escapeText(EVENT_LABELS[r.event] ?? r.event)}</td><td>${escapeText(RESULT_LABELS[r.result] ?? r.result)}</td></tr>`
-    )
-    .join('');
-  const empty = rows.length === 0 ? '<p>No sign-ins or sign-outs have been recorded.</p>' : '';
-  const table =
-    '<table><caption>User Logins</caption><thead><tr>' +
-    '<th scope="col">Date and time (UTC)</th><th scope="col">User</th><th scope="col">Event</th><th scope="col">Result</th>' +
-    `</tr></thead><tbody>${bodyRows}</tbody></table>`;
-  return homeShell('User Logins', `<h1>User Logins</h1>${empty}${table}`, '');
-}
-
+// AB#ST-011, criterion 1 (NFR-AUD-03): a sign-in or sign-out is captured as one row of pam_login_event (the event, its result,
+// the user and the time in UTC). server.ts calls this from the sign-in and sign-out handlers.
 export function recordSignInEvent(
   dbPath: string,
   event: SignInEvent,
