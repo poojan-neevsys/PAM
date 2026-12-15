@@ -1,7 +1,7 @@
 import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
 import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
 import { percentOver30Days } from './alertCards';
-import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
+import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
 import { trendDaysFor } from './metricTrends';
 import { AlertCharts } from './AlertCharts';
@@ -17,6 +17,7 @@ export interface HomeFilters {
   region: string;
   grantProgram: string;
   programOffice: string;
+  recipient: string;
   gmo: string;
   budgetEnd: string;
   projectEnd: string;
@@ -101,11 +102,11 @@ interface AlertCardView {
 // AB#ST-006, criterion 2: the story's example chart segment; always charted, even with no grants carrying it.
 export const UEI_EXPIRED_ALERT = 'UEI Expired';
 
+// AB#ST-005, AC1 (FR-HOME-05): the columns of My Assigned Grants, in this order.
 const COLUMNS: { key: HomeSortKey; label: string }[] = [
   { key: 'fain', label: 'FAIN' },
   { key: 'alerts', label: 'Alerts' },
   { key: 'recipient', label: 'Recipient' },
-  { key: 'portfolio', label: 'Portfolio' },
   { key: 'grantProgram', label: 'Grant Program' },
   { key: 'programOffice', label: 'Program Office' },
   { key: 'gmo', label: 'GMM/MGM' },
@@ -186,7 +187,8 @@ const TOP_NAV: { href: string; label: string }[] = [
 
 export function HomePage({
   assignedCount, paymentRequests, noted, noteError, earlierCounts, allGrants, grants, filters,
-  sort = 'projectPeriodEnd', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
+  // AB#ST-005, AC1: My Assigned Grants is sorted by FAIN by default.
+  sort = 'fain', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
   showPaymentRequests = true, grantProgress = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 },
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#ST-005, AC4: a UEI tile reads pam.metrics.trendDays.uei (80 days by default); every other tile uses 30 days.
@@ -363,6 +365,8 @@ export function HomePage({
               <Select name="region" label="Region" value={filters.region} options={uniq(allGrants.map((g) => g.region))} />
               <Select name="grantProgram" label="Grant Program" value={filters.grantProgram} options={uniq(allGrants.map((g) => g.grantProgram))} />
               <Select name="programOffice" label="Program Office" value={filters.programOffice} options={uniq(allGrants.map((g) => g.programOffice))} />
+              {/* AB#ST-005, AC2 (FR-HOME-05): the Recipient filter of the common set. */}
+              <Select name="recipient" label="Recipient" value={filters.recipient} options={uniq(allGrants.map((g) => g.recipient))} />
               <Select name="gmo" label="GMM/MGM" value={filters.gmo} options={uniq(allGrants.map((g) => g.gmo))} />
               <Select name="budgetEnd" label="Budget Period End Date" value={filters.budgetEnd} options={uniq(allGrants.map((g) => g.budgetPeriodEnd))} />
               <Select name="projectEnd" label="Project Period End Date" value={filters.projectEnd} options={uniq(allGrants.map((g) => g.projectPeriodEnd))} />
@@ -386,7 +390,7 @@ export function HomePage({
                 </thead>
                 <tbody>
                   {grants.length === 0 ? (
-                    <tr><td colSpan={10}>No items available</td></tr>
+                    <tr><td colSpan={9}>No items available</td></tr>
                   ) : (
                     shownGrants.map((g) => (
                       <tr key={g.id}>
@@ -396,7 +400,6 @@ export function HomePage({
                         <td>{g.alerts.map((a) => <span key={a} className="badge">{a}</span>)}</td>
                         <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
                         {/* AB#ST-003, criterion 2 (FR-GEN-09): each Portfolio, Grant Program and Program Office value opens its own record. */}
-                        <td><ValueLink href={portfolioHref(g.portfolio)} value={g.portfolio} /></td>
                         <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
                         <td><ValueLink href={programOfficeHref(g.programOffice)} value={g.programOffice} /></td>
                         <td>{g.gmo}</td>
