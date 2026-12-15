@@ -294,6 +294,14 @@ export interface GrantRow {
   // AB#ST-010, FR-GRT-03: the stored project and budget period end dates (yyyy-mm-dd); empty when not recorded.
   projectPeriodEnd?: string;
   budgetPeriodEnd?: string;
+  // AB#ST-014, FR-GDP-03 (Grant Summary card): all empty when not recorded.
+  // Funding Opportunity Number and the overall project period start (yyyy-mm-dd).
+  fundingOpportunityNumber?: string;
+  projectPeriodStart?: string;
+  // The current document number and its PMS budget period (start and end, yyyy-mm-dd).
+  currentDocumentNumber?: string;
+  currentBudgetStart?: string;
+  currentBudgetEnd?: string;
 }
 
 export interface AssignedGrantRow {
@@ -725,6 +733,13 @@ export class ContactStore {
     }
     // AB#ST-012, FR-GRID-02: State/Territory and Business Type of the recipient (Recipients filters), added for existing databases.
     for (const col of ['recipient_state', 'business_type']) {
+      if (!gcols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
+    // AB#ST-014, FR-GDP-03: Funding Opportunity Number and the overall project period start (Grant Summary card), added for
+    // existing databases; empty when not recorded.
+    for (const col of ['funding_opportunity_number', 'project_period_start']) {
       if (!gcols.some((c) => c.name === col)) {
         this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
       }
@@ -2319,16 +2334,41 @@ export class ContactStore {
     return byGrant;
   }
 
+  // AB#ST-014, criterion 1 (FR-GDP-03): the current document of each grant, with its PMS budget period (grant_document_budget).
+  // The current document is the one whose budget period holds today; otherwise the most recently added one. Grants with no
+  // budget row have none. Parameterized; no input is read here.
+  private currentBudgetByGrant(today: string = new Date().toISOString().slice(0, 10)): Map<number, { documentNumber: string; budgetStart: string; budgetEnd: string }> {
+    const rows = this.db
+      .prepare('SELECT grant_id AS grantId, document_number AS documentNumber, budget_start AS budgetStart, budget_end AS budgetEnd FROM grant_document_budget ORDER BY id')
+      .all() as unknown as { grantId: number; documentNumber: string; budgetStart: string; budgetEnd: string }[];
+    const picked = new Map<number, { row: { documentNumber: string; budgetStart: string; budgetEnd: string }; holds: boolean }>();
+    for (const r of rows) {
+      const start = String(r.budgetStart ?? '').trim().slice(0, 10);
+      const end = String(r.budgetEnd ?? '').trim().slice(0, 10);
+      const holds = (start === '' || start <= today) && (end === '' || end >= today);
+      const prev = picked.get(Number(r.grantId));
+      if (!prev || holds || !prev.holds) {
+        picked.set(Number(r.grantId), {
+          row: { documentNumber: String(r.documentNumber ?? '').trim(), budgetStart: start, budgetEnd: end },
+          holds,
+        });
+      }
+    }
+    return new Map([...picked].map(([id, v]): [number, { documentNumber: string; budgetStart: string; budgetEnd: string }] => [id, v.row]));
+  }
+
   // ST-002 AC1/AC2: By Grant rows, excluding CLOSED grants, with filters.
   listGrants(filters: GrantFilters = {}): GrantRow[] {
     const grants = this.db
       .prepare(
         `SELECT id, fain, recipient, region, grant_program AS grantProgram, program_office AS programOffice, gs_module AS gsModule, status, portfolio,
                 recipient_state AS recipientState, business_type AS businessType,
-                project_period_end AS projectPeriodEnd, budget_period_end AS budgetPeriodEnd
+                project_period_end AS projectPeriodEnd, budget_period_end AS budgetPeriodEnd,
+                project_period_start AS projectPeriodStart, funding_opportunity_number AS fundingOpportunityNumber
          FROM grant_record ORDER BY fain, id`
       )
       .all() as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
+    const currentBudget = this.currentBudgetByGrant();
     // AB#ST-010, AC5 (Alert filter): the active alert types of each grant; read only when the Alert filter is set.
     const alertTypesByGrant = new Map<number, string[]>();
     if (filterValues(filters.alert).length > 0) {
@@ -2374,6 +2414,13 @@ export class ContactStore {
           status: grantStatusValue(g.status),
           projectPeriodEnd: g.projectPeriodEnd ?? '',
           budgetPeriodEnd: g.budgetPeriodEnd ?? '',
+          // AB#ST-014, criterion 1 (FR-GDP-03): the Grant Summary card's fields. Without a budget row the grant's own
+          // budget period end is the current one (no start is recorded).
+          fundingOpportunityNumber: g.fundingOpportunityNumber ?? '',
+          projectPeriodStart: g.projectPeriodStart ?? '',
+          currentDocumentNumber: currentBudget.get(g.id)?.documentNumber ?? '',
+          currentBudgetStart: currentBudget.get(g.id)?.budgetStart ?? '',
+          currentBudgetEnd: currentBudget.has(g.id) ? (currentBudget.get(g.id)?.budgetEnd ?? '') : (g.budgetPeriodEnd ?? ''),
         };
       });
     const roleFilters: [GrantRole, FilterValue | undefined][] = [

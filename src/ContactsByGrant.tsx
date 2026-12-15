@@ -608,6 +608,69 @@ export function GrantDetailHeader({ grant }: { grant: GrantRow }) {
   );
 }
 
+// AB#ST-014, criterion 2 (FR-GDP-03): the grant's USASpending award page opens from the card's USA Spending link (a new tab).
+// The award page is /award/<generated unique award id>; for a grant that id is ASST_NON_<FAIN>_<awarding agency code>.
+// Assumption: the awarding agency code of ACF grants is 7530 (the ACF sub-tier code); confirm it before relying on the link.
+const USASPENDING_AWARD_URL = 'https://www.usaspending.gov/award/';
+const USASPENDING_AWARDING_AGENCY_CODE = '7530';
+
+// AB#ST-014, criterion 1: a period as "start – end"; a date PAM does not hold shows an en dash.
+function periodText(start: string, end: string): string {
+  const s = start.trim();
+  const e = end.trim();
+  if (s === '' && e === '') return EMPTY_VALUE;
+  return `${s || EMPTY_VALUE} – ${e || EMPTY_VALUE}`;
+}
+
+// AB#ST-014, FR-GDP-03 / criteria 1-2: the Grant Summary card of Grant Information (Grant Detail). Fields PAM does not hold
+// show an en dash. The current document and its PMS budget period come from the grant's budget rows; Last Updated is the
+// grant record's last change (yyyy-mm-dd). USA Spending opens in a new tab.
+export function GrantSummaryCard({ grant, portfolio, lastUpdated }: { grant: GrantRow; portfolio: string; lastUpdated: string }) {
+  const fain = grant.fain.trim();
+  return (
+    <section aria-labelledby="grant-summary-title" id="grant-summary">
+      <h2 id="grant-summary-title">Grant Summary</h2>
+      <dl>
+        <dt>FAIN</dt>
+        <dd>{orEmptyDash(grant.fain)}</dd>
+        <dt>Current Document Number</dt>
+        <dd>{orEmptyDash(grant.currentDocumentNumber)}</dd>
+        <dt>Current PMS Budget Period</dt>
+        <dd>{periodText(grant.currentBudgetStart ?? '', grant.currentBudgetEnd ?? '')}</dd>
+        <dt>Overall Project Period</dt>
+        <dd>{periodText(grant.projectPeriodStart ?? '', grant.projectPeriodEnd ?? '')}</dd>
+        <dt>GS Module</dt>
+        <dd>{orEmptyDash(grant.gsModule)}</dd>
+        <dt>Grant Program</dt>
+        <dd>{orEmptyDash(grant.grantProgram)}</dd>
+        <dt>ACF Program Office</dt>
+        <dd>{orEmptyDash(grant.programOffice)}</dd>
+        <dt>OGM Portfolio</dt>
+        <dd>{orEmptyDash(portfolio)}</dd>
+        <dt>Funding Opportunity Number</dt>
+        <dd>{orEmptyDash(grant.fundingOpportunityNumber)}</dd>
+        <dt>ACF Region</dt>
+        <dd>{orEmptyDash(grant.region)}</dd>
+        <dt>USA Spending</dt>
+        <dd>
+          {fain === '' ? EMPTY_VALUE : (
+            <a
+              href={`${USASPENDING_AWARD_URL}${encodeURIComponent(`ASST_NON_${fain}_${USASPENDING_AWARDING_AGENCY_CODE}`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="USA Spending (opens in a new tab)"
+            >
+              USA Spending
+            </a>
+          )}
+        </dd>
+        <dt>Last Updated</dt>
+        <dd>{formatStoredDate(lastUpdated) || 'Not available'}</dd>
+      </dl>
+    </section>
+  );
+}
+
 // AB#ST-015, FR-GRID-05: a link to the grid's page (path) with the given query parameters added (the grid's own query is kept).
 function gridHref(path: string, query: string, extra: Record<string, string> = {}): string {
   const p = new URLSearchParams(query.replace(/^\?/, ''));
@@ -768,6 +831,10 @@ export function ContactsByGrant({
       {detail && selected ? <GrantDetailHeader grant={selected} /> : <h1>Contacts - By Grant</h1>}
       {/* AB#ST-013, criterion 1 (FR-GDP-02): Grant Information (default), Contacts and History tabs on Grant Detail. */}
       {detail && selected && <GrantDetailTabs grantId={selected.id} tab={tab} query={tabQuery} />}
+      {/* AB#ST-014, criteria 1-2 (FR-GDP-03): the Grant Summary card on the Grant Information tab of Grant Detail. */}
+      {detail && selected && tab === 'info' && (
+        <GrantSummaryCard grant={selected} portfolio={portfolios[selected.id] ?? ''} lastUpdated={selectedUpdatedAt} />
+      )}
       {/* AB#ST-008, criteria 1-2 (FR-GRT-01): the Grants metric tiles, with the 30-day trend on each alert tile. */}
       {metricTiles && <GrantMetricTiles tiles={metricTiles} />}
       {/* AB#ST-004, criterion 2 (BR-ALR-03): on Grant Detail the selected grant's alerts are shown as alert cards. */}
