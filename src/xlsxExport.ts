@@ -1,4 +1,5 @@
 import { deflateRawSync } from 'node:zlib';
+import { maskPaymentRequestIdsInText } from './paymentRequestMask';
 
 // AB#ST-025, FR-EXP-01: Excel (.xlsx) export of a list grid. The workbook is written here without a spreadsheet package:
 // a zip container (deflated entries) around the SpreadsheetML parts. Text is written as inline strings, so no cell is
@@ -125,9 +126,15 @@ function workbookXml(sheetName: string): string {
   );
 }
 
+// AB#ST-006, criterion 2 (NFR-SEC-07): an exported workbook is a document shared outside the team, so every text cell
+// has its Payment Request IDs masked before it is written.
+function maskCell(v: XlsxCell): XlsxCell {
+  return typeof v === 'string' ? maskPaymentRequestIdsInText(v) : v;
+}
+
 function sheetXml(rows: XlsxCell[][]): string {
   const body = rows
-    .map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => cellXml(`${columnName(ci)}${ri + 1}`, v)).join('')}</row>`)
+    .map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => cellXml(`${columnName(ci)}${ri + 1}`, maskCell(v))).join('')}</row>`)
     .join('');
   return XML_HEADER + `<worksheet xmlns="${SHEET_NS}"><sheetData>${body}</sheetData></worksheet>`;
 }
