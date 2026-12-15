@@ -322,9 +322,15 @@ function multiParam(p: URLSearchParams, k: string): string[] {
 // with AND (applied in the store). Grants Status starts with the page defaults until a status parameter is sent (the
 // Filters form always sends one), so the defaults come back only on a fresh open or Clear Filters.
 function grantFiltersFrom(p: URLSearchParams): { filters: GrantFilters; keyword: string } {
-  const status = p.has('status')
-    ? multiParam(p, 'status').filter((v) => GRANT_STATUS_OPTIONS.includes(v))
-    : [...GRANT_STATUS_DEFAULTS];
+  // AB#ST-010, AC3 (FR-GRT-03): a status parameter with values but no recognised status keeps the default statuses (Closed
+  // stays hidden); an explicit empty status parameter (status=) keeps the empty selection, as before.
+  const statusValues = p.has('status') ? multiParam(p, 'status') : [];
+  const validStatus = statusValues.filter((v) => GRANT_STATUS_OPTIONS.includes(v));
+  const status = !p.has('status')
+    ? [...GRANT_STATUS_DEFAULTS]
+    : statusValues.length > 0 && validStatus.length === 0
+      ? [...GRANT_STATUS_DEFAULTS]
+      : validStatus;
   return {
     keyword: (p.get('q') ?? '').slice(0, 100),
     filters: {
@@ -332,6 +338,11 @@ function grantFiltersFrom(p: URLSearchParams): { filters: GrantFilters; keyword:
       region: multiParam(p, 'region'),
       grantProgram: multiParam(p, 'grantProgram'),
       programOffice: multiParam(p, 'programOffice'),
+      // AB#ST-010, AC5 (FR-GRT-03): Recipient, GMM/MGM, Project End Date and Alert filters.
+      recipient: multiParam(p, 'recipient'),
+      gsModule: multiParam(p, 'gsModule'),
+      projectEnd: multiParam(p, 'projectEnd'),
+      alert: multiParam(p, 'alert'),
       status,
       gms: multiParam(p, 'gms'),
       gmo: multiParam(p, 'gmo'),
@@ -343,6 +354,17 @@ function grantFiltersFrom(p: URLSearchParams): { filters: GrantFilters; keyword:
   };
 }
 
+// AB#ST-004, criterion 1 (BR-ALR-02) / AB#ST-010, AC1: the active alerts of each grant, by grant id (the Alerts column).
+function grantAlertsByGrant(store: ContactStore): Map<number, string[]> {
+  const byGrant = new Map<number, string[]>();
+  for (const a of store.listActiveGrantAlerts()) {
+    const list = byGrant.get(a.grantId) ?? [];
+    if (!list.includes(a.alert)) list.push(a.alert);
+    byGrant.set(a.grantId, list);
+  }
+  return byGrant;
+}
+
 // AB#ST-012, criterion 1: the distinct non-blank values, sorted (the choices of a multi-select).
 function distinctSorted(values: string[]): string[] {
   return [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
@@ -352,11 +374,17 @@ function distinctSorted(values: string[]): string[] {
 function grantFilterOptions(store: ContactStore): Record<string, string[]> {
   const grants = store.listGrants();
   const values = (pick: (g: GrantRow) => string[]) => distinctSorted(grants.flatMap(pick));
+  // AB#ST-010, AC5: the Alert choices are the active alert types of the listed grants.
+  const listed = new Set(grants.map((g) => g.id));
   return {
     portfolio: distinctSorted(store.listGrantPortfolios()),
     region: values((g) => [g.region]),
     grantProgram: values((g) => [g.grantProgram]),
     programOffice: values((g) => [g.programOffice]),
+    recipient: values((g) => [g.recipient]),
+    gsModule: values((g) => [g.gsModule]),
+    projectEnd: values((g) => [g.projectPeriodEnd ?? '']),
+    alert: distinctSorted(store.listActiveGrantAlerts().filter((a) => listed.has(a.grantId)).map((a) => a.alert)),
     status: [...GRANT_STATUS_OPTIONS],
     gms: values((g) => g.people.GMS),
     gmo: values((g) => g.people.GMO),
@@ -1819,6 +1847,8 @@ export function createServer(
             assignmentsByGrant: store.listAssignmentsByGrant(),
             // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles count every not-closed grant (not the grid filters).
             metricTiles: grantMetricTiles(store.listGrants({}).map((g) => g.id), store.listActiveGrantAlerts()),
+            // AB#ST-010, AC1: the Alerts column of each grant.
+            alertsByGrant: grantAlertsByGrant(store),
           })
         );
         return send(200, htmlPage('Contacts By Grant', page, '/grants'));
@@ -1884,9 +1914,11 @@ export function createServer(
         const gridId = members !== undefined ? gridIdForPath(`/${recordParam}`) : GRANT_GRID_ID;
         const { columns, portfolios } = gridColumnProps(store, req, url, gridId);
         const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
+        // AB#ST-010, AC1: the Alerts column exports the same alerts as the screen.
+        const alertsByGrant = grantAlertsByGrant(store);
         const table: XlsxCell[][] = [
           ['FAIN', ...shown.map((c) => c.label)],
-          ...rows.map((g) => [g.fain, ...shown.map((c) => gridCellText(g, c.key, portfolios))]),
+          ...rows.map((g) => [g.fain, ...shown.map((c) => gridCellText(g, c.key, portfolios, alertsByGrant.get(g.id) ?? []))]),
         ];
         // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
         recordUserActivity(store.path, 'export', `Grants grid: ${rows.length} rows (Excel)`, user.email);
@@ -1926,6 +1958,8 @@ export function createServer(
             // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
             assignmentsByGrant: store.listAssignmentsByGrant(),
             filterNotice: url.searchParams.get('saved') === '1' ? 'saved' : url.searchParams.get('saveError') === '1' ? 'saveError' : undefined,
+            // AB#ST-010, AC1: the Alerts column of each grant.
+            alertsByGrant: grantAlertsByGrant(store),
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));
@@ -1983,6 +2017,8 @@ export function createServer(
               ...gridColumnProps(store, req, url, gridIdForPath(`/${kind}`)),
               // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
               assignmentsByGrant: store.listAssignmentsByGrant(),
+              // AB#ST-010, AC1: the Alerts column of each related grant.
+              alertsByGrant: grantAlertsByGrant(store),
             })
           );
           // The page title is a fixed label (the value is shown escaped in the page body).

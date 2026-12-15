@@ -1,7 +1,3 @@
-// The grant role codes, in the order of GRANT_ROLES in contactStore.ts. Kept here (not imported) so this module
-// loads without the store module and its database and extensionless imports.
-const GRANT_ROLE_CODES: readonly string[] = ['GMS', 'GMO', 'PO', 'PAO', 'AO', 'PI/PD'];
-
 // AB#ST-015, FR-GRID-05: the grid whose columns a user picks; the key of its PAM_USER_GRID_PREFERENCE rows (Grants grid).
 export const GRANT_GRID_ID = 'grants';
 
@@ -12,14 +8,33 @@ export interface GridColumn {
   defaultShown: boolean;
 }
 
-// AB#ST-015, AC1 (FR-GRID-05): the extra columns of a grant-based grid. Their values are not stored in PAM yet (see
-// ContactsByGrant), so Grant Type, Grant Sub-Type and the agencies show an empty value.
-const EXTRA_COLUMNS: GridColumn[] = [
+// AB#ST-010, AC1 / AC2 (FR-GRT-03): the columns of the Grants grid after the FAIN link column (which is always shown), in grid
+// order. Default columns: Alerts, Recipient, Grant Program, Program Office, Project Period, Status, GMS, GMO, PO, PAO.
+// Optional columns: Portfolio, Region, GMM/MGM, Grant Type, Grant Sub-Type, Awarding Agency, Funding Agency, Budget Period,
+// Current Document Number (and the AO and PI/PD role columns, which stay optional as before).
+// Values not stored in PAM (Grant Type, Grant Sub-Type, the agencies, Current Document Number) show an empty value.
+export const GRANT_GRID_OPTIONAL_COLUMNS: readonly GridColumn[] = [
+  { key: 'alerts', label: 'Alerts', defaultShown: true },
+  { key: 'recipient', label: 'Recipient', defaultShown: true },
+  { key: 'grantProgram', label: 'Grant Program', defaultShown: true },
+  { key: 'programOffice', label: 'Program Office', defaultShown: true },
+  { key: 'projectPeriod', label: 'Project Period', defaultShown: true },
+  { key: 'status', label: 'Status', defaultShown: true },
+  { key: 'GMS', label: 'GMS', defaultShown: true },
+  { key: 'GMO', label: 'GMO', defaultShown: true },
+  { key: 'PO', label: 'PO', defaultShown: true },
+  { key: 'PAO', label: 'PAO', defaultShown: true },
   { key: 'portfolio', label: 'Portfolio', defaultShown: false },
+  { key: 'region', label: 'Region', defaultShown: false },
+  { key: 'gmmMgm', label: 'GMM/MGM', defaultShown: false },
   { key: 'grantType', label: 'Grant Type', defaultShown: false },
   { key: 'grantSubType', label: 'Grant Sub-Type', defaultShown: false },
   { key: 'awardingAgency', label: 'Awarding Agency', defaultShown: false },
   { key: 'fundingAgency', label: 'Funding Agency', defaultShown: false },
+  { key: 'budgetPeriod', label: 'Budget Period', defaultShown: false },
+  { key: 'currentDocumentNumber', label: 'Current Document Number', defaultShown: false },
+  { key: 'AO', label: 'AO', defaultShown: false },
+  { key: 'PI/PD', label: 'PI/PD', defaultShown: false },
 ];
 
 // AB#ST-017, BR-GEN-07: the sort order of roles everywhere. GMS 1, GMO 2, PO 3, PAO 4, ADO/AO 5, PI/PD 6, others 7.
@@ -42,12 +57,6 @@ export function roleSortOrder(role: string): number {
 export function sortRoles(roles: readonly string[]): string[] {
   return [...roles].sort((a, b) => roleSortOrder(a) - roleSortOrder(b) || a.localeCompare(b));
 }
-
-// The role columns of the Grants grid are the default columns, in role sort order (AB#ST-017, AC1).
-const ROLE_COLUMNS: GridColumn[] = sortRoles(GRANT_ROLE_CODES).map((r) => ({ key: r, label: r, defaultShown: true }));
-
-// AB#ST-015: every optional column, in grid order. The FAIN record link column is always shown and is not listed.
-export const GRANT_GRID_OPTIONAL_COLUMNS: readonly GridColumn[] = [...EXTRA_COLUMNS, ...ROLE_COLUMNS];
 
 // AB#ST-015, AC1: the keys of the default columns.
 export function defaultGridColumnKeys(): string[] {

@@ -289,6 +289,11 @@ export interface GrantRow {
   gsModule: string;
   // Names per role, alphabetical.
   people: Record<GrantRole, string[]>;
+  // AB#ST-010, AC4 (BR-GEN-01): readable Grants Status (Open, Pending, Reopened, Closed, Unknown); empty when not loaded.
+  status?: string;
+  // AB#ST-010, FR-GRT-03: the stored project and budget period end dates (yyyy-mm-dd); empty when not recorded.
+  projectPeriodEnd?: string;
+  budgetPeriodEnd?: string;
 }
 
 export interface AssignedGrantRow {
@@ -414,15 +419,30 @@ function filterMatches(field: string, v: FilterValue | undefined): boolean {
   return !v || field.toLowerCase().includes(v.trim().toLowerCase());
 }
 
+// AB#ST-010, AC5 (Alert filter): a multi-select matches when any of the grant's values (e.g. its alerts) is selected.
+function anyValueMatches(values: string[], v: FilterValue | undefined): boolean {
+  const wanted = filterValues(v).map((x) => x.toLowerCase());
+  return wanted.length === 0 || values.some((x) => wanted.includes(x.trim().toLowerCase()));
+}
+
 // AB#ST-012, criterion 1 (Grants Status): the status values of the Grants filter. A missing (blank) status is Unknown.
 export const GRANT_STATUS_OPTIONS: readonly string[] = ['Open', 'Pending', 'Reopened', 'Unknown', 'Closed'];
 // AB#ST-012, criterion 1: the Grants Status values a Grants page starts with (Closed is not among them).
 export const GRANT_STATUS_DEFAULTS: readonly string[] = ['Open', 'Pending', 'Reopened', 'Unknown'];
 
-// AB#ST-012, criterion 1: the Grants Status value of a stored status (case-insensitive). Blank or unlisted values are Unknown.
+// AB#ST-010, BR-GEN-01 (criterion 4 / AC4): PMS status codes and their readable status (O Open, P Pending, R Reopened, C Closed).
+const PMS_STATUS_CODES: ReadonlyMap<string, string> = new Map([
+  ['o', 'Open'],
+  ['p', 'Pending'],
+  ['r', 'Reopened'],
+  ['c', 'Closed'],
+]);
+
+// AB#ST-012, criterion 1 / AB#ST-010, AC4 (BR-GEN-01): the readable Grants Status of a stored status (case-insensitive). A PMS
+// code (O, P, R, C) or a readable status name gives that status. Blank or any other value is Unknown.
 export function grantStatusValue(status: string | null | undefined): string {
   const s = (status ?? '').trim().toLowerCase();
-  return GRANT_STATUS_OPTIONS.find((o) => o.toLowerCase() === s) ?? 'Unknown';
+  return PMS_STATUS_CODES.get(s) ?? GRANT_STATUS_OPTIONS.find((o) => o.toLowerCase() === s) ?? 'Unknown';
 }
 
 export interface GrantFilters {
@@ -430,6 +450,12 @@ export interface GrantFilters {
   region?: FilterValue;
   grantProgram?: FilterValue;
   programOffice?: FilterValue;
+  // AB#ST-010, AC5 (FR-GRT-03): Recipient and GMM/MGM (GrantSolutions module) multi-selects.
+  recipient?: FilterValue;
+  gsModule?: FilterValue;
+  // AB#ST-010, AC5 (FR-GRT-03): Project End Date (yyyy-mm-dd values) and Alert (active alert types) multi-selects.
+  projectEnd?: FilterValue;
+  alert?: FilterValue;
   // AB#ST-012, criterion 1: Grants Status values. Not given (undefined): the page defaults, so Closed grants are left out.
   // An empty selection (e.g. the user deselected every status) applies no status restriction.
   status?: FilterValue;
@@ -589,7 +615,7 @@ const GROUP_RECORD_COLUMNS: Record<GroupRecordKind, string> = {
 };
 
 // AB#ST-020, FR-FLT-02: the Grants filter fields a saved filter can set.
-const SAVED_FILTER_FIELDS: (keyof GrantFilters)[] = ['portfolio', 'region', 'grantProgram', 'programOffice', 'status', 'gms', 'gmo', 'po', 'pao', 'ao', 'pipd'];
+const SAVED_FILTER_FIELDS: (keyof GrantFilters)[] = ['portfolio', 'region', 'grantProgram', 'programOffice', 'recipient', 'gsModule', 'status', 'gms', 'gmo', 'po', 'pao', 'ao', 'pipd', 'projectEnd', 'alert'];
 
 // AB#ST-019, criterion 2: the grid id of the Grants grid's saved filters (PAM_USER_SAVED_FILTER.GRID_ID).
 export const GRANTS_SAVED_FILTER_GRID = 'grants';
@@ -1191,7 +1217,7 @@ export class ContactStore {
   groupRecordGrants(kind: GroupRecordKind, value: string): { id: number; portfolio: string }[] {
     return this.db
       .prepare(
-        `SELECT id, portfolio FROM grant_record WHERE ${GROUP_RECORD_COLUMNS[kind]} = ? AND UPPER(TRIM(status)) <> 'CLOSED' ORDER BY id`
+        `SELECT id, portfolio FROM grant_record WHERE ${GROUP_RECORD_COLUMNS[kind]} = ? AND UPPER(TRIM(status)) NOT IN ('CLOSED', 'C') ORDER BY id`
       )
       .all(value) as unknown as { id: number; portfolio: string }[];
   }
@@ -2298,10 +2324,18 @@ export class ContactStore {
     const grants = this.db
       .prepare(
         `SELECT id, fain, recipient, region, grant_program AS grantProgram, program_office AS programOffice, gs_module AS gsModule, status, portfolio,
-                recipient_state AS recipientState, business_type AS businessType
+                recipient_state AS recipientState, business_type AS businessType,
+                project_period_end AS projectPeriodEnd, budget_period_end AS budgetPeriodEnd
          FROM grant_record ORDER BY fain, id`
       )
-      .all() as unknown as (Omit<GrantRow, 'people'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
+      .all() as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
+    // AB#ST-010, AC5 (Alert filter): the active alert types of each grant; read only when the Alert filter is set.
+    const alertTypesByGrant = new Map<number, string[]>();
+    if (filterValues(filters.alert).length > 0) {
+      for (const a of this.listActiveGrantAlerts()) {
+        alertTypesByGrant.set(a.grantId, [...(alertTypesByGrant.get(a.grantId) ?? []), a.alert]);
+      }
+    }
     const assignments = this.db
       .prepare('SELECT grant_id AS grantId, role, name FROM grant_assignment ORDER BY name')
       .all() as unknown as { grantId: number; role: string; name: string }[];
@@ -2318,6 +2352,11 @@ export class ContactStore {
           filterMatches(g.region, filters.region) &&
           filterMatches(g.grantProgram, filters.grantProgram) &&
           filterMatches(g.programOffice, filters.programOffice) &&
+          // AB#ST-010, AC5 (FR-GRT-03): Recipient, GMM/MGM, Project End Date and Alert multi-selects (OR within each).
+          filterMatches(g.recipient, filters.recipient) &&
+          filterMatches(g.gsModule, filters.gsModule) &&
+          filterMatches(g.projectPeriodEnd ?? '', filters.projectEnd) &&
+          anyValueMatches(alertTypesByGrant.get(g.id) ?? [], filters.alert) &&
           // AB#ST-012, FR-GRID-02: Recipients State/Territory and Business Type (multi-select, OR within each).
           filterMatches(g.recipientState, filters.recipientState) &&
           filterMatches(g.businessType, filters.businessType);
@@ -2331,6 +2370,10 @@ export class ContactStore {
         return {
           id: g.id, fain: g.fain, recipient: g.recipient, region: g.region, grantProgram: g.grantProgram,
           programOffice: g.programOffice, gsModule: g.gsModule, people,
+          // AB#ST-010, AC4 (BR-GEN-01): the readable status; AC1 / FR-GRT-03: the period end dates.
+          status: grantStatusValue(g.status),
+          projectPeriodEnd: g.projectPeriodEnd ?? '',
+          budgetPeriodEnd: g.budgetPeriodEnd ?? '',
         };
       });
     const roleFilters: [GrantRole, FilterValue | undefined][] = [
@@ -2378,7 +2421,7 @@ export class ContactStore {
   // AB#ST-012, criterion 1: distinct Portfolio values of the not-closed grants (the choices of the Portfolio filter).
   listGrantPortfolios(): string[] {
     return (this.db
-      .prepare("SELECT DISTINCT portfolio AS p FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED'")
+      .prepare("SELECT DISTINCT portfolio AS p FROM grant_record WHERE UPPER(TRIM(status)) NOT IN ('CLOSED', 'C')")
       .all() as unknown as { p: string }[]).map((r) => r.p);
   }
 
@@ -2387,7 +2430,7 @@ export class ContactStore {
   listGrantFilterValues(field: 'recipientState' | 'businessType'): string[] {
     const column = field === 'recipientState' ? 'recipient_state' : 'business_type';
     return (this.db
-      .prepare(`SELECT DISTINCT ${column} AS v FROM grant_record WHERE UPPER(TRIM(status)) <> 'CLOSED'`)
+      .prepare(`SELECT DISTINCT ${column} AS v FROM grant_record WHERE UPPER(TRIM(status)) NOT IN ('CLOSED', 'C')`)
       .all() as unknown as { v: string }[]).map((r) => r.v);
   }
 
