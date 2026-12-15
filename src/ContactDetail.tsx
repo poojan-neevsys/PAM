@@ -12,18 +12,24 @@ export interface ContactDetailProps {
   // AB#ST-013, AC4: the rows requested so far by each Load More list (the first step when not given).
   assignmentLimit?: number;
   associationLimit?: number;
+  // AB#ST-014, criterion 2: when the server passes only the rows of the requested steps, these are the full counts.
+  assignmentTotal?: number;
+  associationTotal?: number;
 }
 
 // ST-005 AC1-AC3: recipient Contact Detail. ST-006 AC1: grantor variant.
 export function ContactDetail({
   detail, scope = 'active', grantor = false, assignmentLimit = LOAD_MORE_STEP, associationLimit = LOAD_MORE_STEP,
+  assignmentTotal, associationTotal,
 }: ContactDetailProps) {
   // AB#ST-008, criterion 1: empty values on the detail card show an en dash.
   const dash = (v: string) => orEmptyDash(v);
   const query = `name=${encodeURIComponent(detail.name)}&email=${encodeURIComponent(detail.email)}`;
+  const assignTotal = assignmentTotal ?? detail.assignments.length;
+  const assocTotal = associationTotal ?? detail.grantAssociations.length;
   // AB#ST-013, AC4: each list shows its requested rows (stopping at the total); Load More asks for the next step.
-  const assignShown = Math.min(assignmentLimit, detail.assignments.length);
-  const assocShown = Math.min(associationLimit, detail.grantAssociations.length);
+  const assignShown = Math.min(assignmentLimit, assignTotal);
+  const assocShown = Math.min(associationLimit, assocTotal);
   const detailHref = (assign: number, assoc: number) => {
     const p = new URLSearchParams({ name: detail.name, email: detail.email, scope });
     if (grantor) p.set('type', 'grantor');
@@ -133,7 +139,7 @@ export function ContactDetail({
         <LoadMore
           idPrefix="assign"
           shown={assignShown}
-          total={detail.assignments.length}
+          total={assignTotal}
           hrefFor={(n) => detailHref(n, assocShown)}
         />
       </section>
@@ -165,7 +171,7 @@ export function ContactDetail({
         <LoadMore
           idPrefix="assoc"
           shown={assocShown}
-          total={detail.grantAssociations.length}
+          total={assocTotal}
           hrefFor={(n) => detailHref(assignShown, n)}
         />
       </section>
