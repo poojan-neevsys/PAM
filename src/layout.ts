@@ -32,8 +32,9 @@ export const MANAGEMENT_GROUPS: string[] = ['OGM_TECH_USERS'];
 export const OGM_TECH_GROUP = 'OGM_TECH_USERS';
 // AB#ST-021, criterion 2 (PERM-05): every Management page is OGM_TECH_USERS only, so the route policy (server.ts) refuses
 // other groups even when a page is requested directly. The groups below are the Management groups.
-// AB#ST-002, criterion 1 (FR-MGT-02): User Metrics page (route policy in server.ts).
-export const USER_METRICS_GROUPS: string[] = MANAGEMENT_GROUPS;
+// AB#ST-023, criteria 1-2 (PERM-07, PERM-22): User Metrics page and its grids are for ADMINISTRATORS only (route policy in server.ts).
+export const ADMINISTRATOR_GROUP = 'ADMINISTRATORS';
+export const USER_METRICS_GROUPS: string[] = [ADMINISTRATOR_GROUP];
 // AB#ST-013 (FR-ADM-01): User Administration (create, deactivate, reactivate, groups) (USER_MANAGEMENT); the admin pages too.
 export const USER_ADMIN_GROUPS: string[] = MANAGEMENT_GROUPS;
 // AB#ST-007, criterion 1 / PERM-08 (FR-MGT-07): Combined Metrics page (route policy in server.ts). The user part of the page
@@ -162,10 +163,6 @@ export function topNav(fallbackPath: string): string {
   if (groups.has(OGM_TECH_GROUP)) {
     managementItems.push({ href: '/alert-metrics', label: 'Alert Metrics', on: p === '/alert-metrics' });
   }
-  // AB#ST-002, criterion 1 (FR-MGT-02): User Metrics for administrators only.
-  if (USER_METRICS_GROUPS.some((g) => groups.has(g))) {
-    managementItems.push({ href: '/user-metrics', label: 'User Metrics', on: p === '/user-metrics' });
-  }
   // AB#ST-013, criterion 1 (FR-ADM-01): User Administration for administrators.
   if (USER_ADMIN_GROUPS.some((g) => groups.has(g))) {
     managementItems.push({ href: '/admin/users', label: 'User Administration', on: p === '/admin/users' });
@@ -181,7 +178,14 @@ export function topNav(fallbackPath: string): string {
     managementItems.push({ href: '/combined-metrics', label: 'Combined Metrics', on: p === '/combined-metrics' });
   }
   // AB#ST-021, criterion 1 (PERM-05): the tab itself is shown only to OGM_TECH_USERS, whatever other groups the user has.
-  if (managementItems.length > 0 && MANAGEMENT_GROUPS.some((g) => groups.has(g))) parts.push(navMenu('Management', managementItems));
+  if (managementItems.length > 0 && MANAGEMENT_GROUPS.some((g) => groups.has(g))) {
+    parts.push(navMenu('Management', managementItems));
+  }
+  // AB#ST-023, criterion 1 (PERM-07, PERM-22): User Metrics is shown to administrators (USER_METRICS_GROUPS) as its own top
+  // navigation item, outside the Management menu, which stays OGM_TECH_USERS only (PERM-05). The server checks the same groups.
+  if (USER_METRICS_GROUPS.some((g) => groups.has(g))) {
+    parts.push(navLink({ href: '/user-metrics', label: 'User Metrics', on: p === '/user-metrics' }));
+  }
   if (ctx.userName !== '') {
     parts.push(
       `<details class="nav-menu user-menu"><summary>${esc(ctx.userName)}</summary><div class="menu"><span aria-disabled="true">Settings</span><a href="/sign-out">Sign out</a></div></details>`

@@ -84,7 +84,7 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, COMBINED_METRICS_GROUPS, COMBINED_METRICS_USERS_GROUP, OGM_TECH_GROUP, PAM_CSS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
+import { htmlPage, homeShell, contactsShell, COMBINED_METRICS_GROUPS, OGM_TECH_GROUP, PAM_CSS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
@@ -2774,11 +2774,11 @@ export function createServer(
       }
 
       // AB#ST-007, criteria 1-3 (FR-MGT-07, PERM-08): Combined Metrics (the group check is in allowedGroups: the metrics feature
-      // groups). The Alert Metrics view is shown to every allowed user. The User Metrics view is shown only to FEATURE_METRICS_USERS,
-      // and its data is read only for that group.
+      // groups). The Alert Metrics view is shown to every allowed user. The User Metrics view is shown only to administrators
+      // (AB#ST-023, criteria 1-2: the User Metrics grids are for ADMINISTRATORS), and its data is read only for that group.
       if (req.method === 'GET' && url.pathname === '/combined-metrics') {
         // AB#ST-007, criterion 1 (FR-MGT-07): the complete User Metrics view (same props as /user-metrics) for the user-metrics group.
-        const showUsers = currentGroups(req).has(COMBINED_METRICS_USERS_GROUP);
+        const showUsers = USER_METRICS_GROUPS.some((g) => currentGroups(req).has(g));
         const page = renderToStaticMarkup(
           createElement(CombinedMetricsPage, {
             alerts: createElement(AlertMetricsPage, { ...alertMetricsProps(store, url), embedded: true }),
