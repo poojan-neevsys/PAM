@@ -95,10 +95,28 @@ function navMenu(label: string, items: NavItem[]): string {
   return `<details class="nav-menu"><summary${on ? ' class="active"' : ''}>${label}</summary><div class="menu">${links}</div></details>`;
 }
 
-// AB#ST-002, criterion 1 (FR-RPT): Reports is a menu. Its report destinations are not defined in the repository yet, so
-// the menu holds a disabled entry rather than a link.
-function reportsMenu(): string {
-  return '<details class="nav-menu"><summary>Reports</summary><div class="menu"><span aria-disabled="true">No reports available</span></div></details>';
+// AB#ST-001, FR-RPT (Reports menu items, in this order). An item with no href has no page yet and is shown disabled.
+export const REPORT_MENU_ITEMS: { label: string; href?: string }[] = [
+  { label: 'Amendment Alerts' },
+  { label: 'Assignment Alerts', href: '/reports/assignment-alerts' },
+  { label: 'Carryover Alerts' },
+  { label: 'Closeout Alerts' },
+  { label: 'Drawdown Alerts' },
+  { label: 'NCC Alerts' },
+  { label: 'Payment Request Alerts' },
+  { label: 'Recipient Alerts' },
+  { label: 'SF-425 Alerts' },
+];
+
+// AB#ST-002, criterion 1 (FR-RPT): Reports is a menu. `path` is the request path, used to mark the open report.
+function reportsMenu(path: string): string {
+  const on = REPORT_MENU_ITEMS.some((i) => i.href !== undefined && i.href === path);
+  const items = REPORT_MENU_ITEMS.map((i) =>
+    i.href === undefined
+      ? `<span aria-disabled="true">${i.label}</span>`
+      : `<a href="${i.href}"${i.href === path ? ' aria-current="page"' : ''}>${i.label}</a>`
+  ).join('');
+  return `<details class="nav-menu"><summary${on ? ' class="active"' : ''}>Reports</summary><div class="menu">${items}</div></details>`;
 }
 
 // `fallbackPath` is used only when no request context is set.
@@ -117,7 +135,7 @@ export function topNav(fallbackPath: string): string {
   parts.push(navLink({ href: '/grants', label: 'Grants', on: section === 'grants' }));
   parts.push(navLink({ href: '/recipients', label: 'Recipients', on: section === 'recipients' }));
   parts.push(navLink({ href: '/', label: 'Contacts', on: section === 'contacts' }));
-  parts.push(reportsMenu());
+  parts.push(reportsMenu(p));
   // AB#ST-002, criterion 1 (FR-MGT-01): Management only for users in an allowed group.
   if (MANAGEMENT_GROUPS.some((g) => groups.has(g))) {
     parts.push(
@@ -234,6 +252,9 @@ main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1p
 .view-tabs{display:flex;gap:var(--s1);margin-bottom:var(--s2)}
 .view-tabs a{padding:6px 8px;font-size:11px;font-weight:600;text-transform:uppercase;color:#264A67;text-decoration:none;border-radius:3px}
 .view-tabs a.active{background:#264A67;color:#fff}
+.report-tiles{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s2)}
+.report-tiles li{flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:#fff}
+.report-tiles .tile-count{display:block;font-size:24px;color:var(--primary)}
 main.recipients-page form[aria-label=Filters] label{font-size:10px;font-weight:700;text-transform:uppercase}
 main.recipients-page form[aria-label=Filters] input{border-radius:2px;border-color:#ccc;padding:4px 6px;font-size:12px}
 main.recipients-page button,main.recipients-page form button{background:#fff;color:#264A67;border:1px solid #264A67;border-radius:3px;font-size:11px;font-weight:600;text-transform:uppercase;padding:4px 8px}
