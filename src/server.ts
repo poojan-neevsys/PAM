@@ -5,7 +5,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { TLS_MIN_VERSION, fipsModeError, isForwardedHttps, platformTerminatesTls, readTlsFiles, transportConfigError } from './transportSecurity';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ContactsPage } from './ContactsPage';
+import { ContactsPage, contactGridRows } from './ContactsPage';
 import { ContactsByGrant, gridCellText, matchesGrantKeyword, parseGrantDetailTab, queryFor, savedFilterQuery } from './ContactsByGrant';
 import type { GrantViewRenderers } from './ContactsByGrant';
 import { GrantMetricTiles } from './GrantMetricTiles';
@@ -141,11 +141,17 @@ function render(
   }
 ): string {
   const { search = new URLSearchParams(), ...rest } = props;
+  // AB#ST-014, criterion 1: the filter and sort run once here, and only the requested page of rows goes to the page.
+  const contacts = store.list();
+  const matching = contactGridRows(contacts, rest.query ?? '', rest.sort ?? 'firstName', rest.dir ?? 'asc');
+  const paging = gridPaging(search, '/', matching.length, defaultPageSize('other'));
   const page = renderToStaticMarkup(
     createElement(ContactsPage, {
-      contacts: store.list(),
+      contacts,
       ...rest,
-      pagingFor: (total: number) => gridPaging(search, '/', total, defaultPageSize('other')),
+      pageRows: matching.slice(paging.win.start, paging.win.end),
+      total: matching.length,
+      pagingFor: () => paging,
     })
   );
   return htmlPage('Contacts', page, '/');
@@ -3324,8 +3330,23 @@ export function createServer(
         // AB#ST-013, AC4: each Load More list starts with one step of rows; Load More asks for more (up to 500).
         const assignmentLimit = parseLoadMoreShown(url.searchParams.get('assignLimit'), LOAD_MORE_STEP);
         const associationLimit = parseLoadMoreShown(url.searchParams.get('assocLimit'), LOAD_MORE_STEP);
+        // AB#ST-014, criterion 2: the page gets only the rows of the requested steps (the rest is counted, not rendered);
+        // the full counts keep Load More correct.
+        const shownDetail = {
+          ...detail,
+          assignments: detail.assignments.slice(0, assignmentLimit),
+          grantAssociations: detail.grantAssociations.slice(0, associationLimit),
+        };
         const page = renderToStaticMarkup(
-          createElement(ContactDetail, { detail, scope, grantor, assignmentLimit, associationLimit })
+          createElement(ContactDetail, {
+            detail: shownDetail,
+            scope,
+            grantor,
+            assignmentLimit,
+            associationLimit,
+            assignmentTotal: detail.assignments.length,
+            associationTotal: detail.grantAssociations.length,
+          })
         );
         return send(200, htmlPage('Contact Detail', page, '/contacts-by-contact'));
       }
