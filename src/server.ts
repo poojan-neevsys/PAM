@@ -1,6 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { TLS_MIN_VERSION, fipsModeError, isForwardedHttps, platformTerminatesTls, readTlsFiles, transportConfigError } from './transportSecurity';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -266,7 +267,13 @@ function navContextFor(req: http.IncomingMessage): NavContext {
     search = '';
   }
   const user = currentUser(req);
-  return { path, search, userName: user?.name ?? '', groups: [...currentGroups(req)] };
+  return {
+    path,
+    search,
+    userName: user?.name ?? '',
+    groups: [...currentGroups(req)],
+    csrfToken: user ? csrfTokenFor(user.email) : undefined,
+  };
 }
 
 // ST-018 AC1/AC2: group policy per route. PERM-01 makes only the read-only pages below visible to
@@ -465,18 +472,63 @@ function isSameSiteRequest(req: http.IncomingMessage): boolean {
   }
 }
 
-function readBody(req: http.IncomingMessage, limit = 10_000): Promise<URLSearchParams> {
-  return new Promise((resolve, reject) => {
-    let data = '';
-    req.on('data', (chunk) => {
-      data += chunk;
-      if (data.length > limit) {
-        reject(new Error('too large'));
-        req.destroy();
-      }
+// AB#ST-007, criterion 2 (NFR-SEC-08, CSRF): one CSRF token per signed-in user, an HMAC of the user's email under a secret that is
+// generated when the server starts (no secret in code or configuration). A token from another site cannot be read, so it cannot be
+// sent. Assumption: a server restart or a second server instance issues different tokens, so an open form must be submitted again.
+const CSRF_SECRET = randomBytes(32);
+const CSRF_FIELD = '_csrf';
+const CSRF_HEADER = 'x-csrf-token';
+function csrfTokenFor(email: string): string {
+  return createHmac('sha256', CSRF_SECRET).update(sessionKey(email)).digest('hex');
+}
+
+// AB#ST-007, criterion 2: true only when the request carries the signed-in user's token (header from fetch, or _csrf field from a form).
+async function hasValidCsrfToken(req: http.IncomingMessage): Promise<boolean> {
+  const user = currentUser(req);
+  if (!user) return false;
+  const header = req.headers[CSRF_HEADER];
+  const fromHeader = Array.isArray(header) ? header[0] : header;
+  let given: string | undefined = typeof fromHeader === 'string' && fromHeader !== '' ? fromHeader : undefined;
+  if (given === undefined) {
+    try {
+      given = (await readBody(req, BODY_READ_LIMIT)).get(CSRF_FIELD) ?? undefined;
+    } catch {
+      return false;
+    }
+  }
+  if (given === undefined || given === '') return false;
+  const expected = Buffer.from(csrfTokenFor(user.email));
+  const actual = Buffer.from(given);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+// The request body is read once and kept, so the CSRF gate and the route handler both see it.
+const BODY_READ_LIMIT = 20_000;
+const rawBodies = new WeakMap<http.IncomingMessage, Promise<string>>();
+function rawBody(req: http.IncomingMessage): Promise<string> {
+  let body = rawBodies.get(req);
+  if (body === undefined) {
+    body = new Promise<string>((resolve, reject) => {
+      let data = '';
+      req.on('data', (chunk) => {
+        data += chunk;
+        if (data.length > BODY_READ_LIMIT) {
+          reject(new Error('too large'));
+          req.destroy();
+        }
+      });
+      req.on('end', () => resolve(data));
+      req.on('error', reject);
     });
-    req.on('end', () => resolve(new URLSearchParams(data)));
-    req.on('error', reject);
+    rawBodies.set(req, body);
+  }
+  return body;
+}
+
+function readBody(req: http.IncomingMessage, limit = 10_000): Promise<URLSearchParams> {
+  return rawBody(req).then((data) => {
+    if (data.length > limit) throw new Error('too large');
+    return new URLSearchParams(data);
   });
 }
 
@@ -944,6 +996,13 @@ export function createServer(
         if (req.method === 'GET' && !url.pathname.endsWith('/export')) {
           recordUserActivity(store.path, isRecordPagePath(url.pathname) ? 'record_visit' : 'page_visit', url.pathname, user.email);
         }
+      }
+
+      // AB#ST-007, criterion 2 (NFR-SEC-08, CSRF): every state-changing request (POST, PUT, PATCH, DELETE) must come from this
+      // site (same-site Origin/Referer, or Sec-Fetch-Site same-origin) AND carry the signed-in user's CSRF token (csrfTokenFor).
+      // Any other request is rejected before its handler runs, so a route without its own check cannot be forged from another site.
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? 'GET')) {
+        if (!isSameSiteRequest(req) || !(await hasValidCsrfToken(req))) return send(403, 'Forbidden');
       }
 
       // AB#ST-003, criteria 1-2 (NFR-SEC-03): the browser's activity report. The gate above has already counted it as activity.
