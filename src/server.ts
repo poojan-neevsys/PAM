@@ -212,6 +212,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/grants\/columns$/, groups: ['ALL_USERS'] },
   // AB#ST-022 (FR-FLT-04): the star (set or unset default) and the confirmed delete of the user's own saved filters.
   { method: 'POST', path: /^\/saved-filters\/(default|delete)$/, groups: ['ALL_USERS'] },
+  // AB#ST-023 (FR-FLT-05): "Save filter" on Grant Detail saves the user's own filter under a name (ALL_USERS).
+  { method: 'POST', path: /^\/saved-filters\/save$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/contacts(\/\d+)?$/, groups: OGM_EDIT_GROUPS },
   // ST-017 (FR-MPA-08): Approve / Reject / Cancel of a payment request belong to FEATURE_MPA, like its detail page.
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/decision$/, groups: ['FEATURE_MPA'] },
@@ -510,6 +512,35 @@ export function createServer(
         if (id === undefined) return send(400, 'Bad request');
         if (!store.deleteSavedFilter(user.email, id)) return send(404, 'Not found');
         return send(303, '', { Location: '/saved-filters?notice=deleted' });
+      }
+
+      // AB#ST-023, criteria 1-2 (FR-FLT-05): "Save filter" on Grant Detail saves the grid's current filters under a name.
+      // returnTo is the Grant Detail page the form was on (/grants/:id with its filters); only that path is accepted, and the
+      // filters are read from its query with the same rules as the grid. The redirect returns to that page with the result.
+      if (req.method === 'POST' && url.pathname === '/saved-filters/save') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const body = await readBody(req);
+        let back: URL;
+        try {
+          back = new URL((body.get('returnTo') ?? '').slice(0, 2000), 'http://localhost');
+        } catch {
+          return send(400, 'Bad request');
+        }
+        if (!/^\/grants\/\d+$/.test(back.pathname)) return send(400, 'Bad request');
+        const params = new URLSearchParams(back.search);
+        params.delete('saved');
+        params.delete('saveError');
+        const name = (body.get('name') ?? '').trim();
+        if (name === '' || name.length > 100) {
+          params.set('saveError', '1');
+        } else {
+          store.addSavedFilter(user.email, name, grantFiltersFrom(new URLSearchParams(back.search)).filters);
+          params.set('saved', '1');
+        }
+        const qs = params.toString();
+        return send(303, '', { Location: `${back.pathname}${qs ? `?${qs}` : ''}` });
       }
 
       // Home dashboard: every list and count is limited to grants assigned to the signed-in user.
@@ -1674,6 +1705,9 @@ export function createServer(
             ...gridColumnProps(store, req, url),
             // AB#ST-020, criterion 1 (FR-FLT-02): the same "Filters" row as the By Grant view.
             savedFilters: savedFiltersFor(store, req),
+            // AB#ST-023, FR-FLT-05: Filters, chips and Save filter on this page keep the grant open (/grants/:id).
+            detail: true,
+            filterNotice: url.searchParams.get('saved') === '1' ? 'saved' : url.searchParams.get('saveError') === '1' ? 'saveError' : undefined,
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));
