@@ -628,7 +628,8 @@ export function createServer(
         return send(303, '', { Location: `${back.pathname}${qs ? `?${qs}` : ''}` });
       }
 
-      // Home dashboard: every list and count is limited to grants assigned to the signed-in user.
+      // Home dashboard: grants are limited to those assigned to the signed-in user; payment requests to those whose owner
+      // email is theirs (AB#ST-029, criterion 1, PERM-26). Other pages are not limited.
       if (req.method === 'GET' && (url.pathname === '/home' || url.pathname === '/home/export')) {
         const user = currentUser(req);
         if (!user) return send(401, 'Sign in required.');
@@ -712,7 +713,8 @@ export function createServer(
         };
         const nowMs = Date.now();
         // PERM-01: payment-request rows are data of FEATURE_MPA members; the export of an ALL_USERS member has none.
-        const allRows = currentGroups(req).has('FEATURE_MPA') ? store.listPaymentRequestQueue(user.email) : [];
+        // AB#ST-029, criterion 2: other pages are not limited to the user's assignments.
+        const allRows = currentGroups(req).has('FEATURE_MPA') ? store.listAllPaymentRequestQueue() : [];
         const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(allRows, filters, nowMs);
         const [orderCol, orderDir] = (url.searchParams.get('order') ?? '').split(':');
         const sort = (QUEUE_SORT_KEYS as readonly string[]).includes(orderCol) ? (orderCol as QueueSortKey) : undefined;
@@ -741,7 +743,8 @@ export function createServer(
         };
         const nowMs = Date.now();
         // PERM-01: payment-request rows are data of FEATURE_MPA members; an ALL_USERS member without it sees an empty grid.
-        const allRows = currentGroups(req).has('FEATURE_MPA') ? store.listPaymentRequestQueue(user.email) : [];
+        // AB#ST-029, criterion 2: the Payment Requests Queue shows every request, not only the user's assignments.
+        const allRows = currentGroups(req).has('FEATURE_MPA') ? store.listAllPaymentRequestQueue() : [];
         const rows = allRows.filter((r) => id === null || String(r.id) === id);
         const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(rows, filters, nowMs);
         // AB#ST-014, FR-GRID-04: "order=<column>:<asc|desc>" from the header links; an unknown column leaves the default order.
@@ -842,8 +845,9 @@ export function createServer(
         return send(303, '', { Location: '/payment-review-inboxes?notice=removed' });
       }
 
-      // ST-012 (FR-MPA-04): Payment Request Detail (read-only). Only requests on the user's grants are found,
-      // so other requests answer 404. Tabs: ?tab=info (default) | emails | history; ?email=<id> views one email.
+      // ST-012 (FR-MPA-04): Payment Request Detail (read-only). The page is not limited to the user's assignments
+      // (AB#ST-029, criterion 2), so any existing request is found; unknown requests answer 404. Tabs: ?tab=info (default) |
+      // emails | history; ?email=<id> views one email.
       const prDetail = /^\/payment-requests\/(\d+|PA-\d{8}-\d{8})$/.exec(url.pathname);
       if (req.method === 'GET' && prDetail) {
         const user = currentUser(req);
@@ -851,11 +855,11 @@ export function createServer(
         // The path carries the numeric ID or the Request ID (see PAYMENT_REQUEST_DETAIL_PATH).
         const pathId = prDetail[1];
         const row = store
-          .listPaymentRequestQueue(user.email)
+          .listAllPaymentRequestQueue()
           .find((r) => (/^\d+$/.test(pathId) ? r.id === Number(pathId) : r.requestNumber === pathId));
         if (!row) return send(404, 'Not found');
         const tab = parseDetailTab(url.searchParams.get('tab'));
-        const grants = store.listPaymentRequestGrants(user.email, row.requestNumber);
+        const grants = store.listAllPaymentRequestGrants(row.requestNumber);
         const workflow = store.getPaymentRequestWorkflow(row.requestNumber);
         // ST-012 AC4: every email received for the request and every email sent for it, oldest first.
         const received = store.listPaymentRequestReceivedEmails(row.requestNumber);
