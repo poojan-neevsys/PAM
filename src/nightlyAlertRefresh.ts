@@ -402,6 +402,36 @@ export function paaActive1YearCandidates(rows: readonly PaaActiveRow[], today: s
   return paaActiveCandidates(rows, today, PAA_ACTIVE_1YR_MIN_DAYS);
 }
 
+// AB#ST-027, criterion 1 (BR-ALR-46): PAA Past End Date. A Post-Award Amendment that is not complete, whose grant is CLOSED or
+// whose grant end date is on or before today (Eastern day of the run). Unlike the Active rules, a CLOSED grant is not excluded.
+// Assumptions: the grant end date is grant_record.project_period_end (as in the carryover rule); a missing or invalid end date
+// does not raise the alert on its own; CLOSED is the stored status CLOSED or the PMS code C.
+interface PaaPastEndRow {
+  applicationNumber: string;
+  fain: string;
+  status: string;
+  grantStatus: string | null;
+  projectEnd: string | null;
+}
+
+export function paaPastEndCandidates(rows: readonly PaaPastEndRow[], today: string): AlertCandidate[] {
+  const todayDay = isoDay(today);
+  if (todayDay === '') return [];
+  const out = new Map<string, AlertCandidate>();
+  for (const r of rows) {
+    const app = String(r.applicationNumber ?? '').trim();
+    if (app === '' || out.has(app)) continue;
+    if (PAA_COMPLETE_STATUSES.includes(String(r.status ?? '').trim().toLowerCase())) continue;
+    const grantClosed = ['CLOSED', 'C'].includes(String(r.grantStatus ?? '').trim().toUpperCase());
+    // yyyy-mm-dd strings order the same as the days they name, so a plain comparison is the "on or before today" test.
+    const projectEnd = isoDay(r.projectEnd);
+    const endPassed = projectEnd !== '' && projectEnd <= todayDay;
+    if (!grantClosed && !endPassed) continue;
+    out.set(app, { subjectKey: app, grantFain: r.fain });
+  }
+  return [...out.values()];
+}
+
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
 export const ALERT_RULES: readonly AlertRule[] = [
   {
@@ -527,6 +557,24 @@ export const ALERT_RULES: readonly AlertRule[] = [
           `SELECT p.application_number AS applicationNumber, g.fain AS fain, p.date_received AS dateReceived, p.status AS status
            FROM grant_paa p JOIN grant_record g ON g.id = p.grant_id
            WHERE UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
+           ORDER BY p.application_number`
+        ),
+        zonedDate(now)
+      ),
+  },
+  // AB#ST-027, criterion 1 (BR-ALR-46): PAA Past End Date on a Post-Award Amendment (see paaPastEndCandidates). Stored on the
+  // application number, like the other PAA rules, so the Amendments report shows it with the amendment's alerts.
+  {
+    code: 'PAA_PAST_END',
+    name: 'Past End Date',
+    subjectKind: 'APPLICATION',
+    evaluate: (db, now = new Date()) =>
+      paaPastEndCandidates(
+        selectAll<PaaPastEndRow>(
+          db,
+          `SELECT p.application_number AS applicationNumber, g.fain AS fain, p.status AS status,
+                  g.status AS grantStatus, g.project_period_end AS projectEnd
+           FROM grant_paa p JOIN grant_record g ON g.id = p.grant_id
            ORDER BY p.application_number`
         ),
         zonedDate(now)
