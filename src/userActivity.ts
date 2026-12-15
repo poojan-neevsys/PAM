@@ -16,18 +16,44 @@ export function isRecordPagePath(pathname: string): boolean {
   return RECORD_PAGE_PATH.test(pathname);
 }
 
+// AB#ST-005, criterion 1: the Environment and Site URL Stub of this deployment, stored with each recorded activity.
+// Read from the deployment configuration (PAM_ENVIRONMENT, PAM_SITE_URL_STUB). Assumption: when they are not set, the
+// environment is "Development" and the site URL stub is "/".
+export interface UserActivityContext {
+  environment: string;
+  siteUrlStub: string;
+}
+
+export function userActivityContext(): UserActivityContext {
+  const environment = (process.env.PAM_ENVIRONMENT ?? '').trim().slice(0, 200) || 'Development';
+  const siteUrlStub = (process.env.PAM_SITE_URL_STUB ?? '').trim().slice(0, 200) || '/';
+  return { environment, siteUrlStub };
+}
+
 // AB#ST-002, criterion 2: exported so the User Metrics reader can create the table on first use.
+// AB#ST-005, criterion 1: environment and site_url_stub are added to a table created before they existed.
 export function ensureActivitySchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pam_user_activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     activity TEXT NOT NULL,
     detail TEXT NOT NULL,
     user_email TEXT NOT NULL,
-    occurred_at TEXT NOT NULL
+    occurred_at TEXT NOT NULL,
+    environment TEXT NOT NULL DEFAULT '',
+    site_url_stub TEXT NOT NULL DEFAULT ''
   )`);
+  const columns = db.prepare('PRAGMA table_info(pam_user_activity)').all() as unknown as { name: string }[];
+  const names = new Set(columns.map((c) => String(c.name)));
+  if (!names.has('environment')) {
+    db.exec("ALTER TABLE pam_user_activity ADD COLUMN environment TEXT NOT NULL DEFAULT ''");
+  }
+  if (!names.has('site_url_stub')) {
+    db.exec("ALTER TABLE pam_user_activity ADD COLUMN site_url_stub TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 // AB#ST-025, criterion 6: one row per user activity (the activity, a short detail, the user and the time in UTC).
+// AB#ST-005, criterion 1: the row also stores the Environment and Site URL Stub of the deployment.
 export function recordUserActivity(
   dbPath: string,
   activity: UserActivity,
@@ -38,11 +64,16 @@ export function recordUserActivity(
   const db = new DatabaseSync(dbPath);
   try {
     ensureActivitySchema(db);
-    db.prepare('INSERT INTO pam_user_activity (activity, detail, user_email, occurred_at) VALUES (?, ?, ?, ?)').run(
+    const context = userActivityContext();
+    db.prepare(
+      'INSERT INTO pam_user_activity (activity, detail, user_email, occurred_at, environment, site_url_stub) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(
       activity,
       detail.slice(0, 200),
       userEmail.slice(0, 254),
-      now.toISOString()
+      now.toISOString(),
+      context.environment,
+      context.siteUrlStub
     );
   } finally {
     db.close();
