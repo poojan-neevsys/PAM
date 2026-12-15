@@ -362,6 +362,7 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // inboxes) is changeable only by FEATURE_MPA_ROUTING. The Add and Update forms are GET pages, see allowedGroups.
   { method: 'POST', path: /^\/payment-review-inboxes\/save$/, groups: [FEATURE_MPA_ROUTING_GROUP] },
   // AB#ST-013 (FR-ADM-01): creating a user, deactivating or reactivating it and saving its groups are for administrators (USER_MANAGEMENT).
+  // AB#ST-026, criterion 1 (PERM-23): the server refuses these POSTs (403 in onRequest) to users outside ADMINISTRATORS / USER_MANAGEMENT.
   { method: 'POST', path: /^\/admin\/users(\/(status|groups))?$/, groups: USER_ADMIN_GROUPS },
   // AB#ST-014 (FR-ADM-02): saving the Settings screen is for administrators.
   { method: 'POST', path: /^\/admin\/settings$/, groups: USER_ADMIN_GROUPS },

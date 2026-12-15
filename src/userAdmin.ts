@@ -212,8 +212,10 @@ function loadUser(db: DatabaseSync, email: string): StoredUser | undefined {
 }
 
 // Every group of a user with the user's status (the form of membershipChanges).
+// AB#ST-026, criterion 2: a user with no group rows is logged against NO_LICENSE_GROUP, so a status change is still recorded.
 function membershipOf(groups: string[], status: string): Map<string, string> {
-  return new Map<string, string>(groups.map((g) => [g, status] as const));
+  const logged = groups.length > 0 ? groups : [NO_LICENSE_GROUP];
+  return new Map<string, string>(logged.map((g) => [g, status] as const));
 }
 
 // Replaces the user's group rows (PAM_APP_USER_GROUP) and registers each group in PAM_APP_GROUP.
