@@ -1,5 +1,6 @@
 import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
-import { paymentRequestAlertList } from './paymentRequestAlerts';
+import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
+import { percentOver30Days } from './alertCards';
 import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
 import { trendDaysFor } from './metricTrends';
@@ -66,12 +67,36 @@ export const QUICK_LINKS = [
   { label: 'USASpending.gov', href: 'https://www.usaspending.gov' },
 ];
 
-// Alert metric cards (criterion 5); counts are grants with an active alert of the listed type.
-export const METRIC_CARDS: { title: string; icon: string; items: string[] }[] = [
+// AB#ST-004, criterion 1 (FR-HOME-04): one alert card per alert family, in this order. Counts are grants with an active
+// alert of the listed type. The optional cards are shown only when the user has an alerted grant in them.
+// Assumption: the alert names of Assignments and Carryover & Closeout are not in the repository; the names here are assumed.
+export const METRIC_CARDS: { title: string; icon: string; items: string[]; optional?: boolean }[] = [
   { title: 'Drawdowns', icon: '$', items: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days'] },
-  { title: 'Amendments (PAA)', icon: '✎', items: ['PAA Active 45+ Days', 'NCC 30 Days Until Close', 'NCC 90 Days Until Close'] },
-  { title: 'Submissions', icon: '✉', items: ['Submissions Overdue'] },
+  { title: 'PAAs & NCCs', icon: '✎', items: ['PAA Active 45+ Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'NCC 30 Days Until Close'] },
+  { title: 'SF-425s', icon: '§', items: ['SF-425 Delinquent'] },
+  { title: 'UEIs', icon: '#', items: ['UEI Exp 120 Days', 'UEI Expired'] },
+  { title: 'Assignments', icon: '⚑', items: ['No GMS', 'No GMO'], optional: true },
+  { title: 'Carryover & Closeout', icon: '↻', items: ['Closeout Ready'], optional: true },
 ];
+
+// AB#ST-004, criterion 1 (FR-HOME-04): the Payment Requests card, from the payment request alert tags (BR-MPA-70).
+// It is shown only when the user has an alerted payment request.
+const PAYMENT_REQUEST_CARD: { title: string; icon: string; items: readonly string[] } = {
+  title: 'Payment Requests',
+  icon: '✓',
+  items: [PMT_REQ_TAGS.needsRouting, PMT_REQ_TAGS.overdue, PMT_REQ_TAGS.dueSoon, PMT_REQ_TAGS.pending],
+};
+
+// AB#ST-004, criteria 1-3: one rendered alert card (its family, counts and sub-count labels).
+interface AlertCardView {
+  title: string;
+  icon: string;
+  items: readonly string[];
+  optional: boolean;
+  total: number;
+  over: number;
+  countOf: (label: string) => number;
+}
 
 // AB#ST-006, criterion 2: the story's example chart segment; always charted, even with no grants carrying it.
 export const UEI_EXPIRED_ALERT = 'UEI Expired';
@@ -192,8 +217,6 @@ export function HomePage({
     return p;
   };
   const alertTypes = uniq(allGrants.flatMap((g) => g.alerts));
-  // Metrics use the same filtered subset as the grants table so counts match the list.
-  const count = (type: string) => grants.filter((g) => g.alerts.includes(type)).length;
   // AB#ST-006, criteria 1-3: chart values count every assigned grant, so they do not move with the grid filter.
   // A segment links to the grid filtered to its alert; a segment whose alert is already the filter clears it.
   // Chart segments: every metric-card alert, the UEI Expired alert (the story's example), then any other alert on an
@@ -215,6 +238,54 @@ export function HomePage({
       selected,
     };
   });
+  // AB#ST-004, criteria 1-3 (FR-HOME-04, BR-MET-05): the alert cards. A sub-count links to My Assigned Grants filtered to its alert.
+  const alertHref = (label: string): string => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(filters)) if (v && k !== 'alert') p.set(k, v);
+    p.set('alert', label);
+    p.set('order', `${sort}:${dir}`);
+    return `/home?${p.toString()}`;
+  };
+  const today = new Date();
+  // Payment Requests card: per grant (FAIN) the alerts of its alerted payment requests, each dated from the request's received date.
+  // Assumption: a payment request alert is active from the request's received date.
+  const prByFain = new Map<string, { alerts: string[]; alertSince: Record<string, string> }>();
+  if (showPaymentRequests) {
+    for (const r of paymentRequests) {
+      const tags = paymentRequestAlertList(r).filter((a) => PAYMENT_REQUEST_CARD.items.includes(a));
+      if (tags.length === 0) continue;
+      const item = prByFain.get(r.fain) ?? { alerts: [], alertSince: {} };
+      for (const t of tags) {
+        if (!item.alerts.includes(t)) item.alerts.push(t);
+        if (item.alertSince[t] === undefined || r.receivedDate < item.alertSince[t]) item.alertSince[t] = r.receivedDate;
+      }
+      prByFain.set(r.fain, item);
+    }
+  }
+  const prItems = [...prByFain.values()];
+  // AB#ST-004, criteria 1-2 (FR-HOME-04, BR-MET-05): the cards count every assigned grant (allGrants), so the grid filter
+  // does not change them. An optional card is shown only when the user has an alerted grant or request in it.
+  const grantCount = (label: string): number => allGrants.filter((g) => g.alerts.includes(label)).length;
+  const alertCards: AlertCardView[] = [
+    ...METRIC_CARDS.map((c): AlertCardView => ({
+      title: c.title,
+      icon: c.icon,
+      items: c.items,
+      optional: c.optional === true,
+      total: allGrants.filter((g) => g.alerts.some((a) => c.items.includes(a))).length,
+      over: percentOver30Days(allGrants, c.items, today),
+      countOf: grantCount,
+    })),
+    {
+      title: PAYMENT_REQUEST_CARD.title,
+      icon: PAYMENT_REQUEST_CARD.icon,
+      items: PAYMENT_REQUEST_CARD.items,
+      optional: true,
+      total: prItems.length,
+      over: percentOver30Days(prItems, PAYMENT_REQUEST_CARD.items, today),
+      countOf: (label: string): number => prItems.filter((i) => i.alerts.includes(label)).length,
+    },
+  ].filter((c) => !c.optional || c.total > 0);
   return (
     <main className="home">
       {showNav && (
@@ -375,32 +446,35 @@ export function HomePage({
               ))}
             </ul>
           </section>
-          {METRIC_CARDS.map((c) => {
-            const total = grants.filter((g) => g.alerts.some((a) => c.items.includes(a))).length;
-            return (
-              <section className="card" key={c.title} aria-label={c.title}>
-                <h2>
-                  <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 20 20" style={{ verticalAlign: 'middle', marginRight: 8 }}>
-                    <circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                    <text x="10" y="14" textAnchor="middle" fontSize="11" fill="currentColor">{c.icon}</text>
-                  </svg>
-                  {c.title}
-                </h2>
-                <p><strong>{total}</strong> Grants with Alerts</p>
-                <ul>
-                  {c.items.map((i) => (
+          {alertCards.map((c) => (
+            <section className="card" key={c.title} aria-label={c.title}>
+              <h2>
+                <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 20 20" style={{ verticalAlign: 'middle', marginRight: 8 }}>
+                  <circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                  <text x="10" y="14" textAnchor="middle" fontSize="11" fill="currentColor">{c.icon}</text>
+                </svg>
+                {c.title}
+              </h2>
+              {/* AB#ST-004, criterion 2 (BR-MET-05): the grants with an alert, and the share of them with an alert over 30 days. */}
+              <p><strong>{c.total}</strong> Grants with Alerts</p>
+              <p><strong>{c.over}%</strong> over 30 days</p>
+              <ul>
+                {c.items.map((i) => {
+                  const n = c.countOf(i);
+                  return (
                     <li key={i}>
-                      {i}: <strong>{count(i)}</strong>
+                      {/* AB#ST-004, criterion 3: a sub-count opens My Assigned Grants filtered to its alert. */}
+                      <a href={alertHref(i)}>{i}: <strong>{n}</strong></a>
                       {/* AB#ST-005, criteria 1-3: trend figure when the earlier count is known. */}
                       {earlierCounts && earlierCounts[i] !== undefined && (
-                        <MetricTrendLine today={count(i)} earlier={earlierCounts[i]} days={tileTrendDays(i)} />
+                        <MetricTrendLine today={n} earlier={earlierCounts[i]} days={tileTrendDays(i)} />
                       )}
                     </li>
-                  ))}
-                </ul>
-              </section>
-            );
-          })}
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
         </aside>
       </div>
     </main>
