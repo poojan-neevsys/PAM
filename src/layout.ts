@@ -30,6 +30,8 @@ export const PAYMENT_APPROVAL_GROUP = 'FEATURE_MPA'; // AB#ST-002, criteria 2-3:
 export const MANAGEMENT_GROUPS: string[] = ['ALL_USERS'];
 // AB#ST-001, criterion 1 (FR-MGT-01): Alert Metrics is listed in Management only for OGM Tech users (the group of the route policy).
 export const OGM_TECH_GROUP = 'OGM_TECH_USERS';
+// AB#ST-002, criterion 1 (FR-MGT-02): User Metrics is for administrators only. The groups allowed to see it (route policy in server.ts).
+export const USER_METRICS_GROUPS: string[] = ['ADMINISTRATORS'];
 
 export interface NavContext {
   path: string; // request path, used to highlight the selected page (AB#ST-002, criterion 4)
@@ -59,7 +61,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
     if (q.has('recipient')) return 'recipients';
     return 'contacts';
   }
-  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics'].includes(path)) return 'management';
+  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/user-metrics'].includes(path)) return 'management';
   return undefined;
 }
 
@@ -151,6 +153,10 @@ export function topNav(fallbackPath: string): string {
   // AB#ST-001, criterion 1 (FR-MGT-01): Alert Metrics has its own OGM Tech check, independent of the general Management items.
   if (groups.has(OGM_TECH_GROUP)) {
     managementItems.push({ href: '/alert-metrics', label: 'Alert Metrics', on: p === '/alert-metrics' });
+  }
+  // AB#ST-002, criterion 1 (FR-MGT-02): User Metrics for administrators only.
+  if (USER_METRICS_GROUPS.some((g) => groups.has(g))) {
+    managementItems.push({ href: '/user-metrics', label: 'User Metrics', on: p === '/user-metrics' });
   }
   if (managementItems.length > 0) parts.push(navMenu('Management', managementItems));
   if (ctx.userName !== '') {

@@ -109,8 +109,9 @@ function ensureLoginSchema(db: DatabaseSync): void {
   )`);
 }
 
-const EVENT_LABELS: Record<string, string> = { sign_in: 'Sign in', sign_out: 'Sign out' };
-const RESULT_LABELS: Record<string, string> = { success: 'Success', failed: 'Failed', no_access: 'No access' };
+// AB#ST-002, criterion 2 (FR-MGT-06): the labels of the User Logins grid, shared with the User Metrics grid.
+export const EVENT_LABELS: Record<string, string> = { sign_in: 'Sign in', sign_out: 'Sign out' };
+export const RESULT_LABELS: Record<string, string> = { success: 'Success', failed: 'Failed', no_access: 'No access' };
 
 // AC3 (FR-MGT-06): the User Logins grid, newest first, built from the rows of pam_login_event. Every value is escaped.
 export function userLoginsPage(rows: SignInEventRow[]): string {
