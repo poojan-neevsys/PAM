@@ -770,6 +770,7 @@ export class ContactStore {
   }
 
   // AB#ST-022, FR-FLT-04, criteria 5: removes one of the user's saved filters. Returns false when none matches.
+  // AB#ST-027, criterion 2 (PERM-12): the id alone is not enough; a filter saved by another user is never matched (so 404).
   deleteSavedFilter(userEmail: string, id: number): boolean {
     const result = this.db
       .prepare('DELETE FROM PAM_USER_SAVED_FILTER WHERE ID = ? AND USER_EMAIL = ?')
