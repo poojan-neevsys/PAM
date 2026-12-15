@@ -661,6 +661,15 @@ export function ContactsByGrant({
       {((detail && selected) || saveOpen) && (
         <SaveFilterForm returnTo={`${basePath}${filterQuery}`} notice={filterNotice} />
       )}
+      {/* ST-011, ST-011-AC1 (FR-GRT-04): "Edit Assignment" above the grid is always offered on the Grants page. It opens the
+          assignment editor (FR-ASG-01) for the selected grant; the editor route itself enforces pam.feature.assignmentEdit
+          (FR-ASG-00) and the MGM rule. With no grant selected, the action stays visible and asks the user to select one. */}
+      <p>
+        <a id="grid-edit-assignment" href={selected ? `/grants/${selected.id}/edit-assignment` : `/grants${filterQuery}`}>
+          Edit Assignment
+        </a>
+        {!selected && <> Select a grant in the grid to edit its assignment.</>}
+      </p>
       <GrantsGrid
         caption="Grants that are not closed"
         grants={shown}
