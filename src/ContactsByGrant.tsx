@@ -9,7 +9,8 @@ import { NoItemsMessage, Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from './gridColumns';
 import { AlertBadges } from './PaymentRequestsQueue';
-import { AlertCards } from './PaymentRequestDetail';
+import { AlertCards, PaymentRequestAlertCards } from './PaymentRequestDetail';
+import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
 import { GrantMetricTiles } from './GrantMetricTiles';
 import type { GrantMetricTileData } from './grantMetricTiles';
 
@@ -47,6 +48,8 @@ export interface ContactsByGrantProps {
   alertsByGrant?: Map<number, string[]>;
   // AB#ST-004, criterion 2 (BR-ALR-03): the active alerts of the selected grant, shown as alert cards on Grant Detail.
   selectedAlerts?: string[];
+  // AB#ST-015, criterion 1 (FR-GDP-04): the payment request alert cards of the selected grant (Grant Detail only).
+  paymentRequestAlerts?: PaymentRequestAlertCardItem[];
   // AB#ST-008, criteria 1-2 (FR-GRT-01): the metric tiles of the Grants page; not shown when not given.
   metricTiles?: GrantMetricTileData;
   // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tab shown (Grant Information when not given).
@@ -800,6 +803,7 @@ export function ContactsByGrant({
   assignmentsByGrant = new Map<number, Assignment[]>(),
   alertsByGrant = new Map<number, string[]>(),
   selectedAlerts = [],
+  paymentRequestAlerts = [],
   saveOpen = false,
   metricTiles,
   tab = 'info',
@@ -820,6 +824,12 @@ export function ContactsByGrant({
     return (
       <main>
         <GrantDetailHeader grant={selected} />
+        {/* AB#ST-015, criterion 1 (FR-GDP-04): payment request alert cards at the top of Grant Detail. */}
+        {paymentRequestAlerts.length > 0 && (
+          <div id="grant-payment-request-alerts">
+            <PaymentRequestAlertCards items={paymentRequestAlerts} />
+          </div>
+        )}
         <GrantDetailTabs grantId={selected.id} tab={tab} query={tabQuery} />
         <GrantDetailTabPanel tab={tab} assignments={assignments} selectedUpdatedAt={selectedUpdatedAt} />
       </main>
@@ -829,6 +839,12 @@ export function ContactsByGrant({
     <main>
       {/* AB#ST-012, FR-GDP-01: Grant Detail titles the page with the FAIN and shows the header actions. */}
       {detail && selected ? <GrantDetailHeader grant={selected} /> : <h1>Contacts - By Grant</h1>}
+      {/* AB#ST-015, criterion 1 (FR-GDP-04): payment request alert cards at the top of Grant Detail. */}
+      {detail && selected && paymentRequestAlerts.length > 0 && (
+        <div id="grant-payment-request-alerts">
+          <PaymentRequestAlertCards items={paymentRequestAlerts} />
+        </div>
+      )}
       {/* AB#ST-013, criterion 1 (FR-GDP-02): Grant Information (default), Contacts and History tabs on Grant Detail. */}
       {detail && selected && <GrantDetailTabs grantId={selected.id} tab={tab} query={tabQuery} />}
       {/* AB#ST-014, criteria 1-2 (FR-GDP-03): the Grant Summary card on the Grant Information tab of Grant Detail. */}
