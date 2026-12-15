@@ -367,7 +367,9 @@ interface PaaActiveRow {
   status: string;
 }
 
-export function paaActive45Candidates(rows: readonly PaaActiveRow[], today: string): AlertCandidate[] {
+// AB#ST-025 / AB#ST-026: the open PAA rows whose days since Date Received (Eastern run day) fall in [minDays, maxDays) (maxDays
+// omitted = no upper bound). One candidate per application number.
+function paaActiveCandidates(rows: readonly PaaActiveRow[], today: string, minDays: number, maxDays?: number): AlertCandidate[] {
   // The Eastern run day must be a real calendar day; otherwise no day count can be trusted and no alert is raised.
   const todayDay = isoDay(today);
   if (todayDay === '') return [];
@@ -381,10 +383,23 @@ export function paaActive45Candidates(rows: readonly PaaActiveRow[], today: stri
     // daysSinceReceived gives null for an invalid Date Received (not a real calendar day); a null or non-finite count is never alerted.
     const days = daysSinceReceived(String(r.dateReceived ?? ''), todayDate);
     if (days === null || !Number.isFinite(days)) continue;
-    if (days < PAA_ACTIVE_MIN_DAYS || days >= PAA_ACTIVE_MAX_DAYS) continue;
+    if (days < minDays) continue;
+    if (maxDays !== undefined && days >= maxDays) continue;
     out.set(app, { subjectKey: app, grantFain: r.fain });
   }
   return [...out.values()];
+}
+
+export function paaActive45Candidates(rows: readonly PaaActiveRow[], today: string): AlertCandidate[] {
+  return paaActiveCandidates(rows, today, PAA_ACTIVE_MIN_DAYS, PAA_ACTIVE_MAX_DAYS);
+}
+
+// AB#ST-026, BR-ALR-45 (criterion 1): PAA Active 1+ Year. A Post-Award Amendment that is not complete, on a grant that is not
+// CLOSED, whose days since Date Received (Eastern day of the run) are 365 or more. Same day rules as PAA Active 45+ Days.
+const PAA_ACTIVE_1YR_MIN_DAYS = 365;
+
+export function paaActive1YearCandidates(rows: readonly PaaActiveRow[], today: string): AlertCandidate[] {
+  return paaActiveCandidates(rows, today, PAA_ACTIVE_1YR_MIN_DAYS);
 }
 
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
@@ -489,6 +504,24 @@ export const ALERT_RULES: readonly AlertRule[] = [
     subjectKind: 'APPLICATION',
     evaluate: (db, now = new Date()) =>
       paaActive45Candidates(
+        selectAll<PaaActiveRow>(
+          db,
+          `SELECT p.application_number AS applicationNumber, g.fain AS fain, p.date_received AS dateReceived, p.status AS status
+           FROM grant_paa p JOIN grant_record g ON g.id = p.grant_id
+           WHERE UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
+           ORDER BY p.application_number`
+        ),
+        zonedDate(now)
+      ),
+  },
+  // AB#ST-026, criterion 1 (BR-ALR-45): PAA Active 1+ Year on a Post-Award Amendment (see paaActive1YearCandidates). Stored on the
+  // application number, like PAA_ACTIVE_45.
+  {
+    code: 'PAA_ACTIVE_1YR',
+    name: 'Active 1+ Year',
+    subjectKind: 'APPLICATION',
+    evaluate: (db, now = new Date()) =>
+      paaActive1YearCandidates(
         selectAll<PaaActiveRow>(
           db,
           `SELECT p.application_number AS applicationNumber, g.fain AS fain, p.date_received AS dateReceived, p.status AS status
