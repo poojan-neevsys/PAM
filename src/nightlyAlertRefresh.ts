@@ -3,6 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 // AB#ST-012 (FR-ALR-01, PF-09): the nightly alert refresh. After the nightly load every alert is recalculated, the
 // active alerts are stored in GMPA_ALERT (one row per alert on a grant, document number, SF-425 report, application or
 // recipient), and each alert raised or cleared by the run is recorded in GMPA_ALERT_EVENT.
+// AB#ST-013, criterion 1: payment request alerts (BR-MPA-70) are not part of this refresh; they are calculated live from
+// the due time and status (paymentRequestAlerts.ts, contactStore.ts).
 // Assumption: the BR-ALR rule text and GMPA_METRIC are not in the repository, so the alert types below are demo rules
 // over grant_record, grant_assignment, grant_pms_fco_line (documents and SF-425 reports), grant_paa and grant_ncc
 // (applications). There is no SF-425 table, so an SF-425 report is identified by its grant (FAIN) and fiscal year on

@@ -56,6 +56,8 @@ export const OPEN_QUESTION_D009 =
   'D-009: payment request due exactly at now. BR-MPA-03 says overdue; BR-MPA-70 uses due < now. Business decision needed.';
 
 // AB#ST-025, criterion 1-5 (BR-MPA-70): tags of one payment request.
+// AB#ST-013, criterion 1 (FR-ALR-02): calculated live. The caller passes the status, decision and due time as stored now
+// and the current time (`now`); nothing is read from the nightly alert refresh (GMPA_ALERT), which covers grant alerts only.
 // - Decided requests (decision recorded, or a decided status) get no tags.
 // - Needs Routing is tagged when the status is Needs Routing.
 // - One time-based tag, from the literal BR-MPA-70 comparisons: Overdue when due < now; Due Soon when
