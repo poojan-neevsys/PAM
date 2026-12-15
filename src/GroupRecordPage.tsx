@@ -125,6 +125,17 @@ export function GroupRecordPage({
           checked={columnPicker?.checked}
           error={columnPicker?.error}
         />
+        {/* AB#ST-025, criteria 1-4 (FR-EXP-01, FR-GEN-09): the Export icon downloads the related grants that match the filters. */}
+        <p>
+          <a
+            id="grid-export"
+            href={`/grants/export${queryFor(filters, undefined, { ...base, record: pagePath.slice(1) }, keyword)}`}
+            aria-label="Export related grants to Excel"
+            title="Export to Excel"
+          >
+            <span aria-hidden="true">&#x2B07;</span> Export
+          </a>
+        </p>
         {selected && (
           <AssignmentsPanel
             selected={selected}

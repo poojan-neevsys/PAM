@@ -280,6 +280,28 @@ function listOf(values: string[] | undefined, joined: string): string[] {
   return values ?? (joined.trim() === '' ? [] : [joined]);
 }
 
+// AB#ST-025, criteria 1-2 (FR-EXP-01): the rows for export, with the header and the values the screen shows (the same text).
+export function queueExportTable(rows: PaymentQueueRow[], archive: boolean): string[][] {
+  const headers = archive ? ARCHIVE_COLUMNS : BASE_COLUMNS;
+  return [
+    headers.map((c) => c.label),
+    ...rows.map((r) => {
+      const base = [
+        String(r.requestNumber),
+        paymentRequestAlertList(r).join(', '),
+        listOf(r.fainValues, r.fain).join(', '),
+        listOf(r.recipientValues, r.recipient).join(', '),
+        formatEtDateTime(String(r.receivedDate)),
+        formatEtDateTime(String(r.dueDate)),
+        String(r.owners),
+      ];
+      return archive
+        ? [...base, String(r.decision), String(r.decisionBy), formatEtDateTime(String(r.decisionOn))]
+        : base;
+    }),
+  ];
+}
+
 export function PaymentRequestsQueue({
   rows, tab, filters, nowMs, page = 1, pageSize, sort, dir = 'asc', requestId,
 }: {
@@ -306,6 +328,9 @@ export function PaymentRequestsQueue({
   const tabLabel = QUEUE_TABS.find((t) => t.key === tab)?.label ?? '';
   // AB#ST-014, criteria 1-2: the current sort as an "order" parameter (kept by the filters, the header links and the pager).
   const order = sort === undefined ? undefined : `${sort}:${dir === 'desc' ? 'desc' : 'asc'}`;
+  // AB#ST-025, criterion 1: the export downloads the tab's rows after the current filters and sort (the same query as the screen).
+  const exportParams = queueParams(tab, filters);
+  if (order !== undefined) exportParams.set('order', order);
   return (
     <main>
       <h1>Payment Requests Queue</h1>
@@ -350,6 +375,15 @@ export function PaymentRequestsQueue({
         {/* AB#ST-016, criterion 1: Refresh reloads the queue at its current URL, so the applied filters stay applied. */}
         <a id="pr-refresh" href={queueHref(tab, filters, undefined, undefined, order, requestId)}>
           <span aria-hidden="true">&#x27F3;</span> Refresh
+        </a>{' '}
+        {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the rows that match the tab, filters and sort. */}
+        <a
+          id="pr-export"
+          href={`/payment-requests/export?${exportParams.toString()}`}
+          aria-label="Export payment requests to Excel"
+          title="Export to Excel"
+        >
+          <span aria-hidden="true">&#x2B07;</span> Export
         </a>
       </form>
       <div className="table-scroll" id="pr-list">
