@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { EMAIL_PATTERN } from './contactStore';
+import { EMAIL_PATTERN, EVENT_TYPE_INBOX_CREATED, EVENT_TYPE_INBOX_MODIFIED } from './contactStore';
 
 // AB#ST-031 (BR-MPA-80): Payment Review Inboxes per grant program.
 // One row per grant program and email; ID = grant program key + "###" + email. Removing sets the row inactive
@@ -84,6 +84,21 @@ function ensureSchema(db: DatabaseSync): void {
     actor_email TEXT NOT NULL,
     changed_at TEXT NOT NULL
   )`);
+  // AB#ST-011, criterion 1 (AC4): the grant event history (the table ContactStore uses, same columns).
+  db.exec(`CREATE TABLE IF NOT EXISTS event_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    record_type TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    event_type_id INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    user_name TEXT NOT NULL DEFAULT 'System',
+    field TEXT NOT NULL DEFAULT '',
+    old_value TEXT NOT NULL DEFAULT '',
+    new_value TEXT NOT NULL DEFAULT '',
+    comment TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    email_id INTEGER NOT NULL DEFAULT 0
+  )`);
 }
 
 // Runs work in one immediate transaction; the database file is opened and closed here.
@@ -105,10 +120,31 @@ function inTransaction<T>(dbPath: string, work: (db: DatabaseSync) => T): T {
   }
 }
 
-function logChange(db: DatabaseSync, id: string, action: string, actor: InboxActor, now: Date): void {
+// Logs one inbox change: the inbox log, and a created or modified event in the grant program event history (AB#ST-011,
+// criterion 1 / AC4). The event records who (user), when (created_at) and what changed (field Email, old and new value).
+// 'Added' is a created event; 'Re-added' and 'Removed' are modified events.
+function logChange(db: DatabaseSync, grantProgram: string, email: string, action: string, actor: InboxActor, now: Date): void {
+  const id = inboxId(grantProgram, email);
   db.prepare(
     'INSERT INTO payment_review_inbox_log (inbox_id, action, actor_name, actor_email, changed_at) VALUES (?, ?, ?, ?, ?)'
   ).run(id, action, actor.name, actor.email, now.toISOString());
+  const created = action === 'Added';
+  const removed = action === 'Removed';
+  const user = actor.name.trim() || actor.email.trim() || 'System';
+  db.prepare(
+    'INSERT INTO event_log (record_type, record_id, event_type_id, event_type, user_name, field, old_value, new_value, comment, created_at, email_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)'
+  ).run(
+    'grantProgram',
+    grantProgram,
+    created ? EVENT_TYPE_INBOX_CREATED : EVENT_TYPE_INBOX_MODIFIED,
+    created ? 'Payment Review Inbox Created' : 'Payment Review Inbox Modified',
+    user,
+    'Email',
+    removed ? email : '',
+    removed ? '' : email,
+    action,
+    now.toISOString()
+  );
 }
 
 // AB#ST-031, criterion 1 (BR-MPA-80): the active inboxes, in grant program and email order.
@@ -235,16 +271,14 @@ export function saveGrantProgramInboxes(
 
   const today = now.toISOString().slice(0, 10);
   return inTransaction<InboxChangeResult>(dbPath, (db): InboxChangeResult => {
-    const activeIds = (
-      db.prepare('SELECT id FROM payment_review_inbox WHERE grant_program = ? AND active = 1').all(program) as unknown as {
-        id: string;
-      }[]
-    ).map((r) => r.id);
+    const activeRows = db
+      .prepare('SELECT id, email FROM payment_review_inbox WHERE grant_program = ? AND active = 1')
+      .all(program) as unknown as { id: string; email: string }[];
     if (mode === 'add') {
       if (!eligibleGrantPrograms(db).includes(program)) {
         return { ok: false, errors: { grantProgram: 'Choose a grant program that has no active inbox.' } };
       }
-    } else if (activeIds.length === 0) {
+    } else if (activeRows.length === 0) {
       return { ok: false, errors: { form: 'This grant program has no active inbox to update.' } };
     }
 
@@ -259,19 +293,19 @@ export function saveGrantProgramInboxes(
       if (row) {
         // AB#ST-008, criterion 2: a previously removed address is re-activated, not added a second time.
         db.prepare("UPDATE payment_review_inbox SET active = 1, start_date = ?, end_date = '' WHERE id = ?").run(today, id);
-        logChange(db, id, 'Re-added', actor, now);
+        logChange(db, program, email, 'Re-added', actor, now);
       } else {
         db.prepare(
           "INSERT INTO payment_review_inbox (id, grant_program, email, active, start_date, end_date) VALUES (?, ?, ?, 1, ?, '')"
         ).run(id, program, email, today);
-        logChange(db, id, 'Added', actor, now);
+        logChange(db, program, email, 'Added', actor, now);
       }
     }
     // AB#ST-008, criterion 3 (BR-MPA-12): an address no longer submitted is set inactive and logged.
-    for (const id of activeIds) {
-      if (keep.has(id)) continue;
-      db.prepare('UPDATE payment_review_inbox SET active = 0 WHERE id = ?').run(id);
-      logChange(db, id, 'Removed', actor, now);
+    for (const row of activeRows) {
+      if (keep.has(row.id)) continue;
+      db.prepare('UPDATE payment_review_inbox SET active = 0 WHERE id = ?').run(row.id);
+      logChange(db, program, row.email, 'Removed', actor, now);
     }
     return { ok: true };
   });
@@ -288,12 +322,12 @@ export function removePaymentReviewInbox(
   const key = id.trim();
   if (key === '') return { ok: false, errors: { form: 'Choose an inbox to remove.' } };
   return inTransaction<InboxChangeResult>(dbPath, (db) => {
-    const row = db.prepare('SELECT active FROM payment_review_inbox WHERE id = ?').get(key) as unknown as
-      | { active: number }
+    const row = db.prepare('SELECT active, grant_program AS grantProgram, email FROM payment_review_inbox WHERE id = ?').get(key) as
+      | unknown as { active: number; grantProgram: string; email: string }
       | undefined;
     if (!row || Number(row.active) !== 1) return { ok: false, errors: { form: 'The inbox is not active.' } };
     db.prepare('UPDATE payment_review_inbox SET active = 0 WHERE id = ?').run(key);
-    logChange(db, key, 'Removed', actor, now);
+    logChange(db, row.grantProgram, row.email, 'Removed', actor, now);
     return { ok: true };
   });
 }
