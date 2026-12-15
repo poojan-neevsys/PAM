@@ -1,0 +1,52 @@
+// AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles of the Grants page.
+import { TREND_DAYS_DEFAULT } from './metricTrends';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// One active alert of one grant; `since` is the day it became active (yyyy-mm-dd), empty when unknown.
+export interface GrantAlertRow {
+  grantId: number;
+  alert: string;
+  since: string;
+}
+
+// AB#ST-008, criterion 1 (FR-GRT-01): the four alert tiles, in order. Each tile counts the grants with any alert of its family.
+// Assumption: the alert names are those used by the Home alert cards (Home.tsx METRIC_CARDS); the Assignments names are assumed.
+export const GRANT_ALERT_TILES: { key: string; label: string; alerts: readonly string[] }[] = [
+  { key: 'assignment', label: 'Grants with Assignment Alerts', alerts: ['No GMS', 'No GMO'] },
+  { key: 'drawdown', label: 'Grants with Drawdown Alerts', alerts: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days'] },
+  { key: 'sf425', label: 'Grants with SF-425 Alerts', alerts: ['SF-425 Delinquent'] },
+  { key: 'uei', label: 'Grants with UEI Alerts', alerts: ['UEI Exp 120 Days', 'UEI Expired'] },
+];
+
+export interface GrantAlertTile {
+  key: string;
+  label: string;
+  // Grants with an alert of the family now.
+  today: number;
+  // Grants with an alert of the family that had already become active 30 days ago (FR-GEN-05 trend).
+  earlier: number;
+}
+
+export interface GrantMetricTileData {
+  // Total Active Grants: the grants of the Grants page (not closed), independent of the grid filters.
+  total: number;
+  alerts: GrantAlertTile[];
+}
+
+// AB#ST-008, criterion 2 (FR-GEN-05): the 30-day trend of an alert tile. Assumption: only the active alerts and their start days
+// are stored, so an alert counts as it was 30 days ago when it had become active on or before that day (alerts already cleared
+// before now are not recoverable); an alert with no known start day counts only now.
+export function grantMetricTiles(grantIds: readonly number[], alertRows: readonly GrantAlertRow[], now: Date = new Date()): GrantMetricTileData {
+  const ids = new Set(grantIds);
+  const cutoffMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - TREND_DAYS_DEFAULT * DAY_MS;
+  const cutoff = new Date(cutoffMs).toISOString().slice(0, 10);
+  const rows = alertRows.filter((r) => ids.has(r.grantId));
+  const alerts = GRANT_ALERT_TILES.map((t): GrantAlertTile => {
+    const mine = rows.filter((r) => t.alerts.includes(r.alert));
+    const today = new Set(mine.map((r) => r.grantId)).size;
+    const earlier = new Set(mine.filter((r) => r.since !== '' && r.since <= cutoff).map((r) => r.grantId)).size;
+    return { key: t.key, label: t.label, today, earlier };
+  });
+  return { total: ids.size, alerts };
+}

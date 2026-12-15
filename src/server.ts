@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
 import { ContactsByGrant, gridCellText, matchesGrantKeyword, queryFor, savedFilterQuery } from './ContactsByGrant';
+import { grantMetricTiles } from './grantMetricTiles';
 import { SavedFiltersPage } from './SavedFilters';
 import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridColumnKeysFor, gridIdForPath, parseGridColumnKeys, pickerChecked } from './gridColumns';
 import { buildXlsx, dateOrText, exportFileName, readExportMaxRows } from './xlsxExport';
@@ -1816,6 +1817,8 @@ export function createServer(
             filterNotice,
             // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
             assignmentsByGrant: store.listAssignmentsByGrant(),
+            // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles count every not-closed grant (not the grid filters).
+            metricTiles: grantMetricTiles(store.listGrants({}).map((g) => g.id), store.listActiveGrantAlerts()),
           })
         );
         return send(200, htmlPage('Contacts By Grant', page, '/grants'));
