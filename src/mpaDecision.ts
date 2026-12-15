@@ -221,6 +221,8 @@ interface DecisionOutboxPayload {
   templateType: string;
   testMode: boolean;
   sentAt: string;
+  // AB#ST-009, criterion 1: the signed-in user whose action sent the email (written as the user of the "Sent Email" event).
+  actor?: string;
   mail: { from: { name: string; email: string }; to: string[]; cc: string[]; subject: string; text: string };
 }
 
@@ -370,7 +372,8 @@ function decisionOutboxPayload(
   requestRef: string,
   email: OutgoingEmail,
   testMode: boolean,
-  nowIso: string
+  nowIso: string,
+  actor: string
 ): DecisionOutboxPayload {
   return {
     decisionRequestId: requestId,
@@ -387,6 +390,7 @@ function decisionOutboxPayload(
     templateType: DECISION_TEMPLATE_TYPE,
     testMode,
     sentAt: nowIso,
+    actor,
     mail: { from: email.from, to: email.to, cc: email.cc, subject: email.subject, text: email.text },
   };
 }
@@ -832,7 +836,7 @@ export async function recordPaymentRequestDecision(
       if (email) {
         const queued = db
           .prepare("INSERT INTO pam_email_outbox (payload, state, created_at) VALUES (?, 'pending', ?)")
-          .run(JSON.stringify(decisionOutboxPayload(requestId, requestRef, email, routingSettings.testMode, nowIso)), nowIso);
+          .run(JSON.stringify(decisionOutboxPayload(requestId, requestRef, email, routingSettings.testMode, nowIso, user)), nowIso);
         outboxRowId = Number(queued.lastInsertRowid);
       }
       db.exec('COMMIT');
@@ -1250,7 +1254,7 @@ export async function recordPaymentRequestUpdate(
           const queued = db
             .prepare("INSERT INTO pam_email_outbox (payload, state, created_at) VALUES (?, 'pending', ?)")
             .run(
-              JSON.stringify(decisionOutboxPayload(requestId, requestRef, returnEmail.email, returnEmail.testMode, nowIso)),
+              JSON.stringify(decisionOutboxPayload(requestId, requestRef, returnEmail.email, returnEmail.testMode, nowIso, user)),
               nowIso
             );
           outboxRowId = Number(queued.lastInsertRowid);

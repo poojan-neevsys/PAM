@@ -333,7 +333,8 @@ export function recordPaymentRequestReply(
 
 // ST-012 (Emails tab, AC4): the routing emails that were sent are logged against the payment request. Runs after
 // the emails were sent; the log is written with its own store handle.
-function logRoutingEmails(dbPath: string, requestId: number, emails: OutgoingEmail[], testMode: boolean): void {
+// AB#ST-009, criterion 1: each logged email is also a history event of the request, with the acting user ("System" for intake).
+function logRoutingEmails(dbPath: string, requestId: number, emails: OutgoingEmail[], testMode: boolean, actor: string = 'System'): void {
   if (emails.length === 0) return;
   const store = new ContactStore(dbPath);
   try {
@@ -347,7 +348,7 @@ function logRoutingEmails(dbPath: string, requestId: number, emails: OutgoingEma
         body: e.text,
         templateType: e.subject.startsWith('[Action Required]') ? 'Unable to Process Payment Request' : 'Payment Request Assignment',
         testMode,
-      });
+      }, actor);
     }
   } finally {
     store.close();
@@ -882,7 +883,9 @@ export async function rerouteMpaPaymentRequest(
           db,
           requestId,
           ownerOverride === null ? input : { ...input, owners: ownerOverride },
-          routingSettings
+          routingSettings,
+          new Date(),
+          actor
         );
       });
       db.exec('COMMIT');
@@ -896,6 +899,6 @@ export async function rerouteMpaPaymentRequest(
     db.close();
   }
   await sendRoutingEmails(emails, mailer);
-  logRoutingEmails(dbPath, requestId, emails, routingSettings.testMode);
+  logRoutingEmails(dbPath, requestId, emails, routingSettings.testMode, actor);
   return outcome;
 }

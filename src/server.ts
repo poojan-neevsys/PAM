@@ -3445,11 +3445,13 @@ export function createServer(
         if (step === '4') {
           // Upstream writeback (pam.feature.upstreamWriteback) is off: no upstream call is made on save.
           if (state.existing) {
-            const r = store.associateExistingContact(state.name, state.email, state.grants);
+            // AB#ST-009, criterion 1: the history row records the signed-in user.
+            const r = store.associateExistingContact(state.name, state.email, state.grants, currentUser(req)?.name ?? '');
             if (r === 'notPam') return wrap({ step: 1, state, notice: POP_11_MESSAGE });
             if (r === 'invalid') return wrap({ step: 4, state, grantChoices: choicesFor(), errors: { grants: 'Choose at least one valid grant.' } }, 400);
           } else {
-            const r = store.addRecipientContact(input(), state.grants);
+            // AB#ST-009, criterion 1: the history row records the signed-in user.
+            const r = store.addRecipientContact(input(), state.grants, currentUser(req)?.name ?? '');
             if (!r.ok) {
               if (r.errors.grants) return wrap({ step: 4, state, grantChoices: choicesFor(), errors: r.errors }, 400);
               return wrap({ step: 2, state, errors: r.errors }, 400);
@@ -3543,7 +3545,8 @@ export function createServer(
               roles: [...current.roles],
               organization: current.organization as string | undefined,
             };
-        const r = store.updateRecipientContact(name, email, input);
+        // AB#ST-009, criterion 1: the history rows record the signed-in user.
+        const r = store.updateRecipientContact(name, email, input, currentUser(req)?.name ?? '');
         if (!r.ok) {
           if (r.notFound) return send(404, 'Not found');
           return page({ contact: { ...current, ...input, organization: input.organization ?? current.organization, roles: current.pamCreated ? input.roles : current.roles, name: current.pamCreated ? input.name : current.name }, errors: r.errors }, 400);
@@ -3831,7 +3834,8 @@ export function createServer(
         const choiceErrors = validateAssignmentChoices(edits);
         if (Object.keys(choiceErrors).length > 0) return show(choiceErrors, false, 400, redisplay);
         // The chosen action is validated only; saving keeps the existing behaviour (submitted values are stored).
-        const errors = store.updateGrantorAssignments(grant.id, edits.map(({ action: _a, ...rest }) => rest));
+        // AB#ST-009, criterion 1: the history rows record the signed-in user.
+        const errors = store.updateGrantorAssignments(grant.id, edits.map(({ action: _a, ...rest }) => rest), currentUser(req)?.name ?? '');
         if (errors) return show(errors, false, 400, redisplay);
         // ST-016 AC1: with the writeback switch on, retry a failing upstream call, log it, and do not report success.
         if (isUpstreamWritebackEnabled()) {
@@ -3877,8 +3881,10 @@ export function createServer(
           return send(400, render(store, { mode: id ? 'edit' : 'add', selectedId: id, error }));
         }
         // ST-001 AC2: contact is saved to the PAM database.
-        if (id === undefined) store.add(input);
-        else if (!store.update(id, input)) return send(404, 'Not found');
+        // AB#ST-009, criterion 1: the contact history row records the signed-in user.
+        const actorName = currentUser(req)?.name ?? '';
+        if (id === undefined) store.add(input, actorName);
+        else if (!store.update(id, input, actorName)) return send(404, 'Not found');
         return send(303, '', { Location: '/' });
       }
 

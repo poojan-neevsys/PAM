@@ -723,7 +723,9 @@ export function routePaymentRequest(
   requestId: number,
   input: RoutingInput,
   settings: MpaRoutingSettings,
-  now: Date = new Date()
+  now: Date = new Date(),
+  // AB#ST-009, criterion 1: the user who routed the request (Update Routing); "System" for the automatic intake routing.
+  actor: string = 'System'
 ): RoutingOutcome {
   if (settings.noReplyAddress === '') throw new Error('MPA no-reply address is not configured.');
   const row = db
@@ -816,12 +818,12 @@ export function routePaymentRequest(
     return { status: 'Needs Routing', recipients: [], emails };
   }
 
-  // ST-012 criterion 5: routing is an automation step, so its actor is stored as "System".
+  // ST-012 criterion 5 / AB#ST-009, criterion 1: the routing is stored with its actor ("System" for automatic routing).
   db.prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR) VALUES (?, ?, ?, ?)').run(
     requestId,
     'Request is Routed',
     nowIso,
-    'System'
+    actor.trim() || 'System'
   );
 
   const recipients = selectAssignmentRecipients(
