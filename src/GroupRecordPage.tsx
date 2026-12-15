@@ -3,6 +3,7 @@ import { AssignmentsPanel, GridColumnsPicker, GrantFilterForm, GrantsGrid, query
 import { EMPTY_VALUE } from './emptyValue';
 import { Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
+import { AlertBadges } from './PaymentRequestsQueue';
 
 export interface GroupRecordPageProps {
   // Record type shown in the heading, e.g. "Grant Program".
@@ -123,6 +124,7 @@ export function GroupRecordPage({
           portfolios={portfolios}
           assignmentsByGrant={assignmentsByGrant}
           alertsByGrant={alertsByGrant}
+          renderAlerts={(alerts) => <AlertBadges alerts={alerts} />}
         />
         {/* AB#ST-013, FR-GRID-03: paging controls and the count of the related grants. */}
         {paging && <Pager idPrefix="related" label="Related grants pages" total={grants.length} {...paging} />}
