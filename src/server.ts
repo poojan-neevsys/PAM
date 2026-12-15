@@ -21,6 +21,8 @@ import { parseRecipientGridTab, recipientGridRows } from './recipientGrid';
 import type { RecipientGridFilters, RecipientGridTab } from './recipientGrid';
 import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
+import { AlertMetricsPage } from './AlertMetricsPage';
+import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
 import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from './assignmentAlerts';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab } from './assignmentAlerts';
@@ -74,7 +76,7 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, PAM_CSS, setDataFreshnessSource, setNavContextSource } from './layout';
+import { htmlPage, homeShell, contactsShell, OGM_TECH_GROUP, PAM_CSS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
@@ -338,6 +340,8 @@ function allowedGroups(method: string, pathname: string, search = ''): string[] 
   // The page itself (no query string) keeps its PERM-01 policy (FEATURE_MPA); any query on it is a grid action.
   if (isRead && pathname === '/payment-requests/export') return ['ALL_USERS'];
   if (isRead && pathname === '/payment-requests') return search === '' ? ['FEATURE_MPA'] : ['ALL_USERS'];
+  // AB#ST-001 (FR-MGT-01, criterion 1): Alert Metrics is shown only to OGM Tech users (not ALL_USERS).
+  if (isRead && pathname === '/alert-metrics') return [OGM_TECH_GROUP];
   // ST-012: Payment Request Detail belongs to FEATURE_MPA as well.
   if ((method === 'GET' || method === 'HEAD') && PAYMENT_REQUEST_DETAIL_PATH.test(pathname)) return ['FEATURE_MPA'];
   if ((method === 'GET' || method === 'HEAD') && ALL_USERS_PAGES.some((p) => p.test(pathname))) {
@@ -2501,6 +2505,30 @@ export function createServer(
           createElement(ContactsByContact, { result, filters, scope, paging })
         );
         return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
+      }
+
+      // AB#ST-001 (FR-MGT-01, criteria 1-3): Alert Metrics (read-only, ALL_USERS; see ALL_USERS_PAGES). The daily count of every
+      // alert type over the 6-month window, with a grid filtered by Date, Category and Sub-Category and searched by Category or Sub-Category.
+      if (req.method === 'GET' && url.pathname === '/alert-metrics') {
+        const range = alertMetricRange();
+        const filters = alertMetricFiltersFrom(url.searchParams);
+        const allRows = readAlertMetricRows(store.path, range);
+        const rows = filterAlertMetricRows(allRows, filters);
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const page = renderToStaticMarkup(
+          createElement(AlertMetricsPage, {
+            rows: rows.slice(paging.win.start, paging.win.end),
+            total: rows.length,
+            filters,
+            options: alertMetricOptions(allRows),
+            // AB#ST-001, criterion 1: the chart has a line for every alert type, including those with no rows in the window.
+            series: alertMetricSeries(allRows, range.days, alertMetricTypeNames()),
+            days: range.days,
+            paging,
+            path: url.pathname,
+          })
+        );
+        return send(200, htmlPage('Alert Metrics', page, '/alert-metrics'));
       }
 
       // AB#ST-028, criterion 1 (PERM-25): Reports (read-only). Every SF-425 report of every grant is listed, with no
