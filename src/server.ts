@@ -34,6 +34,9 @@ import type { DrawdownAlertFilters, DrawdownTab } from './drawdownAlerts';
 import { AmendmentAlertsReport } from './AmendmentAlertsReport';
 import { PAA_ALERT_TYPES, PAA_DEFAULT_SUBSTATUS, PAA_SUBSTATUSES, amendmentAlertRows, amendmentTiles, filterAmendmentRows, paaAlertBreakdown, paaSubstatusBreakdown, parseAmendmentTab } from './amendmentAlerts';
 import type { AmendmentAlertFilters, AmendmentTab } from './amendmentAlerts';
+import { NccAlertsReport } from './NccAlertsReport';
+import { NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from './nccAlerts';
+import type { NccAlertFilters, NccAlertTab } from './nccAlerts';
 import type { ChartItem } from './AlertCharts';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
@@ -234,6 +237,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports\/drawdown-alerts$/,
   // AB#ST-006, FR-RPT-05: the Amendment (PAA) Alerts report (read-only page, ALL_USERS).
   /^\/reports\/amendment-alerts$/,
+  // AB#ST-007, FR-RPT-06: the NCC Alerts report (read-only page, ALL_USERS).
+  /^\/reports\/ncc-alerts$/,
   /^\/grant-programs$/,
   /^\/program-offices$/,
   /^\/portfolios$/,
@@ -2686,6 +2691,73 @@ export function createServer(
           })
         );
         return send(200, htmlPage('Amendment (PAA) Alerts', page, '/reports/amendment-alerts'));
+      }
+
+      // AB#ST-007, criteria 1-3 (FR-RPT-06): the NCC Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
+      // Rows are the Non-Competing Continuations of every grant. Active tab = NCCs not Complete; All tab = every NCC, with a Status filter.
+      if (req.method === 'GET' && url.pathname === '/reports/ncc-alerts') {
+        const tab: NccAlertTab = parseNccAlertTab(url.searchParams.get('tab'));
+        const today = new Date();
+        // An explicit empty status (status: []) keeps every grant, closed grants included (an NCC is not closed with its grant).
+        const allRows = nccAlertRows(
+          store.listGrants({ status: [] }),
+          (grantId) => store.listNonCompetingContinuations(grantId),
+          today
+        );
+        const filters: NccAlertFilters = {
+          alert: multiParam(url.searchParams, 'alert'),
+          substatus: multiParam(url.searchParams, 'substatus'),
+          status: tab === 'all' ? multiParam(url.searchParams, 'status') : [],
+        };
+        const rows = filterNccAlertRows(allRows, tab, filters);
+        // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const tabBase = new URLSearchParams(url.searchParams);
+        tabBase.delete('tab');
+        tabBase.delete('page');
+        tabBase.delete('size');
+        const tabHref = (t: NccAlertTab) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', t);
+          return `${url.pathname}?${p.toString()}`;
+        };
+        // AB#ST-007, criterion 1: a chart item filters the Active tab to its alert or substatus; selecting it again clears it.
+        const chartHref = (key: 'alert' | 'substatus', label: string, selected: boolean) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', 'active');
+          p.delete(key);
+          p.append(key, selected ? '' : label);
+          return `${url.pathname}?${p.toString()}`;
+        };
+        const activeFilterValue = (values: string[], label: string) =>
+          values.some((v) => v.trim().toLowerCase() === label.toLowerCase());
+        const alertChart: ChartItem[] = nccAlertBreakdown(allRows).map((item) => {
+          const selected = activeFilterValue(filters.alert, item.label);
+          return { label: item.label, value: item.value, href: chartHref('alert', item.label, selected), selected };
+        });
+        const substatusChart: ChartItem[] = nccSubstatusBreakdown(allRows).map((item) => {
+          const selected = activeFilterValue(filters.substatus, item.label);
+          return { label: item.label, value: item.value, href: chartHref('substatus', item.label, selected), selected };
+        });
+        const page = renderToStaticMarkup(
+          createElement(NccAlertsReport, {
+            rows,
+            tiles: nccAlertTiles(allRows),
+            alertChart,
+            substatusChart,
+            tab,
+            tabHref,
+            filters,
+            options: {
+              alert: [...NCC_ALERT_TYPES],
+              substatus: [...NCC_SUBSTATUSES],
+              status: distinctSorted(allRows.map((r) => r.status)),
+            },
+            paging,
+            path: url.pathname,
+          })
+        );
+        return send(200, htmlPage('NCC Alerts', page, '/reports/ncc-alerts'));
       }
 
       // ST-005: read-only recipient Contact Detail.

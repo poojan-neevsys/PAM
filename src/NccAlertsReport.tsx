@@ -1,0 +1,122 @@
+import { AlertCharts } from './AlertCharts';
+import type { ChartItem } from './AlertCharts';
+import { MultiFilterSelect } from './ContactsByGrant';
+import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { NoItemsMessage, Pager } from './Pager';
+import type { GridPaging } from './Pager';
+import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
+import type { NccAlertFilters, NccAlertRow, NccAlertTab, NccAlertTile } from './nccAlerts';
+
+// AB#ST-007, criterion 1: the two tabs, in order.
+const TABS: { tab: NccAlertTab; label: string }[] = [
+  { tab: 'active', label: 'Active' },
+  { tab: 'all', label: 'All' },
+];
+
+export interface NccAlertsReportProps {
+  rows: NccAlertRow[];
+  tiles: NccAlertTile[];
+  alertChart: ChartItem[];
+  substatusChart: ChartItem[];
+  tab: NccAlertTab;
+  // The link of each tab (keeps the filters).
+  tabHref: (tab: NccAlertTab) => string;
+  filters: NccAlertFilters;
+  // The choices of each filter.
+  options: { alert: string[]; substatus: string[]; status: string[] };
+  paging: GridPaging;
+  // The path the report is served on; the filter form submits to it.
+  path: string;
+}
+
+// AB#ST-007, FR-RPT-06 (criteria 1-3): the NCC Alerts report. Read-only; the values are rendered as React text (escaped).
+export function NccAlertsReport({
+  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path,
+}: NccAlertsReportProps) {
+  const shown = rows.slice(paging.win.start, paging.win.end);
+  return (
+    <main>
+      <h1>NCC Alerts</h1>
+      {/* AB#ST-007, criterion 1: the section with the tile and the two charts. */}
+      <section aria-labelledby="ncc-metrics-h">
+        <h2 id="ncc-metrics-h">NCC Metrics</h2>
+        <ul className="report-tiles" aria-label="NCC alert totals">
+          {tiles.map((t) => (
+            <li key={t.label}>
+              <span className="tile-label">{t.label}</span>{' '}
+              <strong className="tile-count">{`${t.percent}%`}</strong>{' '}
+              <span className="tile-detail">{`(${t.count} of ${t.total} NCCs active)`}</span>
+            </li>
+          ))}
+        </ul>
+        <AlertCharts title="NCC Alert Breakdown" idPrefix="ncc-alert" items={alertChart} />
+        <AlertCharts title="NCC In-Progress Status Breakdown" idPrefix="ncc-status" items={substatusChart} />
+      </section>
+      <nav className="view-tabs" aria-label="NCC Alerts tabs">
+        {TABS.map((t) => (
+          <a
+            key={t.tab}
+            href={tabHref(t.tab)}
+            className={t.tab === tab ? 'active' : undefined}
+            aria-current={t.tab === tab ? 'page' : undefined}
+          >
+            {t.label}
+          </a>
+        ))}
+      </nav>
+      {/* AB#ST-007, criterion 3: the Status filter is shown on the All tab only. */}
+      <form method="get" action={path} aria-label="Filters">
+        <input type="hidden" name="tab" value={tab} />
+        <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
+        <MultiFilterSelect name="substatus" label="Substatus" selected={filters.substatus} options={options.substatus} />
+        {tab === 'all' && (
+          <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
+        )}
+        <button type="submit">Apply filters</button>{' '}
+        <a id="ncc-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
+      </form>
+      {/* AB#ST-007, criteria 2-3: one row per NCC, with the listed columns; Status only on the All tab. */}
+      <table>
+        <caption>{tab === 'all' ? 'All NCCs with NCC alerts' : 'Active NCCs with NCC alerts'}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Application Number</th>
+            <th scope="col">Alerts</th>
+            <th scope="col">FAIN</th>
+            <th scope="col">Recipient</th>
+            <th scope="col">Date Received</th>
+            <th scope="col">Days Since Received</th>
+            <th scope="col">Substatus</th>
+            {tab === 'all' && <th scope="col">Status</th>}
+            <th scope="col">GMS</th>
+            <th scope="col">GMO</th>
+            <th scope="col">PO</th>
+            <th scope="col">PAO</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((r, i) => (
+            <tr key={`${r.grantId}-${r.applicationNumber}-${paging.win.start + i}`}>
+              <td>{orEmptyDash(r.applicationNumber)}</td>
+              <td>{orEmptyDash(r.alerts.join(', '))}</td>
+              <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
+              <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
+              <td>{orEmptyDash(r.dateReceived)}</td>
+              <td>{r.daysSinceReceived === null ? EMPTY_VALUE : String(r.daysSinceReceived)}</td>
+              <td>{orEmptyDash(r.substatus)}</td>
+              {tab === 'all' && <td>{orEmptyDash(r.status)}</td>}
+              <td>{orEmptyDash(r.people.GMS.join(', '))}</td>
+              <td>{orEmptyDash(r.people.GMO.join(', '))}</td>
+              <td>{orEmptyDash(r.people.PO.join(', '))}</td>
+              <td>{orEmptyDash(r.people.PAO.join(', '))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
+      {shown.length === 0 && <NoItemsMessage />}
+      {/* AB#ST-013, FR-GRID-03: paging controls and the count of the rows. */}
+      <Pager idPrefix="ncc-alerts" label="NCC Alerts pages" total={rows.length} {...paging} />
+    </main>
+  );
+}
