@@ -7,6 +7,7 @@ import { trendDaysFor } from './metricTrends';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { LOAD_MORE_STEP, LoadMore, pageRangeLabel } from './Pager';
+import { readQuickLinks } from './quickLinks';
 
 export type HomeSortKey =
   | 'fain' | 'alerts' | 'recipient' | 'portfolio' | 'grantProgram' | 'programOffice' | 'gmo' | 'budgetPeriodEnd' | 'projectPeriodEnd';
@@ -60,13 +61,8 @@ export const GRANT_PROGRESS_TILES: { key: keyof GrantProgressCounts; label: stri
   { key: 'ueisRenewed', label: 'UEIs Renewed' },
 ];
 
-export const QUICK_LINKS = [
-  { label: 'GrantSolutions', href: 'https://www.grantsolutions.gov' },
-  { label: 'PMS', href: 'https://pms.psc.gov' },
-  { label: 'Grants.gov', href: 'https://www.grants.gov' },
-  { label: 'SAM.gov', href: 'https://sam.gov' },
-  { label: 'USASpending.gov', href: 'https://www.usaspending.gov' },
-];
+// AB#ST-006, criteria 1-2 (FR-HOME-06): Quick Links, with URLs from pam.quickLinks (see quickLinks.ts).
+export const QUICK_LINKS = readQuickLinks();
 
 // AB#ST-004, criterion 1 (FR-HOME-04): one alert card per alert family, in this order. Counts are grants with an active
 // alert of the listed type. The optional cards are shown only when the user has an alerted grant in them.
@@ -443,9 +439,10 @@ export function HomePage({
         <aside className="home-right" aria-label="Links and metrics" style={{ flex: '1 1 0', minWidth: 220 }}>
           <section className="card" aria-labelledby="ql-h">
             <h2 id="ql-h">Quick Links</h2>
+            {/* AB#ST-006, criterion 2: each link opens in a new tab. */}
             <ul>
               {QUICK_LINKS.map((l) => (
-                <li key={l.href}><a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a></li>
+                <li key={l.label}><a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a></li>
               ))}
             </ul>
           </section>
