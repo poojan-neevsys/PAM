@@ -1,0 +1,260 @@
+import { DatabaseSync } from 'node:sqlite';
+import { ensureAlertSchema, refreshNightlyAlerts } from './nightlyAlertRefresh';
+import { sendDailyMpaNotifications } from './mpaDailyNotifications';
+
+// AB#ST-015 (FR-ALR-01, PF-09): the nightly load and alert refresh chain, run as `npm run nightly-chain`.
+// Assumption: the steps run in the order of NIGHTLY_CHAIN_STEPS, one pass per run. The times are Eastern time.
+// AB#ST-015, criterion 1: when runNightlyChain is given a waitUntil option (the CLI does this), each step waits for its
+// scheduled time before it runs, so a step never runs earlier than its slot in the nightly schedule.
+// Assumption: a failed step stops the chain, because each later step depends on the data of the earlier ones.
+// Assumption: no Upstream full-refresh feed is defined in this repository (no contract for these tables). The load jobs
+// therefore fail before they touch any table. The failure is logged, the chain stops, and the prior data is kept.
+
+export interface NightlyChainStep {
+  code: string;
+  name: string;
+  // Scheduled start, "HH:MM" Eastern time.
+  scheduledAt: string;
+  // The job itself. Every step of the chain has one.
+  run?: (dbPath: string) => Promise<object> | object;
+}
+
+const UPSTREAM_FULL_REFRESH_NOT_CONFIGURED = 'Upstream full refresh is not configured.';
+
+// AB#ST-015, criterion 3: a full-refresh load (load to staging, validate, replace) needs the Upstream rows. Until the
+// Upstream feed is defined, the load job fails with this error before any table is written.
+function upstreamFullRefresh(): (dbPath: string) => never {
+  return () => {
+    throw new Error(UPSTREAM_FULL_REFRESH_NOT_CONFIGURED);
+  };
+}
+
+// AB#ST-015, criterion 1: 5:30-6:15 AM. The alert metrics are stored by the alert refresh (AB#ST-014); this job checks the
+// stored alerts and records their count in the log.
+function usageAndAlertMetrics(dbPath: string): object {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureAlertSchema(db);
+    const row = db.prepare('SELECT COUNT(*) AS n FROM GMPA_ALERT').get() as unknown as { n: number };
+    return { activeAlerts: Number(row.n) };
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-015, criterion 1: the chain in the order of PF-09.
+export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
+  { code: 'REFERENCE_DATA', name: 'Reference data', scheduledAt: '23:00', run: upstreamFullRefresh() },
+  { code: 'GRANTS_AND_LINKS', name: 'Grants and links', scheduledAt: '00:00', run: upstreamFullRefresh() },
+  { code: 'PMS_DOCUMENTS_AND_LINES', name: 'PMS documents and lines', scheduledAt: '00:30', run: upstreamFullRefresh() },
+  { code: 'ASSIGNMENTS', name: 'Assignments', scheduledAt: '00:45', run: upstreamFullRefresh() },
+  { code: 'CONTACTS', name: 'Contacts', scheduledAt: '00:45', run: upstreamFullRefresh() },
+  { code: 'APPLICATIONS', name: 'Applications', scheduledAt: '01:00', run: upstreamFullRefresh() },
+  { code: 'RECIPIENTS', name: 'Recipients', scheduledAt: '01:00', run: upstreamFullRefresh() },
+  { code: 'REGISTRATION', name: 'Registration', scheduledAt: '01:00', run: upstreamFullRefresh() },
+  {
+    code: 'ALERT_REFRESH',
+    name: 'Alert refresh',
+    scheduledAt: '02:00',
+    run: (dbPath) => refreshNightlyAlerts(dbPath),
+  },
+  { code: 'HISTORY', name: 'History', scheduledAt: '03:00', run: upstreamFullRefresh() },
+  { code: 'USAGE_AND_ALERT_METRICS', name: 'Usage and alert metrics', scheduledAt: '05:30', run: usageAndAlertMetrics },
+  {
+    code: 'MPA_NOTIFICATIONS',
+    name: 'MPA notifications',
+    scheduledAt: '08:00',
+    run: (dbPath) => sendDailyMpaNotifications(dbPath),
+  },
+];
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const EASTERN_TIME_ZONE = 'America/New_York';
+const easternParts = new Intl.DateTimeFormat('en-US', {
+  timeZone: EASTERN_TIME_ZONE,
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+});
+
+// Eastern wall-clock time of an instant, expressed as milliseconds of the same wall-clock values read as UTC.
+function easternWallClock(instant: Date): number {
+  const parts: Record<string, number> = {};
+  for (const part of easternParts.formatToParts(instant)) {
+    if (part.type !== 'literal') parts[part.type] = Number(part.value);
+  }
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour % 24, parts.minute, parts.second);
+}
+
+// The instant whose Eastern wall-clock time is the given wall-clock value (daylight saving time handled by two passes).
+function easternWallToInstant(wall: number): Date {
+  const offsetAt = (t: number) => easternWallClock(new Date(t)) - t;
+  const first = wall - offsetAt(wall);
+  return new Date(wall - offsetAt(first));
+}
+
+// AB#ST-015, criterion 1: the instant each step is due. The chain belongs to the Eastern night closest to its start
+// (a start at 11 PM, or a manual start later that night, anchors on the same night). A step whose time is earlier than the
+// previous step's time falls on the next day (for example 00:00 after 23:00). A step already due runs at once.
+export function scheduledInstants(steps: readonly NightlyChainStep[], chainStart: Date): Date[] {
+  const anchorDay = Math.floor((easternWallClock(chainStart) - 12 * HOUR_MS) / DAY_MS) * DAY_MS;
+  let dayOffset = 0;
+  let previousMinutes = -1;
+  return steps.map((step) => {
+    const [hours, minutes] = step.scheduledAt.split(':').map(Number);
+    const dayMinutes = hours * 60 + minutes;
+    if (previousMinutes >= 0 && dayMinutes < previousMinutes) dayOffset += 1;
+    previousMinutes = dayMinutes;
+    return easternWallToInstant(anchorDay + dayOffset * DAY_MS + dayMinutes * MINUTE_MS);
+  });
+}
+
+// Waits until the given instant. Returns at once when the instant has passed.
+export function sleepUntil(dueAt: Date): Promise<void> {
+  const delay = dueAt.getTime() - Date.now();
+  if (delay <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, delay));
+}
+
+// AB#ST-015, criterion 2: one row per job run in UPV2_LOG_DATASYNC (success, counts, start, end).
+export function ensureDataSyncLogSchema(db: DatabaseSync): void {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS UPV2_LOG_DATASYNC (
+  ID INTEGER PRIMARY KEY AUTOINCREMENT,
+  JOB_CODE TEXT NOT NULL,
+  JOB_NAME TEXT NOT NULL,
+  SCHEDULED_AT TEXT NOT NULL,
+  SUCCESS INTEGER NOT NULL CHECK (SUCCESS IN (0, 1)),
+  COUNTS TEXT NULL,
+  START_TIME TEXT NOT NULL,
+  END_TIME TEXT NOT NULL
+);
+`);
+}
+
+export interface NightlyChainResult {
+  // Codes of the steps that finished successfully, in run order.
+  completed: string[];
+  // Code of the step that failed (the chain stopped there), or null when every step succeeded.
+  failedJob: string | null;
+}
+
+function writeLogRow(
+  dbPath: string,
+  step: NightlyChainStep,
+  success: boolean,
+  counts: object | null,
+  start: Date,
+  end: Date
+): void {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureDataSyncLogSchema(db);
+    db.prepare(
+      `INSERT INTO UPV2_LOG_DATASYNC (JOB_CODE, JOB_NAME, SCHEDULED_AT, SUCCESS, COUNTS, START_TIME, END_TIME)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      step.code,
+      step.name,
+      step.scheduledAt,
+      success ? 1 : 0,
+      counts === null ? null : JSON.stringify(counts),
+      start.toISOString(),
+      end.toISOString()
+    );
+  } finally {
+    db.close();
+  }
+}
+
+export interface NightlyChainOptions {
+  // AB#ST-015, criterion 1: waits until the given instant before a step runs. Omitted: the steps run back to back.
+  waitUntil?: (dueAt: Date) => Promise<void>;
+}
+
+// AB#ST-015, criteria 1-2: runs the steps in order, waits for each scheduled time when options.waitUntil is given, logs each
+// step, and stops at the first failure.
+export async function runNightlyChain(
+  dbPath: string,
+  steps: readonly NightlyChainStep[] = NIGHTLY_CHAIN_STEPS,
+  clock: () => Date = () => new Date(),
+  options: NightlyChainOptions = {}
+): Promise<NightlyChainResult> {
+  const completed: string[] = [];
+  const dueTimes = options.waitUntil ? scheduledInstants(steps, clock()) : null;
+  for (let index = 0; index < steps.length; index++) {
+    const step = steps[index];
+    if (options.waitUntil && dueTimes) await options.waitUntil(dueTimes[index]);
+    const start = clock();
+    let success = false;
+    let counts: object | null = null;
+    try {
+      if (!step.run) throw new Error('Job has no implementation.');
+      counts = await step.run(dbPath);
+      success = true;
+    } catch {
+      // The error text is not logged: it can contain database or mail details.
+      success = false;
+      counts = null;
+    }
+    writeLogRow(dbPath, step, success, counts, start, clock());
+    if (!success) return { completed, failedJob: step.code };
+    completed.push(step.code);
+  }
+  return { completed, failedJob: null };
+}
+
+const IDENTIFIER = /^[A-Z][A-Z0-9_]*$/;
+
+// AB#ST-015, criterion 3: loads rows into a staging copy of the table, validates them, and only then replaces the table
+// content in one transaction. A failed load or validation leaves the prior data in the table and drops the staging copy.
+// Table and column names are fixed in code, never taken from input; they are checked anyway before use in SQL.
+export function replaceTableFromStaging(
+  db: DatabaseSync,
+  table: string,
+  columns: readonly string[],
+  rows: ReadonlyArray<ReadonlyArray<string | number | null>>,
+  validateRows: (rows: ReadonlyArray<ReadonlyArray<string | number | null>>) => void
+): number {
+  if (!IDENTIFIER.test(table) || columns.length === 0 || !columns.every((c) => IDENTIFIER.test(c))) {
+    throw new Error('Invalid table or column name.');
+  }
+  const staging = `${table}_STAGING`;
+  const columnList = columns.join(', ');
+  const placeholders = columns.map(() => '?').join(', ');
+  db.exec(`DROP TABLE IF EXISTS ${staging}`);
+  db.exec(`CREATE TABLE ${staging} AS SELECT ${columnList} FROM ${table} WHERE 0`);
+  try {
+    // Validation runs before any row is written, so an invalid load never reaches the live table.
+    validateRows(rows);
+    const insertStaging = db.prepare(`INSERT INTO ${staging} (${columnList}) VALUES (${placeholders})`);
+    db.exec('BEGIN');
+    try {
+      for (const row of rows) insertStaging.run(...row);
+      const staged = db.prepare(`SELECT COUNT(*) AS n FROM ${staging}`).get() as unknown as { n: number };
+      if (staged.n !== rows.length) throw new Error('Staged row count does not match the load.');
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    db.exec('BEGIN');
+    try {
+      db.exec(`DELETE FROM ${table}`);
+      db.exec(`INSERT INTO ${table} (${columnList}) SELECT ${columnList} FROM ${staging}`);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    return rows.length;
+  } finally {
+    db.exec(`DROP TABLE IF EXISTS ${staging}`);
+  }
+}
