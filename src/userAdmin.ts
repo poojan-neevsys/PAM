@@ -99,10 +99,12 @@ export function newUserFrom(v: NewUserValues): { email: string; firstName: strin
   if (!NAME_PATTERN.test(lastName)) {
     throw new UserAdminError('Enter a last name using letters, spaces, hyphens, apostrophes or periods.', 400, 'lastName');
   }
-  if (v.userType !== 'basic' && v.userType !== 'administrator') {
+  // AB#ST-028, criterion 2 (BR-ACC-02): a new user is Basic unless Administrator is chosen; no selection gives Basic.
+  const userType = v.userType === '' || v.userType === undefined ? 'basic' : v.userType;
+  if (userType !== 'basic' && userType !== 'administrator') {
     throw new UserAdminError('Choose the user type: Basic or Administrator.', 400, 'userType');
   }
-  return { email, firstName, lastName, userType: v.userType };
+  return { email, firstName, lastName, userType };
 }
 
 function isReservedGroup(group: string): boolean {
@@ -388,7 +390,7 @@ export function userAdminPage(dbPath: string, view: UserAdminView): string {
   const typeRadios = Object.entries(USER_TYPE_LABELS)
     .map(
       ([value, label]) =>
-        `<label><input type="radio" name="userType" value="${value}"${v.userType === value ? ' checked' : ''}> ${label}</label>`
+        `<label><input type="radio" name="userType" value="${value}"${(v.userType || 'basic') === value ? ' checked' : ''}> ${label}</label>`
     )
     .join(' ');
 
