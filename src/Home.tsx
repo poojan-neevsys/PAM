@@ -8,7 +8,7 @@ import { countLevelLabel } from './grantMetricTiles';
 import type { CountLevel } from './grantMetricTiles';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
-import { LOAD_MORE_STEP, LoadMore, pageRangeLabel } from './Pager';
+import { LOAD_MORE_STEP, LoadMore, clampLoadMoreShown, pageRangeLabel } from './Pager';
 import { readQuickLinks } from './quickLinks';
 import type { MyPamActivityRow } from './userActivity';
 
@@ -47,8 +47,14 @@ export interface HomeProps {
   dir: 'asc' | 'desc';
   // AB#ST-013, AC4: rows shown so far in My Assigned Grants (one step of 20 at first); Load More adds rows in steps.
   grantLimit?: number;
+  // AB#ST-017, criterion 1 (NFR-PRF-05): the exact total of My Assigned Grants after the grid filters. `grants` is then the
+  // server's page of that total (the first grantLimit rows).
+  grantTotal?: number;
   // AB#ST-013, AC4: rows shown so far in the payment requests panel (3 at first); Load More adds rows in steps.
   paymentRequestLimit?: number;
+  // AB#ST-017, criterion 1 (NFR-PRF-05): the payment request rows of the panel, oldest first, as the server paged them
+  // (the first paymentRequestLimit rows). paymentRequests stays the full list (the alert cards count it).
+  paymentRequestRows?: PaymentRequestRow[];
   // AB#ST-002, criterion 2 (FR-HOME-02, PERM-01): My Assigned Payment Requests is shown only to the payment approval
   // feature group (FEATURE_MPA); the server sets this, and the panel is left out otherwise.
   showPaymentRequests?: boolean;
@@ -116,6 +122,11 @@ const COLUMNS: { key: HomeSortKey; label: string }[] = [
   { key: 'budgetPeriodEnd', label: 'Budget Period End Date' },
   { key: 'projectPeriodEnd', label: 'Project Period End Date' },
 ];
+
+// AB#ST-002, criterion 1: oldest first by received date (ISO yyyy-mm-dd), then request number.
+export function sortOldestFirst(rows: PaymentRequestRow[]): PaymentRequestRow[] {
+  return [...rows].sort((a, b) => a.receivedDate.localeCompare(b.receivedDate) || a.requestNumber.localeCompare(b.requestNumber));
+}
 
 export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
   return (
@@ -193,16 +204,16 @@ export function HomePage({
   // AB#ST-005, AC1: My Assigned Grants is sorted by FAIN by default.
   sort = 'fain', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
   showPaymentRequests = true, grantProgress = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 },
-  myActivity = [],
+  myActivity = [], grantTotal, paymentRequestRows,
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#ST-005, AC4: a UEI tile reads pam.metrics.trendDays.uei (80 days by default); every other tile uses 30 days.
   const tileTrendDays = (item: string): number => trendDaysFor(/\bUEI\b/i.test(item) ? 'uei' : 'default');
   // AB#ST-002, criterion 1: oldest first by received date (ISO yyyy-mm-dd), then request number; show 3 at first
   // (AB#ST-013, AC4: then Load More).
-  const prShown = Math.min(paymentRequestLimit, paymentRequests.length);
-  const oldestFirst = [...paymentRequests]
-    .sort((a, b) => a.receivedDate.localeCompare(b.receivedDate) || a.requestNumber.localeCompare(b.requestNumber))
-    .slice(0, prShown);
+  // AB#ST-017, criterion 2 (NFR-PRF-05): the panel shows at most 500 rows; the server's page is used when given.
+  const prTotal = paymentRequests.length;
+  const prShown = clampLoadMoreShown(paymentRequestLimit, prTotal);
+  const oldestFirst = paymentRequestRows ?? sortOldestFirst(paymentRequests).slice(0, prShown);
   const sortAttr = (key: HomeSortKey) => (sort === key ? (dir === 'asc' ? 'ascending' : 'descending') : undefined);
   const sortHref = (key: HomeSortKey) => {
     const p = new URLSearchParams();
@@ -211,7 +222,9 @@ export function HomePage({
     return `/home?${p.toString()}`;
   };
   // AB#ST-013, AC4: My Assigned Grants is a Load More list: it shows grantLimit rows (stopping at the total).
-  const grantShown = Math.min(grantLimit, grants.length);
+  // AB#ST-017, criteria 1-2 (NFR-PRF-05): the exact total comes from the server; the rows shown are capped at the total and 500.
+  const gridTotal = grantTotal ?? grants.length;
+  const grantShown = clampLoadMoreShown(grantLimit, gridTotal);
   const shownGrants = grants.slice(0, grantShown);
   const gridParams = (): URLSearchParams => {
     const p = new URLSearchParams();
@@ -358,7 +371,7 @@ export function HomePage({
           )}
 
           <section aria-labelledby="ag-h">
-            <h2 id="ag-h">My Assigned Grants ({grants.length})</h2>
+            <h2 id="ag-h">My Assigned Grants ({gridTotal})</h2>
             <form method="get" action="/home" aria-label="Filters">
               <p>
                 <label htmlFor="h-q">Keyword</label>
@@ -394,7 +407,7 @@ export function HomePage({
                   </tr>
                 </thead>
                 <tbody>
-                  {grants.length === 0 ? (
+                  {gridTotal === 0 ? (
                     <tr><td colSpan={9}>No items available</td></tr>
                   ) : (
                     shownGrants.map((g) => (
@@ -417,11 +430,11 @@ export function HomePage({
               </table>
             </div>
             {/* AB#ST-013, AC4: the count of rows shown, then Load More adds grant rows in steps and stops at 500 with the message. */}
-            <p className="pager-count">{pageRangeLabel(grants.length, { page: 1, pages: 1, start: 0, end: grantShown })}</p>
+            <p className="pager-count">{pageRangeLabel(gridTotal, { page: 1, pages: 1, start: 0, end: grantShown })}</p>
             <LoadMore
               idPrefix="home-ag"
               shown={grantShown}
-              total={grants.length}
+              total={gridTotal}
               hrefFor={(n) => {
                 const p = gridParams();
                 p.set('grantLimit', String(n));

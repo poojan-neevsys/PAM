@@ -91,11 +91,11 @@ import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SC
 import { htmlPage, homeShell, contactsShell, ADMINISTRATOR_GROUP, COMBINED_METRICS_GROUPS, FEATURE_MPA_ROUTING_GROUP, OGM_TECH_GROUP, PAM_CSS, PAYMENT_REVIEW_INBOX_VIEW_GROUPS, SESSION_IDLE_MS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
-import { HomePage, HOME_SCRIPT } from './Home';
+import { HomePage, HOME_SCRIPT, sortOldestFirst } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
 import { AlertBadges, PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, QUEUE_SORT_KEYS, defaultQueueTab, parseQueueTab, queueExportTable, queueRowsFor, sortQueueRows } from './PaymentRequestsQueue';
 import type { QueueFilters, QueueSortKey } from './PaymentRequestsQueue';
-import { LOAD_MORE_STEP, Pager, defaultPageSize, gridPaging, parseLoadMoreShown, parsePage, parsePageSize } from './Pager';
+import { LOAD_MORE_STEP, Pager, clampLoadMoreShown, defaultPageSize, gridPaging, parseLoadMoreShown, parsePage, parsePageSize } from './Pager';
 import { PaymentRequestAlertCards, PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
 import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
 import { DECISION_SOURCE_IN_APP, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
@@ -1264,20 +1264,25 @@ export function createServer(
           sendWorkbook(res, 'My Assigned Grants', table);
           return;
         }
+        // AB#ST-017, criteria 1-2 (NFR-PRF-05): the server returns only the requested page of each Load More list, capped at the
+        // list's total and at 500 rows; the exact totals are passed beside it.
+        const grantPageLimit = clampLoadMoreShown(parseLoadMoreShown(url.searchParams.get('grantLimit'), LOAD_MORE_STEP), grants.length);
+        const prPageLimit = clampLoadMoreShown(parseLoadMoreShown(url.searchParams.get('prLimit'), 3), paymentRequests.length);
         const page = renderToStaticMarkup(
           createElement(HomePage, {
             assignedCount: all.length,
             showPaymentRequests: inPaymentGroup,
             paymentRequests,
+            paymentRequestRows: sortOldestFirst(paymentRequests).slice(0, prPageLimit),
             noted: /^\d{1,6}$/.test(url.searchParams.get('noted') ?? '') ? Number(url.searchParams.get('noted')) : undefined,
             noteError: url.searchParams.get('noteError') === '1' ? 'Select at least one grant and enter a note of up to 2000 characters.' : undefined,
-            allGrants: all, grants, filters, sort, dir, showNav: false, // homeShell already renders the top nav
+            allGrants: all, grants: grants.slice(0, grantPageLimit), grantTotal: grants.length, filters, sort, dir, showNav: false, // homeShell already renders the top nav
             // AB#ST-003, criteria 1-2 (FR-HOME-03, BR-MET-04): Grant Progress counts of the user's grants (not the grid filter), last 30 days.
             grantProgress: store.grantProgressCounts(all.map((g) => g.id)),
             // AB#ST-013, AC4: My Assigned Grants shows one step of rows at first; Load More asks for more (up to 500).
-            grantLimit: parseLoadMoreShown(url.searchParams.get('grantLimit'), LOAD_MORE_STEP),
+            grantLimit: grantPageLimit,
             // AB#ST-013, AC4: the payment requests panel shows 3 rows at first; Load More asks for more (up to 500).
-            paymentRequestLimit: parseLoadMoreShown(url.searchParams.get('prLimit'), 3),
+            paymentRequestLimit: prPageLimit,
             // AB#ST-007, criterion 1 (FR-HOME-07): the user's own recent PAM actions, newest first, with links to their records.
             // Payment request decisions are included only for FEATURE_MPA members (PERM-01).
             myActivity: readMyPamActivity(store.path, user, MY_PAM_ACTIVITY_LIMIT, inPaymentGroup),
