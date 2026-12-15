@@ -807,6 +807,14 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS grant_history (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, event TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
+    // AB#ST-009, criterion 1 (NFR-AUD-01): a history row of a data change keeps its user, changed field, old value and new
+    // value (columns added for existing databases; empty for rows written before they existed).
+    const ghcols = this.db.prepare('PRAGMA table_info(grant_history)').all() as unknown as { name: string }[];
+    for (const col of ['user_name', 'field', 'old_value', 'new_value']) {
+      if (!ghcols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE grant_history ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
     // AB#ST-007, criterion 2: grant records that existed before updated_at was added get their last recorded change:
     // the latest grant history entry, else the latest grantor assignment edit. When neither exists the actual change
     // date is unknown, so the value stays empty (the migration time is not written in its place).
@@ -868,6 +876,13 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS contact_history (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, event TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
+    // AB#ST-009, criterion 1 (NFR-AUD-01): user, changed field, old and new value of a contact change (added for existing databases).
+    const chcols = this.db.prepare('PRAGMA table_info(contact_history)').all() as unknown as { name: string }[];
+    for (const col of ['user_name', 'field', 'old_value', 'new_value']) {
+      if (!chcols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE contact_history ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
     // ST-009: email templates (GMPA_EMAIL_TEMPLATE) and the alerts they match.
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS gmpa_email_template (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, alert_type TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1)"
@@ -1467,6 +1482,8 @@ export class ContactStore {
     sentAt?: string;
     // ST-012 AC4 / ST-017 AC1: Request ID of a payment request email (empty for other emails).
     paymentRequestRef?: string;
+    // AB#ST-009, criterion 1: the acting user of the email (decision user, or empty for "System").
+    actor?: string;
   }): void {
     const now = e.sentAt ?? new Date().toISOString();
     {
@@ -1489,6 +1506,10 @@ export class ContactStore {
       if (e.recipient.trim() !== '') {
         this.recordEvent({ recordType: 'recipient', recordId: e.recipient, eventTypeId: EVENT_TYPE_SENT_EMAIL,
           eventType: 'Sent Email', user: who, newValue: e.subject, comment: e.templateType });
+      }
+      // AB#ST-009, criterion 1 (AC1): a payment request email (decision to PMS) is also a history event on its request.
+      if ((e.paymentRequestRef ?? '') !== '') {
+        this.recordPaymentRequestSentEvent(e.paymentRequestRef as string, emailId, e.actor, e.subject, e.templateType);
       }
     }
   }
@@ -1616,9 +1637,11 @@ export class ContactStore {
 
   // ST-011 AC2: saves grantor assignment edits to the PAM database (no upstream call is made).
   // Returns errors keyed by "<id>" or null when saved.
+  // AB#ST-009, criterion 1: the actor (signed-in user name) is recorded with the history rows; empty means "System".
   updateGrantorAssignments(
     grantId: number,
-    edits: { id: number; name: string; phone: string; email: string; startDate: string; endDate: string }[]
+    edits: { id: number; name: string; phone: string; email: string; startDate: string; endDate: string }[],
+    actor: string = ''
   ): Record<string, string> | null {
     const valid = new Set(this.listGrantorAssignments(grantId).map((a) => a.id));
     const errors: Record<string, string> = {};
@@ -1659,20 +1682,25 @@ export class ContactStore {
       // ST-017 AC1: Edit GMS / GMO Assignment events carry old and new values.
       const show = (a: { name: string; phone: string; email: string; startDate: string; endDate: string }) =>
         `${a.name}; ${a.phone}; ${a.email}; ${a.startDate} - ${a.endDate}`;
+      // AB#ST-009, criterion 1: the old and new values of every changed assignment row, kept on the history row.
+      const changedOld: string[] = [];
+      const changedNew: string[] = [];
       for (const e of edits) {
         const old = before.get(e.id);
         if (!old) continue;
         const next = { name: e.name.trim(), phone: e.phone.trim(), email: e.email.trim(), startDate: e.startDate.trim(), endDate: e.endDate.trim() };
         if (show(old) === show(next)) continue;
+        changedOld.push(show(old));
+        changedNew.push(show(next));
         for (const role of (old.roles ?? parseRoles(old.role)).filter((x) => x === 'GMS' || x === 'GMO')) {
           this.recordEvent({
             recordType: 'grant', recordId: grantRecordId(grantId),
             eventTypeId: role === 'GMS' ? EVENT_TYPE_EDIT_GMS : EVENT_TYPE_EDIT_GMO,
-            eventType: `Edit ${role} Assignment`, oldValue: show(old), newValue: show(next),
+            eventType: `Edit ${role} Assignment`, oldValue: show(old), newValue: show(next), user: actor,
           });
         }
       }
-      this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)').run(grantId, 'Grantor Assignment Edited', now);
+      this.writeGrantHistory(grantId, 'Grantor Assignment Edited', now, actor, 'Assignment', changedOld.join(' | '), changedNew.join(' | '));
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -1853,6 +1881,22 @@ export class ContactStore {
     return lines;
   }
 
+  // AB#ST-009, criterion 1 (NFR-AUD-01): one grant history row with its user (empty actor: "System"), time, changed field,
+  // old value and new value. Parameterized.
+  private writeGrantHistory(
+    grantId: number,
+    event: string,
+    createdAt: string,
+    actor: string,
+    field: string,
+    oldValue: string,
+    newValue: string
+  ): void {
+    this.db
+      .prepare('INSERT INTO grant_history (grant_id, event, created_at, user_name, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(grantId, event, createdAt, actor.trim() || 'System', field, oldValue, newValue);
+  }
+
   private hasTable(name: string): boolean {
     return !!this.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
   }
@@ -1955,22 +1999,39 @@ export class ContactStore {
   }
 
   // ST-012 AC4: logs an email PAM sent for a payment request (routing assignment or dead-letter email).
-  // No grant or recipient history event is written for it.
+  // AB#ST-009, criterion 1 (NFR-AUD-01): the log row and a "Sent Email" history event on the request are written in one
+  // transaction, with the acting user (empty means "System"), the time, the subject as the new value and the sent email id.
   recordPaymentRequestEmailSent(
     requestId: number,
-    e: { senderName: string; senderEmail: string; to: string[]; cc: string[]; subject: string; body: string; templateType: string; testMode: boolean }
+    e: { senderName: string; senderEmail: string; to: string[]; cc: string[]; subject: string; body: string; templateType: string; testMode: boolean },
+    actor: string = ''
   ): void {
     const row = this.db
       .prepare('SELECT REQUEST_REF AS ref FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?')
       .get(requestId) as unknown as { ref: string | null } | undefined;
     if (!row || !row.ref) throw new Error('Payment request not found.');
-    this.db
-      .prepare(
-        `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, template_type, test_mode, sent_at, payment_request_ref)
-         VALUES (NULL, '', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
-      )
-      .run(e.senderName, e.senderEmail, e.to.join('; '), e.cc.join('; '), e.subject, e.body, e.templateType,
-        e.testMode ? 1 : 0, new Date().toISOString(), row.ref);
+    const sentAt = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      const sent = this.db
+        .prepare(
+          `INSERT INTO pam_email_sent (grant_id, recipient, sender_name, sender_email, to_addresses, cc_addresses, bcc_addresses, subject, body, template_type, test_mode, sent_at, payment_request_ref)
+           VALUES (NULL, '', ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
+        )
+        .run(e.senderName, e.senderEmail, e.to.join('; '), e.cc.join('; '), e.subject, e.body, e.templateType,
+          e.testMode ? 1 : 0, sentAt, row.ref);
+      this.recordPaymentRequestSentEvent(row.ref, Number(sent.lastInsertRowid), actor, e.subject, e.templateType);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  // AB#ST-009, criterion 1 (NFR-AUD-01) / AB#ST-012 AC4: a "Sent Email" event on a payment request (record = its Request ID).
+  private recordPaymentRequestSentEvent(requestRef: string, emailId: number, actor: string | undefined, subject: string, templateType: string): void {
+    this.recordEvent({ recordType: 'paymentRequest', recordId: requestRef, eventTypeId: EVENT_TYPE_SENT_EMAIL,
+      eventType: 'Sent Email', user: actor ?? '', field: 'Email', oldValue: '', newValue: subject, comment: templateType, emailId });
   }
 
   // ST-012 AC5: History of a payment request: events recorded in the event log plus the workflow events of the
@@ -2296,7 +2357,8 @@ export class ContactStore {
   }
 
   // ST-007 AC6/AC7: saves a new PAM contact on each selected grant and writes a history event per grant.
-  addRecipientContact(input: RecipientContactInput, grantIds: number[]): { ok: true } | { ok: false; errors: Record<string, string> } {
+  // The actor (signed-in user name) is recorded on each history row; empty for automation ("System").
+  addRecipientContact(input: RecipientContactInput, grantIds: number[], actor: string = ''): { ok: true } | { ok: false; errors: Record<string, string> } {
     const errors = validateRecipientContact(input);
     const recipient = this.resolveRecipient(input.organization);
     if (!errors.organization && recipient === undefined) errors.organization = 'Enter a recipient name or UEI that exists.';
@@ -2313,7 +2375,6 @@ export class ContactStore {
         `INSERT INTO grant_assignment (grant_id, role, name, phone, email, source, updated_at, job_title, department, comment, portal_access)
          VALUES (?, ?, ?, ?, ?, 'PAM', ?, ?, ?, ?, ?)`
       );
-      const hist = this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)');
       // AC6: also keep the contact in the contact table so the Contacts page lists it.
       if (!this.hasPamContactRow(input.name.trim(), input.email.trim())) {
         this.db
@@ -2327,7 +2388,20 @@ export class ContactStore {
       for (const id of ids) {
         ins.run(id, roleValue, input.name.trim(), formatPhone(input.phone) ?? input.phone.trim(), input.email.trim(), now, input.jobTitle.trim(),
           input.department.trim(), input.comment.trim(), input.portalAccess ? 1 : 0);
-        hist.run(id, `Contact added (Source = PAM): ${input.name.trim()}`, now);
+        // AB#ST-009, criterion 1: the added contact is a history event on the grant, with its user and the new values
+        // (name, organization, roles, email, phone, job title, department, portal access, comment).
+        const added = [
+          `Name: ${input.name.trim()}`,
+          `Organization: ${recipient ?? input.organization.trim()}`,
+          `Roles: ${roleValue}`,
+          `Email: ${input.email.trim()}`,
+          `Phone: ${formatPhone(input.phone) ?? input.phone.trim()}`,
+          `Job Title: ${input.jobTitle.trim()}`,
+          `Department: ${input.department.trim()}`,
+          `Portal access: ${input.portalAccess ? 'Yes' : 'No'}`,
+          `Comment: ${input.comment.trim()}`,
+        ].join('; ');
+        this.writeGrantHistory(id, `Contact added (Source = PAM): ${input.name.trim()}`, now, actor, 'Contact', '', added);
       }
       this.db.exec('COMMIT');
     } catch (e) {
@@ -2338,7 +2412,7 @@ export class ContactStore {
   }
 
   // ST-007 AC1/AC2: associates an existing contact; only contacts created in PAM are allowed.
-  associateExistingContact(name: string, email: string, grantIds: number[]): 'ok' | 'notPam' | 'invalid' {
+  associateExistingContact(name: string, email: string, grantIds: number[], actor: string = ''): 'ok' | 'notPam' | 'invalid' {
     // Only the contact table proves PAM creation (legacy assignments default to source 'PAM').
     if (!this.hasPamContactRow(name, email)) return 'notPam';
     const rows = this.db
@@ -2362,18 +2436,24 @@ export class ContactStore {
         `INSERT INTO grant_assignment (grant_id, role, name, phone, email, source, updated_at, job_title, department, comment, portal_access)
          VALUES (?, ?, ?, ?, ?, 'PAM', ?, ?, ?, ?, ?)`
       );
-      const hist = this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)');
       for (const id of ids) {
         const existing = has.all(id, name, email) as unknown as { id: number; role: string }[];
+        // AB#ST-009, criterion 1: the old and new roles of the contact on this grant (empty old value when none existed).
+        let before = '';
+        let after: string;
         if (existing.length === 0) {
-          ins.run(id, joinRoles(roleList), name, template.phone, email, now, template.jobTitle, template.department, template.comment, template.portal);
+          after = joinRoles(roleList);
+          ins.run(id, after, name, template.phone, email, now, template.jobTitle, template.department, template.comment, template.portal);
         } else {
           // ST-025 criterion 2: merge into the existing comma-separated roles of the contact on this grant.
-          const merged = joinRoles([...new Set([...existing.flatMap((x) => parseRoles(x.role)), ...roleList])]);
-          if (merged !== existing[0].role) upd.run(merged, now, existing[0].id);
+          before = joinRoles([...new Set(existing.flatMap((x) => parseRoles(x.role)))]);
+          after = joinRoles([...new Set([...existing.flatMap((x) => parseRoles(x.role)), ...roleList])]);
+          if (after !== existing[0].role) upd.run(after, now, existing[0].id);
           for (const extra of existing.slice(1)) del.run(extra.id);
         }
-        hist.run(id, `Contact associated (Source = PAM): ${name}`, now);
+        // AB#ST-009, criterion 1: the associated contact is a history event on the grant, with its user and the old and new values.
+        this.writeGrantHistory(id, `Contact associated (Source = PAM): ${name}`, now, actor, 'Contact',
+          `${name}; Roles: ${before}`, `${name}; Roles: ${after}`);
       }
       this.db.exec('COMMIT');
     } catch (e) {
@@ -2426,10 +2506,12 @@ export class ContactStore {
 
   // ST-008 AC1/AC2/AC3: PAM-created contacts edit every field except email; other sources edit Comment only.
   // Each change writes a history event with old and new values on every affected grant.
+  // AB#ST-009, criterion 1: the actor (signed-in user name) is recorded with the history rows; empty means "System".
   updateRecipientContact(
     name: string,
     email: string,
-    input: EditContactInput
+    input: EditContactInput,
+    actor: string = ''
   ): { ok: true } | { ok: false; notFound?: true; errors: Record<string, string> } {
     const current = this.getEditableContact(name, email);
     if (!current) return { ok: false, notFound: true, errors: {} };
@@ -2504,12 +2586,15 @@ export class ContactStore {
           .prepare('UPDATE grant_assignment SET comment = ?, updated_at = ? WHERE name = ? AND email = ?')
           .run(clean.comment, now, name, email);
       }
-      const hist = this.db.prepare('INSERT INTO grant_history (grant_id, event, created_at) VALUES (?, ?, ?)');
-      for (const { g } of grants) hist.run(g, text, now);
+      // AB#ST-009, criterion 1: each history row keeps the user, the changed fields, and their old and new values.
+      const field = changes.map(([l]) => l).join(', ');
+      const oldText = changes.map(([l, o]) => `${l}: ${o}`).join('; ');
+      const newText = changes.map(([l, , n]) => `${l}: ${n}`).join('; ');
+      for (const { g } of grants) this.writeGrantHistory(g, text, now, actor, field, oldText, newText);
       // AC3: always recorded, also for a contact without any grant.
       this.db
-        .prepare('INSERT INTO contact_history (name, email, event, created_at) VALUES (?, ?, ?, ?)')
-        .run(clean.name, email, text, now);
+        .prepare('INSERT INTO contact_history (name, email, event, created_at, user_name, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(clean.name, email, text, now, actor.trim() || 'System', field, oldText, newText);
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
@@ -3055,18 +3140,75 @@ export class ContactStore {
     return rows.map((r) => (r.firstName === '' && r.lastName === '' ? { ...r, ...splitName(r.name) } : r));
   }
 
-  add(input: ContactInput): void {
+  // AB#ST-009, criterion 1 (NFR-AUD-01): adding a contact writes a contact history row (user, time, new values) in the same
+  // transaction as the insert. The actor is the signed-in user name; empty means "System".
+  add(input: ContactInput, actor: string = ''): void {
     const s = splitName(input.name);
-    this.db
-      .prepare('INSERT INTO contact (name, email, first_name, last_name) VALUES (?, ?, ?, ?)')
-      .run(input.name.trim(), input.email.trim(), s.firstName, s.lastName);
+    const name = input.name.trim();
+    const email = input.email.trim();
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      this.db
+        .prepare('INSERT INTO contact (name, email, first_name, last_name) VALUES (?, ?, ?, ?)')
+        .run(name, email, s.firstName, s.lastName);
+      this.writeContactHistory(name, email, 'Contact added', now, actor, 'Contact', '', `Name: ${name}; Email: ${email}`);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
-  update(id: number, input: ContactInput): boolean {
+  // AB#ST-009, criterion 1 (NFR-AUD-01): editing a contact writes a contact history row with the user, time, changed fields and
+  // their old and new values, in the same transaction as the update. Nothing is written when no value changed.
+  update(id: number, input: ContactInput, actor: string = ''): boolean {
+    const current = this.db.prepare('SELECT name, email FROM contact WHERE id = ?').get(id) as unknown as
+      | { name: string; email: string }
+      | undefined;
+    if (current === undefined) return false;
     const s = splitName(input.name);
-    const result = this.db
-      .prepare('UPDATE contact SET name = ?, email = ?, first_name = ?, last_name = ? WHERE id = ?')
-      .run(input.name.trim(), input.email.trim(), s.firstName, s.lastName, id);
-    return Number(result.changes) > 0;
+    const name = input.name.trim();
+    const email = input.email.trim();
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      const result = this.db
+        .prepare('UPDATE contact SET name = ?, email = ?, first_name = ?, last_name = ? WHERE id = ?')
+        .run(name, email, s.firstName, s.lastName, id);
+      const changed = Number(result.changes) > 0;
+      const labels: [string, string, string][] = [
+        ['Name', String(current.name), name],
+        ['Email', String(current.email), email],
+      ];
+      const changes = labels.filter(([, o, n]) => o !== n);
+      if (changed && changes.length > 0) {
+        const text = `Contact edited: ${changes.map(([l, o, n]) => `${l} "${o}" -> "${n}"`).join('; ')}`;
+        const oldText = changes.map(([l, o]) => `${l}: ${o}`).join('; ');
+        const newText = changes.map(([l, , n]) => `${l}: ${n}`).join('; ');
+        this.writeContactHistory(name, email, text, now, actor, changes.map(([l]) => l).join(', '), oldText, newText);
+      }
+      this.db.exec('COMMIT');
+      return changed;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  // AB#ST-009, criterion 1: one contact history row with its user ("System" when empty), time, field and old/new values.
+  private writeContactHistory(
+    name: string,
+    email: string,
+    event: string,
+    createdAt: string,
+    actor: string,
+    field: string,
+    oldValue: string,
+    newValue: string
+  ): void {
+    this.db
+      .prepare('INSERT INTO contact_history (name, email, event, created_at, user_name, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(name, email, event, createdAt, actor.trim() || 'System', field, oldValue, newValue);
   }
 }
