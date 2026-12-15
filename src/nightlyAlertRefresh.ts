@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { ensureAlertMetricSchema, storeAlertMetricsSnapshot, zonedDate } from './alertMetricsSnapshot';
 import { ensureMpaIntakeSchema } from './mpaIntake';
+import { isActiveAssignment, parseRoles } from './contactStore';
 
 // AB#ST-012 (FR-ALR-01, PF-09): the nightly alert refresh. After the nightly load every alert is recalculated, the
 // active alerts are stored in GMPA_ALERT (one row per alert on a grant, document number, SF-425 report, application or
@@ -24,7 +25,11 @@ export interface AlertRule {
   code: string;
   name: string;
   subjectKind: AlertSubjectKind;
-  evaluate(db: DatabaseSync): AlertCandidate[];
+  // AB#ST-018, BR-ALR-10: a superseded rule is kept in the list but is not calculated, because another rule raises the
+  // same alert (so the same missing role never gives two alerts). Any stored alert of the rule is cleared by the run.
+  superseded?: boolean;
+  // The refresh time is passed in so that date-based rules (active assignments, BR-ASG-01) use the run's day.
+  evaluate(db: DatabaseSync, now?: Date): AlertCandidate[];
 }
 
 interface FainRow {
@@ -37,6 +42,57 @@ interface RecipientRow {
 
 function selectAll<T>(db: DatabaseSync, sql: string): T[] {
   return db.prepare(sql).all() as unknown as T[];
+}
+
+interface GrantIdRow {
+  id: number;
+  fain: string;
+}
+
+interface AssignmentRoleRow {
+  grantId: number;
+  role: string;
+  startDate: string | null;
+  endDate: string | null;
+}
+
+// AB#ST-018, BR-ALR-10 (criteria 1-3): the grants that are not CLOSED and have no active assignment with the role.
+// An assignment is active by BR-ASG-01 (isActiveAssignment on the run's Eastern day). The stored assignments have no
+// active flag, so every stored assignment with a name is treated as flagged active (assumption).
+function grantsMissingRole(db: DatabaseSync, role: string, now: Date): FainRow[] {
+  const today = zonedDate(now);
+  const grants = selectAll<GrantIdRow>(
+    db,
+    `SELECT id AS id, fain AS fain FROM grant_record
+     WHERE UPPER(TRIM(COALESCE(status, ''))) NOT IN ('CLOSED', 'C')
+     ORDER BY fain`
+  );
+  const assignments = selectAll<AssignmentRoleRow>(
+    db,
+    `SELECT grant_id AS grantId, role AS role, start_date AS startDate, end_date AS endDate FROM grant_assignment
+     WHERE TRIM(COALESCE(name, '')) <> ''`
+  );
+  const rolesByGrant = new Map<number, Set<string>>();
+  for (const a of assignments) {
+    if (!isActiveAssignment({ active: true, startDate: a.startDate, endDate: a.endDate }, today)) continue;
+    const held = rolesByGrant.get(a.grantId) ?? new Set<string>();
+    for (const r of parseRoles(a.role)) held.add(r.toUpperCase());
+    rolesByGrant.set(a.grantId, held);
+  }
+  return grants
+    .filter((g) => !(rolesByGrant.get(g.id)?.has(role) ?? false))
+    .map((g) => ({ fain: g.fain }));
+}
+
+// AB#ST-018, BR-ALR-10: one "No <role>" alert per grant that is not CLOSED and has no active assignment with the role.
+function missingRoleRule(code: string, name: string, role: string): AlertRule {
+  return {
+    code,
+    name,
+    subjectKind: 'GRANT',
+    evaluate: (db, now = new Date()) =>
+      grantsMissingRole(db, role, now).map((r) => ({ subjectKey: r.fain, grantFain: r.fain })),
+  };
 }
 
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
@@ -56,6 +112,8 @@ export const ALERT_RULES: readonly AlertRule[] = [
     code: 'ACTIVE_GRANT_NO_GMS',
     name: 'Active Grant Without GMS',
     subjectKind: 'GRANT',
+    // AB#ST-018, BR-ALR-10: superseded by NO_GMS, which covers every grant that is not CLOSED (including ACTIVE ones).
+    superseded: true,
     evaluate: (db) =>
       selectAll<FainRow>(
         db,
@@ -68,6 +126,11 @@ export const ALERT_RULES: readonly AlertRule[] = [
          ORDER BY g.fain`
       ).map((r) => ({ subjectKey: r.fain, grantFain: r.fain })),
   },
+  // AB#ST-018, BR-ALR-10: one alert per missing assignment role (No GMS / No GMO / No PO / No PAO) on a grant that is not CLOSED.
+  missingRoleRule('NO_GMS', 'No GMS', 'GMS'),
+  missingRoleRule('NO_GMO', 'No GMO', 'GMO'),
+  missingRoleRule('NO_PO', 'No PO', 'PO'),
+  missingRoleRule('NO_PAO', 'No PAO', 'PAO'),
   {
     code: 'RECIPIENT_CLOSED_GRANT',
     name: 'Recipient With Closed Grant',
@@ -203,7 +266,8 @@ export function refreshNightlyAlerts(
     // Recalculate every rule first (reads only).
     const current = new Map<string, Calculated>();
     for (const rule of rules) {
-      for (const c of rule.evaluate(db)) {
+      if (rule.superseded) continue;
+      for (const c of rule.evaluate(db, now)) {
         const key = alertKey(rule.code, rule.subjectKind, c.subjectKey);
         if (!current.has(key)) {
           current.set(key, {
