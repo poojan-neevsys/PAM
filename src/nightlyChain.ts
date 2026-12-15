@@ -4,6 +4,8 @@ import { ensureAlertSchema, refreshNightlyAlerts } from './nightlyAlertRefresh';
 import { sendDailyMpaNotifications } from './mpaDailyNotifications';
 import { isUsageCaptureEnabled } from './featureFlags';
 import { captureDailyUsage } from './usageCapture';
+import { sendJobFailureEmail } from './jobFailureEmail';
+import type { JobFailure } from './jobFailureEmail';
 
 // AB#ST-015 (FR-ALR-01, PF-09): the nightly load and alert refresh chain, run as `npm run nightly-chain`.
 // Assumption: the steps run in the order of NIGHTLY_CHAIN_STEPS, one pass per run. The times are Eastern time.
@@ -203,6 +205,9 @@ export interface NightlyChainOptions {
   waitUntil?: (dueAt: Date) => Promise<void>;
   // AB#ST-020, criterion 1: whether a job is switched on. Omitted: isJobSwitchedOn reads PAM_JOB_DISABLED.
   switchedOn?: (code: string) => boolean;
+  // AB#ST-031, criterion 1 (N-10): sends the "Job failure" email for a failed scheduled job. Omitted: sendJobFailureEmail
+  // sends it to JOB_ALERT_RECEIVERS.
+  notifyFailure?: (failure: JobFailure) => Promise<unknown>;
 }
 
 // AB#ST-020, criterion 1 (FR-JOB-07): every job has an on/off switch. A job is on unless its code is listed in PAM_JOB_DISABLED
@@ -309,22 +314,34 @@ function runExclusive<T>(dbPath: string, code: string, task: () => Promise<T>): 
   return run;
 }
 
-// Runs one step, logs its row in UPV2_LOG_DATASYNC and returns whether it succeeded.
-async function runStepAndLog(dbPath: string, step: NightlyChainStep, clock: () => Date): Promise<boolean> {
+interface StepOutcome {
+  success: boolean;
+  // Error message of a failed run (empty when the run succeeded).
+  error: string;
+  endedAt: Date;
+}
+
+// Runs one step, logs its row in UPV2_LOG_DATASYNC and returns the outcome.
+async function runStepAndLog(dbPath: string, step: NightlyChainStep, clock: () => Date): Promise<StepOutcome> {
   const start = clock();
   let success = false;
   let counts: object | null = null;
+  let error = '';
   try {
     if (!step.run) throw new Error('Job has no implementation.');
     counts = await step.run(dbPath);
     success = true;
-  } catch {
-    // The error text is not logged: it can contain database or mail details.
+  } catch (e) {
+    // The error text is not written to the log: it can contain database or mail details. It is returned so the failure
+    // email can show it (AB#ST-031).
     success = false;
     counts = null;
+    // AB#ST-031, criterion 1: a job may reject with a non-Error value; its text is still the error shown in the email.
+    error = e instanceof Error ? e.message : String(e);
   }
-  writeLogRow(dbPath, step, success, counts, start, clock());
-  return success;
+  const end = clock();
+  writeLogRow(dbPath, step, success, counts, start, end);
+  return { success, error, endedAt: end };
 }
 
 // AB#ST-015, criteria 1-2: runs the steps in order, waits for each scheduled time when options.waitUntil is given, logs each
@@ -338,6 +355,7 @@ export async function runNightlyChain(
   const completed: string[] = [];
   let failedJob: string | null = null;
   const switchedOn = options.switchedOn ?? ((code: string) => isJobSwitchedOn(code));
+  const notifyFailure = options.notifyFailure ?? ((failure: JobFailure) => sendJobFailureEmail(failure));
   const dueTimes = options.waitUntil ? scheduledInstants(steps, clock()) : null;
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index];
@@ -346,11 +364,18 @@ export async function runNightlyChain(
     if (failedJob !== null && !step.independent) continue;
     if (options.waitUntil && dueTimes) await options.waitUntil(dueTimes[index]);
     // AB#ST-020, criterion 4: the same job never overlaps itself (also with an admin re-run of it).
-    const success = await runExclusive(dbPath, step.code, () => runStepAndLog(dbPath, step, clock));
-    if (success) {
+    const outcome = await runExclusive(dbPath, step.code, () => runStepAndLog(dbPath, step, clock));
+    if (outcome.success) {
       completed.push(step.code);
-    } else if (failedJob === null) {
-      failedJob = step.code;
+    } else {
+      if (failedJob === null) failedJob = step.code;
+      // AB#ST-031, criterion 1 (N-10): each failed scheduled job sends the "Job failure" email. A failed send does not change
+      // the result: the failure is still logged and the run reports it (the CLI exits non-zero).
+      try {
+        await notifyFailure({ code: step.code, name: step.name, failedAt: outcome.endedAt, error: outcome.error });
+      } catch {
+        // Mail details are not shown to the scheduler.
+      }
     }
   }
   return { completed, failedJob };
@@ -373,7 +398,8 @@ export async function rerunNightlyJob(dbPath: string, code: string, clock: () =>
   const step = NIGHTLY_CHAIN_STEPS.find((s) => s.code === code);
   if (!step) throw new Error('Unknown job.');
   if (!isJobSwitchedOn(code)) throw new Error('Job is switched off.');
-  return runExclusive(dbPath, code, () => runStepAndLog(dbPath, step, clock));
+  const outcome = await runExclusive(dbPath, code, () => runStepAndLog(dbPath, step, clock));
+  return outcome.success;
 }
 
 // AB#ST-027, criterion 2 (PERM-24): the audit table of admin re-runs (who re-ran which job, when, and whether it succeeded).
