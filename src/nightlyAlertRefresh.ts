@@ -1,10 +1,80 @@
 import { DatabaseSync } from 'node:sqlite';
-import { ensureAlertMetricSchema, storeAlertMetricsSnapshot, zonedDate } from './alertMetricsSnapshot';
-import { ensureMpaIntakeSchema } from './mpaIntake';
-import { isActiveAssignment, parseRoles } from './contactStore';
-import { isActiveDocument, remainingAmount } from './financialSummary';
-import { sf425ReportTileCounts } from './alertCatalogue';
-import { daysSinceReceived, isClosedGrantStatus } from './postAwardAmendments';
+import type * as AlertMetricsSnapshot from './alertMetricsSnapshot';
+import type * as MpaIntake from './mpaIntake';
+import type * as ContactStore from './contactStore';
+import type * as FinancialSummary from './financialSummary';
+import type * as AlertCatalogue from './alertCatalogue';
+
+// Loading rule: the unit tests load this file from source as an ES module, where a relative import needs a file extension, so
+// this file has no load-time relative import (the same rule as contactStore.ts). The helpers of the other modules are required
+// on first use (the build is CommonJS, see tsconfig.json). The pure rule calculations use local copies of the two date helpers
+// they need (daysSinceReceived and isClosedGrantStatus, as in postAwardAmendments.ts). Keep the copies in step.
+function alertMetricsSnapshotModule(): typeof AlertMetricsSnapshot {
+  return require('./alertMetricsSnapshot');
+}
+function mpaIntakeModule(): typeof MpaIntake {
+  return require('./mpaIntake');
+}
+function contactStoreModule(): typeof ContactStore {
+  return require('./contactStore');
+}
+function financialSummaryModule(): typeof FinancialSummary {
+  return require('./financialSummary');
+}
+function alertCatalogueModule(): typeof AlertCatalogue {
+  return require('./alertCatalogue');
+}
+
+function zonedDate(instant: Date): string {
+  return alertMetricsSnapshotModule().zonedDate(instant);
+}
+function ensureAlertMetricSchema(db: DatabaseSync): void {
+  alertMetricsSnapshotModule().ensureAlertMetricSchema(db);
+}
+function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string): void {
+  alertMetricsSnapshotModule().storeAlertMetricsSnapshot(db, metricDate);
+}
+function ensureMpaIntakeSchema(db: DatabaseSync): void {
+  mpaIntakeModule().ensureMpaIntakeSchema(db);
+}
+function isActiveAssignment(...args: Parameters<typeof ContactStore.isActiveAssignment>) {
+  return contactStoreModule().isActiveAssignment(...args);
+}
+function parseRoles(...args: Parameters<typeof ContactStore.parseRoles>) {
+  return contactStoreModule().parseRoles(...args);
+}
+function isActiveDocument(...args: Parameters<typeof FinancialSummary.isActiveDocument>) {
+  return financialSummaryModule().isActiveDocument(...args);
+}
+function remainingAmount(...args: Parameters<typeof FinancialSummary.remainingAmount>) {
+  return financialSummaryModule().remainingAmount(...args);
+}
+function sf425ReportTileCounts(...args: Parameters<typeof AlertCatalogue.sf425ReportTileCounts>) {
+  return alertCatalogueModule().sf425ReportTileCounts(...args);
+}
+
+// Same as daysSinceReceived in postAwardAmendments.ts (AB#ST-019, criterion 1): whole UTC days from Date Received to today, null
+// when the Date Received is not a real calendar day.
+const DAYS_SINCE_RECEIVED_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MS_PER_DAY_LOCAL = 86400000;
+function daysSinceReceived(dateReceived: string, today: Date): number | null {
+  const m = DAYS_SINCE_RECEIVED_PATTERN.exec(dateReceived.trim().slice(0, 10));
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const receivedDate = new Date(Date.UTC(year, month - 1, day));
+  if (receivedDate.getUTCFullYear() !== year || receivedDate.getUTCMonth() !== month - 1 || receivedDate.getUTCDate() !== day) {
+    return null;
+  }
+  const now = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  return Math.round((now - receivedDate.getTime()) / MS_PER_DAY_LOCAL);
+}
+
+// Same as isClosedGrantStatus in postAwardAmendments.ts: the stored status CLOSED or the PMS code C.
+function isClosedGrantStatus(status: string | null | undefined): boolean {
+  return ['CLOSED', 'C'].includes(String(status ?? '').trim().toUpperCase());
+}
 
 // AB#ST-012 (FR-ALR-01, PF-09): the nightly alert refresh. After the nightly load every alert is recalculated, the
 // active alerts are stored in GMPA_ALERT (one row per alert on a grant, document number, SF-425 report, application or
@@ -608,6 +678,42 @@ export function nccOpenCandidates(
   return openApplicationCandidates(nccs, others);
 }
 
+// AB#ST-032, criterion 1 (BR-ALR-50): UEI Exp 120 Days. A recipient whose UEI expiration is more than 60 and at most 120 days
+// after today (Eastern day of the run) raises the alert on every grant of that recipient.
+// Assumptions: the UEI is the grant's stored uei with a real uei_expiration_date; a recipient is alerted when any of its grants
+// has its UEI in the window; the alert is on every grant of the recipient, CLOSED grants included.
+const UEI_EXP_120_MIN_DAYS_EXCLUSIVE = 60;
+const UEI_EXP_120_MAX_DAYS = 120;
+
+interface UeiGrantRow {
+  fain: string;
+  recipient: string | null;
+  uei: string | null;
+  expiration: string | null;
+}
+
+export function ueiExp120Candidates(rows: readonly UeiGrantRow[], today: string): AlertCandidate[] {
+  const todayDay = isoDay(today);
+  if (todayDay === '') return [];
+  const alertedRecipients = new Set<string>();
+  for (const r of rows) {
+    const recipient = String(r.recipient ?? '').trim();
+    if (recipient === '' || String(r.uei ?? '').trim() === '') continue;
+    const expiration = isoDay(r.expiration);
+    if (expiration === '') continue;
+    const days = wholeDaysBetween(todayDay, expiration);
+    if (days > UEI_EXP_120_MIN_DAYS_EXCLUSIVE && days <= UEI_EXP_120_MAX_DAYS) alertedRecipients.add(recipient);
+  }
+  const out = new Map<string, AlertCandidate>();
+  for (const r of rows) {
+    const recipient = String(r.recipient ?? '').trim();
+    const fain = String(r.fain ?? '').trim();
+    if (fain === '' || out.has(fain) || !alertedRecipients.has(recipient)) continue;
+    out.set(fain, { subjectKey: fain, grantFain: fain });
+  }
+  return [...out.values()];
+}
+
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
 export const ALERT_RULES: readonly AlertRule[] = [
   {
@@ -892,6 +998,23 @@ export const ALERT_RULES: readonly AlertRule[] = [
     name: 'SF-425 Review 14+ Days',
     subjectKind: 'DOCUMENT',
     evaluate: (db, now = new Date()) => sf425Review14Candidates(selectSf425ReviewRows(db), zonedDate(now)),
+  },
+  // AB#ST-032, criterion 1 (BR-ALR-50): UEI Exp 120 Days, stored on each grant of an alerted recipient (see ueiExp120Candidates).
+  {
+    code: 'UEI_EXP_120',
+    name: 'UEI Exp 120 Days',
+    subjectKind: 'GRANT',
+    evaluate: (db, now = new Date()) =>
+      ueiExp120Candidates(
+        selectAll<UeiGrantRow>(
+          db,
+          `SELECT g.fain AS fain, g.recipient AS recipient, g.uei AS uei, g.uei_expiration_date AS expiration
+           FROM grant_record g
+           WHERE g.recipient IS NOT NULL
+           ORDER BY g.fain`
+        ),
+        zonedDate(now)
+      ),
   },
 ];
 
