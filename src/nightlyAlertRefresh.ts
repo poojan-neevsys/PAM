@@ -752,6 +752,92 @@ export function ueiExpiredCandidates(rows: readonly UeiGrantRow[], today: string
   return ueiExpWindowCandidates(rows, today, -Infinity, UEI_EXPIRED_MAX_DAYS);
 }
 
+// AB#ST-036, BR-ALR-60 (criteria 1-2): New Recipient. A grant is new when it is not CLOSED, its current budget period starts on
+// the grant start date (budget start = project period start) and the grant started 365 days ago or less.
+// The recipient gets New Recipient when every one of its grants that is not CLOSED is new, it has at least one such grant, and
+// it has no CLOSED grant or every CLOSED grant ended 1,460 days (4 years) or more ago.
+// Assumptions: the grant start date is grant_record.project_period_start; the closed grant end date is
+// grant_record.project_period_end (a CLOSED grant with no recorded end date blocks the alert); the current budget is the
+// document budget with the latest start (as in the carryover and NCC rules); a grant starting after today is not new.
+const NEW_GRANT_MAX_DAYS = 365;
+const NEW_RECIPIENT_CLOSED_MIN_DAYS = 1460;
+
+export interface NewRecipientGrantRow {
+  grantId: number;
+  fain?: string | null;
+  recipient: string | null;
+  status: string | null;
+  projectStart: string | null;
+  projectEnd: string | null;
+}
+
+// AB#ST-036, BR-ALR-60: one candidate per recipient (the recipient name, as the recipient alerts are stored).
+export function newRecipientCandidates(
+  rows: readonly NewRecipientGrantRow[],
+  budgets: readonly CarryoverBudgetRow[],
+  today: string
+): AlertCandidate[] {
+  const todayDay = isoDay(today);
+  if (todayDay === '') return [];
+  const currentBudget = currentBudgetByGrant(budgets);
+  const byRecipient = new Map<string, { active: number; newGrants: number; closedAllowed: boolean }>();
+  for (const g of rows) {
+    const recipient = String(g.recipient ?? '').trim();
+    if (recipient === '') continue;
+    let agg = byRecipient.get(recipient);
+    if (agg === undefined) {
+      agg = { active: 0, newGrants: 0, closedAllowed: true };
+      byRecipient.set(recipient, agg);
+    }
+    if (isClosedGrantStatus(g.status)) {
+      // The closed grants must have ended 1,460 days or more ago (a missing end date does not qualify).
+      const end = isoDay(g.projectEnd);
+      if (end === '' || wholeDaysBetween(end, todayDay) < NEW_RECIPIENT_CLOSED_MIN_DAYS) agg.closedAllowed = false;
+      continue;
+    }
+    agg.active += 1;
+    if (isNewGrant(g, currentBudget, todayDay)) agg.newGrants += 1;
+  }
+  const out: AlertCandidate[] = [];
+  for (const [recipient, agg] of byRecipient) {
+    if (agg.active > 0 && agg.closedAllowed && agg.newGrants === agg.active) out.push({ subjectKey: recipient, grantFain: null });
+  }
+  return out;
+}
+
+// AB#ST-036, BR-ALR-60 (criterion 3): New Recipient on every grant of a qualifying recipient (all of its grants, CLOSED ones included),
+// so Grant Detail, the grant grids and the grant filters show it. One candidate per grant FAIN.
+export function newRecipientGrantCandidates(
+  rows: readonly NewRecipientGrantRow[],
+  budgets: readonly CarryoverBudgetRow[],
+  today: string
+): AlertCandidate[] {
+  const recipients = new Set(newRecipientCandidates(rows, budgets, today).map((c) => c.subjectKey));
+  const out = new Map<string, AlertCandidate>();
+  for (const g of rows) {
+    const recipient = String(g.recipient ?? '').trim();
+    const fain = String(g.fain ?? '').trim();
+    if (fain === '' || out.has(fain) || !recipients.has(recipient)) continue;
+    out.set(fain, { subjectKey: fain, grantFain: fain });
+  }
+  return [...out.values()];
+}
+
+// AB#ST-036, BR-ALR-60: a grant that is not CLOSED is new when its current budget starts on the grant start date and the grant
+// started 0 to 365 days before today.
+function isNewGrant(
+  g: NewRecipientGrantRow,
+  currentBudget: ReadonlyMap<number, CarryoverBudgetRow>,
+  todayDay: string
+): boolean {
+  const start = isoDay(g.projectStart);
+  if (start === '') return false;
+  const budget = currentBudget.get(Number(g.grantId));
+  if (budget === undefined || isoDay(budget.budgetStart) !== start) return false;
+  const daysSinceStart = wholeDaysBetween(start, todayDay);
+  return daysSinceStart >= 0 && daysSinceStart <= NEW_GRANT_MAX_DAYS;
+}
+
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
 export const ALERT_RULES: readonly AlertRule[] = [
   {
@@ -1105,7 +1191,44 @@ export const ALERT_RULES: readonly AlertRule[] = [
         zonedDate(now)
       ),
   },
+  // AB#ST-036, criterion 1 (BR-ALR-60): New Recipient on a recipient whose every active grant is new (see newRecipientCandidates).
+  // Stored on the recipient name, like RECIPIENT_CLOSED_GRANT (Recipient Detail and the New Recipient report).
+  {
+    code: 'NEW_RECIPIENT',
+    name: 'New Recipient',
+    subjectKind: 'RECIPIENT',
+    evaluate: (db, now = new Date()) => newRecipientCandidates(newRecipientGrantRows(db), newRecipientBudgetRows(db), zonedDate(now)),
+  },
+  // AB#ST-036, criteria 2-3 (BR-ALR-60): the same New Recipient alert stored on each grant of a qualifying recipient, so that
+  // Grant Detail, the grant grids and the grant filters show it (see newRecipientGrantCandidates).
+  {
+    code: 'NEW_RECIPIENT_GRANT',
+    name: 'New Recipient',
+    subjectKind: 'GRANT',
+    evaluate: (db, now = new Date()) => newRecipientGrantCandidates(newRecipientGrantRows(db), newRecipientBudgetRows(db), zonedDate(now)),
+  },
 ];
+
+// AB#ST-036, BR-ALR-60: the grants with the fields the New Recipient rules read.
+function newRecipientGrantRows(db: DatabaseSync): NewRecipientGrantRow[] {
+  return selectAll<NewRecipientGrantRow>(
+    db,
+    `SELECT g.id AS grantId, g.fain AS fain, g.recipient AS recipient, g.status AS status,
+            g.project_period_start AS projectStart, g.project_period_end AS projectEnd
+     FROM grant_record g
+     WHERE TRIM(COALESCE(g.recipient, '')) <> ''
+     ORDER BY g.fain`
+  );
+}
+
+// AB#ST-036, BR-ALR-60: the document budgets (the current budget is picked from them).
+function newRecipientBudgetRows(db: DatabaseSync): CarryoverBudgetRow[] {
+  return selectAll<CarryoverBudgetRow>(
+    db,
+    `SELECT grant_id AS grantId, document_number AS documentNumber, budget_start AS budgetStart, budget_end AS budgetEnd
+     FROM grant_document_budget WHERE TRIM(document_number) <> '' ORDER BY id`
+  );
+}
 
 // AB#ST-012, criterion 1: the alert store. GMPA_ALERT holds the active alerts only; a cleared alert is removed from it
 // and kept in GMPA_ALERT_EVENT. The unique key gives one row per alert on its subject.
