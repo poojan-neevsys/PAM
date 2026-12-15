@@ -1,8 +1,22 @@
 import { TrendChartPeriod } from './MetricTrend';
 import { NoItemsMessage } from './Pager';
 import { EVENT_LABELS, RESULT_LABELS } from './signIn';
-import { USER_METRICS_TABS, USER_METRICS_TAB_LABELS, filterUserAccountRows } from './userMetrics';
-import type { AccountStatusBar, DailyUsage, UserAccountFilters, UserMetricsData, UserMetricsTab } from './userMetrics';
+import {
+  USER_METRICS_TABS,
+  USER_METRICS_TAB_LABELS,
+  filterUserAccountMetricRows,
+  filterUserAccountRows,
+  userAccountMetricOptions,
+  userAccountMetricRows,
+} from './userMetrics';
+import type {
+  AccountStatusBar,
+  DailyUsage,
+  UserAccountFilters,
+  UserAccountMetricFilters,
+  UserMetricsData,
+  UserMetricsTab,
+} from './userMetrics';
 
 const LOGIN_COLOR = '#1f6feb';
 const USER_COLOR = '#2da44e';
@@ -158,12 +172,18 @@ export function UserMetricsPage({
   tab,
   path,
   accountFilters = { status: 'active', username: '' },
+  metricFilters = { date: '', category: '', subCategory: '' },
 }: {
   data: UserMetricsData;
   tab: UserMetricsTab;
   path: string;
   accountFilters?: UserAccountFilters;
+  metricFilters?: UserAccountMetricFilters;
 }) {
+  // AB#ST-004, criteria 1-2: the User Account metrics grid rows, the filter choices and the rows that match the filters.
+  const metricRows = userAccountMetricRows(data.daily);
+  const metricOptions = userAccountMetricOptions(metricRows);
+  const shownMetricRows = filterUserAccountMetricRows(metricRows, metricFilters);
   return (
     <main>
       <h1>User Metrics</h1>
@@ -299,6 +319,71 @@ export function UserMetricsPage({
               </table>
             </div>
           )}
+          {/* AB#ST-004, criteria 1-2 (FR-MGT-04): the User Account metrics grid (Date, Category, Sub-Category, Count) with its
+              Date, Category and Sub-Category filters; a GET form keeps the tab. */}
+          <h2 id="um-metric-grid-h">User Account metrics grid</h2>
+          <form method="get" action={path} aria-label="Filters for the User Account metrics grid">
+            <input type="hidden" name="tab" value="metrics" />
+            <p>
+              <label htmlFor="uam-date">Date</label>{' '}
+              <input id="uam-date" type="date" name="date" defaultValue={metricFilters.date} />
+            </p>
+            <p>
+              <label htmlFor="uam-category">Category</label>{' '}
+              <select id="uam-category" name="category" defaultValue={metricFilters.category}>
+                <option value="">All categories</option>
+                {metricOptions.categories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </p>
+            <p>
+              <label htmlFor="uam-sub-category">Sub-Category</label>{' '}
+              <select id="uam-sub-category" name="subCategory" defaultValue={metricFilters.subCategory}>
+                <option value="">All sub-categories</option>
+                {metricOptions.subCategories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </p>
+            <p>
+              <button type="submit">Apply filters</button>{' '}
+              <a href={`${path}?tab=metrics`}>Clear filters</a>
+            </p>
+          </form>
+          <div className="table-scroll">
+            <table>
+              <caption>User Account metrics</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Sub-Category</th>
+                  <th scope="col">Count</th>
+                </tr>
+              </thead>
+              <tbody>
+                {metricRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} role="status">No user account metrics have been recorded for the last 6 months.</td>
+                  </tr>
+                ) : shownMetricRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} role="status">No user account metrics match the filters.</td>
+                  </tr>
+                ) : (
+                  shownMetricRows.map((r, i) => (
+                    <tr key={`${r.date}-${r.category}-${r.subCategory}-${i}`}>
+                      <td>{r.date}</td>
+                      <td>{r.category}</td>
+                      <td>{r.subCategory}</td>
+                      <td>{r.count}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </section>
       ) : null}
       {tab === 'activity' ? (
