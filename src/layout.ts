@@ -67,7 +67,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
     if (q.has('recipient')) return 'recipients';
     return 'contacts';
   }
-  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/user-metrics', '/combined-metrics', '/admin/users'].includes(path)) return 'management';
+  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/user-metrics', '/combined-metrics', '/admin/users', '/admin/settings'].includes(path)) return 'management';
   return undefined;
 }
 
@@ -167,6 +167,8 @@ export function topNav(fallbackPath: string): string {
   // AB#ST-013, criterion 1 (FR-ADM-01): User Administration for administrators.
   if (USER_ADMIN_GROUPS.some((g) => groups.has(g))) {
     managementItems.push({ href: '/admin/users', label: 'User Administration', on: p === '/admin/users' });
+    // AB#ST-014, criterion 1 (FR-ADM-02): Settings for administrators.
+    managementItems.push({ href: '/admin/settings', label: 'Settings', on: p === '/admin/settings' });
   }
   // AB#ST-007, criterion 1 (PERM-08): Combined Metrics for the metrics feature groups.
   if (COMBINED_METRICS_GROUPS.some((g) => groups.has(g))) {
