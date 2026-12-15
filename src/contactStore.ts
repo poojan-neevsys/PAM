@@ -869,6 +869,11 @@ export class ContactStore {
         this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
       }
     }
+    // AB#ST-019, criterion 1 (BR-ALR-20): the funding type of the grant (DISCRETIONARY for a discretionary grant), used by
+    // the Carryover Available alert; empty when not recorded (such a grant is not discretionary).
+    if (!gcols.some((c) => c.name === 'funding_type')) {
+      this.db.exec("ALTER TABLE grant_record ADD COLUMN funding_type TEXT NOT NULL DEFAULT ''");
+    }
     if (!alcols.some((c) => c.name === 'document_number')) {
       this.db.exec("ALTER TABLE grant_alert ADD COLUMN document_number TEXT NOT NULL DEFAULT ''");
     }
