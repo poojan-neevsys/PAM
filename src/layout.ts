@@ -18,8 +18,28 @@ export function htmlPage(title: string, body: string, current: string, extraBody
       `<a href="${n.href}"${n.href === current ? ' aria-current="page" class="active"' : ''}>${n.label}</a>`
   ).join('');
   const header = `<header class="topbar"><a class="brand" href="/">PAM</a>${navContextSource() ? topNav(current) : ''}</header>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${freshnessLine()}${body}</div></div>${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  // AB#ST-007, criterion 2 (NFR-SEC-08): the CSRF token of the signed-in user (server.ts) is carried in a meta tag and added to
+  // every POST form and fetch request by csrfScriptBlock. A page without a signed-in user has no token and no script.
+  const csrfToken = navContextSource()?.csrfToken;
+  const csrfMeta = csrfToken ? `<meta name="csrf-token" content="${esc(csrfToken)}">` : '';
+  const csrfScript = csrfToken ? `<script>${CSRF_SCRIPT}</script>` : '';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfMeta}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${freshnessLine()}${body}</div></div>${csrfScript}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
+
+// AB#ST-007, criterion 2 (NFR-SEC-08): adds the CSRF token (x-csrf-token header, or the _csrf field on forms) to every POST that the
+// page sends: form submissions (including forms built by the page scripts), form.submit() and fetch. The server refuses a POST
+// without the token (server.ts, the state-changing request gate).
+const CSRF_SCRIPT = `(function(){
+var m=document.querySelector('meta[name="csrf-token"]');if(!m)return;var tok=m.getAttribute('content')||'';
+function addField(f){if(!f||!f.querySelector||String(f.method||'get').toLowerCase()!=='post')return;var h=f.querySelector('input[name="_csrf"]');if(!h){h=document.createElement('input');h.type='hidden';h.name='_csrf';f.appendChild(h);}h.value=tok;}
+document.addEventListener('submit',function(e){addField(e.target);},true);
+var nativeSubmit=HTMLFormElement.prototype.submit;HTMLFormElement.prototype.submit=function(){addField(this);return nativeSubmit.call(this);};
+var nativeFetch=window.fetch;
+window.fetch=function(input,init){var method=String((init&&init.method)||(input&&input.method)||'GET').toUpperCase();
+if(method==='GET'||method==='HEAD')return nativeFetch.call(this,input,init);
+var headers=new Headers((init&&init.headers)||(input&&input.headers)||undefined);headers.set('x-csrf-token',tok);
+return nativeFetch.call(this,input,Object.assign({},init||{},{headers:headers}));};
+})();`;
 
 // AB#ST-002, criterion 1 (FR-GEN-02): the top navigation shown on every page, in this order: Home (menu: Home and,
 // for the payment approval group, Payment Requests), Grants, Recipients, Contacts, Reports (menu), Management (menu, only
@@ -59,6 +79,8 @@ export interface NavContext {
   section?: NavSection;
   userName: string; // signed-in user's name; '' when no user is signed in
   groups: string[]; // groups of the signed-in user (from the trusted SSO headers)
+  // AB#ST-007, criterion 2 (NFR-SEC-08): the CSRF token of the signed-in user, set by server.ts; undefined without a user.
+  csrfToken?: string;
 }
 
 export type NavSection = 'home' | 'payments' | 'grants' | 'recipients' | 'contacts' | 'management';
