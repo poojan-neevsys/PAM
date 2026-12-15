@@ -251,7 +251,6 @@ function navContextFor(req: http.IncomingMessage): NavContext {
 const ALL_USERS_PAGES: RegExp[] = [
   /^\/home$/,
   /^\/home\/export$/,
-  /^\/payment-requests$/,
   /^\/$/,
   /^\/grants$/,
   // AB#ST-025 (FR-EXP-01): the Excel export of the Grants grid (ALL_USERS, the same grid as /grants).
@@ -383,10 +382,9 @@ const PAYMENT_REQUEST_DETAIL_PATH = /^\/payment-requests\/(\d+|PA-\d{8}-\d{8})$/
 
 function allowedGroups(method: string, pathname: string, search = ''): string[] {
   const isRead = method === 'GET' || method === 'HEAD';
-  // AB#ST-026, criteria 1-2 (PERM-11): the Payment Requests grid's search, filter, sort and export are ALL_USERS actions.
-  // The page itself (no query string) keeps its PERM-01 policy (FEATURE_MPA); any query on it is a grid action.
-  if (isRead && pathname === '/payment-requests/export') return ['ALL_USERS'];
-  if (isRead && pathname === '/payment-requests') return search === '' ? ['FEATURE_MPA'] : ['ALL_USERS'];
+  // AB#ST-002, criterion 1 (PERM-01): the Payment Requests Queue page, every query on it (tab, filter, sort, paging) and its
+  // export are limited to FEATURE_MPA. A signed-in user outside that group is refused (403), not shown an empty queue.
+  if (isRead && (pathname === '/payment-requests/export' || pathname === '/payment-requests')) return ['FEATURE_MPA'];
   // AB#ST-001 (FR-MGT-01, criterion 1): Alert Metrics is shown only to OGM Tech users (not ALL_USERS).
   if (isRead && pathname === '/alert-metrics') return [OGM_TECH_GROUP];
   // AB#ST-021, criteria 1-2 (PERM-05): the Management pages (Grant Programs, Program Offices, Portfolios, User Logins) are
@@ -900,7 +898,9 @@ export function createServer(
         // ST-001 AC2: a signed-in user without an active PAM account gets the "no access" page.
         if (!hasActivePamAccount(req)) return send(403, noAccessPage(readSupportMailbox()));
         const allowed = allowedGroups(req.method ?? 'GET', url.pathname, url.search);
-        if (!allowed.some((g) => groups.has(g))) return send(403, 'Forbidden');
+        // AB#ST-002, criterion 2 (NFR-SEC-02): ALL_USERS in a policy admits every active signed-in user, whatever their groups.
+        // Any other entry needs that group.
+        if (!allowed.some((g) => g === 'ALL_USERS' || groups.has(g))) return send(403, 'Forbidden');
         // AB#ST-002, criterion 2 (FR-MGT-05): each page a signed-in user opens is recorded as a page visit (a record page as a
         // record visit) for User Metrics. Exports have their own activity event and are not counted as page visits.
         if (req.method === 'GET' && !url.pathname.endsWith('/export')) {
