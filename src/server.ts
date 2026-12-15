@@ -28,7 +28,7 @@ import { createUser, normalizeEmail, savedAccessFor, setUserGroups, setUserStatu
 import { SETTINGS, applySavedSettings, saveSettings, settingsPage } from './settings';
 import { emailTemplatesPage } from './emailTemplateAdmin';
 import { dataLoadMonitorPage } from './dataLoadMonitor';
-import { isNightlyJobCode, rerunNightlyJob } from './nightlyChain';
+import { auditJobRerun, isNightlyJobCode, rerunNightlyJob } from './nightlyChain';
 import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
@@ -84,7 +84,7 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, COMBINED_METRICS_GROUPS, FEATURE_MPA_ROUTING_GROUP, OGM_TECH_GROUP, PAM_CSS, PAYMENT_REVIEW_INBOX_VIEW_GROUPS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
+import { htmlPage, homeShell, contactsShell, ADMINISTRATOR_GROUP, COMBINED_METRICS_GROUPS, FEATURE_MPA_ROUTING_GROUP, OGM_TECH_GROUP, PAM_CSS, PAYMENT_REVIEW_INBOX_VIEW_GROUPS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
@@ -308,6 +308,9 @@ const PAM_ACCOUNT_STATUS_HEADER = 'x-pam-account-status';
 function hasActivePamAccount(req: http.IncomingMessage): boolean {
   return requestAccess.get(req)?.active === true;
 }
+// AB#ST-027, criterion 1 (PERM-24): the change actions "change settings" and "re-run jobs" are allowed for ADMINISTRATORS only.
+// Unlike the admin pages (USER_ADMIN_GROUPS, which also admits USER_MANAGEMENT), these POSTs check this list alone.
+const ACTION_ADMIN_GROUPS: string[] = [ADMINISTRATOR_GROUP];
 const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> = [
   { method: 'POST', path: /^\/home\/note$/, groups: ['ALL_USERS'] },
   { method: 'GET', path: /^\/send-email$/, groups: ['ALL_USERS'] },
@@ -365,11 +368,13 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // AB#ST-026, criterion 1 (PERM-23): the server refuses these POSTs (403 in onRequest) to users outside ADMINISTRATORS / USER_MANAGEMENT.
   { method: 'POST', path: /^\/admin\/users(\/(status|groups))?$/, groups: USER_ADMIN_GROUPS },
   // AB#ST-014 (FR-ADM-02): saving the Settings screen is for administrators.
-  { method: 'POST', path: /^\/admin\/settings$/, groups: USER_ADMIN_GROUPS },
+  // AB#ST-027, criterion 1 (PERM-24): changing settings is allowed for ADMINISTRATORS only (ACTION_ADMIN_GROUPS).
+  { method: 'POST', path: /^\/admin\/settings$/, groups: ACTION_ADMIN_GROUPS },
   // AB#ST-015, criterion 2 (FR-ADM-03): turning an email template on or off is for administrators.
   { method: 'POST', path: /^\/admin\/email-templates$/, groups: USER_ADMIN_GROUPS },
   // AB#ST-016, criterion 2 (FR-ADM-04): re-running a nightly job from the Data load monitor is for administrators.
-  { method: 'POST', path: /^\/admin\/data-load\/rerun$/, groups: USER_ADMIN_GROUPS },
+  // AB#ST-027, criterion 1 (PERM-24): re-running a job is allowed for ADMINISTRATORS only (ACTION_ADMIN_GROUPS).
+  { method: 'POST', path: /^\/admin\/data-load\/rerun$/, groups: ACTION_ADMIN_GROUPS },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -2757,6 +2762,8 @@ export function createServer(
         // Server-side check: only a job code of the nightly chain can be re-run.
         if (!isNightlyJobCode(job)) return send(400, 'Bad request');
         const ok = await rerunNightlyJob(store.path, job);
+        // AB#ST-027, criterion 2 (PERM-24): the completed re-run is audited with the signed-in administrator.
+        auditJobRerun(store.path, job, user.email, ok, new Date());
         const qs = new URLSearchParams({ rerun: ok ? 'ok' : 'failed', job });
         return send(303, '', { Location: `/admin/data-load?${qs.toString()}` });
       }
