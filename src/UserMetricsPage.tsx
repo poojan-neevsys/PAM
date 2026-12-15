@@ -1,17 +1,20 @@
 import { TrendChartPeriod } from './MetricTrend';
-import { NoItemsMessage } from './Pager';
 import { EMPTY_VALUE } from './emptyValue';
-import { EVENT_LABELS, RESULT_LABELS } from './signIn';
 import {
+  USER_LOGIN_STATUS_FILTERS,
+  USER_LOGIN_STATUS_LABELS,
   USER_METRICS_TABS,
   USER_METRICS_TAB_LABELS,
   filterUserAccountMetricRows,
   filterUserAccountRows,
   filterUserActivityRows,
+  filterUserLoginRows,
   userAccountMetricOptions,
   userAccountMetricRows,
   userActivityFilterOptions,
   userActivityGridRows,
+  userLoginGridRows,
+  userLoginUsernames,
 } from './userMetrics';
 import type {
   AccountStatusBar,
@@ -19,6 +22,7 @@ import type {
   UserAccountFilters,
   UserAccountMetricFilters,
   UserActivityFilters,
+  UserLoginFilters,
   UserMetricsData,
   UserMetricsTab,
 } from './userMetrics';
@@ -207,6 +211,7 @@ export function UserMetricsPage({
   accountFilters = { status: 'active', username: '' },
   metricFilters = { date: '', category: '', subCategory: '' },
   activityFilters = { timestamp: '', username: '', environment: '', siteUrlStub: '', recordTypeName: '', search: '' },
+  loginFilters = { timestamp: '', username: '', status: 'succeeded' },
 }: {
   data: UserMetricsData;
   tab: UserMetricsTab;
@@ -214,6 +219,7 @@ export function UserMetricsPage({
   accountFilters?: UserAccountFilters;
   metricFilters?: UserAccountMetricFilters;
   activityFilters?: UserActivityFilters;
+  loginFilters?: UserLoginFilters;
 }) {
   // AB#ST-005, criteria 1-3: the User Activity grid rows, the filter choices and the rows that match the filters.
   const activityRows = userActivityGridRows(data.activity);
@@ -223,6 +229,10 @@ export function UserMetricsPage({
   const metricRows = userAccountMetricRows(data.daily);
   const metricOptions = userAccountMetricOptions(metricRows);
   const shownMetricRows = filterUserAccountMetricRows(metricRows, metricFilters);
+  // AB#ST-006, criteria 1-2 (FR-MGT-06): the User Logins grid rows, the Username choices and the rows that match the filters.
+  const loginRows = userLoginGridRows(data.logins, data.loginActivity ?? []);
+  const loginUsernames = userLoginUsernames(loginRows);
+  const shownLoginRows = filterUserLoginRows(loginRows, loginFilters);
   return (
     <main>
       <h1>User Metrics</h1>
@@ -527,33 +537,86 @@ export function UserMetricsPage({
       {tab === 'logins' ? (
         <section aria-labelledby="um-logins-h">
           <h2 id="um-logins-h">User Logins</h2>
-          {data.logins.length === 0 ? (
-            <NoItemsMessage />
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <caption>User Logins, newest first</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Date and time (UTC)</th>
-                    <th scope="col">User</th>
-                    <th scope="col">Event</th>
-                    <th scope="col">Result</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.logins.map((r) => (
-                    <tr key={r.id}>
-                      <td>{r.occurredAt}</td>
-                      <td>{r.userEmail}</td>
-                      <td>{EVENT_LABELS[r.event] ?? r.event}</td>
-                      <td>{RESULT_LABELS[r.result] ?? r.result}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {/* AB#ST-006, criteria 1-2 (FR-MGT-06): Timestamp, Username and Status filters (default Succeeded); a GET form keeps the tab. */}
+          <form method="get" action={path} role="search" aria-label="Filter User Logins">
+            <input type="hidden" name="tab" value="logins" />
+            <div>
+              <label htmlFor="ul-timestamp">Timestamp</label>{' '}
+              <input id="ul-timestamp" type="date" name="loginTimestamp" defaultValue={loginFilters.timestamp} />
             </div>
-          )}
+            <ActivityFilterSelect
+              id="ul-username"
+              name="loginUsername"
+              label="Username"
+              allLabel="All usernames"
+              values={loginUsernames}
+              value={loginFilters.username}
+            />
+            <div>
+              <label htmlFor="ul-status">Status</label>{' '}
+              <select id="ul-status" name="loginStatus" defaultValue={loginFilters.status}>
+                {USER_LOGIN_STATUS_FILTERS.map((s) => (
+                  <option key={s} value={s}>{USER_LOGIN_STATUS_LABELS[s]}</option>
+                ))}
+              </select>
+            </div>
+            <p>
+              <button type="submit">Apply</button>{' '}
+              <a href={`${path}?tab=logins`}>Clear filters</a>
+            </p>
+          </form>
+          {/* AB#ST-006, criterion 1: the grid and its thirteen column headers always render; empty states are shown in the body. */}
+          <div className="table-scroll">
+            <table>
+              <caption>User Logins, newest first</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Username</th>
+                  <th scope="col">Login Date &amp; Time</th>
+                  <th scope="col">Last Activity Date Time</th>
+                  <th scope="col">Logout Date &amp; Time</th>
+                  <th scope="col">User Activity Duration</th>
+                  <th scope="col">Session Duration</th>
+                  <th scope="col">Logout Reason</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Source IP</th>
+                  <th scope="col">Location</th>
+                  <th scope="col">Browser Info</th>
+                  <th scope="col">User UUID</th>
+                  <th scope="col">Session UUID</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loginRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={13} role="status">No user logins have been recorded.</td>
+                  </tr>
+                ) : shownLoginRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={13} role="status">No user logins match the filters.</td>
+                  </tr>
+                ) : (
+                  shownLoginRows.map((r, i) => (
+                    <tr key={`${r.loginAt}-${i}`}>
+                      <td>{r.username || EMPTY_VALUE}</td>
+                      <td>{r.loginAt || EMPTY_VALUE}</td>
+                      <td>{r.lastActivityAt || EMPTY_VALUE}</td>
+                      <td>{r.logoutAt || EMPTY_VALUE}</td>
+                      <td>{r.userActivityDuration || EMPTY_VALUE}</td>
+                      <td>{r.sessionDuration || EMPTY_VALUE}</td>
+                      <td>{r.logoutReason || EMPTY_VALUE}</td>
+                      <td>{r.status || EMPTY_VALUE}</td>
+                      <td>{r.sourceIp || EMPTY_VALUE}</td>
+                      <td>{r.location || EMPTY_VALUE}</td>
+                      <td>{r.browserInfo || EMPTY_VALUE}</td>
+                      <td>{r.userUuid || EMPTY_VALUE}</td>
+                      <td>{r.sessionUuid || EMPTY_VALUE}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </section>
       ) : null}
     </main>
