@@ -12,6 +12,7 @@
     "nightly-alert-refresh": "node dist/nightlyAlertRefreshCli.js",
     "nightly-chain": "node dist/nightlyChainCli.js",
     "usage-capture": "node dist/usageCaptureCli.js",
+    "database-backup": "node dist/databaseBackupCli.js",
     "inactivity-warning": "node dist/inactivityWarningCli.js"
   },
   "dependencies": {
