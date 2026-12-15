@@ -5,9 +5,19 @@ import { ensureMpaIntakeSchema } from './mpaIntake';
 // AB#ST-025, criterion 6 (FR-MGT-05): every export is recorded as a user activity event in pam_user_activity.
 // The table is created on first use, like pam_login_event (see signIn.ts).
 
-export type UserActivity = 'export';
+// AB#ST-002, criterion 2 (FR-MGT-05): page_visit and record_visit are written by the request gate for each page a signed-in
+// user opens; a record_visit is a visit to one record (see isRecordPagePath).
+export type UserActivity = 'export' | 'page_visit' | 'record_visit';
 
-function ensureActivitySchema(db: DatabaseSync): void {
+// AB#ST-002, criterion 2: the record pages (a grant, recipient, contact, payment request or sent email by its id).
+const RECORD_PAGE_PATH = /^(\/grants\/\d+|\/recipient-detail|\/contact-detail|\/payment-requests\/(\d+|PA-\d{8}-\d{8})|\/sent-emails\/\d+)$/;
+
+export function isRecordPagePath(pathname: string): boolean {
+  return RECORD_PAGE_PATH.test(pathname);
+}
+
+// AB#ST-002, criterion 2: exported so the User Metrics reader can create the table on first use.
+export function ensureActivitySchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pam_user_activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     activity TEXT NOT NULL,

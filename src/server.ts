@@ -14,7 +14,7 @@ import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridColumn
 import { buildXlsx, dateOrText, exportFileName, readExportMaxRows } from './xlsxExport';
 import type { XlsxCell } from './xlsxExport';
 import { EMPTY_VALUE } from './emptyValue';
-import { MY_PAM_ACTIVITY_LIMIT, readMyPamActivity, recordUserActivity } from './userActivity';
+import { MY_PAM_ACTIVITY_LIMIT, isRecordPagePath, readMyPamActivity, recordUserActivity } from './userActivity';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { RecipientGrid } from './RecipientGrid';
 import { parseRecipientGridTab, recipientGridRows } from './recipientGrid';
@@ -22,6 +22,8 @@ import type { RecipientGridFilters, RecipientGridTab } from './recipientGrid';
 import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
 import { AlertMetricsPage } from './AlertMetricsPage';
+import { UserMetricsPage } from './UserMetricsPage';
+import { parseUserMetricsTab, readUserMetrics, recordUserAccount } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
 import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from './assignmentAlerts';
@@ -76,7 +78,7 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, OGM_TECH_GROUP, PAM_CSS, setDataFreshnessSource, setNavContextSource } from './layout';
+import { htmlPage, homeShell, contactsShell, OGM_TECH_GROUP, PAM_CSS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
@@ -342,6 +344,8 @@ function allowedGroups(method: string, pathname: string, search = ''): string[] 
   if (isRead && pathname === '/payment-requests') return search === '' ? ['FEATURE_MPA'] : ['ALL_USERS'];
   // AB#ST-001 (FR-MGT-01, criterion 1): Alert Metrics is shown only to OGM Tech users (not ALL_USERS).
   if (isRead && pathname === '/alert-metrics') return [OGM_TECH_GROUP];
+  // AB#ST-002, criterion 1 (FR-MGT-02): User Metrics is for administrators only (read-only page).
+  if (isRead && pathname === '/user-metrics') return USER_METRICS_GROUPS;
   // ST-012: Payment Request Detail belongs to FEATURE_MPA as well.
   if ((method === 'GET' || method === 'HEAD') && PAYMENT_REQUEST_DETAIL_PATH.test(pathname)) return ['FEATURE_MPA'];
   if ((method === 'GET' || method === 'HEAD') && ALL_USERS_PAGES.some((p) => p.test(pathname))) {
@@ -752,7 +756,10 @@ export function createServer(
           return send(401, signInFailedPage(next));
         }
         // AC2: signed in without an active PAM account (missing or deactivated) shows the "no access" page.
-        if (!hasActivePamAccount(req)) {
+        // AB#ST-002, criterion 1 (BR-MET-02): the account and its license groups are recorded at each sign-in, for User Metrics.
+        const active = hasActivePamAccount(req);
+        recordUserAccount(store.path, user.email, [...currentGroups(req)], active);
+        if (!active) {
           recordSignInEvent(store.path, 'sign_in', 'no_access', user.email);
           return send(403, noAccessPage(readSupportMailbox()));
         }
@@ -787,6 +794,11 @@ export function createServer(
         if (!hasActivePamAccount(req)) return send(403, noAccessPage(readSupportMailbox()));
         const allowed = allowedGroups(req.method ?? 'GET', url.pathname, url.search);
         if (!allowed.some((g) => groups.has(g))) return send(403, 'Forbidden');
+        // AB#ST-002, criterion 2 (FR-MGT-05): each page a signed-in user opens is recorded as a page visit (a record page as a
+        // record visit) for User Metrics. Exports have their own activity event and are not counted as page visits.
+        if (req.method === 'GET' && !url.pathname.endsWith('/export')) {
+          recordUserActivity(store.path, isRecordPagePath(url.pathname) ? 'record_visit' : 'page_visit', url.pathname, user.email);
+        }
       }
 
       // ST-001 AC3 (FR-MGT-06): the User Logins grid, read from the recorded sign-in and sign-out events (ALL_USERS, see ALL_USERS_PAGES).
@@ -2529,6 +2541,17 @@ export function createServer(
           })
         );
         return send(200, htmlPage('Alert Metrics', page, '/alert-metrics'));
+      }
+
+      // AB#ST-002, criteria 1-2 (FR-MGT-02): User Metrics (read-only; the group check is in allowedGroups, administrators only).
+      // The stacked bar per license group, the 6-month trend and the User Accounts, User Account metrics, User Activity and
+      // User Logins tabs (?tab=).
+      if (req.method === 'GET' && url.pathname === '/user-metrics') {
+        const data = readUserMetrics(store.path, new Date());
+        const page = renderToStaticMarkup(
+          createElement(UserMetricsPage, { data, tab: parseUserMetricsTab(url.searchParams.get('tab')), path: url.pathname })
+        );
+        return send(200, htmlPage('User Metrics', page, '/user-metrics'));
       }
 
       // AB#ST-028, criterion 1 (PERM-25): Reports (read-only). Every SF-425 report of every grant is listed, with no

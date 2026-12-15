@@ -1,0 +1,326 @@
+import { TrendChartPeriod } from './MetricTrend';
+import { NoItemsMessage } from './Pager';
+import { EVENT_LABELS, RESULT_LABELS } from './signIn';
+import { USER_METRICS_TABS, USER_METRICS_TAB_LABELS } from './userMetrics';
+import type { AccountStatusBar, DailyUsage, UserMetricsData, UserMetricsTab } from './userMetrics';
+
+const LOGIN_COLOR = '#1f6feb';
+const USER_COLOR = '#2da44e';
+const ACTIVE_COLOR = '#2da44e';
+const INACTIVE_COLOR = '#9D9D9D';
+// AB#ST-002, criterion 2: labels of the activity events on the User Activity grid.
+const ACTIVITY_LABELS: Record<string, string> = { export: 'Export', page_visit: 'Page visit', record_visit: 'Record visit' };
+const CHART_W = 720;
+const CHART_H = 260;
+const PAD_L = 56; // room for the count scale and its labels
+const PAD_R = 16;
+const PAD_T = 16;
+const PAD_B = 44; // room for the labels under the chart
+
+// AB#ST-002, criterion 1 (BR-MET-02): one stacked bar per license group, Active stacked over Inactive. The bar total is all accounts
+// of the group. Values are numbers and labels are rendered as text (React escapes them).
+function AccountStatusChart({ bars }: { bars: AccountStatusBar[] }) {
+  if (bars.length === 0) {
+    return <p role="status">No user accounts have been recorded.</p>;
+  }
+  const yMax = Math.max(1, ...bars.map((b) => b.total));
+  const innerW = CHART_W - PAD_L - PAD_R;
+  const innerH = CHART_H - PAD_T - PAD_B;
+  const slot = innerW / bars.length;
+  const barW = Math.min(80, slot * 0.6);
+  const baseY = PAD_T + innerH;
+  const yOf = (v: number): number => PAD_T + innerH - (v / yMax) * innerH;
+  const yTicks = [...new Set([0, Math.ceil(yMax / 2), yMax])];
+  return (
+    <>
+      <svg role="img" aria-labelledby="um-bar-title" focusable="false" width="100%" viewBox={`0 0 ${CHART_W} ${CHART_H}`}>
+        <title id="um-bar-title">User account status by license group: Active over Inactive, total is all accounts of the group</title>
+        {yTicks.map((t) => (
+          <g key={`y-${t}`}>
+            <line x1={PAD_L} x2={CHART_W - PAD_R} y1={yOf(t)} y2={yOf(t)} stroke="#DDE3EA" />
+            <text x={PAD_L - 6} y={yOf(t)} textAnchor="end" dominantBaseline="middle" fontSize={11}>
+              {t}
+            </text>
+          </g>
+        ))}
+        <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={baseY} stroke="#9D9D9D" />
+        <line x1={PAD_L} x2={CHART_W - PAD_R} y1={baseY} y2={baseY} stroke="#9D9D9D" />
+        {bars.map((b, i) => {
+          const x = PAD_L + i * slot + (slot - barW) / 2;
+          const inactiveH = (b.inactive / yMax) * innerH;
+          const activeH = (b.active / yMax) * innerH;
+          return (
+            <g key={b.licenseGroup}>
+              <rect x={x} y={baseY - inactiveH} width={barW} height={inactiveH} fill={INACTIVE_COLOR}>
+                <title>{`${b.licenseGroup} Inactive: ${b.inactive}`}</title>
+              </rect>
+              <rect x={x} y={baseY - inactiveH - activeH} width={barW} height={activeH} fill={ACTIVE_COLOR}>
+                <title>{`${b.licenseGroup} Active: ${b.active}`}</title>
+              </rect>
+              <text x={x + barW / 2} y={yOf(b.total) - 4} textAnchor="middle" fontSize={11}>
+                {b.total}
+              </text>
+              <text x={x + barW / 2} y={baseY + 16} textAnchor="middle" fontSize={11}>
+                {b.licenseGroup}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0 }}>
+        <li>
+          <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: ACTIVE_COLOR, marginRight: 6 }} />
+          Active (top segment)
+        </li>
+        <li>
+          <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: INACTIVE_COLOR, marginRight: 6 }} />
+          Inactive (bottom segment)
+        </li>
+      </ul>
+    </>
+  );
+}
+
+// AB#ST-002, criterion 2 (FR-MGT-06): logins per day and distinct users per day over the 6-month window, as two lines.
+function DailyUsageChart({ daily }: { daily: DailyUsage[] }) {
+  const max = daily.reduce((m, d) => Math.max(m, d.logins, d.users), 0);
+  const yMax = max > 0 ? max : 1;
+  const innerW = CHART_W - PAD_L - PAD_R;
+  const innerH = CHART_H - PAD_T - PAD_B;
+  const xOf = (i: number): number => (daily.length <= 1 ? PAD_L + innerW / 2 : PAD_L + (i / (daily.length - 1)) * innerW);
+  const yOf = (v: number): number => PAD_T + innerH - (v / yMax) * innerH;
+  const yTicks = [...new Set([0, Math.ceil(yMax / 2), yMax])];
+  const xTicks = [...new Set([0, Math.floor((daily.length - 1) / 2), daily.length - 1])].filter((i) => i >= 0 && i < daily.length);
+  return (
+    <>
+      {max === 0 ? <p role="status">No sign-ins have been recorded for the last 6 months.</p> : null}
+      <svg role="img" aria-labelledby="um-daily-title" focusable="false" width="100%" viewBox={`0 0 ${CHART_W} ${CHART_H}`}>
+        <title id="um-daily-title">Logins and distinct users per day over the last 6 months, by date</title>
+        {yTicks.map((t) => (
+          <g key={`y-${t}`}>
+            <line x1={PAD_L} x2={CHART_W - PAD_R} y1={yOf(t)} y2={yOf(t)} stroke="#DDE3EA" />
+            <text x={PAD_L - 6} y={yOf(t)} textAnchor="end" dominantBaseline="middle" fontSize={11}>
+              {t}
+            </text>
+          </g>
+        ))}
+        <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={PAD_T + innerH} stroke="#9D9D9D" />
+        <line x1={PAD_L} x2={CHART_W - PAD_R} y1={PAD_T + innerH} y2={PAD_T + innerH} stroke="#9D9D9D" />
+        {xTicks.map((i) => (
+          <text
+            key={`x-${i}`}
+            x={xOf(i)}
+            y={CHART_H - PAD_B + 16}
+            textAnchor={i === 0 ? 'start' : i === daily.length - 1 ? 'end' : 'middle'}
+            fontSize={11}
+          >
+            {daily[i]?.date}
+          </text>
+        ))}
+        <text x={PAD_L + innerW / 2} y={CHART_H - 6} textAnchor="middle" fontSize={11}>
+          Date
+        </text>
+        <polyline
+          fill="none"
+          stroke={LOGIN_COLOR}
+          strokeWidth={2}
+          points={daily.map((d, i) => `${xOf(i)},${yOf(d.logins)}`).join(' ')}
+        >
+          <title>Logins per day</title>
+        </polyline>
+        <polyline
+          fill="none"
+          stroke={USER_COLOR}
+          strokeWidth={2}
+          points={daily.map((d, i) => `${xOf(i)},${yOf(d.users)}`).join(' ')}
+        >
+          <title>Distinct users per day</title>
+        </polyline>
+      </svg>
+      <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0 }}>
+        <li>
+          <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: LOGIN_COLOR, marginRight: 6 }} />
+          Logins per day
+        </li>
+        <li>
+          <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: USER_COLOR, marginRight: 6 }} />
+          Distinct users per day
+        </li>
+      </ul>
+    </>
+  );
+}
+
+// AB#ST-002, criteria 1-2: the User Metrics page. Read-only; administrators only (route policy in server.ts).
+export function UserMetricsPage({ data, tab, path }: { data: UserMetricsData; tab: UserMetricsTab; path: string }) {
+  return (
+    <main>
+      <h1>User Metrics</h1>
+      <section className="card" aria-labelledby="um-trend-h">
+        <h2 id="um-trend-h">6-month trend</h2>
+        <DailyUsageChart daily={data.daily} />
+        <TrendChartPeriod audience="management" />
+        <table>
+          <caption>Logins, interactions, page visits and record visits per month</caption>
+          <thead>
+            <tr>
+              <th scope="col">Month</th>
+              <th scope="col">Logins</th>
+              <th scope="col">Interactions</th>
+              <th scope="col">Page visits</th>
+              <th scope="col">Record visits</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.monthly.map((m) => (
+              <tr key={m.month}>
+                <th scope="row">{m.month}</th>
+                <td>{m.logins}</td>
+                <td>{m.interactions}</td>
+                <td>{m.pageVisits}</td>
+                <td>{m.recordVisits}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+      <nav aria-label="User Metrics views" className="view-tabs">
+        {USER_METRICS_TABS.map((t) => (
+          <a
+            key={t}
+            href={`${path}?tab=${t}`}
+            aria-current={t === tab ? 'page' : undefined}
+            className={t === tab ? 'active' : undefined}
+          >
+            {USER_METRICS_TAB_LABELS[t]}
+          </a>
+        ))}
+      </nav>
+      {tab === 'accounts' ? (
+        <section aria-labelledby="um-accounts-h">
+          <h2 id="um-accounts-h">User Accounts</h2>
+          {data.accounts.length === 0 ? (
+            <NoItemsMessage />
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <caption>User Accounts</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Email</th>
+                    <th scope="col">License group</th>
+                    <th scope="col">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.accounts.map((a) => (
+                    <tr key={a.email}>
+                      <td>{a.email}</td>
+                      <td>{a.licenseGroup}</td>
+                      <td>{a.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
+      {tab === 'metrics' ? (
+        <section aria-labelledby="um-metrics-h" className="card">
+          <h2 id="um-metrics-h">User Account Status by license group</h2>
+          <AccountStatusChart bars={data.accountBars} />
+          {data.accountBars.length === 0 ? null : (
+            <div className="table-scroll">
+              <table>
+                <caption>User Account Status by license group</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">License group</th>
+                    <th scope="col">Active</th>
+                    <th scope="col">Inactive</th>
+                    <th scope="col">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.accountBars.map((b) => (
+                    <tr key={b.licenseGroup}>
+                      <th scope="row">{b.licenseGroup}</th>
+                      <td>{b.active}</td>
+                      <td>{b.inactive}</td>
+                      <td>{b.total}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
+      {tab === 'activity' ? (
+        <section aria-labelledby="um-activity-h">
+          <h2 id="um-activity-h">User Activity</h2>
+          {data.activity.length === 0 ? (
+            <NoItemsMessage />
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <caption>User Activity, newest first</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Date and time (UTC)</th>
+                    <th scope="col">User</th>
+                    <th scope="col">Activity</th>
+                    <th scope="col">Detail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.activity.map((a, i) => (
+                    <tr key={`${a.at}-${i}`}>
+                      <td>{a.at}</td>
+                      <td>{a.email}</td>
+                      <td>{ACTIVITY_LABELS[a.activity] ?? a.activity}</td>
+                      <td>{a.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
+      {tab === 'logins' ? (
+        <section aria-labelledby="um-logins-h">
+          <h2 id="um-logins-h">User Logins</h2>
+          {data.logins.length === 0 ? (
+            <NoItemsMessage />
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <caption>User Logins, newest first</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Date and time (UTC)</th>
+                    <th scope="col">User</th>
+                    <th scope="col">Event</th>
+                    <th scope="col">Result</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.logins.map((r) => (
+                    <tr key={r.id}>
+                      <td>{r.occurredAt}</td>
+                      <td>{r.userEmail}</td>
+                      <td>{EVENT_LABELS[r.event] ?? r.event}</td>
+                      <td>{RESULT_LABELS[r.result] ?? r.result}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : null}
+    </main>
+  );
+}

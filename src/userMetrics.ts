@@ -1,0 +1,232 @@
+import { DatabaseSync } from 'node:sqlite';
+import { alertMetricRange } from './alertMetrics';
+import type { AlertMetricRange } from './alertMetrics';
+import { readSignInEvents } from './signIn';
+import type { SignInEventRow } from './signIn';
+import { ensureActivitySchema } from './userActivity';
+
+// AB#ST-002, FR-MGT-02 (criteria 1-2): User Metrics, shown to administrators only (route policy in server.ts).
+// - User Account Status per license group (BR-MET-02): Active and Inactive accounts; total = all accounts of the group.
+//   The accounts are recorded from the trusted SSO identity at each sign-in (recordUserAccount, pam_user_account_group):
+//   one row per user and license group (the user's group memberships), with the account status (active or inactive).
+// - Logins per day and distinct users per day, from the successful sign-ins in pam_login_event (FR-MGT-06).
+// - Page visits, record visits and interactions, from pam_user_activity (FR-MGT-05): page_visit and record_visit rows are
+//   written by the request gate (server.ts) and export rows by the export handlers. Interactions = every recorded activity.
+// - The 6-month window is the Management trend window (BR-MET-07), as on Alert Metrics.
+// - Grids: User Accounts, User Account metrics, User Activity (pam_user_activity) and User Logins (pam_login_event).
+
+export type UserMetricsTab = 'accounts' | 'metrics' | 'activity' | 'logins';
+
+export const USER_METRICS_TABS: readonly UserMetricsTab[] = ['accounts', 'metrics', 'activity', 'logins'];
+
+export const USER_METRICS_TAB_LABELS: Record<UserMetricsTab, string> = {
+  accounts: 'User Accounts',
+  metrics: 'User Account metrics',
+  activity: 'User Activity',
+  logins: 'User Logins',
+};
+
+// AB#ST-002, criterion 2: the default tab is User Account metrics (the stacked bar chart of criterion 1).
+export function parseUserMetricsTab(raw: string | null): UserMetricsTab {
+  return raw === 'accounts' || raw === 'activity' || raw === 'logins' ? raw : 'metrics';
+}
+
+export interface AccountStatusBar {
+  licenseGroup: string;
+  active: number;
+  inactive: number;
+  total: number; // all accounts of the group (BR-MET-02)
+}
+
+export interface UserAccountRow {
+  email: string;
+  licenseGroup: string;
+  status: string;
+}
+
+export interface DailyUsage {
+  date: string; // yyyy-mm-dd (UTC)
+  logins: number;
+  users: number; // distinct users who signed in that day
+  interactions: number;
+  pageVisits: number;
+  recordVisits: number;
+}
+
+export interface MonthlyUsage {
+  month: string; // yyyy-mm (UTC)
+  logins: number;
+  interactions: number;
+  pageVisits: number;
+  recordVisits: number;
+}
+
+export interface UserActivityRow {
+  at: string;
+  email: string;
+  activity: string;
+  detail: string;
+}
+
+export interface UserMetricsData {
+  range: AlertMetricRange;
+  accountBars: AccountStatusBar[];
+  accounts: UserAccountRow[];
+  daily: DailyUsage[];
+  monthly: MonthlyUsage[];
+  activity: UserActivityRow[];
+  logins: SignInEventRow[];
+}
+
+// Newest user activity rows shown on the User Activity grid.
+const ACTIVITY_ROW_LIMIT = 500;
+
+// AB#ST-002, criterion 1: the license group of a user who has no trusted group membership.
+export const NO_LICENSE_GROUP = '(none)';
+
+function ensureUserAccountSchema(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS pam_user_account_group (
+    user_email TEXT NOT NULL,
+    license_group TEXT NOT NULL,
+    status TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_email, license_group)
+  )`);
+}
+
+// AB#ST-002, criterion 1 (BR-MET-02): records the account of a user at sign-in, once per license group the user belongs to.
+// The groups and the active flag come from the trusted SSO headers (server.ts). The rows of the user are replaced, so a group
+// the user no longer belongs to is removed. Every value is a bound parameter.
+export function recordUserAccount(dbPath: string, email: string, groups: string[], active: boolean, now: Date = new Date()): void {
+  const userEmail = email.trim().toLowerCase().slice(0, 254);
+  if (userEmail === '') return;
+  const memberships = [...new Set(groups.map((g) => g.trim().slice(0, 100)).filter((g) => g !== ''))];
+  const licenseGroups = memberships.length > 0 ? memberships : [NO_LICENSE_GROUP];
+  const status = active ? 'active' : 'inactive';
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureUserAccountSchema(db);
+    db.prepare('DELETE FROM pam_user_account_group WHERE user_email = ?').run(userEmail);
+    const insert = db.prepare(
+      'INSERT INTO pam_user_account_group (user_email, license_group, status, updated_at) VALUES (?, ?, ?, ?)'
+    );
+    for (const group of licenseGroups) {
+      insert.run(userEmail, group, status, now.toISOString());
+    }
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-002, criteria 1-2: every figure of the User Metrics page for the 6-month window ending now. Every value is a bound parameter.
+export function readUserMetrics(dbPath: string, now: Date = new Date()): UserMetricsData {
+  const range = alertMetricRange(now);
+  // Opening the sign-in log creates pam_login_event when it is missing; the logins are read through it.
+  const logins = readSignInEvents(dbPath);
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureActivitySchema(db);
+    ensureUserAccountSchema(db);
+
+    // BR-MET-02: Active counted per license group; Inactive is the rest of the group, so the total is every account.
+    const bars = db
+      .prepare(
+        `SELECT license_group AS licenseGroup,
+                SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+                COUNT(*) AS total
+         FROM pam_user_account_group GROUP BY license_group ORDER BY license_group`
+      )
+      .all() as unknown as { licenseGroup: string; active: number; total: number }[];
+    const accountBars: AccountStatusBar[] = bars.map((b) => ({
+      licenseGroup: String(b.licenseGroup),
+      active: Number(b.active),
+      inactive: Number(b.total) - Number(b.active),
+      total: Number(b.total),
+    }));
+
+    const accounts = (
+      db
+        .prepare(
+          `SELECT user_email AS email, license_group AS licenseGroup, status
+           FROM pam_user_account_group ORDER BY license_group, user_email`
+        )
+        .all() as unknown as { email: string; licenseGroup: string; status: string }[]
+    ).map((a) => ({ email: String(a.email), licenseGroup: String(a.licenseGroup), status: String(a.status) }));
+
+    // AB#ST-002, criterion 2 (FR-MGT-06): a login is a successful sign-in; distinct users are counted by email per day.
+    const loginDays = new Map(
+      (
+        db
+          .prepare(
+            `SELECT substr(occurred_at, 1, 10) AS day, COUNT(*) AS logins,
+                    COUNT(DISTINCT LOWER(TRIM(user_email))) AS users
+             FROM pam_login_event
+             WHERE event = 'sign_in' AND result = 'success'
+               AND substr(occurred_at, 1, 10) >= ? AND substr(occurred_at, 1, 10) <= ?
+             GROUP BY day`
+          )
+          .all(range.start, range.end) as unknown as { day: string; logins: number; users: number }[]
+      ).map((r) => [String(r.day), { logins: Number(r.logins), users: Number(r.users) }] as const)
+    );
+
+    // AB#ST-002, criterion 2 (FR-MGT-05): every user activity event is an interaction; page and record visits are counted
+    // from the page_visit and record_visit events written by the request gate.
+    const activityDays = new Map(
+      (
+        db
+          .prepare(
+            `SELECT substr(occurred_at, 1, 10) AS day, COUNT(*) AS n,
+                    SUM(CASE WHEN activity IN ('page_visit', 'record_visit') THEN 1 ELSE 0 END) AS pages,
+                    SUM(CASE WHEN activity = 'record_visit' THEN 1 ELSE 0 END) AS records
+             FROM pam_user_activity
+             WHERE substr(occurred_at, 1, 10) >= ? AND substr(occurred_at, 1, 10) <= ?
+             GROUP BY day`
+          )
+          .all(range.start, range.end) as unknown as { day: string; n: number; pages: number; records: number }[]
+      ).map(
+        (r) =>
+          [String(r.day), { interactions: Number(r.n), pageVisits: Number(r.pages), recordVisits: Number(r.records) }] as const
+      )
+    );
+
+    const activity = (
+      db
+        .prepare(
+          `SELECT occurred_at AS at, user_email AS email, activity, detail
+           FROM pam_user_activity ORDER BY id DESC LIMIT ?`
+        )
+        .all(ACTIVITY_ROW_LIMIT) as unknown as { at: string; email: string; activity: string; detail: string }[]
+    ).map((a) => ({ at: String(a.at), email: String(a.email), activity: String(a.activity), detail: String(a.detail) }));
+
+    const daily: DailyUsage[] = range.days.map((date) => {
+      const login = loginDays.get(date);
+      const act = activityDays.get(date);
+      return {
+        date,
+        logins: login?.logins ?? 0,
+        users: login?.users ?? 0,
+        interactions: act?.interactions ?? 0,
+        pageVisits: act?.pageVisits ?? 0,
+        recordVisits: act?.recordVisits ?? 0,
+      };
+    });
+
+    const monthly: MonthlyUsage[] = [];
+    for (const d of daily) {
+      const month = d.date.slice(0, 7);
+      let row = monthly.find((m) => m.month === month);
+      if (row === undefined) {
+        row = { month, logins: 0, interactions: 0, pageVisits: 0, recordVisits: 0 };
+        monthly.push(row);
+      }
+      row.logins += d.logins;
+      row.interactions += d.interactions;
+      row.pageVisits += d.pageVisits;
+      row.recordVisits += d.recordVisits;
+    }
+
+    return { range, accountBars, accounts, daily, monthly, activity, logins };
+  } finally {
+    db.close();
+  }
+}
