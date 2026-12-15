@@ -17,6 +17,41 @@ export function trendDaysFor(tile: TrendTile, env: Record<string, string | undef
   return days > 0 ? days : TREND_DAYS_UEI_DEFAULT;
 }
 
+// AB#ST-039, BR-MET-07: trend charts cover a fixed number of months. Management shows 6 months, reports show 3 months.
+export const TREND_CHART_MONTHS_REPORT = 3;
+export const TREND_CHART_MONTHS_MANAGEMENT = 6;
+export type TrendChartAudience = 'report' | 'management';
+
+export interface TrendChartRange {
+  // First day of the first month of the chart, as yyyy-mm-dd.
+  start: string;
+  // Number of months covered, starting at `start`.
+  months: number;
+}
+
+// AB#ST-039, criteria 1-2 (BR-MET-07): the chart covers N months starting on the first day of the month N−1 months ago
+// (N = 3 for a report, N = 6 for Management), counted from the UTC month of `now`.
+export function trendChartRange(audience: TrendChartAudience, now: Date = new Date()): TrendChartRange {
+  const months = audience === 'management' ? TREND_CHART_MONTHS_MANAGEMENT : TREND_CHART_MONTHS_REPORT;
+  const monthIndex = now.getUTCFullYear() * 12 + now.getUTCMonth() - (months - 1);
+  const year = Math.floor(monthIndex / 12);
+  const month = monthIndex - year * 12;
+  const mm = String(month + 1).padStart(2, '0');
+  return { start: `${year}-${mm}-01`, months };
+}
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// AB#ST-039, criteria 1-2 (BR-MET-07): the period shown on a trend chart, e.g. "Oct 2026 to Dec 2026".
+export function trendChartPeriodLabel(audience: TrendChartAudience, now: Date = new Date()): string {
+  const { start, months } = trendChartRange(audience, now);
+  const [year, month] = start.split('-').map(Number);
+  const endIndex = year * 12 + (month - 1) + (months - 1);
+  const endYear = Math.floor(endIndex / 12);
+  const endMonth = endIndex - endYear * 12;
+  return `${MONTH_NAMES[month - 1]} ${year} to ${MONTH_NAMES[endMonth]} ${endYear}`;
+}
+
 export interface MetricTrend {
   // "↓" for a decrease, "↑" for an increase, "" when the count did not change.
   arrow: '↓' | '↑' | '';
