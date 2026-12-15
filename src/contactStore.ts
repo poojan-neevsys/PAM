@@ -1018,11 +1018,27 @@ export class ContactStore {
     }
   }
 
-  // Home dashboard: every grant where the user is an assigned contact (matched by email), with active alerts.
+  // Home dashboard, AB#ST-001, FR-HOME-01: the grants the user holds an active GMS, GMO, PO or PAO assignment on (matched
+  // by email). Active: started (no start date, or not after today) and not ended (no end date, or not before today), the
+  // same rule as the By Contact active scope.
   listAssignedGrants(userEmail: string): AssignedGrantRow[] {
     const email = userEmail.trim().toLowerCase();
     if (email === '') return [];
-    const rows = this.db
+    const today = new Date().toISOString().slice(0, 10);
+    const homeRoles = ['GMS', 'GMO', 'PO', 'PAO', 'GMS Assignment', 'GMO Assignment', 'PO Assignment', 'PAO Assignment'];
+    const activeGrantIds = new Set(
+      (this.db
+        .prepare('SELECT grant_id AS grantId, role, start_date AS startDate, end_date AS endDate FROM grant_assignment WHERE LOWER(TRIM(email)) = ?')
+        .all(email) as unknown as { grantId: number; role: string; startDate: string; endDate: string }[])
+        .filter((a) =>
+          parseRoles(a.role).some((r) => homeRoles.includes(r)) &&
+          (a.startDate.slice(0, 10) === '' || a.startDate.slice(0, 10) <= today) &&
+          (a.endDate.slice(0, 10) === '' || a.endDate.slice(0, 10) >= today)
+        )
+        .map((a) => a.grantId)
+    );
+    if (activeGrantIds.size === 0) return [];
+    const rows = (this.db
       .prepare(
         `SELECT g.id AS id, g.fain AS fain, g.recipient AS recipient, g.portfolio AS portfolio, g.region AS region,
                 g.grant_program AS grantProgram, g.program_office AS programOffice,
@@ -1031,7 +1047,7 @@ export class ContactStore {
          WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
          ORDER BY g.fain, g.id`
       )
-      .all(email) as unknown as Omit<AssignedGrantRow, 'gmo' | 'alerts' | 'noteTags'>[];
+      .all(email) as unknown as Omit<AssignedGrantRow, 'gmo' | 'alerts' | 'noteTags'>[]).filter((r) => activeGrantIds.has(r.id));
     const gmoStmt = this.db.prepare("SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%' ORDER BY name");
     const alertStmt = this.db.prepare('SELECT DISTINCT alert_type AS t FROM grant_alert WHERE grant_id = ? AND active = 1 ORDER BY alert_type');
     const tagStmt = this.db.prepare("SELECT DISTINCT tag AS t FROM grant_note WHERE grant_id = ? AND tag <> '' ORDER BY tag");

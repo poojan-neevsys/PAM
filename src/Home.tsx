@@ -210,7 +210,8 @@ export function HomePage({
         </nav>
       )}
       <h1>Home</h1>
-      <p>The metrics below are based on the {assignedCount} Grants that have been assigned to you.</p>
+      {/* AB#ST-001, AC1 (FR-HOME-01, MSG-05): the header counts the grants assigned to the signed-in user. */}
+      <p>The metrics below are based on the {assignedCount} Grants assigned to you.</p>
       <div className="home-cols" style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
         <div className="home-left" style={{ flex: '3 1 0', minWidth: 0 }}>
           <AlertCharts items={chartItems} />
