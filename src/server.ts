@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
-import { ContactsByGrant, gridCellText, matchesGrantKeyword, queryFor, savedFilterQuery } from './ContactsByGrant';
+import { ContactsByGrant, gridCellText, matchesGrantKeyword, parseGrantDetailTab, queryFor, savedFilterQuery } from './ContactsByGrant';
 import { grantMetricTiles } from './grantMetricTiles';
 import { SavedFiltersPage } from './SavedFilters';
 import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridColumnKeysFor, gridIdForPath, parseGridColumnKeys, pickerChecked } from './gridColumns';
@@ -1955,6 +1955,8 @@ export function createServer(
             savedFilters: savedFiltersFor(store, req),
             // AB#ST-023, FR-FLT-05: Filters, chips and Save filter on this page keep the grant open (/grants/:id).
             detail: true,
+            // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tab (?tab=); Grant Information when none is given.
+            tab: parseGrantDetailTab(url.searchParams.get('tab')),
             // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
             assignmentsByGrant: store.listAssignmentsByGrant(),
             filterNotice: url.searchParams.get('saved') === '1' ? 'saved' : url.searchParams.get('saveError') === '1' ? 'saveError' : undefined,
