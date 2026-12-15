@@ -22,7 +22,8 @@ const BAR_MAX_W = 160;
 // AB#ST-006, criterion 1: the tooltip and the legend show the same label and value.
 const tipText = (i: ChartItem): string => `${i.label}: ${i.value}`;
 
-export function AlertCharts({ items }: { items: ChartItem[] }) {
+// AB#ST-006, criterion 1: a page can show more than one chart; the title and the id prefix tell them apart (defaults as before).
+export function AlertCharts({ items, title = 'Alert Charts', idPrefix = 'ch' }: { items: ChartItem[]; title?: string; idPrefix?: string }) {
   const total = items.reduce((sum, i) => sum + i.value, 0);
   const max = items.reduce((m, i) => Math.max(m, i.value), 0);
   const colorOf = (index: number): string => COLORS[index % COLORS.length];
@@ -72,8 +73,8 @@ export function AlertCharts({ items }: { items: ChartItem[] }) {
   });
 
   return (
-    <section className="card" aria-labelledby="ch-h">
-      <h2 id="ch-h">Alert Charts</h2>
+    <section className="card" aria-labelledby={`${idPrefix}-h`}>
+      <h2 id={`${idPrefix}-h`}>{title}</h2>
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <svg aria-hidden="true" focusable="false" width={160} height={160} viewBox="0 0 160 160">{donut}</svg>
         <svg
