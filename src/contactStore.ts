@@ -777,6 +777,21 @@ export class ContactStore {
     return Number(result.changes) > 0;
   }
 
+  // AB#ST-023, FR-FLT-05 (criteria 1-2): "Save filter" on Grant Detail stores the current filters under a name, as the
+  // signed-in user's own filter (PAM_USER_SAVED_FILTER). Only the Grants filter fields with values are kept, as JSON; the
+  // name and the JSON are bound parameters. The new filter is not the default. Returns the new filter's id.
+  addSavedFilter(userEmail: string, name: string, filters: GrantFilters): number {
+    const values: Partial<Record<keyof GrantFilters, string[]>> = {};
+    for (const f of SAVED_FILTER_FIELDS) {
+      const v = filterValues(filters[f]);
+      if (v.length > 0) values[f] = v;
+    }
+    const result = this.db
+      .prepare('INSERT INTO PAM_USER_SAVED_FILTER (USER_EMAIL, NAME, FILTERS, IS_DEFAULT, CREATED_AT) VALUES (?, ?, ?, 0, ?)')
+      .run(userEmail, name.trim(), JSON.stringify(values), new Date().toISOString());
+    return Number(result.lastInsertRowid);
+  }
+
   // ST-017 AC1: stores one event for a grant, recipient or payment request.
   // user is the acting user; when empty the event is an automation event and is stored as "System".
   recordEvent(e: {

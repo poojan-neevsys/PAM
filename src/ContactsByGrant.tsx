@@ -30,6 +30,10 @@ export interface ContactsByGrantProps {
   columnPicker?: { checked: string[]; error: boolean };
   // AB#ST-020, FR-FLT-02: the saved filters shown as the "Filters" row above the search box.
   savedFilters?: SavedFilter[];
+  // AB#ST-023, FR-FLT-05: true when the grid is Grant Detail (/grants/:id); its filters and chips then stay on that grant.
+  detail?: boolean;
+  // AB#ST-023, criterion 2: result of the last "Save filter" (saved, or refused for an invalid name).
+  filterNotice?: 'saved' | 'saveError';
 }
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Grants Status is the grant's status field).
@@ -460,6 +464,39 @@ export function GridColumnsPicker({
   );
 }
 
+// AB#ST-023, criteria 1-2 (FR-FLT-05): the "Save filter" form of Grant Detail. The name is a visible labelled field; the
+// current filters travel as returnTo (the grid's own page URL), and the server saves them under the name (POST /saved-filters/save).
+// A saved filter then shows as a chip in the "Filters" row. Messages are announced (role="status" / role="alert").
+export function SaveFilterForm({ returnTo, notice }: { returnTo: string; notice?: 'saved' | 'saveError' }) {
+  return (
+    <section aria-labelledby="save-filter-title" id="save-filter">
+      <h2 id="save-filter-title">Save filter</h2>
+      {notice === 'saved' && <p role="status">Filter saved. It is listed in the Filters row above.</p>}
+      <form method="post" action="/saved-filters/save">
+        <input type="hidden" name="returnTo" value={returnTo} />
+        {notice === 'saveError' && (
+          <p role="alert" id="save-filter-error">
+            Enter a filter name of up to 100 characters.
+          </p>
+        )}
+        <p>
+          <label htmlFor="save-filter-name">Filter name</label>{' '}
+          <input
+            id="save-filter-name"
+            name="name"
+            type="text"
+            maxLength={100}
+            required
+            aria-invalid={notice === 'saveError' ? true : undefined}
+            aria-describedby={notice === 'saveError' ? 'save-filter-error' : undefined}
+          />
+        </p>
+        <button type="submit">Save filter</button>
+      </form>
+    </section>
+  );
+}
+
 // ST-002 AC1-AC4: By Grant view with an Assignments pop-out panel.
 export function ContactsByGrant({
   grants = [],
@@ -474,26 +511,34 @@ export function ContactsByGrant({
   portfolios = {},
   columnPicker,
   savedFilters = [],
+  detail = false,
+  filterNotice,
 }: ContactsByGrantProps) {
   // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
   const base = pageParams(paging);
   // AB#ST-015, FR-GRID-05: the grid's current query (filters, page, keyword and selected grant) for the column picker.
   const query = queryFor(filters, selected?.id, base, keyword);
+  // AB#ST-023, criterion 1 (FR-FLT-05): on Grant Detail the Filters form, its Clear/Refresh links and the saved-filter chips
+  // submit to /grants/:id, so the selected grant stays open. The By Grant view keeps /grants.
+  const basePath = detail && selected ? `/grants/${selected.id}` : '/grants';
+  const filterQuery = queryFor(filters, detail ? undefined : selected?.id, base, keyword);
   return (
     <main>
       <h1>Contacts - By Grant</h1>
       <GrantFilterForm
         filters={filters}
-        action="/grants"
+        action={basePath}
         keyword={keyword}
         options={options}
-        clearHref="/grants?clear=1"
-        refreshHref={`/grants${query}`}
+        clearHref={`${basePath}?clear=1`}
+        refreshHref={`${basePath}${filterQuery}`}
         savedFilters={savedFilters}
-        savedFilterHref={(next) => `/grants${savedFilterQuery(next, keyword)}`}
+        savedFilterHref={(next) => `${basePath}${savedFilterQuery(next, keyword)}`}
         manageHref="/saved-filters"
       />
+      {/* AB#ST-023, criteria 1-2 (FR-FLT-05): "Save filter" on Grant Detail saves the current filters under a name. */}
+      {detail && selected && <SaveFilterForm returnTo={`${basePath}${filterQuery}`} notice={filterNotice} />}
       <GrantsGrid
         caption="Grants that are not closed"
         grants={shown}
