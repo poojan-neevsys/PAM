@@ -14,6 +14,7 @@ import type { XlsxCell } from './xlsxExport';
 import { EMPTY_VALUE } from './emptyValue';
 import { MY_PAM_ACTIVITY_LIMIT, readMyPamActivity, recordUserActivity } from './userActivity';
 import { ContactsByRecipient } from './ContactsByRecipient';
+import { recipientMetrics } from './recipientMetrics';
 import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
 import { ContactDetail } from './ContactDetail';
@@ -2189,6 +2190,8 @@ export function createServer(
             paging,
             filters,
             options: recipientFilterOptions(store),
+            // AB#ST-023, criteria 1-2 (FR-REC-01): the tiles and charts count every recipient with active grants (not the grid filters).
+            metrics: recipientMetrics(store.listRecipients(), grantAlertsByGrant(store), store.grantBusinessTypes()),
             expanded,
             selected,
             assignmentsByFain: selected ? store.listRecipientAssignments(selected) : [],

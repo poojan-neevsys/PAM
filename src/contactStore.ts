@@ -2760,6 +2760,14 @@ export class ContactStore {
       .all() as unknown as { v: string }[]).map((r) => r.v);
   }
 
+  // AB#ST-023, FR-REC-01: the Business Type of each grant's recipient, by grant id (blank when not recorded). No input is read here.
+  grantBusinessTypes(): Map<number, string> {
+    const rows = this.db
+      .prepare('SELECT id, business_type AS businessType FROM grant_record ORDER BY id')
+      .all() as unknown as { id: number; businessType: string }[];
+    return new Map(rows.map((r) => [Number(r.id), String(r.businessType ?? '').trim()] as [number, string]));
+  }
+
   // AB#ST-015, criteria 2-3 (FR-GRID-05, PAM_USER_GRID_PREFERENCE): the optional grid columns a user chose for a grid
   // (stored keys, comma-separated); null when the user has chosen none. Parameterized queries only.
   getGridColumns(userEmail: string, gridId: string): string[] | null {

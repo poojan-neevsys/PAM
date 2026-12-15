@@ -7,9 +7,13 @@ import type { Assignment, RecipientFilters, RecipientRow } from './contactStore'
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
+import { RecipientMetricsPanel } from './RecipientMetrics';
+import type { RecipientMetricsData } from './recipientMetrics';
 
 export interface ContactsByRecipientProps {
   recipients?: RecipientRow[];
+  // AB#ST-023, criteria 1-2 (FR-REC-01): the metric tiles and charts of the Recipients page. Without it no panel is shown.
+  metrics?: RecipientMetricsData;
   filters?: RecipientFilters;
   expanded?: string[];
   selected?: string;
@@ -120,6 +124,7 @@ export function ContactsByRecipient({
   assignmentsByGrant = new Map<number, Assignment[]>(),
   options = {},
   paging,
+  metrics,
 }: ContactsByRecipientProps) {
   // AB#ST-013, FR-GRID-03: one page of the recipients (all of them without paging); links keep the page.
   const shownRecipients = paging ? recipients.slice(paging.win.start, paging.win.end) : recipients;
@@ -135,6 +140,8 @@ export function ContactsByRecipient({
         <a href="/recipients" className="active" aria-current="page">By Recipient</a>
         <a href="/contacts-by-contact">By Contact</a>
       </nav>
+      {/* AB#ST-023, criteria 1-2 (FR-REC-01): metric tiles and charts, above the grid. */}
+      {metrics && <RecipientMetricsPanel metrics={metrics} />}
       <h2 className="list-title">Contacts List by Recipients</h2>
       <form method="get" action="/recipients" aria-label="Filters">
         {FILTER_FIELDS.map((f) => (
