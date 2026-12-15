@@ -780,17 +780,30 @@ export class ContactStore {
 
   // AB#ST-023, FR-FLT-05 (criteria 1-2): "Save filter" on Grant Detail stores the current filters under a name, as the
   // signed-in user's own filter (PAM_USER_SAVED_FILTER). Only the Grants filter fields with values are kept, as JSON; the
-  // name and the JSON are bound parameters. The new filter is not the default. Returns the new filter's id.
-  addSavedFilter(userEmail: string, name: string, filters: GrantFilters): number {
+  // name and the JSON are bound parameters. The new filter is not the default unless makeDefault is set (AB#ST-031,
+  // criterion 3): then it becomes the only default of the user's filters, in the same transaction as the insert.
+  // Returns the new filter's id.
+  addSavedFilter(userEmail: string, name: string, filters: GrantFilters, makeDefault = false): number {
     const values: Partial<Record<keyof GrantFilters, string[]>> = {};
     for (const f of SAVED_FILTER_FIELDS) {
       const v = filterValues(filters[f]);
       if (v.length > 0) values[f] = v;
     }
-    const result = this.db
+    const insert = () => this.db
       .prepare('INSERT INTO PAM_USER_SAVED_FILTER (USER_EMAIL, NAME, FILTERS, IS_DEFAULT, CREATED_AT) VALUES (?, ?, ?, 0, ?)')
       .run(userEmail, name.trim(), JSON.stringify(values), new Date().toISOString());
-    return Number(result.lastInsertRowid);
+    if (!makeDefault) return Number(insert().lastInsertRowid);
+    this.db.exec('BEGIN');
+    try {
+      const id = Number(insert().lastInsertRowid);
+      this.db.prepare('UPDATE PAM_USER_SAVED_FILTER SET IS_DEFAULT = 0 WHERE USER_EMAIL = ?').run(userEmail);
+      this.db.prepare('UPDATE PAM_USER_SAVED_FILTER SET IS_DEFAULT = 1 WHERE ID = ? AND USER_EMAIL = ?').run(id, userEmail);
+      this.db.exec('COMMIT');
+      return id;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
   }
 
   // ST-017 AC1: stores one event for a grant, recipient or payment request.

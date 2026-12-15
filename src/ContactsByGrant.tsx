@@ -514,6 +514,12 @@ export function SaveFilterForm({ returnTo, notice }: { returnTo: string; notice?
             aria-describedby={notice === 'saveError' ? 'save-filter-error' : undefined}
           />
         </p>
+        {/* AB#ST-031, criterion 3: optionally make the saved filter the default (loaded when a grid opens). */}
+        <p>
+          <label>
+            <input type="checkbox" name="makeDefault" value="1" /> Make this my default filter
+          </label>
+        </p>
         <button type="submit">Save filter</button>
       </form>
     </section>
