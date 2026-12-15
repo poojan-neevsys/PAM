@@ -2765,7 +2765,8 @@ export function createServer(
         return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
       }
 
-      // AB#ST-001 (FR-MGT-01, criteria 1-3): Alert Metrics (read-only, ALL_USERS; see ALL_USERS_PAGES). The daily count of every
+      // AB#ST-001 (FR-MGT-01, criteria 1-3, PERM-06): Alert Metrics (read-only, OGM_TECH_USERS only; the group check is in allowedGroups,
+      // and onRequest answers 403 to every other user, even when the page is requested directly). The daily count of every
       // alert type over the 6-month window, with a grid filtered by Date, Category and Sub-Category and searched by Category or Sub-Category.
       if (req.method === 'GET' && url.pathname === '/alert-metrics') {
         const page = renderToStaticMarkup(createElement(AlertMetricsPage, alertMetricsProps(store, url)));
