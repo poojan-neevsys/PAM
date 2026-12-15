@@ -38,10 +38,21 @@ export interface AccountStatusBar {
   total: number; // all accounts of the group (BR-MET-02)
 }
 
+// AB#ST-003, criterion 1 (FR-MGT-03): one row per user of the User Accounts grid.
 export interface UserAccountRow {
-  email: string;
-  licenseGroup: string;
-  status: string;
+  username: string; // the account's email (the SSO identity)
+  status: string; // active or inactive
+  portfolioGroups: string[];
+  roleGroups: string[];
+  allGroups: string[];
+}
+
+export type UserAccountStatusFilter = 'active' | 'inactive' | 'all';
+
+// AB#ST-003, criteria 1-2: the Status filter (default Active) and the Username search of the User Accounts grid.
+export interface UserAccountFilters {
+  status: UserAccountStatusFilter;
+  username: string;
 }
 
 export interface DailyUsage {
@@ -83,6 +94,47 @@ const ACTIVITY_ROW_LIMIT = 500;
 
 // AB#ST-002, criterion 1: the license group of a user who has no trusted group membership.
 export const NO_LICENSE_GROUP = '(none)';
+
+// AB#ST-003, criterion 1: the role groups of a user (administrators, OGM technical users and the feature groups); every other
+// group of the user is a portfolio group.
+const ROLE_GROUP_NAMES: readonly string[] = ['ADMINISTRATORS', 'OGM_TECH_USERS'];
+export function isRoleGroup(group: string): boolean {
+  return ROLE_GROUP_NAMES.includes(group) || group.startsWith('FEATURE_');
+}
+
+// AB#ST-003, criterion 1: one row per user from the (user, license group) rows; the status is the user's account status.
+export function userAccountRows(memberships: { email: string; licenseGroup: string; status: string }[]): UserAccountRow[] {
+  const byUser = new Map<string, { status: string; groups: string[] }>();
+  for (const m of memberships) {
+    const entry = byUser.get(m.email) ?? { status: m.status, groups: [] };
+    if (m.licenseGroup !== NO_LICENSE_GROUP) entry.groups.push(m.licenseGroup);
+    byUser.set(m.email, entry);
+  }
+  return [...byUser.entries()]
+    .map(([username, e]) => ({
+      username,
+      status: e.status,
+      portfolioGroups: e.groups.filter((g) => !isRoleGroup(g)),
+      roleGroups: e.groups.filter((g) => isRoleGroup(g)),
+      allGroups: [...e.groups],
+    }))
+    .sort((a, b) => (a.username < b.username ? -1 : a.username > b.username ? 1 : 0));
+}
+
+// AB#ST-003, criteria 1-2: the Status filter defaults to Active; the Username search is passed as ?q=.
+export function userAccountFiltersFrom(params: URLSearchParams): UserAccountFilters {
+  const raw = params.get('status');
+  const status: UserAccountStatusFilter = raw === 'inactive' || raw === 'all' ? raw : 'active';
+  return { status, username: (params.get('q') ?? '').trim().slice(0, 254) };
+}
+
+// AB#ST-003, criteria 1-2: rows with the chosen status whose Username contains the search text (case-insensitive).
+export function filterUserAccountRows(rows: UserAccountRow[], filters: UserAccountFilters): UserAccountRow[] {
+  const q = filters.username.toLowerCase();
+  return rows.filter(
+    (r) => (filters.status === 'all' || r.status === filters.status) && (q === '' || r.username.toLowerCase().includes(q))
+  );
+}
 
 function ensureUserAccountSchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pam_user_account_group (
@@ -144,14 +196,17 @@ export function readUserMetrics(dbPath: string, now: Date = new Date()): UserMet
       total: Number(b.total),
     }));
 
-    const accounts = (
-      db
-        .prepare(
-          `SELECT user_email AS email, license_group AS licenseGroup, status
-           FROM pam_user_account_group ORDER BY license_group, user_email`
-        )
-        .all() as unknown as { email: string; licenseGroup: string; status: string }[]
-    ).map((a) => ({ email: String(a.email), licenseGroup: String(a.licenseGroup), status: String(a.status) }));
+    // AB#ST-003, criterion 1: the User Accounts grid, one row per user with the user's groups.
+    const accounts = userAccountRows(
+      (
+        db
+          .prepare(
+            `SELECT user_email AS email, license_group AS licenseGroup, status
+             FROM pam_user_account_group ORDER BY user_email, license_group`
+          )
+          .all() as unknown as { email: string; licenseGroup: string; status: string }[]
+      ).map((a) => ({ email: String(a.email), licenseGroup: String(a.licenseGroup), status: String(a.status) }))
+    );
 
     // AB#ST-002, criterion 2 (FR-MGT-06): a login is a successful sign-in; distinct users are counted by email per day.
     const loginDays = new Map(
