@@ -106,8 +106,8 @@ import type { UpdateRoutingDialogProps } from './UpdateRoutingDialog';
 import { matchUpdateRouting, readUpdateRoutingStored, validateUpdateRoutingValues } from './mpaUpdateRouting';
 import type { UpdateRoutingValues } from './mpaUpdateRouting';
 import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
-import { PaymentReviewInboxes } from './PaymentReviewInboxes';
-import { addPaymentReviewInbox, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxes, removePaymentReviewInbox } from './paymentReviewInbox';
+import { GrantProgramRoutingForm, PaymentReviewInboxes } from './PaymentReviewInboxes';
+import { MAX_INBOX_EMAIL_ROWS, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxGroups, saveGrantProgramInboxes } from './paymentReviewInbox';
 import { noAccessPage, readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, signInFailedPage, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError, userLoginsPage } from './signIn';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
@@ -330,7 +330,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/payment-requests\/PA-\d{8}-\d{8}\/update-routing$/, groups: ['FEATURE_MPA'] },
   // ST-031 (BR-MPA-80): Payment Review Inboxes (list, Add pop-up, add and remove) belong to FEATURE_MPA.
   { method: 'GET', path: /^\/payment-review-inboxes(\/add)?$/, groups: ['FEATURE_MPA'] },
-  { method: 'POST', path: /^\/payment-review-inboxes\/(add|remove)$/, groups: ['FEATURE_MPA'] },
+  // AB#ST-008 (FR-MGT-08, AC5): saving the Grant Program Routing form (add or update a program's emails) belongs to FEATURE_MPA.
+  { method: 'POST', path: /^\/payment-review-inboxes\/save$/, groups: ['FEATURE_MPA'] },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -1092,81 +1093,94 @@ export function createServer(
         return send(200, homeShell('Payment Requests Queue', page, `<script>${QUEUE_SCRIPT}</script>`));
       }
 
-      // AB#ST-031 (BR-MPA-80): Payment Review Inboxes. The group check is in ACTION_POLICY (FEATURE_MPA); each POST is
-      // same-site checked and validated again in paymentReviewInbox.ts (program eligibility, email and domain).
-      // AB#ST-031, criterion 3: the list page; ?add=1 opens the Add pop-up over it.
-      const inboxesPage = (notice: string, add?: { values: { grantProgram: string; email: string }; errors: Record<string, string> }) =>
-        homeShell(
+      // AB#ST-008 (FR-MGT-08, PF-07) / AB#ST-031 (BR-MPA-80): Payment Review Inboxes. The group check is in ACTION_POLICY
+      // (FEATURE_MPA); each POST is same-site checked and validated again in paymentReviewInbox.ts (program eligibility,
+      // email and domain). The list is the All Payment Review Inboxes grid; ?add=1 opens Add Grant Program Routing and
+      // ?edit=<grant program> opens Update Grant Program Routing.
+      type InboxFormState = { mode: 'add' | 'edit'; program: string; emails: string[]; errors: Record<string, string> };
+      const inboxesPage = (notice: string, form?: InboxFormState) => {
+        if (form) {
+          const title = form.mode === 'add' ? 'Add Grant Program Routing' : 'Update Grant Program Routing';
+          return homeShell(
+            title,
+            renderToStaticMarkup(
+              createElement(GrantProgramRoutingForm, {
+                mode: form.mode,
+                programs: form.mode === 'add' ? listAddableGrantPrograms(store.path) : [],
+                program: form.program,
+                emails: form.emails,
+                errors: form.errors,
+                domain: readInboxEmailDomain(),
+              })
+            ),
+            ''
+          );
+        }
+        return homeShell(
           'Payment Review Inboxes',
-          renderToStaticMarkup(
-            createElement(PaymentReviewInboxes, {
-              inboxes: readPaymentReviewInboxes(store.path),
-              notice,
-              add: add
-                ? {
-                    programs: listAddableGrantPrograms(store.path),
-                    values: add.values,
-                    errors: add.errors,
-                    domain: readInboxEmailDomain(),
-                  }
-                : undefined,
-            })
-          ),
+          renderToStaticMarkup(createElement(PaymentReviewInboxes, { groups: readPaymentReviewInboxGroups(store.path), notice })),
           ''
         );
+      };
 
+      // AB#ST-008, criteria 1-2 and 5-6: the grid; ?add=1 opens the Add Grant Program Routing form; ?edit=<program> the update form.
       if (req.method === 'GET' && url.pathname === '/payment-review-inboxes') {
         const user = currentUser(req);
         if (!user) return send(401, 'Sign in required.');
+        if (url.searchParams.get('add') === '1') {
+          return send(200, inboxesPage('', { mode: 'add', program: '', emails: [''], errors: {} }));
+        }
+        const editProgram = (url.searchParams.get('edit') ?? '').slice(0, 200);
+        if (editProgram !== '') {
+          const group = readPaymentReviewInboxGroups(store.path).find((g) => g.grantProgram === editProgram);
+          if (!group) return send(404, 'Not found');
+          return send(200, inboxesPage('', { mode: 'edit', program: group.grantProgram, emails: group.emails, errors: {} }));
+        }
         const notice = url.searchParams.get('notice');
-        const statusNotice = notice === 'added' ? 'Payment Review Inbox added.' : notice === 'removed' ? 'Payment Review Inbox removed.' : '';
-        const addOpen = url.searchParams.get('add') === '1';
-        return send(
-          200,
-          inboxesPage(statusNotice, addOpen ? { values: { grantProgram: '', email: '' }, errors: {} } : undefined)
-        );
+        const statusNotice = notice === 'saved' ? 'Grant Program Routing saved.' : '';
+        return send(200, inboxesPage(statusNotice));
       }
 
-      // The former standalone Add page now opens the pop-up on the list.
+      // The former standalone Add page now opens the Add Grant Program Routing form.
       if (req.method === 'GET' && url.pathname === '/payment-review-inboxes/add') {
         const user = currentUser(req);
         if (!user) return send(401, 'Sign in required.');
         return send(303, '', { Location: '/payment-review-inboxes?add=1' });
       }
 
-      if (req.method === 'POST' && url.pathname === '/payment-review-inboxes/add') {
+      // AB#ST-008, criteria 2-5 (FR-MGT-08, AC5): the Add / Update Grant Program Routing form. Add New Email and Delete change
+      // the rows and re-show the form; Save validates every row on the server and saves them (nothing is saved on errors).
+      if (req.method === 'POST' && url.pathname === '/payment-review-inboxes/save') {
         const user = currentUser(req);
         if (!user) return send(401, 'Sign in required.');
         if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
-        const body = await readBody(req);
-        // AB#ST-031, criterion 2: the values are not truncated, so an overlong email is refused by validation
-        // rather than accepted as a valid prefix (the body itself is capped by readBody).
-        const values = {
-          grantProgram: body.get('grantProgram') ?? '',
-          email: body.get('email') ?? '',
-        };
-        const domain = readInboxEmailDomain();
-        const result = addPaymentReviewInbox(store.path, values, { name: user.name, email: user.email }, domain, new Date());
-        if (!result.ok) {
-          // The list stays behind the pop-up, which shows the field errors again.
-          return send(400, inboxesPage('', { values, errors: result.errors }));
+        const body = await readBody(req, 20_000);
+        const mode: 'add' | 'edit' = body.get('mode') === 'edit' ? 'edit' : 'add';
+        const program = (body.get('grantProgram') ?? '').slice(0, 200);
+        // The values are not truncated, so an overlong email is refused by validation (the body itself is capped by readBody).
+        const emails = body.getAll('email').slice(0, MAX_INBOX_EMAIL_ROWS);
+        const rows = emails.length > 0 ? emails : [''];
+        const step = body.get('step') ?? '';
+        const showForm = (formRows: string[], errors: Record<string, string> = {}, code = 200) =>
+          send(code, inboxesPage('', { mode, program, emails: formRows, errors }));
+        // AB#ST-008, criterion 4: at the row limit Add New Email is refused with a message; the rows are kept.
+        if (step === 'add-email') {
+          if (rows.length >= MAX_INBOX_EMAIL_ROWS) {
+            return showForm(rows, { form: `A grant program can have up to ${MAX_INBOX_EMAIL_ROWS} email addresses.` });
+          }
+          return showForm([...rows, '']);
         }
-        return send(303, '', { Location: '/payment-review-inboxes?notice=added' });
-      }
-
-      if (req.method === 'POST' && url.pathname === '/payment-review-inboxes/remove') {
-        const user = currentUser(req);
-        if (!user) return send(401, 'Sign in required.');
-        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
-        const body = await readBody(req);
-        const result = removePaymentReviewInbox(
-          store.path,
-          (body.get('id') ?? '').slice(0, 500),
-          { name: user.name, email: user.email },
-          new Date()
-        );
-        if (!result.ok) return send(400, 'The inbox could not be removed.');
-        return send(303, '', { Location: '/payment-review-inboxes?notice=removed' });
+        const removeRow = /^remove:(\d{1,3})$/.exec(step);
+        if (removeRow) {
+          // A form keeps at least one Email row.
+          const index = Number(removeRow[1]);
+          const kept = rows.filter((_, i) => i !== index);
+          return showForm(kept.length > 0 ? kept : rows);
+        }
+        if (step !== 'save') return send(400, 'Bad request');
+        const result = saveGrantProgramInboxes(store.path, mode, { grantProgram: program, emails: rows }, { name: user.name, email: user.email }, readInboxEmailDomain(), new Date());
+        if (!result.ok) return showForm(rows, result.errors, 400);
+        return send(303, '', { Location: '/payment-review-inboxes?notice=saved' });
       }
 
       // ST-012 (FR-MPA-04): Payment Request Detail (read-only). The page is not limited to the user's assignments

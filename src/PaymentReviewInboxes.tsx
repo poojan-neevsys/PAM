@@ -1,167 +1,204 @@
-import { createElement } from 'react';
-import type { PaymentReviewInbox } from './paymentReviewInbox';
+import { MAX_INBOX_EMAIL_ROWS } from './paymentReviewInbox';
+import type { PaymentReviewInboxGroup } from './paymentReviewInbox';
 
-// AB#ST-031 (BR-MPA-80): the Payment Review Inboxes list and the Add Payment Review Inbox form.
-// Every value is rendered by React (escaped); no raw HTML is used.
-
-export interface AddPaymentReviewInboxProps {
-  // Grant programs with no active inbox (the only programs the pop-up lists).
-  programs: string[];
-  values: { grantProgram: string; email: string };
-  // Field errors keyed by field name ("grantProgram", "email"), or "form" for a general error.
-  errors: Record<string, string>;
-  // ACF agency domain the email must be in ("" when not configured).
-  domain: string;
-}
+// AB#ST-008 (FR-MGT-08, PF-07) / AB#ST-031 (BR-MPA-80): the All Payment Review Inboxes grid and the Grant Program Routing
+// form. Server-rendered: every value is rendered by React (escaped); no raw HTML is used.
 
 export interface PaymentReviewInboxesProps {
-  inboxes: PaymentReviewInbox[];
+  // AB#ST-008, criterion 1: one group per grant program, with its active email addresses.
+  groups: PaymentReviewInboxGroup[];
   // Status message after a change ("" when none).
   notice: string;
-  // AB#ST-031, criterion 3: the Add pop-up, shown over the list when set (opened by ?add=1 or a refused add).
-  add?: AddPaymentReviewInboxProps;
 }
 
-export function PaymentReviewInboxes({ inboxes, notice, add }: PaymentReviewInboxesProps) {
-  return createElement(
-    'main',
-    null,
-    createElement('h1', null, 'Payment Review Inboxes'),
-    notice !== '' ? createElement('p', { role: 'status' }, notice) : null,
-    createElement('p', null, createElement('a', { href: '/payment-review-inboxes?add=1' }, 'Add Payment Review Inbox')),
-    add !== undefined ? AddPaymentReviewInbox(add) : null,
-    inboxes.length === 0
-      ? createElement('p', null, 'No Payment Review Inboxes are active.')
-      : createElement(
-          'table',
-          null,
-          createElement('caption', null, 'Active Payment Review Inboxes'),
-          createElement(
-            'thead',
-            null,
-            createElement(
-              'tr',
-              null,
-              createElement('th', { scope: 'col' }, 'Grant Program'),
-              createElement('th', { scope: 'col' }, 'Email'),
-              createElement('th', { scope: 'col' }, 'Action')
-            )
-          ),
-          createElement(
-            'tbody',
-            null,
-            inboxes.map((inbox) =>
-              createElement(
-                'tr',
-                { key: inbox.id },
-                createElement('td', null, inbox.grantProgram),
-                createElement('td', null, inbox.email),
-                createElement(
-                  'td',
-                  null,
-                  createElement(
-                    'form',
-                    { method: 'post', action: '/payment-review-inboxes/remove' },
-                    createElement('input', { type: 'hidden', name: 'id', value: inbox.id }),
-                    createElement(
-                      'button',
-                      { type: 'submit', 'aria-label': `Remove ${inbox.email} from ${inbox.grantProgram}` },
-                      'Remove'
-                    )
-                  )
-                )
-              )
-            )
-          )
-        )
+// AB#ST-008, criterion 1: the grid grouped by grant program.
+export function PaymentReviewInboxes({ groups, notice }: PaymentReviewInboxesProps) {
+  return (
+    <main>
+      <h1>Payment Review Inboxes</h1>
+      {notice !== '' && <p role="status">{notice}</p>}
+      <p>
+        <a href="/payment-review-inboxes?add=1" role="button">
+          Add Inbox
+        </a>
+      </p>
+      {groups.length === 0 ? (
+        <p>No Payment Review Inboxes are active.</p>
+      ) : (
+        <table>
+          <caption>All Payment Review Inboxes</caption>
+          <thead>
+            <tr>
+              <th scope="col">Grant Program</th>
+              <th scope="col">Email</th>
+              <th scope="col">Last Updated By</th>
+              <th scope="col">Last Updated On</th>
+              <th scope="col">
+                <span className="visually-hidden">Action</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((g) => (
+              <tr key={g.grantProgram}>
+                <th scope="row">{g.grantProgram}</th>
+                <td>
+                  <ul>
+                    {g.emails.map((e) => (
+                      <li key={e}>{e}</li>
+                    ))}
+                  </ul>
+                </td>
+                <td>{g.lastUpdatedBy}</td>
+                <td>{g.lastUpdatedAt}</td>
+                <td>
+                  {/* AB#ST-008, criterion 6: the pencil opens the Update form for this program (tooltip = title). */}
+                  <a
+                    href={`/payment-review-inboxes?edit=${encodeURIComponent(g.grantProgram)}`}
+                    title="Update this Grant Program Routing"
+                    aria-label={`Update this Grant Program Routing for ${g.grantProgram}`}
+                  >
+                    <span aria-hidden="true">{'✎'}</span>
+                  </a>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </main>
   );
 }
 
-// AB#ST-031, criterion 3: the Add pop-up (a modal dialog over the list). Without JavaScript it is still a form posted
-// to the server, which checks the program eligibility and the email again.
-export function AddPaymentReviewInbox({ programs, values, errors, domain }: AddPaymentReviewInboxProps) {
-  const errorKeys = Object.keys(errors);
-  // The first field with an error takes focus when the pop-up is shown again with errors; otherwise the program list does.
-  const firstError = errorKeys.length > 0 ? (errorKeys.includes('grantProgram') ? 'grantProgram' : 'email') : 'grantProgram';
+export interface GrantProgramRoutingFormProps {
+  mode: 'add' | 'edit';
+  // add: the grant programs with no active inbox (the only programs listed). edit: not used.
+  programs: string[];
+  // edit: the grant program being updated (shown, not changed). add: the program chosen ("" when none).
+  program: string;
+  // One entry per Email row.
+  emails: string[];
+  // Field errors keyed by grantProgram, form, or email-<row index>.
+  errors: Record<string, string>;
+  // The ACF agency domain the emails must be in.
+  domain: string;
+}
+
+// AB#ST-008, criteria 2-5 (FR-MGT-08, VAL-11): the Add Grant Program Routing / Update Grant Program Routing form.
+// Each Save, Add New Email and Delete posts to /payment-review-inboxes/save with a named step; the server re-renders the form.
+export function GrantProgramRoutingForm({ mode, programs, program, emails, errors, domain }: GrantProgramRoutingFormProps) {
+  const title = mode === 'add' ? 'Add Grant Program Routing' : 'Update Grant Program Routing';
   const programError = errors.grantProgram;
-  const emailError = errors.email;
-  const formError = errorKeys.filter((k) => k !== 'grantProgram' && k !== 'email').map((k) => errors[k]);
-  const emailHint = domain !== '' ? `Use an address in the ${domain} domain.` : '';
-  const overlayStyle = {
-    position: 'fixed' as const,
-    inset: 0,
-    background: 'rgba(0, 0, 0, 0.4)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 1000,
-  };
-  const dialogStyle = { background: '#fff', padding: '1.5rem', maxWidth: '32rem', width: '100%', borderRadius: '4px' };
-  return createElement(
-    'div',
-    { style: overlayStyle },
-    createElement(
-      'section',
-      { role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'pri-add-title', style: dialogStyle },
-    createElement('h2', { id: 'pri-add-title' }, 'Add Payment Review Inbox'),
-    formError.length > 0 ? createElement('p', { role: 'alert' }, formError.join(' ')) : null,
-    programs.length === 0
-      ? createElement('p', null, 'Every grant program already has an active Payment Review Inbox.')
-      : createElement(
-          'form',
-          { method: 'post', action: '/payment-review-inboxes/add', noValidate: true },
-          createElement(
-            'div',
-            null,
-            createElement('label', { htmlFor: 'pri-program' }, 'Grant Program'),
-            createElement(
-              'select',
-              {
-                id: 'pri-program',
-                name: 'grantProgram',
-                required: true,
-                defaultValue: values.grantProgram,
-                'aria-invalid': programError !== undefined ? true : undefined,
-                'aria-describedby': programError !== undefined ? 'pri-program-error' : undefined,
-                autoFocus: firstError === 'grantProgram',
-              },
-              createElement('option', { value: '' }, 'Choose a grant program'),
-              programs.map((p) => createElement('option', { key: p, value: p }, p))
-            ),
-            programError !== undefined
-              ? createElement('p', { id: 'pri-program-error', role: 'alert' }, programError)
-              : null
-          ),
-          createElement(
-            'div',
-            null,
-            createElement('label', { htmlFor: 'pri-email' }, 'Email'),
-            createElement('input', {
-              id: 'pri-email',
-              name: 'email',
-              type: 'email',
-              required: true,
-              defaultValue: values.email,
-              'aria-invalid': emailError !== undefined ? true : undefined,
-              'aria-describedby': [emailHint !== '' ? 'pri-email-hint' : '', emailError !== undefined ? 'pri-email-error' : '']
-                .filter((s) => s !== '')
-                .join(' ') || undefined,
-              autoFocus: firstError === 'email',
-            }),
-            emailHint !== '' ? createElement('p', { id: 'pri-email-hint' }, emailHint) : null,
-            emailError !== undefined ? createElement('p', { id: 'pri-email-error', role: 'alert' }, emailError) : null
-          ),
-          createElement(
-            'div',
-            null,
-            createElement('button', { type: 'submit' }, 'Add'),
-            ' ',
-            createElement('a', { href: '/payment-review-inboxes' }, 'Cancel')
-          )
-        ),
-    programs.length === 0
-      ? createElement('p', null, createElement('a', { href: '/payment-review-inboxes' }, 'Close'))
-      : null
-    )
+  const formError = errors.form;
+  const firstEmailError = emails.findIndex((_, i) => errors[`email-${i}`] !== undefined);
+  const hint = domain !== '' ? `Use an address in the ${domain} domain.` : '';
+  return (
+    <main>
+      <h1>{title}</h1>
+      {formError !== undefined && <p role="alert">{formError}</p>}
+      {mode === 'add' && programs.length === 0 ? (
+        <p>Every grant program already has an active Payment Review Inbox.</p>
+      ) : (
+        <form method="post" action="/payment-review-inboxes/save" noValidate>
+          <input type="hidden" name="mode" value={mode} />
+          {/* Pressing Enter in a field submits Save, not Add New Email or a Delete button. */}
+          <button type="submit" name="step" value="save" className="visually-hidden" tabIndex={-1}>
+            Save
+          </button>
+          {mode === 'add' ? (
+            <p>
+              <label htmlFor="pri-program">Grant Program</label>
+              <br />
+              <select
+                id="pri-program"
+                name="grantProgram"
+                required
+                defaultValue={program}
+                aria-invalid={programError !== undefined ? true : undefined}
+                aria-describedby={programError !== undefined ? 'pri-program-error' : undefined}
+                autoFocus={programError !== undefined}
+              >
+                <option value="">Choose a grant program</option>
+                {programs.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+              {programError !== undefined && (
+                <span id="pri-program-error" role="alert">
+                  {' '}
+                  {programError}
+                </span>
+              )}
+            </p>
+          ) : (
+            <p>
+              <span>Grant Program: </span>
+              <strong>{program}</strong>
+              <input type="hidden" name="grantProgram" value={program} />
+            </p>
+          )}
+          <fieldset>
+            <legend>Email</legend>
+            {hint !== '' && <p id="pri-email-hint">{hint}</p>}
+            {emails.map((email, i) => {
+              const rowError = errors[`email-${i}`];
+              return (
+                <p key={i}>
+                  <label htmlFor={`pri-email-${i}`}>Email {i + 1}</label>
+                  <br />
+                  <input
+                    id={`pri-email-${i}`}
+                    name="email"
+                    type="email"
+                    defaultValue={email}
+                    aria-invalid={rowError !== undefined ? true : undefined}
+                    aria-describedby={rowError !== undefined ? `pri-email-${i}-error` : undefined}
+                    autoFocus={i === firstEmailError && programError === undefined}
+                  />{' '}
+                  {/* AB#ST-008, criterion 4: the delete icon is shown when more than one row exists. */}
+                  {emails.length > 1 && (
+                    <button type="submit" name="step" value={`remove:${i}`}>
+                      <span aria-hidden="true">{'\u{1F5D1}'}</span>
+                      <span className="visually-hidden"> Delete email {i + 1}</span>
+                    </button>
+                  )}
+                  {rowError !== undefined && (
+                    <span id={`pri-email-${i}-error`} role="alert">
+                      {' '}
+                      {rowError}
+                    </span>
+                  )}
+                </p>
+              );
+            })}
+            {/* AB#ST-008, criterion 4: the row limit is stated, and Add New Email is disabled when it is reached. */}
+            <p>
+              <button type="submit" name="step" value="add-email" disabled={emails.length >= MAX_INBOX_EMAIL_ROWS}>
+                Add New Email
+              </button>{' '}
+              <span>Up to {MAX_INBOX_EMAIL_ROWS} email addresses.</span>
+            </p>
+          </fieldset>
+          <p>
+            <button type="submit" name="step" value="save">
+              Save
+            </button>{' '}
+            {/* AB#ST-008, criterion 5: Cancel closes the form without saving. */}
+            <a href="/payment-review-inboxes" role="button">
+              Cancel
+            </a>
+          </p>
+        </form>
+      )}
+      {mode === 'add' && programs.length === 0 && (
+        <p>
+          <a href="/payment-review-inboxes" role="button">
+            Close
+          </a>
+        </p>
+      )}
+    </main>
   );
 }
