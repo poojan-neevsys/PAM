@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
+import { ensureAlertMetricSchema, storeAlertMetricsSnapshot, zonedDate } from './alertMetricsSnapshot';
+import { ensureMpaIntakeSchema } from './mpaIntake';
 
 // AB#ST-012 (FR-ALR-01, PF-09): the nightly alert refresh. After the nightly load every alert is recalculated, the
 // active alerts are stored in GMPA_ALERT (one row per alert on a grant, document number, SF-425 report, application or
@@ -190,6 +192,9 @@ export function refreshNightlyAlerts(
   const db = new DatabaseSync(dbPath);
   try {
     ensureAlertSchema(db);
+    // AB#ST-014: the metric tables and the MPA request table (read by the snapshot) must exist before the transaction.
+    ensureAlertMetricSchema(db);
+    ensureMpaIntakeSchema(db);
     const at = now.toISOString();
 
     // Recalculate every rule first (reads only).
@@ -251,6 +256,9 @@ export function refreshNightlyAlerts(
         insertEvent.run(s.typeCode, s.subjectKind, s.subjectKey, s.grantFain, 'CLEARED', at);
         cleared += 1;
       }
+
+      // AB#ST-014, criteria 1-2 (FR-ALR-03, BR-MET-06): the daily snapshot is stored after the refresh, in the same transaction.
+      storeAlertMetricsSnapshot(db, zonedDate(now));
 
       db.exec('COMMIT');
       return { raised, cleared, active: current.size };
