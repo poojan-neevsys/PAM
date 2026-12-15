@@ -1,15 +1,36 @@
 import { DatabaseSync } from 'node:sqlite';
+import type * as PaymentRequestAlerts from './paymentRequestAlerts';
 
 // AB#ST-014 (FR-ALR-03, BR-MET-06): the alert metrics snapshot, stored after the nightly alert refresh for the trend tiles
 // and the 3- and 6-month charts. Called by refreshNightlyAlerts inside its transaction, so the counts match the stored alerts.
+// AB#ST-038 (FR-ALR-03, BR-MET-06): the MPA figures are captured daily with a capture timestamp, and they use the same status
+// rules as the Payment Request Alerts report, so the counts match that report.
 // Assumption: GMPA_METRIC and the MPA metric table are not specified in the repository; their layout below is chosen here.
 // Assumption: one snapshot per Eastern calendar day. A second run on the same day replaces that day's rows.
+
+// Loading rule: this file is loaded from source by the unit tests as an ES module, where a relative import needs a file
+// extension. The payment request rules are therefore required on first use (the same rule as nightlyAlertRefresh.ts).
+function paymentRequestAlertsModule(): typeof PaymentRequestAlerts {
+  return require('./paymentRequestAlerts');
+}
 
 export const MPA_METRIC_STATUS = 'STATUS';
 export const MPA_METRIC_TOTAL_ACTIVE = 'TOTAL_ACTIVE';
 export const MPA_METRIC_DECISIONS = 'DECISIONS';
-// Assumption: "active" MPA requests are the Open and Needs Routing requests (the same statuses the notifications use).
-const ACTIVE_STATUSES: readonly string[] = ['Open', 'Needs Routing'];
+
+// AB#ST-038, criterion 1 (BR-MET-06): the statuses counted each day, in the order the story gives them. Every one gets a row,
+// zero when no request has that status.
+// Assumption: "Due in 1 Day" is the status the Payment Request Alerts report shows as "Due Soon" (the due-soon window of
+// BR-MPA-04); the count is the report's Due Soon count.
+export const MPA_METRIC_STATUSES: readonly string[] = [
+  'In Progress',
+  'Needs Routing',
+  'Overdue',
+  'Due in 1 Day',
+  'Approved',
+  'Rejected',
+  'Cancelled',
+];
 
 const ZONED_DATE = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/New_York',
@@ -23,8 +44,10 @@ export function zonedDate(instant: Date): string {
   return ZONED_DATE.format(instant);
 }
 
-// AB#ST-014, criteria 1-2: GMPA_METRIC holds the daily active-alert count per alert type; GMPA_MPA_METRIC holds the daily
-// MPA figures (status breakdown, total active and decisions). STATUS is '' for the figures that are not a status.
+// AB#ST-014, criteria 1-2; AB#ST-038, criterion 1: GMPA_METRIC holds the daily active-alert count per alert type; GMPA_MPA_METRIC
+// holds the daily MPA figures (status breakdown, total active and decisions) with the time they were captured (CAPTURED_AT, ISO
+// text). STATUS is '' for the figures that are not a status. GMPA_MPA_DECISION holds each decision of the day with its Decision By,
+// Decision On and Decision (AB#ST-038, criterion 1).
 export function ensureAlertMetricSchema(db: DatabaseSync): void {
   db.exec(`
 CREATE TABLE IF NOT EXISTS GMPA_METRIC (
@@ -38,9 +61,25 @@ CREATE TABLE IF NOT EXISTS GMPA_MPA_METRIC (
   MPA_METRIC_CODE TEXT NOT NULL,
   STATUS TEXT NOT NULL,
   METRIC_COUNT INTEGER NOT NULL,
+  CAPTURED_AT TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (METRIC_DATE, MPA_METRIC_CODE, STATUS)
 );
+CREATE TABLE IF NOT EXISTS GMPA_MPA_DECISION (
+  METRIC_DATE TEXT NOT NULL,
+  REQUEST_ID INTEGER NOT NULL,
+  REQUEST_REF TEXT NOT NULL,
+  DECISION_BY TEXT NOT NULL,
+  DECISION_ON TEXT NOT NULL,
+  DECISION TEXT NOT NULL,
+  CAPTURED_AT TEXT NOT NULL,
+  PRIMARY KEY (METRIC_DATE, REQUEST_ID)
+);
 `);
+  // AB#ST-038, criterion 1: a metric table created before the capture timestamp existed gets the column added.
+  const columns = db.prepare('PRAGMA table_info(GMPA_MPA_METRIC)').all() as unknown as { name: string }[];
+  if (!columns.some((c) => c.name === 'CAPTURED_AT')) {
+    db.exec("ALTER TABLE GMPA_MPA_METRIC ADD COLUMN CAPTURED_AT TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 interface AlertTypeCountRow {
@@ -48,18 +87,26 @@ interface AlertTypeCountRow {
   total: number;
 }
 
-interface StatusCountRow {
-  status: string;
-  total: number;
+interface PaymentRequestMetricRow {
+  id: number;
+  ref: string | null;
+  status: string | null;
+  decision: string | null;
+  dueAt: string | null;
+  decisionAt: string | null;
+  decisionBy: string | null;
 }
 
-interface DecisionRow {
-  decisionAt: string;
+// AB#ST-038, criterion 1 (BR-MET-06): the report's status name mapped to the status name the metric is stored under.
+function metricStatusOf(reportStatus: string): string {
+  return reportStatus === 'Due Soon' ? 'Due in 1 Day' : reportStatus;
 }
 
-// AB#ST-014, criteria 1-2: replaces the snapshot of the given Eastern day with the current counts. Runs inside the
-// caller's transaction (after the alerts were refreshed and the MPA schema exists).
-export function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string): void {
+// AB#ST-014, criteria 1-2; AB#ST-038, criteria 1-2: replaces the snapshot of the given Eastern day with the current counts,
+// stamped with the capture time. Runs inside the caller's transaction (after the alerts were refreshed and the MPA schema exists).
+// A failure throws, so the caller's transaction rolls back and the nightly chain logs the failed run (AB#ST-038, criterion 3).
+export function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string, capturedAt: Date = new Date()): void {
+  const capturedText = capturedAt.toISOString();
   // Criterion 1: daily counts per alert metric. Every alert type gets a row, zero when no alert is active.
   db.prepare('DELETE FROM GMPA_METRIC WHERE METRIC_DATE = ?').run(metricDate);
   const alertCounts = db
@@ -76,38 +123,61 @@ export function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string):
   );
   for (const row of alertCounts) insertAlertCount.run(metricDate, row.code, Number(row.total));
 
-  // Criterion 2 (BR-MET-06): MPA status breakdown, total active and decisions.
+  // Criterion 2 (BR-MET-06): MPA status counts, total active and decisions, using the Payment Request Alerts report rules
+  // (the shown status and the decided state, calculated at the capture time).
   db.prepare('DELETE FROM GMPA_MPA_METRIC WHERE METRIC_DATE = ?').run(metricDate);
   const insertMpaMetric = db.prepare(
-    'INSERT INTO GMPA_MPA_METRIC (METRIC_DATE, MPA_METRIC_CODE, STATUS, METRIC_COUNT) VALUES (?, ?, ?, ?)'
+    'INSERT INTO GMPA_MPA_METRIC (METRIC_DATE, MPA_METRIC_CODE, STATUS, METRIC_COUNT, CAPTURED_AT) VALUES (?, ?, ?, ?, ?)'
   );
-  const statusCounts = db
+  const { displayRequestStatus, isDecidedRequest } = paymentRequestAlertsModule();
+  const requests = db
     .prepare(
-      `SELECT COALESCE(STATUS, '') AS status, COUNT(*) AS total
-       FROM PAM_WF_PAYMENT_REQUEST
-       GROUP BY COALESCE(STATUS, '')
-       ORDER BY COALESCE(STATUS, '')`
+      `SELECT ID AS id, COALESCE(REQUEST_REF, '') AS ref, STATUS AS status, DECISION_KEY AS decision, DUE_AT AS dueAt,
+              DECISION_AT AS decisionAt, DECISION_USER AS decisionBy
+       FROM PAM_WF_PAYMENT_REQUEST`
     )
-    .all() as unknown as StatusCountRow[];
-  let totalActive = 0;
-  for (const row of statusCounts) {
-    const total = Number(row.total);
-    insertMpaMetric.run(metricDate, MPA_METRIC_STATUS, row.status, total);
-    if (ACTIVE_STATUSES.includes(row.status)) totalActive += total;
-  }
-  insertMpaMetric.run(metricDate, MPA_METRIC_TOTAL_ACTIVE, '', totalActive);
+    .all() as unknown as PaymentRequestMetricRow[];
 
-  // Decisions made on the snapshot day (Eastern), from the decision time stored with each decided request.
-  const decisions = db
-    .prepare(
-      `SELECT DECISION_AT AS decisionAt FROM PAM_WF_PAYMENT_REQUEST
-       WHERE DECISION_AT IS NOT NULL AND DECISION_AT <> ''`
-    )
-    .all() as unknown as DecisionRow[];
+  const byStatus = new Map<string, number>(MPA_METRIC_STATUSES.map((s) => [s, 0]));
+  let totalActive = 0;
   let decided = 0;
-  for (const row of decisions) {
-    const at = Date.parse(row.decisionAt);
-    if (!Number.isNaN(at) && zonedDate(new Date(at)) === metricDate) decided += 1;
+  for (const r of requests) {
+    const input = {
+      status: String(r.status ?? '').trim(),
+      decision: String(r.decision ?? '').trim(),
+      dueAt: String(r.dueAt ?? '').trim(),
+    };
+    // AB#ST-038, criterion 2: the same shown status the report uses for the request.
+    const shown = metricStatusOf(displayRequestStatus(input, capturedAt));
+    if (byStatus.has(shown)) byStatus.set(shown, (byStatus.get(shown) ?? 0) + 1);
+    // Total Active: the undecided requests, as the report's Total Active Payment Requests tile counts them.
+    if (!isDecidedRequest(input)) totalActive += 1;
   }
-  insertMpaMetric.run(metricDate, MPA_METRIC_DECISIONS, '', decided);
+  for (const s of MPA_METRIC_STATUSES) insertMpaMetric.run(metricDate, MPA_METRIC_STATUS, s, byStatus.get(s) ?? 0, capturedText);
+  insertMpaMetric.run(metricDate, MPA_METRIC_TOTAL_ACTIVE, '', totalActive, capturedText);
+
+  // AB#ST-038, criterion 1 (BR-MET-06): decisions made on the snapshot day (Eastern), from the decision time stored with each
+  // decided request. Each one is stored with its Decision By, Decision On and Decision; the count is the number of those rows.
+  db.prepare('DELETE FROM GMPA_MPA_DECISION WHERE METRIC_DATE = ?').run(metricDate);
+  const insertDecision = db.prepare(
+    `INSERT INTO GMPA_MPA_DECISION (METRIC_DATE, REQUEST_ID, REQUEST_REF, DECISION_BY, DECISION_ON, DECISION, CAPTURED_AT)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
+  for (const r of requests) {
+    const decisionAt = String(r.decisionAt ?? '').trim();
+    if (decisionAt === '') continue;
+    const at = Date.parse(decisionAt);
+    if (Number.isNaN(at) || zonedDate(new Date(at)) !== metricDate) continue;
+    decided += 1;
+    insertDecision.run(
+      metricDate,
+      Number(r.id),
+      String(r.ref ?? '').trim(),
+      String(r.decisionBy ?? '').trim(),
+      decisionAt,
+      String(r.decision ?? '').trim(),
+      capturedText
+    );
+  }
+  insertMpaMetric.run(metricDate, MPA_METRIC_DECISIONS, '', decided, capturedText);
 }

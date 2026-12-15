@@ -31,8 +31,8 @@ function zonedDate(instant: Date): string {
 function ensureAlertMetricSchema(db: DatabaseSync): void {
   alertMetricsSnapshotModule().ensureAlertMetricSchema(db);
 }
-function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string): void {
-  alertMetricsSnapshotModule().storeAlertMetricsSnapshot(db, metricDate);
+function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string, capturedAt: Date): void {
+  alertMetricsSnapshotModule().storeAlertMetricsSnapshot(db, metricDate, capturedAt);
 }
 function ensureMpaIntakeSchema(db: DatabaseSync): void {
   mpaIntakeModule().ensureMpaIntakeSchema(db);
@@ -1377,12 +1377,16 @@ export function refreshNightlyAlerts(
       }
 
       // AB#ST-014, criteria 1-2 (FR-ALR-03, BR-MET-06): the daily snapshot is stored after the refresh, in the same transaction.
-      storeAlertMetricsSnapshot(db, zonedDate(now));
+      // AB#ST-038, criterion 1: the snapshot is stamped with the run time.
+      storeAlertMetricsSnapshot(db, zonedDate(now), now);
 
       db.exec('COMMIT');
       return { raised, cleared, active: current.size };
     } catch (e) {
       db.exec('ROLLBACK');
+      // AB#ST-038, criterion 3 (BR-MET-06): a failed run (including a failed metrics capture) is logged. The error text is not
+      // logged, because it can contain database details; the run's stored data is unchanged after the rollback.
+      console.error(`Nightly alert refresh and metrics capture failed for ${zonedDate(now)}; the changes were rolled back.`);
       throw e;
     }
   } finally {
