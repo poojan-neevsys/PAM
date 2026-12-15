@@ -37,6 +37,10 @@ import type { AmendmentAlertFilters, AmendmentTab } from './amendmentAlerts';
 import { NccAlertsReport } from './NccAlertsReport';
 import { NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from './nccAlerts';
 import type { NccAlertFilters, NccAlertTab } from './nccAlerts';
+import { RecipientAlertsReport } from './RecipientAlertsReport';
+import { UEI_ALERT_TYPES, parseRecipientAlertsView, ueiAlertView } from './recipientAlerts';
+import type { RecipientAlertsView } from './recipientAlerts';
+import { trendDaysFor } from './metricTrends';
 import { PaymentRequestAlertsReport } from './PaymentRequestAlertsReport';
 import { PR_ALERT_DECISIONS, PR_ALERT_STATUSES, dateFilterValue, filterPaymentRequestAlertRows, parsePaymentRequestAlertsTab, paymentRequestAlertRows, paymentRequestAlertTabRows, paymentRequestAlertTiles, paymentRequestDecisionBreakdown, paymentRequestStatusBreakdown } from './paymentRequestAlertsReport';
 import type { PaymentRequestAlertFilters, PaymentRequestAlertsTab } from './paymentRequestAlertsReport';
@@ -242,6 +246,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports\/amendment-alerts$/,
   // AB#ST-007, FR-RPT-06: the NCC Alerts report (read-only page, ALL_USERS).
   /^\/reports\/ncc-alerts$/,
+  // AB#ST-010, FR-RPT-09: the Recipient Alerts report, UEI view (read-only page, ALL_USERS).
+  /^\/reports\/recipient-alerts$/,
   // AB#ST-009, FR-RPT-08: the Payment Request Alerts report (read-only page, ALL_USERS). Its rows are payment request data,
   // which the handler shows to FEATURE_MPA members only (PERM-01).
   /^\/reports\/payment-request-alerts$/,
@@ -2764,6 +2770,35 @@ export function createServer(
           })
         );
         return send(200, htmlPage('NCC Alerts', page, '/reports/ncc-alerts'));
+      }
+
+      // AB#ST-010, FR-RPT-09 (criteria 1-3): the Recipient Alerts report, UEI view (the default view), read-only, ALL_USERS
+      // (see ALL_USERS_PAGES). Rows are the recipients of the Recipients grid with a UEI alert; the filters are the grid's filters.
+      if (req.method === 'GET' && url.pathname === '/reports/recipient-alerts') {
+        const today = new Date().toISOString().slice(0, 10);
+        const grants = store.listRecipientGridGrants();
+        const filters = recipientGridFiltersFrom(url.searchParams);
+        const view = ueiAlertView(grants, filters, today, trendDaysFor('uei'));
+        // AB#ST-010, FR-RPT-09: the UEI view is shown unless ?view=new asks for the New Recipient view.
+        const reportView = parseRecipientAlertsView(url.searchParams.get('view'));
+        // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default.
+        const paging = gridPaging(url.searchParams, url.pathname, view.rows.length, defaultPageSize('other'));
+        const page = renderToStaticMarkup(
+          createElement(RecipientAlertsReport, {
+            view: reportView,
+            tiles: view.tiles,
+            newTiles: view.newRecipientTiles,
+            trendDates: view.trendDates,
+            trend: view.trend,
+            rows: view.rows,
+            filters,
+            options: { ...recipientGridOptions(grants), alert: [...UEI_ALERT_TYPES] },
+            paging,
+            path: url.pathname,
+            viewHref: (v: RecipientAlertsView) => (v === 'new' ? `${url.pathname}?view=new` : url.pathname),
+          })
+        );
+        return send(200, htmlPage('Recipient Alerts', page, '/reports/recipient-alerts'));
       }
 
       // AB#ST-009, criteria 1-4 (FR-RPT-08): the Payment Request Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
