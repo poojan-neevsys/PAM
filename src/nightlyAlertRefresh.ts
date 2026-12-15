@@ -221,9 +221,9 @@ function carryoverAvailableCandidates(db: DatabaseSync): AlertCandidate[] {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// AB#ST-021, BR-ALR-30 (criterion 1-2): SF-425 Delinquent. The report has no submit date, its due date is present, the due
-// date is on or before today and after today minus 14 days (a due date of exactly today minus 14 days is not delinquent).
-// Dates are yyyy-mm-dd days; today is the Eastern day of the run.
+// AB#ST-022, BR-ALR-31 (criteria 1-2): SF-425 Delinquent 14+ Days. The report has no submit date and its due date is
+// present and on or before today minus 14 days (a due date of exactly today minus 14 days is delinquent). Dates are
+// yyyy-mm-dd days; today is the Eastern day of the run.
 export function isSf425Delinquent(submitDate: unknown, dueDate: unknown, today: string): boolean {
   if (typeof submitDate === 'string' && submitDate.trim() !== '') return false;
   if (submitDate !== null && submitDate !== undefined && typeof submitDate !== 'string') return false;
@@ -232,7 +232,7 @@ export function isSf425Delinquent(submitDate: unknown, dueDate: unknown, today: 
   if (due === '' || todayDay === '') return false;
   const dueMs = Date.parse(`${due}T00:00:00Z`);
   const todayMs = Date.parse(`${todayDay}T00:00:00Z`);
-  return dueMs <= todayMs && dueMs > todayMs - 14 * DAY_MS;
+  return dueMs <= todayMs - 14 * DAY_MS;
 }
 
 export interface Sf425ReportRow {
@@ -355,12 +355,12 @@ export const ALERT_RULES: readonly AlertRule[] = [
     subjectKind: 'GRANT',
     evaluate: (db) => carryoverAvailableCandidates(db),
   },
-  // AB#ST-021, criterion 1 (BR-ALR-30): SF-425 Delinquent on a document number (see isSf425Delinquent).
+  // AB#ST-022, criterion 1 (BR-ALR-31): SF-425 Delinquent 14+ Days on a document number (see isSf425Delinquent).
   // Data gap: grant_sf425_report has no writer in this repository (no SF-425 ingestion source is defined), so this rule
   // raises nothing on a live database until that ingestion is added.
   {
     code: 'SF425_DELINQUENT',
-    name: 'SF-425 Delinquent',
+    name: 'SF-425 Delinquent 14+ Days',
     subjectKind: 'DOCUMENT',
     evaluate: (db, now = new Date()) =>
       sf425DelinquentCandidates(
