@@ -3,6 +3,7 @@ import { ensureAlertMetricSchema, storeAlertMetricsSnapshot, zonedDate } from '.
 import { ensureMpaIntakeSchema } from './mpaIntake';
 import { isActiveAssignment, parseRoles } from './contactStore';
 import { isActiveDocument, remainingAmount } from './financialSummary';
+import { sf425ReportTileCounts } from './alertCatalogue';
 
 // AB#ST-012 (FR-ALR-01, PF-09): the nightly alert refresh. After the nightly load every alert is recalculated, the
 // active alerts are stored in GMPA_ALERT (one row per alert on a grant, document number, SF-425 report, application or
@@ -255,6 +256,16 @@ const SF425_HQ_DECIDED_STATUSES: readonly string[] = ['HQ APPROVED', 'HQ REJECTE
 // or HQ REJECTED. Dates are yyyy-mm-dd days; today is the Eastern day of the run.
 // Assumptions: a due or submit date that is not a real calendar day counts as absent; an agency review date counts as
 // present when it is a non-empty string; status is compared after trimming and upper-casing.
+// The Review conditions that do not depend on the submit date: no agency review date and no HQ decision status.
+function sf425ReviewOpen(agencyReviewDate: unknown, status: unknown): boolean {
+  if (agencyReviewDate !== null && agencyReviewDate !== undefined) {
+    if (typeof agencyReviewDate !== 'string') return false;
+    if (agencyReviewDate.trim() !== '') return false;
+  }
+  const normalizedStatus = typeof status === 'string' ? status.trim().toUpperCase() : '';
+  return !SF425_HQ_DECIDED_STATUSES.includes(normalizedStatus);
+}
+
 export function isSf425Review(
   submitDate: unknown,
   dueDate: unknown,
@@ -262,12 +273,7 @@ export function isSf425Review(
   status: unknown,
   today: string
 ): boolean {
-  if (agencyReviewDate !== null && agencyReviewDate !== undefined) {
-    if (typeof agencyReviewDate !== 'string') return false;
-    if (agencyReviewDate.trim() !== '') return false;
-  }
-  const normalizedStatus = typeof status === 'string' ? status.trim().toUpperCase() : '';
-  if (SF425_HQ_DECIDED_STATUSES.includes(normalizedStatus)) return false;
+  if (!sf425ReviewOpen(agencyReviewDate, status)) return false;
   const submit = isoDay(submitDate);
   const due = isoDay(dueDate);
   const todayDay = isoDay(today);
@@ -289,6 +295,39 @@ export function sf425ReviewCandidates(rows: readonly Sf425ReviewRow[], today: st
   return [...out.values()];
 }
 
+// AB#ST-024, BR-ALR-33 (criteria 1-2): SF-425 Review 14+ Days. The report meets the SF-425 Review conditions (has a due date,
+// no agency review date, status not HQ APPROVED or HQ REJECTED) and its submit date is on or before today minus 14 days.
+// Dates are yyyy-mm-dd days; today is the Eastern day of the run.
+// Assumption: "as Review" means the Review conditions of BR-ALR-32 without its 14-day submit window, which the 14+ rule replaces.
+export function isSf425Review14Days(
+  submitDate: unknown,
+  dueDate: unknown,
+  agencyReviewDate: unknown,
+  status: unknown,
+  today: string
+): boolean {
+  if (!sf425ReviewOpen(agencyReviewDate, status)) return false;
+  const submit = isoDay(submitDate);
+  const due = isoDay(dueDate);
+  const todayDay = isoDay(today);
+  if (submit === '' || due === '' || todayDay === '') return false;
+  const submitMs = Date.parse(`${submit}T00:00:00Z`);
+  const todayMs = Date.parse(`${todayDay}T00:00:00Z`);
+  return submitMs <= todayMs - 14 * DAY_MS;
+}
+
+// AB#ST-024, criterion 1: one SF-425 Review 14+ Days candidate per document number.
+export function sf425Review14Candidates(rows: readonly Sf425ReviewRow[], today: string): AlertCandidate[] {
+  const out = new Map<string, AlertCandidate>();
+  for (const r of rows) {
+    const doc = String(r.documentNumber ?? '').trim();
+    if (doc === '' || out.has(doc)) continue;
+    if (!isSf425Review14Days(r.submitDate, r.dueDate, r.agencyReviewDate, r.status, today)) continue;
+    out.set(doc, { subjectKey: doc, grantFain: null });
+  }
+  return [...out.values()];
+}
+
 // AB#ST-021, criterion 1: one SF-425 Delinquent candidate per document number (a document number can sit on several grants).
 export function sf425DelinquentCandidates(rows: readonly Sf425ReportRow[], today: string): AlertCandidate[] {
   const out = new Map<string, AlertCandidate>();
@@ -299,6 +338,17 @@ export function sf425DelinquentCandidates(rows: readonly Sf425ReportRow[], today
     out.set(doc, { subjectKey: doc, grantFain: null });
   }
   return [...out.values()];
+}
+
+// AB#ST-023, AB#ST-024: the SF-425 reports with the fields the Review rules read.
+function selectSf425ReviewRows(db: DatabaseSync): Sf425ReviewRow[] {
+  return selectAll<Sf425ReviewRow>(
+    db,
+    `SELECT r.document_number AS documentNumber, g.fain AS grantFain, r.submit_date AS submitDate,
+            r.due_date AS dueDate, r.agency_review_date AS agencyReviewDate, r.status AS status
+     FROM grant_sf425_report r JOIN grant_record g ON g.id = r.grant_id
+     ORDER BY r.document_number`
+  );
 }
 
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
@@ -429,17 +479,15 @@ export const ALERT_RULES: readonly AlertRule[] = [
     code: 'SF425_REVIEW',
     name: 'SF-425 Review',
     subjectKind: 'DOCUMENT',
-    evaluate: (db, now = new Date()) =>
-      sf425ReviewCandidates(
-        selectAll<Sf425ReviewRow>(
-          db,
-          `SELECT r.document_number AS documentNumber, g.fain AS grantFain, r.submit_date AS submitDate,
-                  r.due_date AS dueDate, r.agency_review_date AS agencyReviewDate, r.status AS status
-           FROM grant_sf425_report r JOIN grant_record g ON g.id = r.grant_id
-           ORDER BY r.document_number`
-        ),
-        zonedDate(now)
-      ),
+    evaluate: (db, now = new Date()) => sf425ReviewCandidates(selectSf425ReviewRows(db), zonedDate(now)),
+  },
+  // AB#ST-024, criterion 1 (BR-ALR-33): SF-425 Review 14+ Days on a document number (see isSf425Review14Days). Same data gap
+  // as SF425_REVIEW: no ingestion writes grant_sf425_report in this repository.
+  {
+    code: 'SF425_REVIEW_14',
+    name: 'SF-425 Review 14+ Days',
+    subjectKind: 'DOCUMENT',
+    evaluate: (db, now = new Date()) => sf425Review14Candidates(selectSf425ReviewRows(db), zonedDate(now)),
   },
 ];
 
@@ -601,4 +649,16 @@ export function refreshNightlyAlerts(
   } finally {
     db.close();
   }
+}
+
+// AB#ST-024, criterion 2 (BR-ALR-33): the SF-425 report tile counts (Submissions Overdue, Submissions Overdue 14+ Days,
+// Approvals Overdue, Approvals Overdue 14+ Days) from the stored active alerts, using the tile-to-alert mapping in
+// alertCatalogue.ts. The alert type name is the name the rule is stored under in GMPA_ALERT_TYPE.
+export function sf425ReportTiles(db: DatabaseSync): { tile: string; count: number }[] {
+  ensureAlertSchema(db);
+  const names = selectAll<{ name: string }>(
+    db,
+    `SELECT t.NAME AS name FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE`
+  ).map((r) => String(r.name));
+  return sf425ReportTileCounts(names);
 }
