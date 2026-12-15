@@ -1,8 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
 // The tests load this module directly, so it has no relative runtime imports (they need file extensions there). The values
-// below are the same as in contactStore.ts (EMAIL_PATTERN, EVENT_TYPE_INBOX_CREATED, EVENT_TYPE_INBOX_MODIFIED); keep them in step.
-const EMAIL_PATTERN = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+// below are the same as in contactStore.ts (EVENT_TYPE_INBOX_CREATED, EVENT_TYPE_INBOX_MODIFIED); keep them in step.
 // AB#ST-011, criterion 1 (AC4): the inbox event type ids of the grant program event history (see contactStore.ts).
 const EVENT_TYPE_INBOX_CREATED = 101;
 const EVENT_TYPE_INBOX_MODIFIED = 102;
@@ -62,14 +61,24 @@ export function readInboxEmailDomain(): string {
 // AB#ST-008, criterion 4: the most Email rows one Grant Program Routing form can hold.
 export const MAX_INBOX_EMAIL_ROWS = 50;
 
-// AB#ST-031, criterion 2 (BR-MPA-80): the email must be valid and its domain must be the ACF agency domain.
+// AB#ST-009, criterion 1 (VAL-12): the local part of an inbox email. Case-insensitive; letters, digits and ' + & % _ - ,
+// with single dots only between characters (no leading, trailing or doubled dot).
+const INBOX_LOCAL_PART_PATTERN = /^[A-Z0-9'+&%_-]+(\.?[A-Z0-9'+&%_-]+)*$/i;
+
+// AB#ST-031, criterion 2 (BR-MPA-80) / AB#ST-009, criteria 1-2 (VAL-12): the email must be non-empty, match the VAL-12
+// local-part pattern, and have exactly the ACF agency domain (compared case-insensitively). Any failure gives the same message.
+// The value is checked as submitted (not trimmed), so surrounding spaces make it invalid, as the pattern requires.
 export function validateInboxEmail(raw: string, domain: string): string | null {
-  const email = raw.trim();
+  const email = raw;
   const message = inboxEmailMessage(domain);
-  if (email.length === 0 || email.length > 254 || !EMAIL_PATTERN.test(email)) return message;
+  if (email.trim().length === 0) return message;
   if (domain === '') return message;
-  const emailDomain = email.slice(email.lastIndexOf('@') + 1).toLowerCase();
-  if (emailDomain !== domain.toLowerCase()) return message;
+  const at = email.lastIndexOf('@');
+  if (at <= 0) return message;
+  const localPart = email.slice(0, at);
+  const emailDomain = email.slice(at + 1);
+  if (emailDomain.toLowerCase() !== domain.toLowerCase()) return message;
+  if (!INBOX_LOCAL_PART_PATTERN.test(localPart)) return message;
   return null;
 }
 
@@ -254,16 +263,13 @@ export function saveGrantProgramInboxes(
   const emails: string[] = [];
   const seen = new Set<string>();
   input.emails.forEach((raw, i) => {
-    const email = raw.trim();
-    if (email === '') {
-      errors[`email-${i}`] = VALUE_REQUIRED_MESSAGE;
-      return;
-    }
-    const emailError = validateInboxEmail(email, domain);
+    // AB#ST-009, criterion 1 (VAL-12): an empty row gets the same message as an invalid one; the value is validated as submitted.
+    const emailError = validateInboxEmail(raw, domain);
     if (emailError !== null) {
       errors[`email-${i}`] = emailError;
       return;
     }
+    const email = raw;
     const key = email.toLowerCase();
     if (seen.has(key)) {
       errors[`email-${i}`] = 'This email is already listed.';
