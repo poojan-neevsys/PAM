@@ -652,12 +652,13 @@ export function createServer(
         const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
         const filters: HomeFilters = {
           q: q('q'), portfolio: q('portfolio'), region: q('region'), grantProgram: q('grantProgram'),
-          programOffice: q('programOffice'), gmo: q('gmo'), budgetEnd: q('budgetEnd'), projectEnd: q('projectEnd'),
+          programOffice: q('programOffice'), recipient: q('recipient'), gmo: q('gmo'), budgetEnd: q('budgetEnd'), projectEnd: q('projectEnd'),
           noteTag: q('noteTag'), alert: q('alert'),
         };
         const [col, d] = q('order').split(':');
         const keys: HomeSortKey[] = ['fain', 'alerts', 'recipient', 'portfolio', 'grantProgram', 'programOffice', 'gmo', 'budgetPeriodEnd', 'projectPeriodEnd'];
-        const sort = (keys as string[]).includes(col) ? (col as HomeSortKey) : 'projectPeriodEnd';
+        // AB#ST-005, AC1 (FR-HOME-05): the default sort of My Assigned Grants is FAIN.
+        const sort = (keys as string[]).includes(col) ? (col as HomeSortKey) : 'fain';
         const dir = d === 'desc' ? 'desc' : 'asc';
         const all = store.listAssignedGrants(user.email);
         // AB#ST-002, criterion 2 (FR-HOME-02): My Assigned Payment Requests is for the payment approval group (FEATURE_MPA) only.
@@ -674,13 +675,15 @@ export function createServer(
         }
         const sortValue = (g: (typeof all)[number]): string => (sort === 'alerts' ? g.alerts.join(', ') : g[sort]);
         const kw = filters.q.toLowerCase();
+        // AB#ST-005, AC3 (FR-HOME-05): the keyword search matches FAIN, Recipient and Grant Program.
         const grants = all
           .filter((g) =>
-            (kw === '' || [g.fain, g.recipient, g.grantProgram, g.programOffice, g.gmo].some((v) => v.toLowerCase().includes(kw))) &&
+            (kw === '' || [g.fain, g.recipient, g.grantProgram].some((v) => v.toLowerCase().includes(kw))) &&
             (filters.portfolio === '' || g.portfolio === filters.portfolio) &&
             (filters.region === '' || g.region === filters.region) &&
             (filters.grantProgram === '' || g.grantProgram === filters.grantProgram) &&
             (filters.programOffice === '' || g.programOffice === filters.programOffice) &&
+            (filters.recipient === '' || g.recipient === filters.recipient) &&
             (filters.gmo === '' || g.gmo === filters.gmo) &&
             (filters.budgetEnd === '' || g.budgetPeriodEnd === filters.budgetEnd) &&
             (filters.projectEnd === '' || g.projectPeriodEnd === filters.projectEnd) &&
