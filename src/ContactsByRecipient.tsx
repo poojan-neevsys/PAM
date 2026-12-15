@@ -49,26 +49,39 @@ function queryFor(filters: RecipientFilters, expanded: string[], selected?: stri
 // Key of one contact in one role: the same name in another role is another entry.
 const contactKey = (role: string, name: string): string => `${role}\u0000${name}`;
 
-// AB#ST-003, criterion 1: the email of each contact (by role and name) on the given grants. The first assignment in
-// stored order is used; a contact without an email maps to ''.
-function contactEmailMap(grants: { id: number }[], assignmentsByGrant: Map<number, Assignment[]>): Map<string, string> {
-  const emails = new Map<string, string>();
+// AB#ST-003, criterion 1 / AB#ST-030, criterion 1: the email and phone of a contact.
+interface ContactInfo {
+  email: string;
+  phone: string;
+}
+
+// AB#ST-003, criterion 1 / AB#ST-030, criterion 1: the email and phone of each contact (by role and name) on the given
+// grants. The first assignment in stored order is used; a missing value is ''.
+function contactEmailMap(grants: { id: number }[], assignmentsByGrant: Map<number, Assignment[]>): Map<string, ContactInfo> {
+  const emails = new Map<string, ContactInfo>();
   for (const g of grants) {
     for (const a of assignmentsByGrant.get(g.id) ?? []) {
       const key = contactKey(a.role, a.name);
-      if (!emails.has(key)) emails.set(key, a.email);
+      if (!emails.has(key)) emails.set(key, { email: a.email, phone: a.phone });
     }
   }
   return emails;
 }
 
 // AB#ST-003, criterion 1: every contact name opens its Contact Detail, identified by name and email (empty when none).
-function ContactNameLink({ name, role, emails }: { name: string; role: string; emails: Map<string, string> }) {
-  return <ContactLink name={name} email={emails.get(contactKey(role, name)) ?? ''} role={role} />;
+// AB#ST-030, criterion 1: the contact's email and phone are shown after the name (an en dash when not recorded).
+function ContactNameLink({ name, role, emails }: { name: string; role: string; emails: Map<string, ContactInfo> }) {
+  const info = emails.get(contactKey(role, name));
+  return (
+    <>
+      <ContactLink name={name} email={info?.email ?? ''} role={role} />
+      {` (${orEmptyDash(info?.email ?? '')}, ${orEmptyDash(info?.phone ?? '')})`}
+    </>
+  );
 }
 
 // Comma-separated list of contact name links.
-function NameList({ names, role, emails }: { names: string[]; role: string; emails: Map<string, string> }) {
+function NameList({ names, role, emails }: { names: string[]; role: string; emails: Map<string, ContactInfo> }) {
   return (
     <>
       {names.map((n, i) => (
@@ -82,7 +95,7 @@ function NameList({ names, role, emails }: { names: string[]; role: string; emai
 }
 
 // ST-003 AC3: comma-separated alphabetical names; extra names behind "show more".
-function Names({ names, role, emails }: { names: string[]; role: string; emails: Map<string, string> }) {
+function Names({ names, role, emails }: { names: string[]; role: string; emails: Map<string, ContactInfo> }) {
   // AB#ST-008, criterion 1: no contact in this role shows an en dash.
   if (names.length === 0) return <>{EMPTY_VALUE}</>;
   if (names.length <= 1) return <NameList names={names} role={role} emails={emails} />;
