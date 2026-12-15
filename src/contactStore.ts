@@ -1177,6 +1177,15 @@ export class ContactStore {
     return counts;
   }
 
+  // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): every active grant alert with the day it became active (yyyy-mm-dd, empty
+  // when unknown). The Grants metric tiles count these per grant; parameterized, no input is read here.
+  listActiveGrantAlerts(): { grantId: number; alert: string; since: string }[] {
+    return (this.db
+      .prepare('SELECT grant_id AS grantId, alert_type AS alert, active_since AS since FROM grant_alert WHERE active = 1 ORDER BY id')
+      .all() as unknown as { grantId: number; alert: string; since: string }[])
+      .map((r) => ({ grantId: Number(r.grantId), alert: String(r.alert), since: String(r.since ?? '').trim().slice(0, 10) }));
+  }
+
   // AB#ST-010, criterion 1-2 (FR-GEN-09): the grant ids and portfolio of each not-closed grant that carries the record's
   // value. Closed grants are left out, as in the Grants grid (listGrants), so the Summary card and the grid agree.
   groupRecordGrants(kind: GroupRecordKind, value: string): { id: number; portfolio: string }[] {

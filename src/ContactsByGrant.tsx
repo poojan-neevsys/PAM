@@ -10,6 +10,8 @@ import type { GridPaging } from './Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from './gridColumns';
 import { AlertBadges } from './PaymentRequestsQueue';
 import { AlertCards } from './PaymentRequestDetail';
+import { GrantMetricTiles } from './GrantMetricTiles';
+import type { GrantMetricTileData } from './grantMetricTiles';
 
 export interface ContactsByGrantProps {
   grants?: GrantRow[];
@@ -45,6 +47,8 @@ export interface ContactsByGrantProps {
   alertsByGrant?: Map<number, string[]>;
   // AB#ST-004, criterion 2 (BR-ALR-03): the active alerts of the selected grant, shown as alert cards on Grant Detail.
   selectedAlerts?: string[];
+  // AB#ST-008, criteria 1-2 (FR-GRT-01): the metric tiles of the Grants page; not shown when not given.
+  metricTiles?: GrantMetricTileData;
 }
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Grants Status is the grant's status field).
@@ -592,6 +596,7 @@ export function ContactsByGrant({
   alertsByGrant = new Map<number, string[]>(),
   selectedAlerts = [],
   saveOpen = false,
+  metricTiles,
 }: ContactsByGrantProps) {
   // AB#ST-013, FR-GRID-03: one page of the grants (all of them without paging).
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
@@ -605,6 +610,8 @@ export function ContactsByGrant({
   return (
     <main>
       <h1>Contacts - By Grant</h1>
+      {/* AB#ST-008, criteria 1-2 (FR-GRT-01): the Grants metric tiles, with the 30-day trend on each alert tile. */}
+      {metricTiles && <GrantMetricTiles tiles={metricTiles} />}
       {/* AB#ST-004, criterion 2 (BR-ALR-03): on Grant Detail the selected grant's alerts are shown as alert cards. */}
       {detail && selected && selectedAlerts.length > 0 && (
         <div id="grant-alerts">
