@@ -658,7 +658,9 @@ export interface SentEmailDetail {
   sentAt: string;
 }
 
-export const EVENT_RECORD_TYPES = ['grant', 'recipient', 'paymentRequest'] as const;
+// AB#ST-011, criterion 1 (FR-MGT-08, BR-MPA-12): 'grantProgram' is the record type of a grant program's event history
+// (record id = the grant program name); the Payment Review Inbox changes are written there.
+export const EVENT_RECORD_TYPES = ['grant', 'recipient', 'paymentRequest', 'grantProgram'] as const;
 export type EventRecordType = (typeof EVENT_RECORD_TYPES)[number];
 
 export interface EventLogEntry {
@@ -684,6 +686,10 @@ export const EVENT_TYPE_EDIT_GMO = 7;
 export const EVENT_TYPE_UEI_DATA_PULLED = 19;
 export const EVENT_TYPE_UEI_EXPIRATION_CHANGED = 20;
 export const EVENT_TYPE_UEI_EXPIRED = 22;
+// AB#ST-011, criterion 1 (AC4): dedicated event type ids of the grant program event history (record type 'grantProgram').
+// They are not part of GMPA_EVENT_TYPE (1-3 are the Add/Edit/Delete Note types), so inbox events are never read as notes.
+export const EVENT_TYPE_INBOX_CREATED = 101;
+export const EVENT_TYPE_INBOX_MODIFIED = 102;
 // Grant records in the event log are keyed "g-<id>"; ids written as the bare number are still read.
 export const grantRecordId = (id: number): string => `g-${id}`;
 
