@@ -441,6 +441,9 @@ export function paaPastEndCandidates(rows: readonly PaaPastEndRow[], today: stri
 const NCC_COMPLETE_STATUS = 'complete';
 const NCC_90_MIN_DAYS = 31;
 const NCC_90_MAX_DAYS = 90;
+// AB#ST-029, criterion 1 (BR-ALR-48): NCC 30 Days Until Close is raised when days are 0 to 30 inclusive; the other conditions are the same.
+const NCC_30_MIN_DAYS = 0;
+const NCC_30_MAX_DAYS = 30;
 
 interface NccApplicationRow {
   applicationNumber: string;
@@ -454,6 +457,27 @@ export function ncc90DaysCandidates(
   nccs: readonly NccApplicationRow[],
   budgets: readonly CarryoverBudgetRow[],
   today: string
+): AlertCandidate[] {
+  return nccDaysUntilCloseCandidates(nccs, budgets, today, NCC_90_MIN_DAYS, NCC_90_MAX_DAYS);
+}
+
+// AB#ST-029, criterion 1 (BR-ALR-48): NCC 30 Days Until Close candidates (see nccDaysUntilCloseCandidates, days 0 to 30).
+export function ncc30DaysCandidates(
+  nccs: readonly NccApplicationRow[],
+  budgets: readonly CarryoverBudgetRow[],
+  today: string
+): AlertCandidate[] {
+  return nccDaysUntilCloseCandidates(nccs, budgets, today, NCC_30_MIN_DAYS, NCC_30_MAX_DAYS);
+}
+
+// The NCC Days Until Close candidates: the NCCs that are not complete, whose days until the current budget end (inclusive window
+// minDays to maxDays) fall in the window, and whose current budget is not the last budget period. One candidate per application number.
+function nccDaysUntilCloseCandidates(
+  nccs: readonly NccApplicationRow[],
+  budgets: readonly CarryoverBudgetRow[],
+  today: string,
+  minDays: number,
+  maxDays: number
 ): AlertCandidate[] {
   const todayDay = isoDay(today);
   if (todayDay === '') return [];
@@ -478,7 +502,7 @@ export function ncc90DaysCandidates(
     const projectEnd = isoDay(n.projectEnd);
     if (projectEnd !== '' && budgetEnd >= projectEnd) continue;
     const days = daysUntil(budgetEnd, todayDay);
-    if (days === null || days < NCC_90_MIN_DAYS || days > NCC_90_MAX_DAYS) continue;
+    if (days === null || days < minDays || days > maxDays) continue;
     out.set(app, { subjectKey: app, grantFain: n.fain });
   }
   return [...out.values()];
@@ -639,6 +663,29 @@ export const ALERT_RULES: readonly AlertRule[] = [
     subjectKind: 'APPLICATION',
     evaluate: (db, now = new Date()) =>
       ncc90DaysCandidates(
+        selectAll<NccApplicationRow>(
+          db,
+          `SELECT n.application_number AS applicationNumber, n.grant_id AS grantId, g.fain AS fain, n.status AS status,
+                  g.project_period_end AS projectEnd
+           FROM grant_ncc n JOIN grant_record g ON g.id = n.grant_id
+           WHERE TRIM(n.application_number) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
+           ORDER BY n.application_number`
+        ),
+        selectAll<CarryoverBudgetRow>(
+          db,
+          `SELECT grant_id AS grantId, document_number AS documentNumber, budget_start AS budgetStart, budget_end AS budgetEnd
+           FROM grant_document_budget WHERE TRIM(document_number) <> '' ORDER BY id`
+        ),
+        zonedDate(now)
+      ),
+  },
+  // AB#ST-029, criterion 1 (BR-ALR-48): NCC 30 Days Until Close on an NCC (see ncc30DaysCandidates). Stored on the application number.
+  {
+    code: 'NCC_30_DAYS',
+    name: 'NCC 30 Days Until Close',
+    subjectKind: 'APPLICATION',
+    evaluate: (db, now = new Date()) =>
+      ncc30DaysCandidates(
         selectAll<NccApplicationRow>(
           db,
           `SELECT n.application_number AS applicationNumber, n.grant_id AS grantId, g.fain AS fain, n.status AS status,
