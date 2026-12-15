@@ -2,7 +2,7 @@ import type { ByContactResult, ContactFilters } from './contactStore';
 import { EmailLink } from './EmailLink';
 import { ValueLink, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
-import { Pager } from './Pager';
+import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 
 export interface ContactsByContactProps {
@@ -190,6 +190,8 @@ export function ContactsByContact({
           ))}
         </tbody>
       </table>
+      {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
+      {rows.length === 0 && <NoItemsMessage />}
       <aside aria-label="Contact Stats" style={{ flex: '0 0 260px' }}>
         <h2>Contact Stats</h2>
         <dl>
