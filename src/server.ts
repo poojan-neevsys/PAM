@@ -14,7 +14,9 @@ import type { XlsxCell } from './xlsxExport';
 import { EMPTY_VALUE } from './emptyValue';
 import { MY_PAM_ACTIVITY_LIMIT, readMyPamActivity, recordUserActivity } from './userActivity';
 import { ContactsByRecipient } from './ContactsByRecipient';
-import { recipientMetrics } from './recipientMetrics';
+import { RecipientGrid } from './RecipientGrid';
+import { parseRecipientGridTab, recipientGridRows } from './recipientGrid';
+import type { RecipientGridFilters, RecipientGridTab } from './recipientGrid';
 import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
 import { ContactDetail } from './ContactDetail';
@@ -27,7 +29,7 @@ import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
-import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters } from './contactStore';
+import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters, RecipientGridGrant } from './contactStore';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_FILTER_GRID } from './contactStore';
 import { GroupRecordPage } from './GroupRecordPage';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from './GrantDetailRightRail';
@@ -188,6 +190,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   // AB#ST-016, criterion 3 (FR-HIS-01): the "View Email" page of a Sent Email history event (ALL_USERS, read-only).
   /^\/sent-emails\/\d+$/,
   /^\/recipients$/,
+  // AB#ST-024, FR-REC-02: the Recipients grid (Active and All tabs), read-only, ALL_USERS.
+  /^\/recipient-grid$/,
   // AB#ST-025 (FR-EXP-01): the Excel exports of the Recipients and By Contact grids (ALL_USERS, the same grids as their pages).
   /^\/recipients\/export$/,
   /^\/contacts-by-contact\/export$/,
@@ -436,6 +440,33 @@ function recipientFilterOptions(store: ContactStore): Record<string, string[]> {
     // AB#ST-012, FR-GRID-02: State/Territory and Business Type choices of the not-closed grants.
     recipientState: distinctSorted(store.listGrantFilterValues('recipientState')),
     businessType: distinctSorted(store.listGrantFilterValues('businessType')),
+  };
+}
+
+// AB#ST-024, FR-REC-02: the Recipients grid filters of a request (repeated parameters, see multiParam).
+function recipientGridFiltersFrom(p: URLSearchParams): RecipientGridFilters {
+  return {
+    portfolio: multiParam(p, 'portfolio'),
+    region: multiParam(p, 'region'),
+    grantProgram: multiParam(p, 'grantProgram'),
+    programOffice: multiParam(p, 'programOffice'),
+    recipientState: multiParam(p, 'recipientState'),
+    businessType: multiParam(p, 'businessType'),
+    alert: multiParam(p, 'alert'),
+  };
+}
+
+// AB#ST-024, FR-REC-02: the choices of each Recipients grid filter, from every grant (closed grants included).
+function recipientGridOptions(grants: RecipientGridGrant[]): Record<string, string[]> {
+  const values = (pick: (g: RecipientGridGrant) => string[]) => distinctSorted(grants.flatMap(pick));
+  return {
+    portfolio: values((g) => [g.portfolio]),
+    region: values((g) => [g.region]),
+    grantProgram: values((g) => [g.grantProgram]),
+    programOffice: values((g) => [g.programOffice]),
+    recipientState: values((g) => [g.recipientState]),
+    businessType: values((g) => [g.businessType]),
+    alert: values((g) => g.alerts),
   };
 }
 
@@ -2173,32 +2204,39 @@ export function createServer(
         return;
       }
 
-      // ST-003: read-only By Recipient view and Assignments panel.
-      if (req.method === 'GET' && url.pathname === '/recipients') {
-        // AB#ST-012, FR-GRID-02: each Recipients filter takes repeated parameters (OR within a filter, AND across filters).
-        const filters = recipientFiltersFrom(url.searchParams);
-        const recipients = store.listRecipients(filters);
-        // AB#ST-013, FR-GRID-03: the recipients grid pages 20 rows at a time by default.
-        const paging = gridPaging(url.searchParams, url.pathname, recipients.length, defaultPageSize('other'));
-        const names = new Set(recipients.map((r) => r.name));
-        const expanded = url.searchParams.getAll('expand').filter((e) => names.has(e));
-        const open = url.searchParams.get('recipient_open') ?? '';
-        const selected = names.has(open) ? open : undefined;
+      // AB#ST-024, FR-REC-02 (criteria 1-4): the Recipients grid with its Active and All tabs, filters, search and paging.
+      // /recipients is the Recipients entry point (navigation); /recipient-grid serves the same grid.
+      // Counts (BR-GEN-11): Active Grants = grants not CLOSED, Closed Grants = CLOSED grants.
+      if (req.method === 'GET' && (url.pathname === '/recipients' || url.pathname === '/recipient-grid')) {
+        const all = store.listRecipientGridGrants();
+        const filters = recipientGridFiltersFrom(url.searchParams);
+        const tab = parseRecipientGridTab(url.searchParams.get('tab'));
+        const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
+        const rows = recipientGridRows(all, filters, tab, keyword, new Date().toISOString().slice(0, 10));
+        // AB#ST-013, FR-GRID-03: the grid pages 20 rows at a time by default; the tab links keep the filters and the search.
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const tabBase = new URLSearchParams(url.searchParams);
+        tabBase.delete('tab');
+        tabBase.delete('page');
+        tabBase.delete('size');
+        const tabHref = (t: RecipientGridTab) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', t);
+          return `${url.pathname}?${p.toString()}`;
+        };
         const page = renderToStaticMarkup(
-          createElement(ContactsByRecipient, {
-            recipients,
-            paging,
+          createElement(RecipientGrid, {
+            rows,
+            tab,
+            tabHref,
             filters,
-            options: recipientFilterOptions(store),
-            // AB#ST-023, criteria 1-2 (FR-REC-01): the tiles and charts count every recipient with active grants (not the grid filters).
-            metrics: recipientMetrics(store.listRecipients(), grantAlertsByGrant(store), store.grantBusinessTypes()),
-            expanded,
-            selected,
-            assignmentsByFain: selected ? store.listRecipientAssignments(selected) : [],
-            assignmentsByGrant: store.listAssignmentsByGrant(),
+            keyword,
+            options: recipientGridOptions(all),
+            paging,
+            path: url.pathname,
           })
         );
-        return send(200, contactsShell('Contacts By Recipient', page));
+        return send(200, contactsShell('Recipients', page));
       }
 
       // AB#ST-003, criterion 6 (FR-GEN-03): Recipient Detail. The recipient's grants (expanded) and its Assignments panel.

@@ -1,0 +1,156 @@
+import type { RecipientGridGrant } from './contactStore';
+
+// AB#ST-024, FR-REC-02: the tabs of the Recipients grid. Active: recipients with at least one grant that is not CLOSED; All: every recipient.
+export type RecipientGridTab = 'active' | 'all';
+
+// AB#ST-024, FR-REC-02: Active is the default tab; any other value shows Active.
+export function parseRecipientGridTab(raw: string | null | undefined): RecipientGridTab {
+  return raw === 'all' ? 'all' : 'active';
+}
+
+// AB#ST-024, criterion 3 (MSG-08): the name shown for a UEI that has no recipient name.
+export function recipientGridName(name: string, uei: string): string {
+  return name.trim() !== '' ? name.trim() : `[No Recipient Name] for UEI ${uei.trim()}`;
+}
+
+// AB#ST-024, FR-REC-02: the filter values of the grid. Within one filter the values combine with OR; the filters combine with AND.
+export interface RecipientGridFilters {
+  portfolio: string[];
+  region: string[];
+  grantProgram: string[];
+  programOffice: string[];
+  recipientState: string[];
+  businessType: string[];
+  alert: string[];
+}
+
+// AB#ST-024, FR-REC-02: one row of the Recipients grid (one recipient, or one UEI without a recipient name).
+export interface RecipientGridRow {
+  // The recipient name, or the MSG-08 text for a UEI without one.
+  name: string;
+  // True when the recipient has a name (only then the name opens Recipient Detail).
+  named: boolean;
+  recipientState: string;
+  businessType: string;
+  // BR-GEN-11: Active Grants = grants not CLOSED; Closed Grants = grants CLOSED.
+  activeGrants: number;
+  closedGrants: number;
+  uei: string;
+  // Days from today to the UEI expiration date (negative once it has passed); null when no date is recorded.
+  daysFromExpiration: number | null;
+  // The active alerts of the recipient's grants, alphabetical, comma-separated; empty when none.
+  alert: string;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// AB#ST-024, FR-REC-02: days from today (yyyy-mm-dd) to the UEI expiration date (yyyy-mm-dd); null when the date is not recorded.
+export function daysFromExpiration(expiration: string, today: string): number | null {
+  const e = expiration.trim().slice(0, 10);
+  const t = today.trim().slice(0, 10);
+  const eMs = calendarDayMs(e);
+  const tMs = calendarDayMs(t);
+  if (eMs === null || tMs === null) return null;
+  return Math.round((eMs - tMs) / DAY_MS);
+}
+
+// AB#ST-024, FR-REC-02: the UTC midnight of a yyyy-mm-dd date, or null when it is not a real calendar date (e.g. 2026-02-30).
+function calendarDayMs(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [y, m, d] = value.split('-').map((p) => Number(p));
+  const ms = Date.UTC(y, m - 1, d);
+  const date = new Date(ms);
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+  return ms;
+}
+
+function wantedValues(values: readonly string[]): string[] {
+  return values.map((v) => v.trim().toLowerCase()).filter((v) => v !== '');
+}
+
+// AB#ST-024, criterion 2: rows of the Recipients grid. Grants are filtered first (so the counts follow the filters), then
+// grouped by recipient name; a grant without a name is grouped by its UEI. The Active tab keeps recipients with at least one
+// grant that is not CLOSED. The search matches the recipient name and the UEI (case-insensitive). Sorted by name, ascending.
+export function recipientGridRows(
+  grants: readonly RecipientGridGrant[],
+  filters: RecipientGridFilters,
+  tab: RecipientGridTab,
+  keyword: string,
+  today: string
+): RecipientGridRow[] {
+  const want = {
+    portfolio: wantedValues(filters.portfolio),
+    region: wantedValues(filters.region),
+    grantProgram: wantedValues(filters.grantProgram),
+    programOffice: wantedValues(filters.programOffice),
+    recipientState: wantedValues(filters.recipientState),
+    businessType: wantedValues(filters.businessType),
+    alert: wantedValues(filters.alert),
+  };
+  const fieldMatches = (field: string, wanted: string[]) => wanted.length === 0 || wanted.includes(field.trim().toLowerCase());
+  const grantMatches = (g: RecipientGridGrant) =>
+    fieldMatches(g.portfolio, want.portfolio) &&
+    fieldMatches(g.region, want.region) &&
+    fieldMatches(g.grantProgram, want.grantProgram) &&
+    fieldMatches(g.programOffice, want.programOffice) &&
+    fieldMatches(g.recipientState, want.recipientState) &&
+    fieldMatches(g.businessType, want.businessType) &&
+    (want.alert.length === 0 || g.alerts.some((a) => want.alert.includes(a.trim().toLowerCase())));
+
+  type Group = {
+    name: string;
+    uei: string;
+    recipientState: string;
+    businessType: string;
+    expiration: string;
+    activeGrants: number;
+    closedGrants: number;
+    alerts: Set<string>;
+  };
+  const groups = new Map<string, Group>();
+  for (const g of grants) {
+    if (!grantMatches(g)) continue;
+    const name = g.recipient.trim();
+    const uei = g.uei.trim();
+    // A grant with neither a recipient name nor a UEI has no recipient to show.
+    if (name === '' && uei === '') continue;
+    const key = name !== '' ? `n\u0000${name}` : `u\u0000${uei}`;
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = { name, uei: '', recipientState: '', businessType: '', expiration: '', activeGrants: 0, closedGrants: 0, alerts: new Set<string>() };
+      groups.set(key, group);
+    }
+    // The first recorded value of each field is shown.
+    if (group.uei === '') group.uei = uei;
+    if (group.recipientState === '') group.recipientState = g.recipientState.trim();
+    if (group.businessType === '') group.businessType = g.businessType.trim();
+    if (group.expiration === '') group.expiration = g.ueiExpirationDate.trim();
+    // AB#ST-024, criterion 4 (BR-GEN-11): CLOSED grants count as closed; every other grant counts as active.
+    if (g.status.trim().toLowerCase() === 'closed') group.closedGrants += 1;
+    else group.activeGrants += 1;
+    for (const a of g.alerts) {
+      if (a.trim() !== '') group.alerts.add(a.trim());
+    }
+  }
+
+  const kw = keyword.trim().toLowerCase();
+  return [...groups.values()]
+    .map((group): RecipientGridRow => ({
+      name: recipientGridName(group.name, group.uei),
+      named: group.name !== '',
+      recipientState: group.recipientState,
+      businessType: group.businessType,
+      activeGrants: group.activeGrants,
+      closedGrants: group.closedGrants,
+      uei: group.uei,
+      daysFromExpiration: daysFromExpiration(group.expiration, today),
+      alert: [...group.alerts].sort((a, b) => a.localeCompare(b)).join(', '),
+    }))
+    .filter((r) => tab === 'all' || r.activeGrants > 0)
+    .filter((r) => {
+      if (kw === '') return true;
+      const searchable = [r.named ? r.name : '', r.uei];
+      return searchable.some((v) => v.toLowerCase().includes(kw));
+    })
+    .sort((a, b) => a.name.localeCompare(b.name) || a.uei.localeCompare(b.uei));
+}
