@@ -31,6 +31,10 @@ import { closeoutAlertRows, closeoutTiles } from './closeoutAlerts';
 import { DrawdownAlertsReport } from './DrawdownAlertsReport';
 import { drawdownAlertRows, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from './drawdownAlerts';
 import type { DrawdownAlertFilters, DrawdownTab } from './drawdownAlerts';
+import { AmendmentAlertsReport } from './AmendmentAlertsReport';
+import { PAA_ALERT_TYPES, PAA_DEFAULT_SUBSTATUS, PAA_SUBSTATUSES, amendmentAlertRows, amendmentTiles, filterAmendmentRows, paaAlertBreakdown, paaSubstatusBreakdown, parseAmendmentTab } from './amendmentAlerts';
+import type { AmendmentAlertFilters, AmendmentTab } from './amendmentAlerts';
+import type { ChartItem } from './AlertCharts';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardOrigin, WizardState } from './AddRecipientContact';
@@ -228,6 +232,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports\/closeout-alerts$/,
   // AB#ST-005, FR-RPT-04: the Drawdown Alerts report (read-only page, ALL_USERS).
   /^\/reports\/drawdown-alerts$/,
+  // AB#ST-006, FR-RPT-05: the Amendment (PAA) Alerts report (read-only page, ALL_USERS).
+  /^\/reports\/amendment-alerts$/,
   /^\/grant-programs$/,
   /^\/program-offices$/,
   /^\/portfolios$/,
@@ -2604,6 +2610,82 @@ export function createServer(
           })
         );
         return send(200, htmlPage('Drawdown Alerts', page, '/reports/drawdown-alerts'));
+      }
+
+      // AB#ST-006, criteria 1-4 (FR-RPT-05): the Amendments (PAA) Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
+      // Rows are the Post-Award Amendments of every grant. Active tab = amendments not COMPLETE, with the Substatus filter starting
+      // at Submitted (Post Award) when no Substatus parameter is sent; All tab = every amendment, with a Status filter.
+      if (req.method === 'GET' && url.pathname === '/reports/amendment-alerts') {
+        const tab: AmendmentTab = parseAmendmentTab(url.searchParams.get('tab'));
+        const today = new Date();
+        // An explicit empty status (status: []) keeps every grant, closed grants included (an amendment is not closed with its grant).
+        const allRows = amendmentAlertRows(
+          store.listGrants({ status: [] }),
+          (grantId) => store.listPostAwardAmendments(grantId),
+          today
+        );
+        // AB#ST-006, criterion 3: an empty hidden Substatus value sent by the form clears the default (no substatus restriction).
+        // AB#ST-006, AC4: a fresh Active open applies no substatus restriction, so the grid matches the Total Active Amendments tile.
+        const filters: AmendmentAlertFilters = {
+          paaType: multiParam(url.searchParams, 'paaType'),
+          substatus: url.searchParams.has('substatus') ? multiParam(url.searchParams, 'substatus') : [],
+          status: tab === 'all' ? multiParam(url.searchParams, 'status') : [],
+          alert: multiParam(url.searchParams, 'alert'),
+        };
+        // AB#ST-006, criterion 3: the Substatus selection shown starts at Submitted (Post Award) on the Active tab (display only).
+        const substatusShown = url.searchParams.has('substatus')
+          ? filters.substatus
+          : tab === 'active' ? [PAA_DEFAULT_SUBSTATUS] : [];
+        const rows = filterAmendmentRows(allRows, tab, filters);
+        // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const tabBase = new URLSearchParams(url.searchParams);
+        tabBase.delete('tab');
+        tabBase.delete('page');
+        tabBase.delete('size');
+        const tabHref = (t: AmendmentTab) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', t);
+          return `${url.pathname}?${p.toString()}`;
+        };
+        // AB#ST-006, criterion 1: a chart item filters the Active tab to its alert or substatus; selecting it again clears it.
+        const chartHref = (key: 'alert' | 'substatus', label: string, selected: boolean) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', 'active');
+          p.delete(key);
+          p.append(key, selected ? '' : label);
+          return `${url.pathname}?${p.toString()}`;
+        };
+        const activeFilterValue = (values: string[], label: string) =>
+          values.some((v) => v.trim().toLowerCase() === label.toLowerCase());
+        const alertChart: ChartItem[] = paaAlertBreakdown(allRows).map((item) => {
+          const selected = activeFilterValue(filters.alert, item.label);
+          return { label: item.label, value: item.value, href: chartHref('alert', item.label, selected), selected };
+        });
+        const substatusChart: ChartItem[] = paaSubstatusBreakdown(allRows).map((item) => {
+          const selected = activeFilterValue(filters.substatus, item.label);
+          return { label: item.label, value: item.value, href: chartHref('substatus', item.label, selected), selected };
+        });
+        const page = renderToStaticMarkup(
+          createElement(AmendmentAlertsReport, {
+            rows,
+            tiles: amendmentTiles(allRows),
+            alertChart,
+            substatusChart,
+            tab,
+            tabHref,
+            filters: { ...filters, substatus: substatusShown },
+            options: {
+              paaType: distinctSorted(allRows.map((r) => r.paaType)),
+              substatus: [...PAA_SUBSTATUSES],
+              status: distinctSorted(allRows.map((r) => r.status)),
+              alert: [...PAA_ALERT_TYPES],
+            },
+            paging,
+            path: url.pathname,
+          })
+        );
+        return send(200, htmlPage('Amendment (PAA) Alerts', page, '/reports/amendment-alerts'));
       }
 
       // ST-005: read-only recipient Contact Detail.
