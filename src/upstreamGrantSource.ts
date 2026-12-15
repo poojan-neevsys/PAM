@@ -88,27 +88,99 @@ async function readBoundedBody(response: Response): Promise<string> {
   return new TextDecoder('utf-8').decode(Buffer.concat(chunks));
 }
 
+// AB#ST-005, criterion 2 (NFR-SEC-05): the Upstream OAuth client secret is never stored in the repository. It is read from
+// PAM_UPSTREAM_CLIENT_SECRET at start-up, together with PAM_UPSTREAM_CLIENT_ID and the token endpoint PAM_UPSTREAM_TOKEN_URL.
+// The client credentials grant is used to obtain a bearer token, which is sent with each ingest request.
+// Assumption: standard OAuth 2.0 client credentials grant (RFC 6749, section 4.4); the token answer carries access_token and
+// optionally expires_in (seconds). These details must be checked against the real Upstream contract.
+const TOKEN_EXPIRY_MARGIN_SECONDS = 60;
+const DEFAULT_TOKEN_LIFETIME_SECONDS = 300;
+
+// Parses an absolute http(s) URL from configuration; returns null when the value is missing or not such a URL.
+function parseConfiguredUrl(value: string | undefined, allowedProtocols: string[]): URL | null {
+  const configured = (value ?? '').trim();
+  if (configured === '') return null;
+  let url: URL;
+  try {
+    url = new URL(configured);
+  } catch {
+    return null;
+  }
+  return allowedProtocols.includes(url.protocol) ? url : null;
+}
+
 // Reads PAM_UPSTREAM_INGEST_URL and returns the Upstream source, or null when no endpoint is configured.
 // Throws when the configured value is not an absolute http(s) URL, so a misconfiguration is not skipped silently.
+// When an endpoint is configured, the OAuth settings and client secret are required too (fail closed): without them no
+// request is sent to Upstream.
 export function createUpstreamGrantSource(
   env: Record<string, string | undefined> = process.env
 ): UpstreamGrantSource | null {
   const configured = (env.PAM_UPSTREAM_INGEST_URL ?? '').trim();
   if (configured === '') return null;
-  let endpoint: URL;
-  try {
-    endpoint = new URL(configured);
-  } catch {
-    throw new Error('Upstream ingest URL is not configured.');
-  }
-  if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') {
-    throw new Error('Upstream ingest URL is not configured.');
-  }
+  const endpoint = parseConfiguredUrl(configured, ['http:', 'https:']);
+  if (!endpoint) throw new Error('Upstream ingest URL is not configured.');
+  // The token endpoint receives the client secret, so it must be https.
+  const tokenEndpoint = parseConfiguredUrl(env.PAM_UPSTREAM_TOKEN_URL, ['https:']);
+  if (!tokenEndpoint) throw new Error('Upstream token URL is not configured.');
+  const clientId = (env.PAM_UPSTREAM_CLIENT_ID ?? '').trim();
+  const clientSecret = (env.PAM_UPSTREAM_CLIENT_SECRET ?? '').trim();
+  if (clientId === '' || clientSecret === '') throw new Error('Upstream OAuth client is not configured.');
+
+  let cached: { token: string; expiresAt: number } | null = null;
+  // Returns a valid bearer token, requesting a new one when none is cached or the cached one is about to expire.
+  // Errors are generic: neither the secret nor the Upstream answer is included.
+  const getAccessToken = async (): Promise<string> => {
+    if (cached && Date.now() < cached.expiresAt) return cached.token;
+    const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64');
+    const response = await fetch(tokenEndpoint.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        Authorization: `Basic ${basic}`,
+      },
+      body: new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
+      redirect: 'error',
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error('Upstream authorization failed.');
+    const body = await readBoundedBody(response);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      throw new Error('Upstream authorization failed.');
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new Error('Upstream authorization failed.');
+    }
+    const answer = parsed as Record<string, unknown>;
+    const token = answer.access_token;
+    if (typeof token !== 'string' || token.trim() === '' || token.length > 4096) {
+      throw new Error('Upstream authorization failed.');
+    }
+    const lifetime =
+      typeof answer.expires_in === 'number' && Number.isFinite(answer.expires_in) && answer.expires_in > 0
+        ? answer.expires_in
+        : DEFAULT_TOKEN_LIFETIME_SECONDS;
+    cached = {
+      token: token.trim(),
+      expiresAt: Date.now() + Math.max(0, lifetime - TOKEN_EXPIRY_MARGIN_SECONDS) * 1000,
+    };
+    return cached.token;
+  };
+
   return {
     async findGrantByDocumentNumber(documentNumber: string): Promise<UpstreamGrant | null> {
+      const accessToken = await getAccessToken();
       const response = await fetch(endpoint.toString(), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
         body: JSON.stringify({ documentNumber }),
         redirect: 'error',
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
