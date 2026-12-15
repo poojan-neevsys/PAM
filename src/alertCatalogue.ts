@@ -1,0 +1,82 @@
+// AB#ST-016, BR-ALR-00: the alert catalogue. Holds the alert types and their IDs (GMPA_ALERT_TYPE, GMPA_INT_ALERT_TYPE_ID_*),
+// the calculated alerts that have no catalogue ID, and the current display labels and grid tags.
+// Assumption: the catalogue is reference data held in code; the nightly refresh (nightlyAlertRefresh.ts) keeps its own
+// demo rule codes and is not changed by this file.
+
+export interface CatalogueAlertType {
+  // GMPA_INT_ALERT_TYPE_ID_*: the catalogue ID (1 to 28).
+  id: number;
+  // The alert type name as the requirement lists it.
+  name: string;
+  // The current display label (after GC-2621). Equal to the name when the requirement gives no other label.
+  label: string;
+  // The grid tag shown on the grant and payment grids, when it differs from the label.
+  gridTag: string;
+}
+
+export interface CalculatedAlertType {
+  name: string;
+  label: string;
+}
+
+// AB#ST-016, criterion 1: the catalogue types with IDs 1 to 28, in ID order.
+export const ALERT_TYPE_CATALOGUE: readonly CatalogueAlertType[] = [
+  { id: 1, name: 'No GMO', label: 'No GMO', gridTag: 'No GMO' },
+  { id: 2, name: 'No GMS', label: 'No GMS', gridTag: 'No GMS' },
+  { id: 3, name: 'SF-425 Delinquent', label: 'SF-425 Delinquent', gridTag: 'SF-425 Delinquent' },
+  { id: 4, name: 'SF-425 Delinquent 14+ Days', label: 'SF-425 Delinquent 14+ Days', gridTag: 'SF-425 Delinquent 14+ Days' },
+  { id: 5, name: 'SF-425 Review', label: 'SF-425 Review', gridTag: 'SF-425 Review' },
+  { id: 6, name: 'SF-425 Review 14+ Days', label: 'SF-425 Review 14+ Days', gridTag: 'SF-425 Review 14+ Days' },
+  { id: 7, name: 'UEI Exp 60 Days', label: 'UEI Expiring in 120 / 60 / 30 Days', gridTag: 'UEI Exp 60 Days' },
+  { id: 8, name: 'UEI Exp 30 Days', label: 'UEI Expiring in 120 / 60 / 30 Days', gridTag: 'UEI Exp 30 Days' },
+  { id: 9, name: 'UEI Expired', label: 'UEI Expired', gridTag: 'UEI Expired' },
+  { id: 10, name: 'PAA Active 45+ Days', label: 'PAA Active 45+ Days', gridTag: 'PAA Active 45+ Days' },
+  { id: 11, name: 'PAA Active 1+ Year', label: 'PAA Active 1+ Year', gridTag: 'PAA Active 1+ Year' },
+  { id: 12, name: 'PAA Past End Date', label: 'PAA Past End Date', gridTag: 'PAA Past End Date' },
+  { id: 13, name: 'PAA Open', label: 'PAA Open', gridTag: 'PAA Open' },
+  { id: 14, name: 'NCC 90 Days Until Close', label: 'NCC 90 Days Until Close', gridTag: 'NCC 90 Days Until Close' },
+  { id: 15, name: 'NCC 30 Days Until Close', label: 'NCC 30 Days Until Close', gridTag: 'NCC 30 Days Until Close' },
+  { id: 16, name: 'NCC Past End Date', label: 'NCC Past End Date', gridTag: 'NCC Past End Date' },
+  { id: 17, name: 'NCC Open', label: 'NCC Open', gridTag: 'NCC Open' },
+  { id: 18, name: 'No Draw 120 Days', label: 'No Drawdown in 90 / 120 / 180 Days', gridTag: 'No Draw 120 Days' },
+  { id: 19, name: 'No Draw 90 Days', label: 'No Drawdown in 90 / 120 / 180 Days', gridTag: 'No Draw 90 Days' },
+  { id: 20, name: 'No Draw 180+ Days', label: 'No Drawdown in 90 / 120 / 180 Days', gridTag: 'No Draw 180+ Days' },
+  { id: 21, name: 'Full Draw 120 Days', label: 'Full Drawdown in 120 Days', gridTag: 'Full Draw 120 Days' },
+  { id: 22, name: 'No PO', label: 'No PO', gridTag: 'No PO' },
+  { id: 23, name: 'No PAO', label: 'No PAO', gridTag: 'No PAO' },
+  { id: 24, name: 'Carryover Available', label: 'Carryover Available', gridTag: 'Carryover Available' },
+  { id: 25, name: 'Closeout Ready', label: 'Closeout Ready', gridTag: 'Closeout Ready' },
+  { id: 26, name: 'Closeout Period', label: 'Closeout Period', gridTag: 'Closeout Period' },
+  { id: 27, name: 'Closeout Past Due', label: 'Closeout Past Due', gridTag: 'Closeout Past Due' },
+  { id: 28, name: 'UEI Exp 120 Days', label: 'UEI Expiring in 120 / 60 / 30 Days', gridTag: 'UEI Exp 120 Days' },
+];
+
+// AB#ST-016, criterion 2: alerts calculated by PAM in addition to the catalogue types (no catalogue ID).
+export const CALCULATED_ALERT_TYPES: readonly CalculatedAlertType[] = [
+  { name: 'New Recipient', label: 'New Recipient' },
+  { name: 'UEI Registration Missing', label: 'UEI Registration Missing' },
+  { name: 'PmtReq Needs Routing', label: 'PmtReq Needs Routing' },
+  { name: 'PmtReq Overdue', label: 'PmtReq Overdue' },
+  { name: 'PmtReq Due Soon', label: 'PmtReq Due Soon' },
+  { name: 'PmtReq Pending', label: 'PmtReq Pending' },
+];
+
+// AB#ST-016, criterion 1: the catalogue type with the given ID, or undefined when the ID is not in the catalogue.
+export function alertTypeById(id: number): CatalogueAlertType | undefined {
+  return ALERT_TYPE_CATALOGUE.find((t) => t.id === id);
+}
+
+// AB#ST-016, criterion 3: the current display label of an alert named in the catalogue or calculated by PAM.
+// Returns the name unchanged when it is not a known alert.
+export function alertDisplayLabel(name: string): string {
+  const catalogue = ALERT_TYPE_CATALOGUE.find((t) => t.name === name);
+  if (catalogue) return catalogue.label;
+  const calculated = CALCULATED_ALERT_TYPES.find((t) => t.name === name);
+  return calculated ? calculated.label : name;
+}
+
+// AB#ST-016, criterion 3: the grid tag of a catalogue alert (the name when the grid shows the name).
+export function alertGridTag(name: string): string {
+  const catalogue = ALERT_TYPE_CATALOGUE.find((t) => t.name === name);
+  return catalogue ? catalogue.gridTag : name;
+}
