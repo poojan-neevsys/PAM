@@ -8,12 +8,31 @@ import { EMAIL_PATTERN } from './contactStore';
 
 export const INBOX_ID_SEPARATOR = '###';
 
-export const INBOX_EMAIL_MESSAGE = 'Enter a valid email address in the ACF agency domain.';
+// AB#ST-008, criterion 1 (FR-MGT-08): the ACF agency domain the inbox emails must have.
+export const INBOX_DEFAULT_DOMAIN = 'acf.hhs.gov';
+
+// AB#ST-008, criterion 1 (AC1): the message for an invalid email or an email outside the agency domain.
+export function inboxEmailMessage(domain: string): string {
+  return `Email must be a valid email address and have an "${domain}" domain`;
+}
+
+export const INBOX_EMAIL_MESSAGE = inboxEmailMessage(INBOX_DEFAULT_DOMAIN);
+
+// AB#ST-008, criterion 2 (VAL-11): the message for a required field.
+export const VALUE_REQUIRED_MESSAGE = 'A value is required';
 
 export interface PaymentReviewInbox {
   id: string;
   grantProgram: string;
   email: string;
+}
+
+// AB#ST-008, criteria 1 and 4: a grant program with its active inbox addresses and the last change made to its inboxes.
+export interface PaymentReviewInboxGroup {
+  grantProgram: string;
+  emails: string[];
+  lastUpdatedBy: string;
+  lastUpdatedAt: string;
 }
 
 export interface InboxActor {
@@ -28,19 +47,23 @@ export function inboxId(grantProgram: string, email: string): string {
   return `${grantProgram}${INBOX_ID_SEPARATOR}${email}`;
 }
 
-// AB#ST-031, criterion 2: the ACF agency domain comes from configuration (PAM_ACF_EMAIL_DOMAIN). Without it no
-// inbox email is accepted, so the rule fails closed.
-export function readInboxEmailDomain(env: Record<string, string | undefined> = process.env): string {
-  return (env.PAM_ACF_EMAIL_DOMAIN ?? '').trim().toLowerCase().replace(/^@+/, '');
+// AB#ST-008, criterion 1 (AC1): the agency domain is fixed to acf.hhs.gov for this inbox flow. It is not read from
+// configuration, so no other domain can be saved as a routing inbox.
+export function readInboxEmailDomain(): string {
+  return INBOX_DEFAULT_DOMAIN;
 }
+
+// AB#ST-008, criterion 4: the most Email rows one Grant Program Routing form can hold.
+export const MAX_INBOX_EMAIL_ROWS = 50;
 
 // AB#ST-031, criterion 2 (BR-MPA-80): the email must be valid and its domain must be the ACF agency domain.
 export function validateInboxEmail(raw: string, domain: string): string | null {
   const email = raw.trim();
-  if (email.length === 0 || email.length > 254 || !EMAIL_PATTERN.test(email)) return INBOX_EMAIL_MESSAGE;
-  if (domain === '') return INBOX_EMAIL_MESSAGE;
+  const message = inboxEmailMessage(domain);
+  if (email.length === 0 || email.length > 254 || !EMAIL_PATTERN.test(email)) return message;
+  if (domain === '') return message;
   const emailDomain = email.slice(email.lastIndexOf('@') + 1).toLowerCase();
-  if (emailDomain !== domain.toLowerCase()) return INBOX_EMAIL_MESSAGE;
+  if (emailDomain !== domain.toLowerCase()) return message;
   return null;
 }
 
@@ -100,6 +123,36 @@ export function readPaymentReviewInboxes(dbPath: string): PaymentReviewInbox[] {
   });
 }
 
+// AB#ST-008, criteria 1 and 4 (FR-MGT-08): the All Payment Review Inboxes grid. One group per grant program with an active
+// inbox, in program order; Last Updated By and On come from the newest change logged for any inbox of that program.
+export function readPaymentReviewInboxGroups(dbPath: string): PaymentReviewInboxGroup[] {
+  return inTransaction(dbPath, (db) => {
+    const rows = db
+      .prepare('SELECT grant_program AS grantProgram, email FROM payment_review_inbox WHERE active = 1 ORDER BY grant_program, email')
+      .all() as unknown as { grantProgram: string; email: string }[];
+    // The log is read oldest first, so the last entry kept for a program is its newest change.
+    const changes = db
+      .prepare(
+        'SELECT i.grant_program AS grantProgram, l.actor_name AS actorName, l.changed_at AS changedAt FROM payment_review_inbox_log l JOIN payment_review_inbox i ON i.id = l.inbox_id ORDER BY l.id'
+      )
+      .all() as unknown as { grantProgram: string; actorName: string; changedAt: string }[];
+    const lastChange = new Map<string, { actorName: string; changedAt: string }>();
+    for (const c of changes) lastChange.set(c.grantProgram, { actorName: c.actorName, changedAt: c.changedAt });
+    const groups = new Map<string, PaymentReviewInboxGroup>();
+    for (const r of rows) {
+      const group = groups.get(r.grantProgram) ?? { grantProgram: r.grantProgram, emails: [], lastUpdatedBy: '', lastUpdatedAt: '' };
+      group.emails.push(r.email);
+      const last = lastChange.get(r.grantProgram);
+      if (last) {
+        group.lastUpdatedBy = last.actorName;
+        group.lastUpdatedAt = last.changedAt.slice(0, 10);
+      }
+      groups.set(r.grantProgram, group);
+    }
+    return [...groups.values()];
+  });
+}
+
 // AB#ST-031, criterion 3 (BR-MPA-80): grant programs with no active inbox, in name order. These are the only
 // programs the Add pop-up lists.
 function eligibleGrantPrograms(db: DatabaseSync): string[] {
@@ -136,30 +189,89 @@ export function addPaymentReviewInbox(
   domain: string,
   now: Date = new Date()
 ): InboxChangeResult {
+  return saveGrantProgramInboxes(dbPath, 'add', { grantProgram: input.grantProgram, emails: [input.email] }, actor, domain, now);
+}
+
+// AB#ST-008, criteria 2-5 (FR-MGT-08, PF-07, BR-MPA-12): saves the Grant Program Routing form. 'add' takes a program with no
+// active inbox; 'edit' changes the emails of a program that has an active inbox. Every submitted address becomes one active
+// row (ID = program + "###" + email); a removed address that is submitted again is re-activated, not duplicated; an address
+// that is not submitted any more is set inactive and is no longer used for routing from this moment. Each change is logged
+// with the actor and time. Errors are keyed: grantProgram, form, or email-<row index>.
+export function saveGrantProgramInboxes(
+  dbPath: string,
+  mode: 'add' | 'edit',
+  input: { grantProgram: string; emails: string[] },
+  actor: InboxActor,
+  domain: string,
+  now: Date = new Date()
+): InboxChangeResult {
   const program = input.grantProgram.trim();
   const errors: Record<string, string> = {};
-  const emailError = validateInboxEmail(input.email, domain);
-  if (emailError !== null) errors.email = emailError;
-  if (program === '') errors.grantProgram = 'Choose a grant program.';
-  if (Object.keys(errors).length > 0) return { ok: false, errors };
-  // AB#ST-031, criterion 1 (BR-MPA-80): the ID uses the submitted email (trimmed, case kept), so ID = program + "###" + email.
-  const email = input.email.trim();
-  const id = inboxId(program, email);
-  const today = now.toISOString().slice(0, 10);
-  return inTransaction<InboxChangeResult>(dbPath, (db) => {
-    if (!eligibleGrantPrograms(db).includes(program)) {
-      return { ok: false, errors: { grantProgram: 'Choose a grant program that has no active inbox.' } };
+  if (program === '') errors.grantProgram = VALUE_REQUIRED_MESSAGE;
+  // AB#ST-008, criterion 1: every row is required and must be a valid address in the agency domain; no address is listed twice.
+  const emails: string[] = [];
+  const seen = new Set<string>();
+  input.emails.forEach((raw, i) => {
+    const email = raw.trim();
+    if (email === '') {
+      errors[`email-${i}`] = VALUE_REQUIRED_MESSAGE;
+      return;
     }
-    const existing = db.prepare('SELECT id FROM payment_review_inbox WHERE id = ?').get(id);
-    if (existing) {
-      // Re-adding sets the inactive row active again; start_date is today so the routing uses it at once.
-      db.prepare("UPDATE payment_review_inbox SET active = 1, start_date = ?, end_date = '' WHERE id = ?").run(today, id);
-      logChange(db, id, 'Re-added', actor, now);
-    } else {
-      db.prepare(
-        "INSERT INTO payment_review_inbox (id, grant_program, email, active, start_date, end_date) VALUES (?, ?, ?, 1, ?, '')"
-      ).run(id, program, email, today);
-      logChange(db, id, 'Added', actor, now);
+    const emailError = validateInboxEmail(email, domain);
+    if (emailError !== null) {
+      errors[`email-${i}`] = emailError;
+      return;
+    }
+    const key = email.toLowerCase();
+    if (seen.has(key)) {
+      errors[`email-${i}`] = 'This email is already listed.';
+      return;
+    }
+    seen.add(key);
+    emails.push(email);
+  });
+  if (emails.length === 0 && Object.keys(errors).length === 0) errors.form = 'Enter at least one email address.';
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+
+  const today = now.toISOString().slice(0, 10);
+  return inTransaction<InboxChangeResult>(dbPath, (db): InboxChangeResult => {
+    const activeIds = (
+      db.prepare('SELECT id FROM payment_review_inbox WHERE grant_program = ? AND active = 1').all(program) as unknown as {
+        id: string;
+      }[]
+    ).map((r) => r.id);
+    if (mode === 'add') {
+      if (!eligibleGrantPrograms(db).includes(program)) {
+        return { ok: false, errors: { grantProgram: 'Choose a grant program that has no active inbox.' } };
+      }
+    } else if (activeIds.length === 0) {
+      return { ok: false, errors: { form: 'This grant program has no active inbox to update.' } };
+    }
+
+    const keep = new Set<string>();
+    for (const email of emails) {
+      const id = inboxId(program, email);
+      keep.add(id);
+      const row = db.prepare('SELECT active FROM payment_review_inbox WHERE id = ?').get(id) as unknown as
+        | { active: number }
+        | undefined;
+      if (row && Number(row.active) === 1) continue;
+      if (row) {
+        // AB#ST-008, criterion 2: a previously removed address is re-activated, not added a second time.
+        db.prepare("UPDATE payment_review_inbox SET active = 1, start_date = ?, end_date = '' WHERE id = ?").run(today, id);
+        logChange(db, id, 'Re-added', actor, now);
+      } else {
+        db.prepare(
+          "INSERT INTO payment_review_inbox (id, grant_program, email, active, start_date, end_date) VALUES (?, ?, ?, 1, ?, '')"
+        ).run(id, program, email, today);
+        logChange(db, id, 'Added', actor, now);
+      }
+    }
+    // AB#ST-008, criterion 3 (BR-MPA-12): an address no longer submitted is set inactive and logged.
+    for (const id of activeIds) {
+      if (keep.has(id)) continue;
+      db.prepare('UPDATE payment_review_inbox SET active = 0 WHERE id = ?').run(id);
+      logChange(db, id, 'Removed', actor, now);
     }
     return { ok: true };
   });
