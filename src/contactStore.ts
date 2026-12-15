@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import type { PmsFinancialLine } from './financialSummary';
 
 // AB#ST-002 (BR-MPA-05, BR-MPA-70) and AB#ST-017 (BR-GEN-07): the decided-request, payment request alert and role sort
 // rules used by this store. They are kept here, not imported from paymentRequestAlerts.ts and gridColumns.ts, because
@@ -897,6 +898,10 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS grant_ncc (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
     );
+    // AB#ST-017, FR-GDP-06: the PMS document number lines (FCO lines) of a grant, read by the Financial Summary.
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_pms_fco_line (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL DEFAULT '', document_status TEXT NOT NULL DEFAULT '', pms_status TEXT NOT NULL DEFAULT '', fy TEXT NOT NULL DEFAULT '', can TEXT NOT NULL DEFAULT '', obligation_start TEXT NOT NULL DEFAULT '', obligation_end TEXT NOT NULL DEFAULT '', authorized REAL NOT NULL DEFAULT 0, charged REAL NOT NULL DEFAULT 0, disbursed REAL NOT NULL DEFAULT 0, expired REAL)"
+    );
     // ST-017 AC1: event log for grants, recipients and payment requests.
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, record_type TEXT NOT NULL, record_id TEXT NOT NULL, event_type_id INTEGER NOT NULL, event_type TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT 'System', old_value TEXT NOT NULL DEFAULT '', new_value TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
@@ -1045,6 +1050,48 @@ export class ContactStore {
         status: String(r.status),
         substatus: String(r.substatus),
         alerts,
+      };
+    });
+  }
+
+  // AB#ST-017, FR-GDP-06 (criteria 1, 3): the PMS document number lines of a grant, in stored order. Each line lists the grants
+  // its document number links to, in grant number order, with each grant's PMS status (BR-GEN-12, BR-MPA-31); alerts are the
+  // active alerts recorded on the document number. The filters (Active / All) are applied by financialSummary.ts.
+  listFinancialLines(grantId: number): PmsFinancialLine[] {
+    const rows = this.db
+      .prepare(
+        'SELECT document_number AS documentNumber, document_status AS documentStatus, fy, can, obligation_start AS obligationStart, obligation_end AS obligationEnd, authorized, charged, disbursed, expired FROM grant_pms_fco_line WHERE grant_id = ? ORDER BY id'
+      )
+      .all(grantId) as unknown as Omit<PmsFinancialLine, 'alerts' | 'grants'>[];
+    const grantRows = this.db
+      .prepare('SELECT g.fain AS grantNumber, l.pms_status AS pmsStatus FROM grant_pms_fco_line l JOIN grant_record g ON g.id = l.grant_id WHERE l.document_number = ? ORDER BY g.fain, l.id');
+    const alertRows = this.db
+      .prepare('SELECT alert_type AS alert FROM grant_alert WHERE grant_id = ? AND document_number = ? AND active = 1 ORDER BY id');
+    return rows.map((r) => {
+      const documentNumber = String(r.documentNumber);
+      const linked = documentNumber.trim() === '';
+      const alerts = linked
+        ? []
+        : (alertRows.all(grantId, documentNumber) as unknown as { alert: string }[]).map((a) => String(a.alert));
+      const grants = linked
+        ? []
+        : (grantRows.all(documentNumber) as unknown as { grantNumber: string; pmsStatus: string }[]).map((g) => ({
+            grantNumber: String(g.grantNumber),
+            pmsStatus: String(g.pmsStatus),
+          }));
+      return {
+        documentNumber,
+        documentStatus: String(r.documentStatus),
+        alerts,
+        fy: String(r.fy),
+        can: String(r.can),
+        obligationStart: String(r.obligationStart),
+        obligationEnd: String(r.obligationEnd),
+        authorized: Number(r.authorized),
+        charged: Number(r.charged),
+        disbursed: Number(r.disbursed),
+        expired: r.expired === null ? null : Number(r.expired),
+        grants,
       };
     });
   }

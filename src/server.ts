@@ -39,6 +39,10 @@ import type { GrantRailData } from './GrantDetailRightRail';
 import { GrantHistorySection, RecipientDetailTabs, RecipientHistoryPage, grantHistoryView, recipientHistoryView } from './GrantHistory';
 import { paaRowsFor } from './postAwardAmendments';
 import { nccRowsFor } from './ncc';
+import { financialSummaryRows, parseFinancialFilter } from './financialSummary';
+import type { FinancialFilter } from './financialSummary';
+import { FinancialSummary } from './FinancialSummary';
+import { ObligationPeriodChart } from './ObligationPeriodChart';
 import { SentEmailView } from './SentEmailView';
 import { grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref } from './RecordLinks';
 import { demoTablesEmpty, seedDemoData, seedDemoGrantDetails, seedEmailTemplates } from './seed';
@@ -189,6 +193,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/grants\/export$/,
   /^\/grants\/\d+$/,
   /^\/grants\/\d+\/export$/,
+  // AB#ST-017, criterion 7 (FR-EXP-01): the Financial Summary export of a grant (ALL_USERS, the same rows as its screen).
+  /^\/grants\/\d+\/financial-summary\/export$/,
   // AB#ST-016, criterion 3 (FR-HIS-01): the "View Email" page of a Sent Email history event (ALL_USERS, read-only).
   /^\/sent-emails\/\d+$/,
   /^\/recipients$/,
@@ -244,6 +250,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/grants\/\d+\/edit-assignment$/, groups: ['ALL_USERS'] },
   // ST-015 (FR-GRID-05): saving the Grants grid columns is open to ALL_USERS (each user saves their own choice).
   { method: 'POST', path: /^\/grants\/columns$/, groups: ['ALL_USERS'] },
+  // AB#ST-017, criterion 7 (FR-FLT-05): saving the Financial Summary's Active / All choice (ALL_USERS; the user's own choice).
+  { method: 'POST', path: /^\/grants\/\d+\/financial-summary\/filter$/, groups: ['ALL_USERS'] },
   // AB#ST-022 (FR-FLT-04): the star (set or unset default) and the confirmed delete of the user's own saved filters.
   // AB#ST-027, criteria 1-2 (PERM-12): ALL_USERS; the store matches USER_EMAIL, so another user's filter id answers 404.
   { method: 'POST', path: /^\/saved-filters\/(default|delete)$/, groups: ['ALL_USERS'] },
@@ -507,6 +515,17 @@ function savedFiltersFor(store: ContactStore, req: http.IncomingMessage) {
   return user ? store.listSavedFilters(user.email) : [];
 }
 
+// AB#ST-017, criterion 7 (FR-FLT-05): the grid preference id of the Financial Summary's saved choice (Active or All), kept per user.
+const FINANCIAL_SUMMARY_GRID_ID = 'grant-financial-summary';
+
+// AB#ST-017, criterion 7: the Financial Summary choice the signed-in user saved; Active when none is saved.
+function savedFinancialFilterFor(store: ContactStore, req: http.IncomingMessage): FinancialFilter {
+  const user = currentUser(req);
+  if (!user) return 'active';
+  const saved = store.getGridColumns(user.email, FINANCIAL_SUMMARY_GRID_ID);
+  return parseFinancialFilter(saved?.[0]);
+}
+
 // AB#ST-022, FR-FLT-04: the saved filter id of a form field or query parameter; undefined when it is not a whole number.
 function savedFilterIdFrom(raw: string | null): number | undefined {
   return raw !== null && /^\d{1,10}$/.test(raw) ? Number(raw) : undefined;
@@ -614,6 +633,10 @@ const GRANT_VIEW_RENDERERS: GrantViewRenderers = {
   metricTiles: (tiles) => createElement(GrantMetricTiles, { tiles }),
   rail: (rail, assignments) => createElement(GrantDetailRightRail, { rail, assignments }),
   history: (view) => createElement(GrantHistorySection, { view }),
+  // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary of Grant Information.
+  financialSummary: (props) => createElement(FinancialSummary, props),
+  // AB#ST-009, criteria 1-4 (FR-GRT-02): the obligation period chart of the Grants page.
+  obligationChart: (props) => createElement(ObligationPeriodChart, props),
 };
 
 export function createServer(
@@ -2060,6 +2083,56 @@ export function createServer(
         return send(200, htmlPage('Sent Email', renderToStaticMarkup(createElement(SentEmailView, { email })), '/grants'));
       }
 
+      // AB#ST-017, criterion 7 (FR-FLT-05): saves the Financial Summary's Active / All choice of the signed-in user, then returns
+      // to Grant Information with that choice shown and the saved message.
+      const finSave = /^\/grants\/(\d+)\/financial-summary\/filter$/.exec(url.pathname);
+      if (req.method === 'POST' && finSave) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const grantId = Number(finSave[1]);
+        if (!store.getGrant(grantId)) return send(404, 'Not found');
+        const body = await readBody(req);
+        const filter = parseFinancialFilter(body.get('fin'));
+        store.setGridColumns(user.email, FINANCIAL_SUMMARY_GRID_ID, [filter]);
+        return send(303, '', { Location: `/grants/${grantId}?tab=info&fin=${filter}&finSaved=1` });
+      }
+
+      // AB#ST-017, criterion 7 (FR-EXP-01): the Financial Summary of a grant exported to .xlsx. The rows are those of the toggle
+      // (?fin=), with the same values as the screen.
+      const finExport = /^\/grants\/(\d+)\/financial-summary\/export$/.exec(url.pathname);
+      if (req.method === 'GET' && finExport) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const grant = store.getGrant(Number(finExport[1]));
+        if (!grant) return send(404, 'Not found');
+        const filter = parseFinancialFilter(url.searchParams.get('fin'));
+        const rows = financialSummaryRows(store.listFinancialLines(grant.id), filter);
+        // AB#ST-025, criterion 4 (pam.export.maxRows): a larger result is not exported; the user is asked to narrow it.
+        const maxRows = readExportMaxRows();
+        if (rows.length > maxRows) return send(422, exportTooLargePage(maxRows, `/grants/${grant.id}?tab=info&fin=${filter}`));
+        // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
+        recordUserActivity(store.path, 'export', `Financial Summary: ${rows.length} rows (Excel)`, user.email);
+        const table: XlsxCell[][] = [
+          ['Document Number', 'Alerts', 'FY', 'CAN', 'PMS Status', 'Obligation Period', 'Authorized Amount', 'Charged Amount', 'Disbursed Amount', 'Expired Amount', 'Remaining Amount'],
+          ...rows.map((r) => [
+            r.documentNumber,
+            r.alerts.join('; '),
+            r.fy,
+            r.can,
+            r.pmsStatuses.join('; '),
+            r.obligationPeriod,
+            r.authorized,
+            r.charged,
+            r.disbursed,
+            r.expired,
+            r.remaining,
+          ]),
+        ];
+        sendWorkbook(res, 'Financial Summary', table);
+        return;
+      }
+
       // ST-018 AC1: Grant Detail (read-only) is the By Grant view with the grant selected.
       const grantDetail = /^\/grants\/(\d+)$/.exec(url.pathname);
       if (req.method === 'GET' && grantDetail) {
@@ -2107,6 +2180,11 @@ export function createServer(
             // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the grant; the "All" toggle (?ffr=all) adds the past ones.
             ffrShowAll: url.searchParams.get('ffr') === 'all',
             ffrReports: store.listFfrReports(selected.id, url.searchParams.get('ffr') === 'all'),
+            // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary lines of the grant; the Active / All toggle (?fin=) defaults to
+            // the user's saved choice (Active when none is saved).
+            financialLines: store.listFinancialLines(selected.id),
+            financialFilter: url.searchParams.has('fin') ? parseFinancialFilter(url.searchParams.get('fin')) : savedFinancialFilterFor(store, req),
+            financialSaved: url.searchParams.get('finSaved') === '1',
             // AB#ST-019, criteria 1-2 (FR-GDP-08): the PAAs of the grant, open ones first; the toggle (?paa=all) adds the completed ones.
             paaShowAll: url.searchParams.get('paa') === 'all',
             paa: paaRowsFor(store.listPostAwardAmendments(selected.id), url.searchParams.get('paa') === 'all', new Date()),
