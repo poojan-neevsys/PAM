@@ -177,6 +177,8 @@ export function storeRequestedAmount(db: DatabaseSync, requestId: number, reques
 
 // ST-012 criterion 3: request reason, other detail, subaccount and payee account numbers of the intake details.
 // Runs inside the creation transaction.
+// AB#ST-006, criterion 1 (NFR-SEC-07): the payee account is the PMS payee account code of the request, not a bank
+// account. No Social Security number or bank account detail is read or stored by this function.
 export function storeRequestDetails(db: DatabaseSync, requestId: number, d: MpaRequestDetails): void {
   db.prepare(
     'UPDATE PAM_WF_PAYMENT_REQUEST SET REQUEST_REASON = ?, OTHER_DETAIL = ?, SUBACCOUNT_NUMBER = ?, PAYEE_ACCOUNT_NUMBER = ? WHERE ID = ?'
@@ -370,6 +372,9 @@ export function formatPaymentRequestId(databaseId: number, receivedAt: Date): st
   const yyyymmdd = receivedAt.toISOString().slice(0, 10).replace(/-/g, '');
   return `PA-${String(databaseId).padStart(8, '0')}-${yyyymmdd}`;
 }
+
+// AB#ST-006, criterion 2: maskPaymentRequestId lives in paymentRequestMask.ts and is re-exported here for existing callers.
+export { maskPaymentRequestId } from './paymentRequestMask';
 
 // Extracts the bare address from "Name <user@domain>" or "user@domain".
 export function extractAddress(raw: string): string {
