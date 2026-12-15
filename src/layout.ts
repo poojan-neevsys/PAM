@@ -25,18 +25,20 @@ export function htmlPage(title: string, body: string, current: string, extraBody
 // for the payment approval group, Payment Requests), Grants, Recipients, Contacts, Reports (menu), Management (menu, only
 // for the groups in MANAGEMENT_GROUPS) and the user menu (name, Settings, Sign out).
 export const PAYMENT_APPROVAL_GROUP = 'FEATURE_MPA'; // AB#ST-002, criteria 2-3: the payment approval feature group.
-// AB#ST-002, criterion 1 (FR-MGT-01): groups allowed to see the Management menu. The same group check as the Management
-// pages in server.ts (ALL_USERS_PAGES, PERM-01): a user sees the menu when the trusted SSO groups include one of these.
-export const MANAGEMENT_GROUPS: string[] = ['ALL_USERS'];
+// AB#ST-021, criterion 1 (PERM-05): groups allowed to see the Management tab. Only OGM_TECH_USERS; the server enforces the
+// same group on every Management page (allowedGroups in server.ts).
+export const MANAGEMENT_GROUPS: string[] = ['OGM_TECH_USERS'];
 // AB#ST-001, criterion 1 (FR-MGT-01): Alert Metrics is listed in Management only for OGM Tech users (the group of the route policy).
 export const OGM_TECH_GROUP = 'OGM_TECH_USERS';
-// AB#ST-002, criterion 1 (FR-MGT-02): User Metrics is for administrators only. The groups allowed to see it (route policy in server.ts).
-export const USER_METRICS_GROUPS: string[] = ['ADMINISTRATORS'];
-// AB#ST-013 (FR-ADM-01): User Administration (create, deactivate, reactivate, groups) is for administrators (USER_MANAGEMENT).
-export const USER_ADMIN_GROUPS: string[] = ['ADMINISTRATORS'];
-// AB#ST-007, criterion 1 / PERM-08 (FR-MGT-07): Combined Metrics is for the metrics feature groups. The user part of the page
+// AB#ST-021, criterion 2 (PERM-05): every Management page is OGM_TECH_USERS only, so the route policy (server.ts) refuses
+// other groups even when a page is requested directly. The groups below are the Management groups.
+// AB#ST-002, criterion 1 (FR-MGT-02): User Metrics page (route policy in server.ts).
+export const USER_METRICS_GROUPS: string[] = MANAGEMENT_GROUPS;
+// AB#ST-013 (FR-ADM-01): User Administration (create, deactivate, reactivate, groups) (USER_MANAGEMENT); the admin pages too.
+export const USER_ADMIN_GROUPS: string[] = MANAGEMENT_GROUPS;
+// AB#ST-007, criterion 1 / PERM-08 (FR-MGT-07): Combined Metrics page (route policy in server.ts). The user part of the page
 // is shown only to the user-metrics group.
-export const COMBINED_METRICS_GROUPS: string[] = ['FEATURE_METRICS_ALERTS', 'FEATURE_METRICS_USERS'];
+export const COMBINED_METRICS_GROUPS: string[] = MANAGEMENT_GROUPS;
 export const COMBINED_METRICS_USERS_GROUP = 'FEATURE_METRICS_USERS';
 
 export interface NavContext {
@@ -146,7 +148,7 @@ export function topNav(fallbackPath: string): string {
   parts.push(navLink({ href: '/recipients', label: 'Recipients', on: section === 'recipients' }));
   parts.push(navLink({ href: '/', label: 'Contacts', on: section === 'contacts' }));
   parts.push(reportsMenu(p));
-  // AB#ST-002, criterion 1 (FR-MGT-01): Management only for users in an allowed group.
+  // AB#ST-021, criterion 1 (PERM-05): the Management tab is built only for users in an allowed group (OGM_TECH_USERS).
   const managementItems: NavItem[] = [];
   if (MANAGEMENT_GROUPS.some((g) => groups.has(g))) {
     managementItems.push(
@@ -178,7 +180,8 @@ export function topNav(fallbackPath: string): string {
   if (COMBINED_METRICS_GROUPS.some((g) => groups.has(g))) {
     managementItems.push({ href: '/combined-metrics', label: 'Combined Metrics', on: p === '/combined-metrics' });
   }
-  if (managementItems.length > 0) parts.push(navMenu('Management', managementItems));
+  // AB#ST-021, criterion 1 (PERM-05): the tab itself is shown only to OGM_TECH_USERS, whatever other groups the user has.
+  if (managementItems.length > 0 && MANAGEMENT_GROUPS.some((g) => groups.has(g))) parts.push(navMenu('Management', managementItems));
   if (ctx.userName !== '') {
     parts.push(
       `<details class="nav-menu user-menu"><summary>${esc(ctx.userName)}</summary><div class="menu"><span aria-disabled="true">Settings</span><a href="/sign-out">Sign out</a></div></details>`

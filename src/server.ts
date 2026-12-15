@@ -292,11 +292,6 @@ const ALL_USERS_PAGES: RegExp[] = [
   // AB#ST-009, FR-RPT-08: the Payment Request Alerts report (read-only page, ALL_USERS). Its rows are payment request data,
   // which the handler shows to FEATURE_MPA members only (PERM-01).
   /^\/reports\/payment-request-alerts$/,
-  /^\/grant-programs$/,
-  /^\/program-offices$/,
-  /^\/portfolios$/,
-  // FR-MGT-06 (ST-001 AC3): the User Logins grid; RTM role context ALL_USERS.
-  /^\/user-logins$/,
   // AB#ST-022 (FR-FLT-04): Manage My Filters lists the signed-in user's own saved filters (ALL_USERS).
   /^\/saved-filters$/,
 ];
@@ -389,6 +384,11 @@ function allowedGroups(method: string, pathname: string, search = ''): string[] 
   if (isRead && pathname === '/payment-requests') return search === '' ? ['FEATURE_MPA'] : ['ALL_USERS'];
   // AB#ST-001 (FR-MGT-01, criterion 1): Alert Metrics is shown only to OGM Tech users (not ALL_USERS).
   if (isRead && pathname === '/alert-metrics') return [OGM_TECH_GROUP];
+  // AB#ST-021, criteria 1-2 (PERM-05): the Management pages (Grant Programs, Program Offices, Portfolios, User Logins) are
+  // OGM_TECH_USERS only; the server refuses other users (403 from the check in onRequest) even when requested directly.
+  if (isRead && (pathname === '/grant-programs' || pathname === '/program-offices' || pathname === '/portfolios' || pathname === '/user-logins')) {
+    return [OGM_TECH_GROUP];
+  }
   // AB#ST-002, criterion 1 (FR-MGT-02): User Metrics is for administrators only (read-only page).
   if (isRead && pathname === '/user-metrics') return USER_METRICS_GROUPS;
   // AB#ST-013, criterion 1 (FR-ADM-01): User Administration is for administrators (read-only page here; changes are in ACTION_POLICY).
