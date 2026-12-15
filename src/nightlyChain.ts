@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureAlertSchema, refreshNightlyAlerts } from './nightlyAlertRefresh';
 import { sendDailyMpaNotifications } from './mpaDailyNotifications';
@@ -200,6 +201,112 @@ function writeLogRow(
 export interface NightlyChainOptions {
   // AB#ST-015, criterion 1: waits until the given instant before a step runs. Omitted: the steps run back to back.
   waitUntil?: (dueAt: Date) => Promise<void>;
+  // AB#ST-020, criterion 1: whether a job is switched on. Omitted: isJobSwitchedOn reads PAM_JOB_DISABLED.
+  switchedOn?: (code: string) => boolean;
+}
+
+// AB#ST-020, criterion 1 (FR-JOB-07): every job has an on/off switch. A job is on unless its code is listed in PAM_JOB_DISABLED
+// (comma-separated job codes, for example "HISTORY,USAGE_CAPTURE"). A switched-off job does not run at its scheduled time and
+// cannot be re-run. Assumption: the switch is an environment setting (this repository has no admin screen for it).
+export function isJobSwitchedOn(code: string, env: Record<string, string | undefined> = process.env): boolean {
+  const off = (env.PAM_JOB_DISABLED ?? '')
+    .split(',')
+    .map((c) => c.trim())
+    .filter((c) => c !== '');
+  return !off.includes(code);
+}
+
+// AB#ST-020, criterion 4 (FR-JOB-07): a job never overlaps itself, also across processes and application instances. Each run
+// holds a row in UPV2_JOB_LOCK (one row per job code) while it runs. The row is taken with one atomic upsert that only succeeds
+// when no unexpired lock exists, so a second run waits (polls) until the first run releases the row. A lock left by a crashed
+// run expires after JOB_LOCK_LEASE_MS and is then taken over. Assumption: the lease is longer than any job run.
+// Runs of the same job code in this process are also queued in order (runQueues); different jobs do not wait for each other.
+const JOB_LOCK_LEASE_MS = 6 * HOUR_MS;
+const JOB_LOCK_POLL_MS = 1_000;
+const runQueues = new Map<string, Promise<void>>();
+
+// AB#ST-020, criterion 4: the lock table, created on first use.
+export function ensureJobLockSchema(db: DatabaseSync): void {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS UPV2_JOB_LOCK (
+  JOB_CODE TEXT PRIMARY KEY,
+  OWNER TEXT NOT NULL,
+  EXPIRES_AT INTEGER NOT NULL
+);
+`);
+}
+
+// Takes the lock for the job code when it is free or expired. Returns true when this owner now holds it.
+function tryAcquireJobLock(dbPath: string, code: string, owner: string, nowMs: number): boolean {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureJobLockSchema(db);
+    const result = db
+      .prepare(
+        `INSERT INTO UPV2_JOB_LOCK (JOB_CODE, OWNER, EXPIRES_AT) VALUES (?, ?, ?)
+         ON CONFLICT(JOB_CODE) DO UPDATE SET OWNER = excluded.OWNER, EXPIRES_AT = excluded.EXPIRES_AT
+         WHERE UPV2_JOB_LOCK.EXPIRES_AT <= ?`
+      )
+      .run(code, owner, nowMs + JOB_LOCK_LEASE_MS, nowMs);
+    return Number(result.changes) === 1;
+  } finally {
+    db.close();
+  }
+}
+
+// A database that is busy with another run's write is not an error here: the caller tries again.
+function isBusyError(e: unknown): boolean {
+  return e instanceof Error && /locked|busy/i.test(e.message);
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Waits until this run holds the job lock; returns the owner token that releases it.
+async function acquireJobLock(dbPath: string, code: string): Promise<string> {
+  const owner = randomUUID();
+  for (;;) {
+    let acquired = false;
+    try {
+      acquired = tryAcquireJobLock(dbPath, code, owner, Date.now());
+    } catch (e) {
+      if (!isBusyError(e)) throw e;
+    }
+    if (acquired) return owner;
+    await pause(JOB_LOCK_POLL_MS);
+  }
+}
+
+function releaseJobLock(dbPath: string, code: string, owner: string): void {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureJobLockSchema(db);
+    db.prepare('DELETE FROM UPV2_JOB_LOCK WHERE JOB_CODE = ? AND OWNER = ?').run(code, owner);
+  } finally {
+    db.close();
+  }
+}
+
+function runExclusive<T>(dbPath: string, code: string, task: () => Promise<T>): Promise<T> {
+  const previous = runQueues.get(code) ?? Promise.resolve();
+  const run = previous.then(async () => {
+    const owner = await acquireJobLock(dbPath, code);
+    try {
+      return await task();
+    } finally {
+      releaseJobLock(dbPath, code, owner);
+    }
+  });
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  );
+  runQueues.set(code, settled);
+  void settled.then(() => {
+    if (runQueues.get(code) === settled) runQueues.delete(code);
+  });
+  return run;
 }
 
 // Runs one step, logs its row in UPV2_LOG_DATASYNC and returns whether it succeeded.
@@ -230,12 +337,16 @@ export async function runNightlyChain(
 ): Promise<NightlyChainResult> {
   const completed: string[] = [];
   let failedJob: string | null = null;
+  const switchedOn = options.switchedOn ?? ((code: string) => isJobSwitchedOn(code));
   const dueTimes = options.waitUntil ? scheduledInstants(steps, clock()) : null;
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index];
+    // AB#ST-020, criterion 1 (FR-JOB-07): a switched-off job does not run at its scheduled time (and is not logged as a run).
+    if (!switchedOn(step.code)) continue;
     if (failedJob !== null && !step.independent) continue;
     if (options.waitUntil && dueTimes) await options.waitUntil(dueTimes[index]);
-    const success = await runStepAndLog(dbPath, step, clock);
+    // AB#ST-020, criterion 4: the same job never overlaps itself (also with an admin re-run of it).
+    const success = await runExclusive(dbPath, step.code, () => runStepAndLog(dbPath, step, clock));
     if (success) {
       completed.push(step.code);
     } else if (failedJob === null) {
@@ -250,12 +361,19 @@ export function isNightlyJobCode(code: string): boolean {
   return NIGHTLY_CHAIN_STEPS.some((step) => step.code === code);
 }
 
+// AB#ST-020, criterion 3 (FR-JOB-07): a run that repeats a period writes no duplicate data. The jobs that write data are
+// idempotent: usage capture copies each source row once (NEXUS_* tables keyed by SOURCE_ID, INSERT OR IGNORE); the alert
+// refresh recalculates the stored alerts from the current data; the overdue MPA notice is recorded once per request
+// (OVERDUE_NOTIFIED_AT). The load jobs write nothing (see upstreamFullRefresh). Assumption: a pending-action MPA email is a
+// notification, not stored data, so a repeated run of that step sends its email again.
 // AB#ST-016, criterion 2 (FR-ADM-04): re-runs one job of the nightly chain on its own, logs the run in UPV2_LOG_DATASYNC and
-// returns whether it succeeded. Throws when the code is not a job of the chain.
+// returns whether it succeeded. Throws when the code is not a job of the chain, or when the job is switched off (AB#ST-020,
+// criterion 1). A re-run that is requested while the job is running waits until that run has finished (AB#ST-020, criterion 4).
 export async function rerunNightlyJob(dbPath: string, code: string, clock: () => Date = () => new Date()): Promise<boolean> {
   const step = NIGHTLY_CHAIN_STEPS.find((s) => s.code === code);
   if (!step) throw new Error('Unknown job.');
-  return runStepAndLog(dbPath, step, clock);
+  if (!isJobSwitchedOn(code)) throw new Error('Job is switched off.');
+  return runExclusive(dbPath, code, () => runStepAndLog(dbPath, step, clock));
 }
 
 export interface JobLastRun {
