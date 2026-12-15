@@ -242,6 +242,53 @@ export interface Sf425ReportRow {
   dueDate: string | null;
 }
 
+export interface Sf425ReviewRow extends Sf425ReportRow {
+  agencyReviewDate: string | null;
+  status: string | null;
+}
+
+// AB#ST-023, BR-ALR-32: the HQ decision statuses that end the SF-425 Review alert.
+const SF425_HQ_DECIDED_STATUSES: readonly string[] = ['HQ APPROVED', 'HQ REJECTED'];
+
+// AB#ST-023, BR-ALR-32 (criteria 1-2): SF-425 Review. The report is submitted (submit date present and a real day, on or
+// before today and after today minus 14 days), has a due date, has no agency review date and its status is not HQ APPROVED
+// or HQ REJECTED. Dates are yyyy-mm-dd days; today is the Eastern day of the run.
+// Assumptions: a due or submit date that is not a real calendar day counts as absent; an agency review date counts as
+// present when it is a non-empty string; status is compared after trimming and upper-casing.
+export function isSf425Review(
+  submitDate: unknown,
+  dueDate: unknown,
+  agencyReviewDate: unknown,
+  status: unknown,
+  today: string
+): boolean {
+  if (agencyReviewDate !== null && agencyReviewDate !== undefined) {
+    if (typeof agencyReviewDate !== 'string') return false;
+    if (agencyReviewDate.trim() !== '') return false;
+  }
+  const normalizedStatus = typeof status === 'string' ? status.trim().toUpperCase() : '';
+  if (SF425_HQ_DECIDED_STATUSES.includes(normalizedStatus)) return false;
+  const submit = isoDay(submitDate);
+  const due = isoDay(dueDate);
+  const todayDay = isoDay(today);
+  if (submit === '' || due === '' || todayDay === '') return false;
+  const submitMs = Date.parse(`${submit}T00:00:00Z`);
+  const todayMs = Date.parse(`${todayDay}T00:00:00Z`);
+  return submitMs <= todayMs && submitMs > todayMs - 14 * DAY_MS;
+}
+
+// AB#ST-023, criterion 1: one SF-425 Review candidate per document number (a document number can sit on several grants).
+export function sf425ReviewCandidates(rows: readonly Sf425ReviewRow[], today: string): AlertCandidate[] {
+  const out = new Map<string, AlertCandidate>();
+  for (const r of rows) {
+    const doc = String(r.documentNumber ?? '').trim();
+    if (doc === '' || out.has(doc)) continue;
+    if (!isSf425Review(r.submitDate, r.dueDate, r.agencyReviewDate, r.status, today)) continue;
+    out.set(doc, { subjectKey: doc, grantFain: null });
+  }
+  return [...out.values()];
+}
+
 // AB#ST-021, criterion 1: one SF-425 Delinquent candidate per document number (a document number can sit on several grants).
 export function sf425DelinquentCandidates(rows: readonly Sf425ReportRow[], today: string): AlertCandidate[] {
   const out = new Map<string, AlertCandidate>();
@@ -373,6 +420,27 @@ export const ALERT_RULES: readonly AlertRule[] = [
         zonedDate(now)
       ),
   },
+  // AB#ST-023, criterion 1 (BR-ALR-32): SF-425 Review on a document number (see isSf425Review).
+  // Data gap: grant_sf425_report (including agency_review_date and status) has no writer in this repository. No SF-425
+  // ingestion contract is defined, so no ingestion is added here; until one writes these fields, this rule raises nothing
+  // on a live database. Any ingestion added later must write agency_review_date and status for existing and new reports,
+  // so that reviewed or HQ-decided reports are not alerted.
+  {
+    code: 'SF425_REVIEW',
+    name: 'SF-425 Review',
+    subjectKind: 'DOCUMENT',
+    evaluate: (db, now = new Date()) =>
+      sf425ReviewCandidates(
+        selectAll<Sf425ReviewRow>(
+          db,
+          `SELECT r.document_number AS documentNumber, g.fain AS grantFain, r.submit_date AS submitDate,
+                  r.due_date AS dueDate, r.agency_review_date AS agencyReviewDate, r.status AS status
+           FROM grant_sf425_report r JOIN grant_record g ON g.id = r.grant_id
+           ORDER BY r.document_number`
+        ),
+        zonedDate(now)
+      ),
+  },
 ];
 
 // AB#ST-012, criterion 1: the alert store. GMPA_ALERT holds the active alerts only; a cleared alert is removed from it
@@ -407,9 +475,15 @@ CREATE TABLE IF NOT EXISTS grant_sf425_report (
   grant_id INTEGER NOT NULL,
   document_number TEXT NOT NULL,
   submit_date TEXT NULL,
-  due_date TEXT NULL
+  due_date TEXT NULL,
+  agency_review_date TEXT NULL,
+  status TEXT NULL
 );
 `);
+  // AB#ST-023, BR-ALR-32: databases created before the SF-425 Review rule lack the agency review date and status columns.
+  const sf425Columns = new Set(selectAll<{ name: string }>(db, 'PRAGMA table_info(grant_sf425_report)').map((c) => c.name));
+  if (!sf425Columns.has('agency_review_date')) db.exec('ALTER TABLE grant_sf425_report ADD COLUMN agency_review_date TEXT NULL');
+  if (!sf425Columns.has('status')) db.exec('ALTER TABLE grant_sf425_report ADD COLUMN status TEXT NULL');
 }
 
 export interface AlertRefreshResult {
