@@ -91,6 +91,45 @@ export function AlertCards({ alerts }: { alerts: readonly string[] }) {
   );
 }
 
+// AB#ST-015, criterion 1 (FR-GDP-04): one payment request alert card at the top of Grant Detail. The card names the alert
+// ("Payment Request Pending", "Payment Request Due Soon" or "Payment Request Overdue") and its Request ID links to the
+// Payment Request Detail. alert is the stored tag (for example 'PmtReq Pending').
+export interface PaymentRequestAlertCardItem {
+  alert: string;
+  requestId: string;
+  href: string;
+}
+
+export function PaymentRequestAlertCards({ items }: { items: readonly PaymentRequestAlertCardItem[] }) {
+  return (
+    <>
+      {items.map((item) => {
+        const s = alertCardStyle(item.alert);
+        return (
+          <div
+            key={`${item.requestId}-${item.alert}`}
+            className="alert-card"
+            style={{
+              background: s.background,
+              borderLeft: `4px solid ${s.iconColor}`,
+              padding: '0.5rem 0.75rem',
+              marginBottom: '0.5rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <span aria-hidden="true" data-icon={s.icon} style={{ color: s.iconColor }}>{ALERT_CARD_ICON[s.icon]}</span>
+            <span>
+              {alertFullName(item.alert)} Request ID: <a href={item.href}>{item.requestId}</a>
+            </span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 // ST-012 (FR-MPA-04): Payment Request Detail. Tabs: Request Information (default), Emails, History.
 // The Notes tab is out of scope.
 export type DetailTab = 'info' | 'emails' | 'history';

@@ -27,7 +27,7 @@ import { ContactStore,validateContact, validateRecipientContact } from './contac
 import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters } from './contactStore';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_FILTER_GRID } from './contactStore';
 import { GroupRecordPage } from './GroupRecordPage';
-import { grantProgramHref, portfolioHref, programOfficeHref } from './RecordLinks';
+import { grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref } from './RecordLinks';
 import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
 import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled } from './featureFlags';
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
@@ -42,9 +42,10 @@ import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, QUEUE_SORT_KEY
 import type { QueueFilters, QueueSortKey } from './PaymentRequestsQueue';
 import { LOAD_MORE_STEP, Pager, defaultPageSize, gridPaging, parseLoadMoreShown, parsePage, parsePageSize } from './Pager';
 import { PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
+import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
 import { DECISION_SOURCE_IN_APP, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
 import { extractAddress } from './mpaIntake';
-import { isDecidedRequest, paymentRequestAlertList, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateRejectReason, validateUpdateRequestValues, VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
+import { isDecidedRequest, PMT_REQ_TAGS, paymentRequestAlertList, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateRejectReason, validateUpdateRequestValues, VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
 import type { UpdateRequestValues } from './paymentRequestAlerts';
 import { ApproveConfirmDialog } from './ApproveDialog';
 import { RejectConfirmDialog, RejectReasonDialog } from './RejectDialog';
@@ -393,6 +394,23 @@ function grantFilterOptions(store: ContactStore): Record<string, string[]> {
     ao: values((g) => g.people.AO),
     pipd: values((g) => g.people['PI/PD']),
   };
+}
+
+// AB#ST-015, criterion 1 (FR-GDP-04, BR-MPA-70): the payment request alert cards of a grant. One card per request on the grant
+// that is undecided and Pending, Due Soon or Overdue (its time tag; decided requests carry no tag). The card's Request ID links
+// to the Payment Request Detail (FEATURE_MPA only; the detail route refuses other users). Cards are shown to ALL_USERS.
+const PAYMENT_REQUEST_CARD_TAGS: readonly string[] = [PMT_REQ_TAGS.overdue, PMT_REQ_TAGS.dueSoon, PMT_REQ_TAGS.pending];
+function paymentRequestAlertCardsFor(store: ContactStore, fain: string): PaymentRequestAlertCardItem[] {
+  const cards: PaymentRequestAlertCardItem[] = [];
+  for (const r of store.listAllPaymentRequestQueue()) {
+    // A request can link to more than one grant; fainValues holds each FAIN of the Request ID.
+    const fains = r.fainValues ?? r.fain.split(',').map((f) => f.trim());
+    if (!fains.includes(fain)) continue;
+    const tag = (r.alertTags ?? []).find((t) => PAYMENT_REQUEST_CARD_TAGS.includes(t));
+    if (tag === undefined) continue;
+    cards.push({ alert: tag, requestId: r.requestNumber, href: paymentRequestDetailHref(r.id) });
+  }
+  return cards;
 }
 
 // AB#ST-012, FR-GRID-02: the choices of each Recipients filter.
@@ -1962,6 +1980,9 @@ export function createServer(
             filterNotice: url.searchParams.get('saved') === '1' ? 'saved' : url.searchParams.get('saveError') === '1' ? 'saveError' : undefined,
             // AB#ST-010, AC1: the Alerts column of each grant.
             alertsByGrant: grantAlertsByGrant(store),
+            // AB#ST-015, criterion 1 (FR-GDP-04, ROLE ALL_USERS): payment request alert cards at the top of Grant Detail, shown to every
+            // user who can open Grant Detail. The Request ID link goes to the Payment Request Detail, which keeps its FEATURE_MPA check.
+            paymentRequestAlerts: paymentRequestAlertCardsFor(store, selected.fain),
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));
