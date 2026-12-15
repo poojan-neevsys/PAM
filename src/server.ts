@@ -31,6 +31,7 @@ import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_
 import { GroupRecordPage } from './GroupRecordPage';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from './GrantDetailRightRail';
 import type { GrantRailData } from './GrantDetailRightRail';
+import { paaRowsFor } from './postAwardAmendments';
 import { SentEmailView } from './SentEmailView';
 import { grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref } from './RecordLinks';
 import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
@@ -2040,6 +2041,9 @@ export function createServer(
             // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the grant; the "All" toggle (?ffr=all) adds the past ones.
             ffrShowAll: url.searchParams.get('ffr') === 'all',
             ffrReports: store.listFfrReports(selected.id, url.searchParams.get('ffr') === 'all'),
+            // AB#ST-019, criteria 1-2 (FR-GDP-08): the PAAs of the grant, open ones first; the toggle (?paa=all) adds the completed ones.
+            paaShowAll: url.searchParams.get('paa') === 'all',
+            paa: paaRowsFor(store.listPostAwardAmendments(selected.id), url.searchParams.get('paa') === 'all', new Date()),
           })
         );
         return send(200, htmlPage('Grant Detail', page, '/grants'));
