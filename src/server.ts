@@ -43,7 +43,7 @@ import { LOAD_MORE_STEP, Pager, defaultPageSize, gridPaging, parseLoadMoreShown,
 import { PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
 import { DECISION_SOURCE_IN_APP, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
 import { extractAddress } from './mpaIntake';
-import { isDecidedRequest, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateRejectReason, validateUpdateRequestValues, VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
+import { isDecidedRequest, paymentRequestAlertList, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateRejectReason, validateUpdateRequestValues, VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
 import type { UpdateRequestValues } from './paymentRequestAlerts';
 import { ApproveConfirmDialog } from './ApproveDialog';
 import { RejectConfirmDialog, RejectReasonDialog } from './RejectDialog';
@@ -660,6 +660,18 @@ export function createServer(
         const sort = (keys as string[]).includes(col) ? (col as HomeSortKey) : 'projectPeriodEnd';
         const dir = d === 'desc' ? 'desc' : 'asc';
         const all = store.listAssignedGrants(user.email);
+        // AB#ST-002, criterion 2 (FR-HOME-02): My Assigned Payment Requests is for the payment approval group (FEATURE_MPA) only.
+        const inPaymentGroup = currentGroups(req).has('FEATURE_MPA');
+        // PERM-01: only FEATURE_MPA members receive payment-request data.
+        const paymentRequests = inPaymentGroup ? store.listAssignedPaymentRequests(user.email) : [];
+        // AB#ST-004, criterion 3 (FR-HOME-04): a Payment Requests sub-count filters the grants that have that payment request
+        // alert (PmtReq tag) on their FAIN, so the grid filter also matches those tags by FAIN.
+        const prTagsByFain = new Map<string, Set<string>>();
+        for (const r of paymentRequests) {
+          const tags = prTagsByFain.get(r.fain) ?? new Set<string>();
+          for (const t of paymentRequestAlertList(r)) tags.add(t);
+          prTagsByFain.set(r.fain, tags);
+        }
         const sortValue = (g: (typeof all)[number]): string => (sort === 'alerts' ? g.alerts.join(', ') : g[sort]);
         const kw = filters.q.toLowerCase();
         const grants = all
@@ -673,7 +685,7 @@ export function createServer(
             (filters.budgetEnd === '' || g.budgetPeriodEnd === filters.budgetEnd) &&
             (filters.projectEnd === '' || g.projectPeriodEnd === filters.projectEnd) &&
             (filters.noteTag === '' || g.noteTags.includes(filters.noteTag)) &&
-            (filters.alert === '' || g.alerts.includes(filters.alert)))
+            (filters.alert === '' || g.alerts.includes(filters.alert) || (prTagsByFain.get(g.fain)?.has(filters.alert) ?? false)))
           // Each column sorts by the value it displays (dates are ISO yyyy-mm-dd); FAIN breaks ties.
           .sort((a, b) => (sortValue(a).localeCompare(sortValue(b)) || a.fain.localeCompare(b.fain)) * (dir === 'desc' ? -1 : 1));
         if (url.pathname === '/home/export') {
@@ -699,14 +711,11 @@ export function createServer(
           sendWorkbook(res, 'My Assigned Grants', table);
           return;
         }
-        // AB#ST-002, criterion 2 (FR-HOME-02): My Assigned Payment Requests is for the payment approval group (FEATURE_MPA) only.
-        const inPaymentGroup = currentGroups(req).has('FEATURE_MPA');
         const page = renderToStaticMarkup(
           createElement(HomePage, {
             assignedCount: all.length,
-            // PERM-01: only FEATURE_MPA members receive payment-request data.
             showPaymentRequests: inPaymentGroup,
-            paymentRequests: inPaymentGroup ? store.listAssignedPaymentRequests(user.email) : [],
+            paymentRequests,
             noted: /^\d{1,6}$/.test(url.searchParams.get('noted') ?? '') ? Number(url.searchParams.get('noted')) : undefined,
             noteError: url.searchParams.get('noteError') === '1' ? 'Select at least one grant and enter a note of up to 2000 characters.' : undefined,
             allGrants: all, grants, filters, sort, dir, showNav: false, // homeShell already renders the top nav

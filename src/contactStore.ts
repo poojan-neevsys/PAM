@@ -301,6 +301,8 @@ export interface AssignedGrantRow {
   programOffice: string;
   gmo: string;
   alerts: string[];
+  // AB#ST-004, BR-MET-05: the earliest start day (yyyy-mm-dd) of each active alert that has one, keyed by alert.
+  alertSince?: Record<string, string>;
   budgetPeriodEnd: string;
   projectPeriodEnd: string;
   noteTags: string[];
@@ -745,6 +747,10 @@ export class ContactStore {
     if (!alcols.some((c) => c.name === 'document_number')) {
       this.db.exec("ALTER TABLE grant_alert ADD COLUMN document_number TEXT NOT NULL DEFAULT ''");
     }
+    // AB#ST-004, BR-MET-05: the day an alert became active (yyyy-mm-dd), for "% over 30 days" on Home; empty when unknown.
+    if (!alcols.some((c) => c.name === 'active_since')) {
+      this.db.exec("ALTER TABLE grant_alert ADD COLUMN active_since TEXT NOT NULL DEFAULT ''");
+    }
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS grant_document_budget (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL, budget_start TEXT NOT NULL DEFAULT '', budget_end TEXT NOT NULL DEFAULT '')"
     );
@@ -1118,14 +1124,24 @@ export class ContactStore {
       )
       .all(email) as unknown as Omit<AssignedGrantRow, 'gmo' | 'alerts' | 'noteTags'>[]).filter((r) => activeGrantIds.has(r.id));
     const gmoStmt = this.db.prepare("SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%' ORDER BY name");
-    const alertStmt = this.db.prepare('SELECT DISTINCT alert_type AS t FROM grant_alert WHERE grant_id = ? AND active = 1 ORDER BY alert_type');
+    const alertStmt = this.db.prepare('SELECT alert_type AS t, active_since AS since FROM grant_alert WHERE grant_id = ? AND active = 1 ORDER BY alert_type');
     const tagStmt = this.db.prepare("SELECT DISTINCT tag AS t FROM grant_note WHERE grant_id = ? AND tag <> '' ORDER BY tag");
-    return rows.map((r) => ({
-      ...r,
-      gmo: (gmoStmt.all(r.id) as unknown as { name: string }[]).map((x) => x.name).join(', '),
-      alerts: (alertStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
-      noteTags: (tagStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
-    }));
+    return rows.map((r) => {
+      const alertRows = alertStmt.all(r.id) as unknown as { t: string; since: string }[];
+      // AB#ST-004, BR-MET-05: the earliest known start day of each alert (alerts without one are left out).
+      const alertSince: Record<string, string> = {};
+      for (const a of alertRows) {
+        const since = String(a.since ?? '').trim().slice(0, 10);
+        if (since !== '' && (alertSince[a.t] === undefined || since < alertSince[a.t])) alertSince[a.t] = since;
+      }
+      return {
+        ...r,
+        gmo: (gmoStmt.all(r.id) as unknown as { name: string }[]).map((x) => x.name).join(', '),
+        alerts: [...new Set(alertRows.map((x) => x.t))],
+        alertSince,
+        noteTags: (tagStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
+      };
+    });
   }
 
   // AB#ST-003, criteria 1-2 (FR-HOME-03, BR-MET-04): Grant Progress tiles for the given grants, from the grant event log in
@@ -1661,12 +1677,22 @@ export class ContactStore {
   }
 
   // Records (or updates) the active alert of the grant with the document number it is on.
+  // AB#ST-004, BR-MET-05: the day the alert became active is recorded (active_since). A new alert starts today; an alert
+  // that is already active keeps its start day; an inactive alert that is set active again starts again today.
   setAlertDocument(grantId: number, alertType: string, documentNumber: string): void {
+    const today = new Date().toISOString().slice(0, 10);
     const row = this.db.prepare('SELECT id FROM grant_alert WHERE grant_id = ? AND alert_type = ? ORDER BY id LIMIT 1').get(grantId, alertType) as unknown as { id: number } | undefined;
     if (row) {
-      this.db.prepare('UPDATE grant_alert SET document_number = ?, active = 1 WHERE id = ?').run(documentNumber.trim(), row.id);
+      // SQLite reads the active and active_since values as they were before this update.
+      this.db
+        .prepare(
+          "UPDATE grant_alert SET document_number = ?, active = 1, active_since = CASE WHEN active = 1 AND active_since <> '' THEN active_since ELSE ? END WHERE id = ?"
+        )
+        .run(documentNumber.trim(), today, row.id);
     } else {
-      this.db.prepare('INSERT INTO grant_alert (grant_id, alert_type, document_number) VALUES (?, ?, ?)').run(grantId, alertType, documentNumber.trim());
+      this.db
+        .prepare('INSERT INTO grant_alert (grant_id, alert_type, document_number, active_since) VALUES (?, ?, ?, ?)')
+        .run(grantId, alertType, documentNumber.trim(), today);
     }
   }
 
