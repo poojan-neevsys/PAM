@@ -3,9 +3,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
-import { ContactsByGrant, matchesGrantKeyword, savedFilterQuery } from './ContactsByGrant';
+import { ContactsByGrant, gridCellText, matchesGrantKeyword, queryFor, savedFilterQuery } from './ContactsByGrant';
 import { SavedFiltersPage } from './SavedFilters';
-import { GRANT_GRID_ID, GRID_PAGE_PATHS, gridColumnKeysFor, gridIdForPath, parseGridColumnKeys, pickerChecked } from './gridColumns';
+import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridColumnKeysFor, gridIdForPath, parseGridColumnKeys, pickerChecked } from './gridColumns';
+import { buildXlsx, dateOrText, exportFileName, readExportMaxRows } from './xlsxExport';
+import type { XlsxCell } from './xlsxExport';
+import { EMPTY_VALUE } from './emptyValue';
+import { recordUserActivity } from './userActivity';
 import { ContactsByRecipient } from './ContactsByRecipient';
 import { ContactsByContact } from './ContactsByContact';
 import { ContactDetail } from './ContactDetail';
@@ -18,8 +22,8 @@ import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
-import type { GrantFilters, GrantRow, GroupRecordKind, RecipientFilters } from './contactStore';
-import { GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS } from './contactStore';
+import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters } from './contactStore';
+import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS } from './contactStore';
 import { GroupRecordPage } from './GroupRecordPage';
 import { grantProgramHref, portfolioHref, programOfficeHref } from './RecordLinks';
 import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
@@ -32,7 +36,7 @@ import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
 import type { HomeFilters, HomeSortKey } from './Home';
-import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, QUEUE_SORT_KEYS, defaultQueueTab, parseQueueTab } from './PaymentRequestsQueue';
+import { PaymentRequestsQueue, QUEUE_SCRIPT, QUEUE_CHANGE_SCRIPT, QUEUE_SORT_KEYS, defaultQueueTab, parseQueueTab, queueExportTable, queueRowsFor, sortQueueRows } from './PaymentRequestsQueue';
 import type { QueueFilters, QueueSortKey } from './PaymentRequestsQueue';
 import { LOAD_MORE_STEP, Pager, defaultPageSize, gridPaging, parseLoadMoreShown, parsePage, parsePageSize } from './Pager';
 import { PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
@@ -162,9 +166,14 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/payment-requests$/,
   /^\/$/,
   /^\/grants$/,
+  // AB#ST-025 (FR-EXP-01): the Excel export of the Grants grid (ALL_USERS, the same grid as /grants).
+  /^\/grants\/export$/,
   /^\/grants\/\d+$/,
   /^\/grants\/\d+\/export$/,
   /^\/recipients$/,
+  // AB#ST-025 (FR-EXP-01): the Excel exports of the Recipients and By Contact grids (ALL_USERS, the same grids as their pages).
+  /^\/recipients\/export$/,
+  /^\/contacts-by-contact\/export$/,
   // AB#ST-003 (FR-GEN-03): Recipient Detail and the FAIN-to-Grant Detail lookup (read-only, PERM-01).
   /^\/recipient-detail$/,
   /^\/grant-detail$/,
@@ -251,6 +260,8 @@ const PAYMENT_REQUEST_DETAIL_PATH = /^\/payment-requests\/(\d+|PA-\d{8}-\d{8})$/
 function allowedGroups(method: string, pathname: string): string[] {
   // PERM-01: Payment Requests belong to FEATURE_MPA, not ALL_USERS.
   if ((method === 'GET' || method === 'HEAD') && pathname === '/payment-requests') return ['FEATURE_MPA'];
+  // AB#ST-025 (FR-EXP-01): the Excel export of the Payment Requests Queue belongs to FEATURE_MPA, like its page.
+  if ((method === 'GET' || method === 'HEAD') && pathname === '/payment-requests/export') return ['FEATURE_MPA'];
   // ST-012: Payment Request Detail belongs to FEATURE_MPA as well.
   if ((method === 'GET' || method === 'HEAD') && PAYMENT_REQUEST_DETAIL_PATH.test(pathname)) return ['FEATURE_MPA'];
   if ((method === 'GET' || method === 'HEAD') && ALL_USERS_PAGES.some((p) => p.test(pathname))) {
@@ -400,6 +411,71 @@ function defaultSavedFilterLocation(store: ContactStore, req: http.IncomingMessa
   const defaultFilter = store.defaultSavedFilter(user.email);
   if (defaultFilter === undefined) return undefined;
   return `${url.pathname}${savedFilterQuery(defaultFilter.filters)}`;
+}
+
+// AB#ST-025, criteria 1-3 (FR-EXP-01): the .xlsx attachment of a grid export, named [Grid name]_YYYY-MM-DD.xlsx.
+function sendWorkbook(res: http.ServerResponse, gridName: string, rows: XlsxCell[][], now: Date = new Date()): void {
+  const file = buildXlsx(gridName, rows, now);
+  res.writeHead(200, {
+    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'Content-Disposition': `attachment; filename="${exportFileName(gridName, now.toISOString().slice(0, 10))}"`,
+    'Content-Length': String(file.length),
+  });
+  res.end(file);
+}
+
+// AB#ST-025, criterion 4 (pam.export.maxRows): the message shown instead of a file when more rows match than the limit.
+function exportTooLargePage(maxRows: number, backHref: string): string {
+  return htmlPage(
+    'Export not available',
+    `<main><h1>Export not available</h1><p role="alert">This export has more than ${maxRows} rows. Narrow the filters and export again.</p>` +
+      `<p><a href="${escHtml(backHref)}">Back</a></p></main>`,
+    backHref.split('?')[0]
+  );
+}
+
+// AB#ST-025, criterion 1: an empty value of a grid export shows the en dash, as on the screen.
+function textOrDash(value: string | undefined): string {
+  return (value ?? '').trim() === '' ? EMPTY_VALUE : (value ?? '');
+}
+
+// AB#ST-010, FR-GEN-09 / AB#ST-025, criterion 1: the record pages whose Related Grants can be exported (page path -> record kind).
+const RECORD_KINDS = new Map<string, GroupRecordKind>([
+  ['grant-programs', 'grantProgram'],
+  ['program-offices', 'programOffice'],
+  ['portfolios', 'portfolio'],
+]);
+
+// AB#ST-012, FR-GRID-02: the Recipients filters of a request (repeated parameters, see multiParam).
+function recipientFiltersFrom(p: URLSearchParams): RecipientFilters {
+  return {
+    recipient: multiParam(p, 'recipient'),
+    portfolio: multiParam(p, 'portfolio'),
+    region: multiParam(p, 'region'),
+    grantProgram: multiParam(p, 'grantProgram'),
+    programOffice: multiParam(p, 'programOffice'),
+    // AB#ST-012, FR-GRID-02: State/Territory and Business Type multi-selects.
+    recipientState: multiParam(p, 'recipientState'),
+    businessType: multiParam(p, 'businessType'),
+  };
+}
+
+// The By Contact filters and scope of a request (the same rules as the grid).
+function contactFiltersFrom(p: URLSearchParams): { filters: ContactFilters; scope: 'active' | 'all' } {
+  const q = (k: string) => (p.get(k) ?? '').slice(0, 100);
+  return {
+    filters: {
+      portfolio: q('portfolio'),
+      region: q('region'),
+      grantProgram: q('grantProgram'),
+      programOffice: q('programOffice'),
+      contactType: q('contactType'),
+      recipient: q('recipient'),
+      organization: q('organization'),
+      source: q('source'),
+    },
+    scope: p.get('scope') === 'all' ? 'all' : 'active',
+  };
 }
 
 export function createServer(
@@ -576,15 +652,27 @@ export function createServer(
           // Each column sorts by the value it displays (dates are ISO yyyy-mm-dd); FAIN breaks ties.
           .sort((a, b) => (sortValue(a).localeCompare(sortValue(b)) || a.fain.localeCompare(b.fain)) * (dir === 'desc' ? -1 : 1));
         if (url.pathname === '/home/export') {
-          const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
-          const lines = [['FAIN', 'Alerts', 'Recipient', 'Grant Program', 'Program Office', 'GMM/MGM', 'Budget Period End Date', 'Project Period End Date'].map(cell).join(',')];
-          for (const g of grants) {
-            lines.push([g.fain, g.alerts.join('; '), g.recipient, g.grantProgram, g.programOffice, g.gmo, g.budgetPeriodEnd, g.projectPeriodEnd].map(cell).join(','));
-          }
-          return send(200, lines.join('\r\n') + '\r\n', {
-            'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Disposition': 'attachment; filename="assigned-grants.csv"',
-          });
+          // AB#ST-025, criterion 4 (pam.export.maxRows): a result over the limit is not exported; the user is asked to narrow it.
+          const maxRows = readExportMaxRows();
+          if (grants.length > maxRows) return send(422, exportTooLargePage(maxRows, '/home'));
+          // AB#ST-025, criterion 6 (FR-MGT-05): every export is recorded as a user activity event.
+          recordUserActivity(store.path, 'export', `Home: ${grants.length} assigned grants (Excel)`, user.email);
+          // AB#ST-025, criteria 1-2: the columns of the grid, with the budget and project end dates as dates.
+          const table: XlsxCell[][] = [
+            ['FAIN', 'Alerts', 'Recipient', 'Grant Program', 'Program Office', 'GMM/MGM', 'Budget Period End Date', 'Project Period End Date'],
+            ...grants.map((g) => [
+              g.fain,
+              g.alerts.join('; '),
+              g.recipient,
+              g.grantProgram,
+              g.programOffice,
+              g.gmo,
+              dateOrText(g.budgetPeriodEnd),
+              dateOrText(g.projectPeriodEnd),
+            ]),
+          ];
+          sendWorkbook(res, 'My Assigned Grants', table);
+          return;
         }
         const page = renderToStaticMarkup(
           createElement(HomePage, {
@@ -601,6 +689,32 @@ export function createServer(
           })
         );
         return send(200, homeShell('Home', page, `<script>${HOME_SCRIPT}</script>`));
+      }
+
+      // AB#ST-025, criteria 1-4, 6 (FR-EXP-01): the Payment Requests Queue exported to .xlsx. The rows are those of the tab
+      // after the filters, in the order the screen shows them; the columns are the screen's columns.
+      if (req.method === 'GET' && url.pathname === '/payment-requests/export') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const qs = (k: string) => url.searchParams.getAll(k).map((v) => v.slice(0, 100)).filter((v) => v.trim() !== '').slice(0, 100);
+        const filters: QueueFilters = {
+          portfolio: qs('portfolio'), region: qs('region'), grantProgram: qs('grantProgram'), programOffice: qs('programOffice'),
+          recipient: qs('recipient'), gsModule: qs('gsModule'), gms: qs('gms'), gmo: qs('gmo'), alert: qs('alert'),
+          decision: qs('decision'), decisionBy: qs('decisionBy'), decisionOn: qs('decisionOn'),
+        };
+        const nowMs = Date.now();
+        const allRows = store.listPaymentRequestQueue(user.email);
+        const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(allRows, filters, nowMs);
+        const [orderCol, orderDir] = (url.searchParams.get('order') ?? '').split(':');
+        const sort = (QUEUE_SORT_KEYS as readonly string[]).includes(orderCol) ? (orderCol as QueueSortKey) : undefined;
+        const matching = sortQueueRows(queueRowsFor(allRows, tab, filters, nowMs), sort, orderDir === 'desc' ? 'desc' : 'asc');
+        // AB#ST-025, criterion 4 (pam.export.maxRows): a result over the limit is not exported; the user is asked to narrow it.
+        const maxRows = readExportMaxRows();
+        if (matching.length > maxRows) return send(422, exportTooLargePage(maxRows, `/payment-requests?tab=${tab}`));
+        // AB#ST-025, criterion 6 (FR-MGT-05): every export is recorded as a user activity event.
+        recordUserActivity(store.path, 'export', `Payment Requests Queue: ${matching.length} rows (Excel)`, user.email);
+        sendWorkbook(res, 'Payment Requests Queue', queueExportTable(matching, tab === 'archive'));
+        return;
       }
 
       // ST-010 (FR-MPA-03): Payment Requests Queue ("See All"); ?id= shows a single request.
@@ -1679,6 +1793,46 @@ export function createServer(
         return send(303, '', { Location: `${path}${qs ? `?${qs}` : ''}` });
       }
 
+      // AB#ST-025, criteria 1-3 (FR-EXP-01): the Grants grid exported to .xlsx. The rows are those the grid shows for its search
+      // and filters (every page, not only the page on screen), with the columns currently shown, their headers and values.
+      if (req.method === 'GET' && url.pathname === '/grants/export') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const { filters, keyword } = grantFiltersFrom(url.searchParams);
+        // AB#ST-025, criterion 1 (FR-GRID-07, FR-GEN-09): a record page (Grant Program, Program Office, Portfolio) exports its
+        // Related Grants (record and value); the By Grant view and Grant Detail export every grant that matches.
+        const recordParam = url.searchParams.get('record') ?? '';
+        const recordKind = RECORD_KINDS.get(recordParam);
+        const recordValue = (url.searchParams.get('value') ?? '').slice(0, 200);
+        const members =
+          recordKind !== undefined && recordValue !== ''
+            ? new Set(store.groupRecordGrants(recordKind, recordValue).map((m) => m.id))
+            : undefined;
+        const rows = store
+          .listGrants(filters)
+          .filter((g) => matchesGrantKeyword(g, keyword) && (members === undefined || members.has(g.id)));
+        // AB#ST-025, criterion 4 (pam.export.maxRows): a larger result is not exported; the user is asked to narrow the filters.
+        const maxRows = readExportMaxRows();
+        if (rows.length > maxRows) {
+          const back = members !== undefined
+            ? `/${recordParam}${queryFor(filters, undefined, { value: recordValue }, keyword)}`
+            : `/grants${queryFor(filters, undefined, {}, keyword)}`;
+          return send(422, exportTooLargePage(maxRows, back));
+        }
+        // The columns shown are the ones saved for this grid (the record page has its own grid id).
+        const gridId = members !== undefined ? gridIdForPath(`/${recordParam}`) : GRANT_GRID_ID;
+        const { columns, portfolios } = gridColumnProps(store, req, url, gridId);
+        const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
+        const table: XlsxCell[][] = [
+          ['FAIN', ...shown.map((c) => c.label)],
+          ...rows.map((g) => [g.fain, ...shown.map((c) => gridCellText(g, c.key, portfolios))]),
+        ];
+        // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
+        recordUserActivity(store.path, 'export', `Grants grid: ${rows.length} rows (Excel)`, user.email);
+        sendWorkbook(res, 'Grants', table);
+        return;
+      }
+
       // ST-018 AC1: Grant Detail (read-only) is the By Grant view with the grant selected.
       const grantDetail = /^\/grants\/(\d+)$/.exec(url.pathname);
       if (req.method === 'GET' && grantDetail) {
@@ -1798,19 +1952,31 @@ export function createServer(
         return send(200, htmlPage(title, page, '/grants'));
       }
 
+      // AB#ST-025, criteria 1-4, 6 (FR-EXP-01): the Recipients grid exported to .xlsx (every recipient that matches the filters).
+      if (req.method === 'GET' && url.pathname === '/recipients/export') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const recipients = store.listRecipients(recipientFiltersFrom(url.searchParams));
+        const maxRows = readExportMaxRows();
+        if (recipients.length > maxRows) return send(422, exportTooLargePage(maxRows, '/recipients'));
+        // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
+        recordUserActivity(store.path, 'export', `Recipients grid: ${recipients.length} rows (Excel)`, user.email);
+        const table: XlsxCell[][] = [
+          ['Recipient', 'Active Grants', ...GRANT_ROLES],
+          ...recipients.map((r) => [
+            r.name,
+            r.activeGrants,
+            ...GRANT_ROLES.map((role) => (r.people[role].length === 0 ? EMPTY_VALUE : r.people[role].join(', '))),
+          ]),
+        ];
+        sendWorkbook(res, 'Recipients', table);
+        return;
+      }
+
       // ST-003: read-only By Recipient view and Assignments panel.
       if (req.method === 'GET' && url.pathname === '/recipients') {
         // AB#ST-012, FR-GRID-02: each Recipients filter takes repeated parameters (OR within a filter, AND across filters).
-        const filters: RecipientFilters = {
-          recipient: multiParam(url.searchParams, 'recipient'),
-          portfolio: multiParam(url.searchParams, 'portfolio'),
-          region: multiParam(url.searchParams, 'region'),
-          grantProgram: multiParam(url.searchParams, 'grantProgram'),
-          programOffice: multiParam(url.searchParams, 'programOffice'),
-          // AB#ST-012, FR-GRID-02: State/Territory and Business Type multi-selects.
-          recipientState: multiParam(url.searchParams, 'recipientState'),
-          businessType: multiParam(url.searchParams, 'businessType'),
-        };
+        const filters = recipientFiltersFrom(url.searchParams);
         const recipients = store.listRecipients(filters);
         // AB#ST-013, FR-GRID-03: the recipients grid pages 20 rows at a time by default.
         const paging = gridPaging(url.searchParams, url.pathname, recipients.length, defaultPageSize('other'));
@@ -1861,20 +2027,36 @@ export function createServer(
         return send(303, '', { Location: `/grants/${grant.id}` });
       }
 
+      // AB#ST-025, criteria 1-4, 6 (FR-EXP-01): the By Contact grid exported to .xlsx (every contact that matches the filters and scope).
+      if (req.method === 'GET' && url.pathname === '/contacts-by-contact/export') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const { filters, scope } = contactFiltersFrom(url.searchParams);
+        const rows = store.listContacts(filters, scope).rows;
+        const maxRows = readExportMaxRows();
+        if (rows.length > maxRows) return send(422, exportTooLargePage(maxRows, '/contacts-by-contact'));
+        // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
+        recordUserActivity(store.path, 'export', `Contacts By Contact: ${rows.length} rows (Excel)`, user.email);
+        const table: XlsxCell[][] = [
+          ['Name', 'Phone', 'Email', 'Job Title', 'Contact Type', 'Organization', 'Source', 'Status'],
+          ...rows.map((c) => [
+            textOrDash(c.name),
+            textOrDash(c.phone),
+            textOrDash(c.email),
+            textOrDash(c.jobTitle),
+            textOrDash(c.contactType),
+            textOrDash(c.organization),
+            textOrDash(c.source),
+            textOrDash(c.status),
+          ]),
+        ];
+        sendWorkbook(res, 'Contacts By Contact', table);
+        return;
+      }
+
       // ST-004: read-only By Contact view with statistics.
       if (req.method === 'GET' && url.pathname === '/contacts-by-contact') {
-        const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
-        const filters = {
-          portfolio: q('portfolio'),
-          region: q('region'),
-          grantProgram: q('grantProgram'),
-          programOffice: q('programOffice'),
-          contactType: q('contactType'),
-          recipient: q('recipient'),
-          organization: q('organization'),
-          source: q('source'),
-        };
-        const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'active';
+        const { filters, scope } = contactFiltersFrom(url.searchParams);
         const result = store.listContacts(filters, scope);
         // AB#ST-013, FR-GRID-03: the contacts grid pages 20 rows at a time by default.
         const paging = gridPaging(url.searchParams, url.pathname, result.rows.length, defaultPageSize('other'));
@@ -2430,19 +2612,18 @@ export function createServer(
       if (req.method === 'GET' && exportMatch) {
         const grant = store.getGrant(Number(exportMatch[1]));
         if (!grant) return send(404, 'Not found');
-        // Prefix formula characters to avoid spreadsheet injection.
-        const cell = (v: string) => {
-          const t = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
-          return `"${t.replace(/"/g, '""')}"`;
-        };
-        const lines = [['Role', 'Name', 'Phone', 'Email', 'Start Date', 'End Date'].map(cell).join(',')];
-        for (const a of store.listAssignments(grant.id)) {
-          lines.push([a.role, a.name, a.phone, a.email, a.startDate, a.endDate].map(cell).join(','));
-        }
-        return send(200, lines.join('\r\n') + '\r\n', {
-          'Content-Type': 'text/csv; charset=utf-8',
-          'Content-Disposition': 'attachment; filename="assignments.csv"',
-        });
+        // AB#ST-025, criterion 6 (FR-MGT-05): every export is recorded as a user activity event.
+        const exporter = currentUser(req);
+        if (exporter) recordUserActivity(store.path, 'export', `Assignments panel: grant ${grant.id} (Excel)`, exporter.email);
+        // AB#ST-025, criteria 1-2: the Assignments panel's columns; the start and end dates are written as dates.
+        const table: XlsxCell[][] = [
+          ['Role', 'Name', 'Phone', 'Email', 'Start Date', 'End Date'],
+          ...store
+            .listAssignments(grant.id)
+            .map((a) => [a.role, a.name, a.phone, a.email, dateOrText(a.startDate), dateOrText(a.endDate)]),
+        ];
+        sendWorkbook(res, 'Assignments', table);
+        return;
       }
 
       const match = /^\/contacts(?:\/(\d+))?$/.exec(url.pathname);

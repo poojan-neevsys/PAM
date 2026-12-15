@@ -92,6 +92,13 @@ export function ContactsByContact({
 }: ContactsByContactProps) {
   // AB#ST-013, FR-GRID-03: one page of the contact rows (all of them without paging).
   const rows = paging ? result.rows.slice(paging.win.start, paging.win.end) : result.rows;
+  // AB#ST-025, criterion 1 (FR-EXP-01): the export downloads the contacts that match the scope and filters (every page).
+  const exportParams = new URLSearchParams({ scope });
+  for (const f of TEXT_FILTERS) {
+    const v = filters[f.name] ?? '';
+    if (v !== '') exportParams.set(f.name, v);
+  }
+  if (filters.contactType) exportParams.set('contactType', filters.contactType);
   return (
     <main>
       <h1>Contacts - By Contact</h1>
@@ -198,6 +205,17 @@ export function ContactsByContact({
       </aside>
       </div>
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the contacts. */}
+      {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the contacts that match the scope and filters. */}
+      <p>
+        <a
+          id="contacts-export"
+          href={`/contacts-by-contact/export?${exportParams.toString()}`}
+          aria-label="Export contacts to Excel"
+          title="Export to Excel"
+        >
+          <span aria-hidden="true">&#x2B07;</span> Export
+        </a>
+      </p>
       {paging && <Pager idPrefix="contacts" label="Contacts pages" total={result.rows.length} {...paging} />}
     </main>
   );

@@ -142,7 +142,8 @@ function roleNames(g: GrantRow, key: string): string[] {
 }
 
 // AB#ST-015, FR-GRID-05: the text of one optional column of a grant row. Columns without a stored value show an en dash.
-function gridCellText(g: GrantRow, key: string, portfolios: Record<number, string>): string {
+// AB#ST-025, criterion 1: exported by the Excel export (same values as the screen).
+export function gridCellText(g: GrantRow, key: string, portfolios: Record<number, string>): string {
   if ((GRANT_ROLES as readonly string[]).includes(key)) {
     // AB#ST-008, criterion 1: no contact in this role shows an en dash.
     // AB#ST-017, criteria 2-3: names are comma-separated and alphabetical; the first names only (see "show more").
@@ -553,6 +554,17 @@ export function ContactsByGrant({
       )}
       {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid. */}
       <GridColumnsPicker query={query} checked={columnPicker?.checked} error={columnPicker?.error} />
+      {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the rows that match the search and filters (every page). */}
+      <p>
+        <a
+          id="grid-export"
+          href={`/grants/export${queryFor(filters, undefined, {}, keyword)}`}
+          aria-label="Export grants to Excel"
+          title="Export to Excel"
+        >
+          <span aria-hidden="true">&#x2B07;</span> Export
+        </a>
+      </p>
       {selected && (
         <AssignmentsPanel
           selected={selected}

@@ -199,6 +199,17 @@ export function ContactsByRecipient({
       </table>
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the recipients. */}
       {paging && <Pager idPrefix="recipients" label="Recipients pages" total={recipients.length} {...paging} />}
+      {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the recipients that match the filters (every page). */}
+      <p>
+        <a
+          id="recipients-export"
+          href={`/recipients/export${queryFor(filters, [])}`}
+          aria-label="Export recipients to Excel"
+          title="Export to Excel"
+        >
+          <span aria-hidden="true">&#x2B07;</span> Export
+        </a>
+      </p>
       {selected !== undefined && (
         <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
           <h2 id="assignments-title">Assignments - {selected}</h2>
