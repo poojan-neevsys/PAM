@@ -18,7 +18,7 @@ export function htmlPage(title: string, body: string, current: string, extraBody
       `<a href="${n.href}"${n.href === current ? ' aria-current="page" class="active"' : ''}>${n.label}</a>`
   ).join('');
   const header = `<header class="topbar"><a class="brand" href="/">PAM</a>${navContextSource() ? topNav(current) : ''}</header>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${freshnessLine()}${body}</div></div>${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${freshnessLine()}${body}</div></div>${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // AB#ST-002, criterion 1 (FR-GEN-02): the top navigation shown on every page, in this order: Home (menu: Home and,
@@ -99,6 +99,49 @@ export function setDataFreshnessSource(source: () => string): void {
 function freshnessLine(): string {
   const text = freshnessSource();
   return text === '' ? '' : `<p class="data-freshness">${esc(text)}</p>`;
+}
+
+// AB#ST-003, criterion 1 (NFR-SEC-03): a signed-in user who is inactive for 15 minutes is signed out. The sign-out happens in the
+// browser by opening /sign-out. Assumption: the warning is shown for the last 2 minutes before sign-out (the time is not in the story).
+export const SESSION_IDLE_MS = 15 * 60 * 1000;
+export const SESSION_WARNING_MS = 2 * 60 * 1000;
+
+// AB#ST-003, criterion 2 (NFR-SEC-03): the warning shown before sign-out. It takes focus, so keyboard users reach "Stay signed in".
+// Any activity (mouse, keyboard, touch, scroll) restarts the inactivity timer, also while the warning is shown, and dismisses it.
+// The browser reports activity to the server (POST /session/keep-alive, at most every 10 seconds), so the server-side limit
+// (server.ts, sessionExpired) follows the same idle time. If the server refuses the report, the browser goes to /sign-out.
+const SESSION_TIMEOUT_SCRIPT = `(function(){
+var IDLE=${SESSION_IDLE_MS},WARN=${SESSION_WARNING_MS},PING=10000;
+var box=document.getElementById('session-warning'),count=document.getElementById('session-warning-count'),stay=document.getElementById('session-warning-stay');
+if(!box||!count||!stay)return;
+var last=Date.now(),lastPing=0,dirty=false,showing=false;
+function hide(){showing=false;box.hidden=true;}
+function ping(){fetch('/session/keep-alive',{method:'POST',credentials:'same-origin'}).then(function(r){if(!r.ok)window.location.href='/sign-out';}).catch(function(){});}
+function touch(){last=Date.now();dirty=true;if(showing)hide();}
+['pointerdown','keydown','mousemove','scroll','touchstart'].forEach(function(e){document.addEventListener(e,touch,true);});
+stay.addEventListener('click',touch);
+function fmt(ms){var s=Math.max(0,Math.ceil(ms/1000)),m=Math.floor(s/60),r=s%60;return m+':'+(r<10?'0':'')+r;}
+function tick(){var now=Date.now(),idle=now-last;
+if(idle>=IDLE){window.location.href='/sign-out';return;}
+if(dirty&&now-lastPing>=PING){dirty=false;lastPing=now;ping();}
+if(idle>=IDLE-WARN){if(!showing){showing=true;box.hidden=false;stay.focus();}count.textContent=fmt(IDLE-idle);}
+else if(showing){hide();}}
+setInterval(tick,1000);
+})();`;
+
+// AB#ST-003, criteria 1-2: the warning dialog and its script. Only signed-in pages carry it (the navigation context has a user).
+function sessionTimeoutBlock(): string {
+  if ((navContextSource()?.userName ?? '') === '') return '';
+  return (
+    '<div id="session-warning" role="alertdialog" aria-modal="false" aria-labelledby="session-warning-title" ' +
+    'aria-describedby="session-warning-text" hidden style="position:fixed;top:var(--s3);right:var(--s3);z-index:30;max-width:360px;' +
+    'background:#fff;border:2px solid var(--primary);border-radius:8px;padding:var(--s2);box-shadow:0 2px 8px rgba(0,0,0,.25)">' +
+    '<h2 id="session-warning-title">Your session is about to end</h2>' +
+    '<p id="session-warning-text">You have not used PAM for a while, so you will be signed out in ' +
+    '<span id="session-warning-count">2:00</span>. Select Stay signed in to keep working.</p>' +
+    '<button type="button" id="session-warning-stay">Stay signed in</button></div>' +
+    `<script>${SESSION_TIMEOUT_SCRIPT}</script>`
+  );
 }
 
 interface NavItem {
@@ -212,12 +255,12 @@ export function topNav(fallbackPath: string): string {
 
 // Home dashboard shell: top navigation bar only (no sidebar).
 export function homeShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${freshnessLine()}${body}</div>${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${freshnessLine()}${body}</div>${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // Contacts shell (matches 12_Contacts_By_Recipient.png): dark top navigation bar, no sidebar.
 export function contactsShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${freshnessLine()}${body}</div>${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${freshnessLine()}${body}</div>${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 export const PAM_CSS = `

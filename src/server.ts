@@ -84,7 +84,7 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, ADMINISTRATOR_GROUP, COMBINED_METRICS_GROUPS, FEATURE_MPA_ROUTING_GROUP, OGM_TECH_GROUP, PAM_CSS, PAYMENT_REVIEW_INBOX_VIEW_GROUPS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
+import { htmlPage, homeShell, contactsShell, ADMINISTRATOR_GROUP, COMBINED_METRICS_GROUPS, FEATURE_MPA_ROUTING_GROUP, OGM_TECH_GROUP, PAM_CSS, PAYMENT_REVIEW_INBOX_VIEW_GROUPS, SESSION_IDLE_MS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT } from './Home';
@@ -219,6 +219,32 @@ function currentGroups(req: http.IncomingMessage): Set<string> {
   return requestAccess.get(req)?.groups ?? new Set<string>();
 }
 
+// AB#ST-003, criteria 1-2 (NFR-SEC-03): the server ends an idle session as well, so the limit holds when the browser script does
+// not run. The time of each signed-in user's last request (or browser keep-alive) is kept here. A request after SESSION_IDLE_MS
+// without activity is refused until the user signs in again (/sign-in starts a new session). Assumption: sessions are tracked per
+// user (the trusted identity), not per browser, and are kept in memory (a restart starts them again).
+const sessionLastSeen = new Map<string, number>();
+const sessionKey = (email: string) => email.trim().toLowerCase();
+
+// Returns true when the session has been idle for SESSION_IDLE_MS. Otherwise this request counts as activity.
+// An expired session stays expired until /sign-in, so it cannot be revived by a later request.
+function sessionExpired(email: string, now: number = Date.now()): boolean {
+  const key = sessionKey(email);
+  const last = sessionLastSeen.get(key);
+  if (last === undefined) {
+    sessionLastSeen.set(key, now);
+    return false;
+  }
+  if (now - last >= SESSION_IDLE_MS) return true;
+  sessionLastSeen.set(key, now);
+  return false;
+}
+
+// AB#ST-003, criterion 1: a successful sign-in starts a new session.
+function startSession(email: string, now: number = Date.now()): void {
+  sessionLastSeen.set(sessionKey(email), now);
+}
+
 // AB#ST-002, criteria 1-4: the top navigation needs the signed-in user, the groups and the request path of the request
 // being served. AsyncLocalStorage holds them per request, so the shared page shells (layout.ts) need no extra arguments.
 const navContextStorage = new AsyncLocalStorage<NavContext>();
@@ -311,6 +337,8 @@ function hasActivePamAccount(req: http.IncomingMessage): boolean {
 // Unlike the admin pages (USER_ADMIN_GROUPS, which also admits USER_MANAGEMENT), these POSTs check this list alone.
 const ACTION_ADMIN_GROUPS: string[] = [ADMINISTRATOR_GROUP];
 const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> = [
+  // AB#ST-003, criteria 1-2 (NFR-SEC-03): the browser reports activity so the server idle limit follows the warning (see sessionExpired).
+  { method: 'POST', path: /^\/session\/keep-alive$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/home\/note$/, groups: ['ALL_USERS'] },
   { method: 'GET', path: /^\/send-email$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/send-email$/, groups: ['ALL_USERS'] },
@@ -869,6 +897,8 @@ export function createServer(
           return send(403, noAccessPage(readSupportMailbox()));
         }
         recordSignInEvent(store.path, 'sign_in', 'success', user.email);
+        // AB#ST-003, criterion 1: a new sign-in starts a new idle session.
+        startSession(user.email);
         return send(303, '', { Location: next });
       }
 
@@ -897,6 +927,12 @@ export function createServer(
         const groups = currentGroups(req);
         // ST-001 AC2: a signed-in user without an active PAM account gets the "no access" page.
         if (!hasActivePamAccount(req)) return send(403, noAccessPage(readSupportMailbox()));
+        // AB#ST-003, criteria 1-2 (NFR-SEC-03): a session idle for 15 minutes ends here. A page request goes to /sign-out (which
+        // records the sign-out); any other request is refused. This check does not depend on the browser script.
+        if (sessionExpired(user.email)) {
+          if (req.method === 'GET' || req.method === 'HEAD') return send(302, '', { Location: '/sign-out' });
+          return send(401, 'Your session has ended. Sign in again.');
+        }
         const allowed = allowedGroups(req.method ?? 'GET', url.pathname, url.search);
         // AB#ST-002, criterion 2 (NFR-SEC-02): ALL_USERS in a policy admits every active signed-in user, whatever their groups.
         // Any other entry needs that group.
@@ -906,6 +942,12 @@ export function createServer(
         if (req.method === 'GET' && !url.pathname.endsWith('/export')) {
           recordUserActivity(store.path, isRecordPagePath(url.pathname) ? 'record_visit' : 'page_visit', url.pathname, user.email);
         }
+      }
+
+      // AB#ST-003, criteria 1-2 (NFR-SEC-03): the browser's activity report. The gate above has already counted it as activity.
+      if (req.method === 'POST' && url.pathname === '/session/keep-alive') {
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        return send(204, '');
       }
 
       // AB#ST-013 (FR-ADM-01): User Administration (ADMINISTRATORS, see allowedGroups and ACTION_POLICY). Every change is recorded
