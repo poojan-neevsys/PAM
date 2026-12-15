@@ -1,5 +1,7 @@
 import http from 'node:http';
+import https from 'node:https';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { TLS_MIN_VERSION, fipsModeError, isForwardedHttps, platformTerminatesTls, readTlsFiles, transportConfigError } from './transportSecurity';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage } from './ContactsPage';
@@ -3826,11 +3828,27 @@ export function createServer(
       return send(500, 'Something went wrong.');
     }
   };
-  return http.createServer((req, res) => {
+  const handler: http.RequestListener = (req, res) => {
     // AB#ST-013, criteria 2-4: the access of this request is resolved before any check or page reads it.
     requestAccess.set(req, resolveAccess(req, store.path));
     return navContextStorage.run(navContextFor(req), () => onRequest(req, res));
-  });
+  };
+  // AB#ST-004, criterion 1: with certificate files configured (PAM_TLS_CERT_PATH, PAM_TLS_KEY_PATH), PAM serves HTTPS only,
+  // with TLS 1.2 or higher. Without them PAM serves plain HTTP, which the start-up check allows only behind platform TLS.
+  const tls = readTlsFiles(process.env);
+  if (tls) return https.createServer({ cert: tls.cert, key: tls.key, minVersion: TLS_MIN_VERSION }, handler);
+  // AB#ST-004, criterion 1: behind platform TLS the plain listener refuses any request the platform did not receive over HTTPS.
+  if (platformTerminatesTls(process.env)) {
+    return http.createServer((req, res) => {
+      if (!isForwardedHttps(req.headers)) {
+        res.writeHead(421, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('HTTPS is required.');
+        return;
+      }
+      handler(req, res);
+    });
+  }
+  return http.createServer(handler);
 }
 
 if (require.main === module) {
@@ -3846,6 +3864,13 @@ if (require.main === module) {
   const mailboxProblem = supportMailboxError(readSupportMailbox());
   if (mailboxProblem) {
     console.error(mailboxProblem);
+    process.exit(1);
+  }
+  // AB#ST-004, criteria 1 and 3: PAM serves HTTPS (TLS 1.2 or higher) or runs behind platform TLS, and FIPS mode is enabled
+  // when PAM_FIPS_MODE=true. PAM does not start otherwise.
+  const transportProblem = transportConfigError(process.env) ?? fipsModeError(process.env);
+  if (transportProblem) {
+    console.error(transportProblem);
     process.exit(1);
   }
   const dbPath = process.env.PAM_DB_PATH ?? 'pam.db';
