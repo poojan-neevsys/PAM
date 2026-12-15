@@ -142,6 +142,9 @@ export function ensureSettingsSchema(db: DatabaseSync): void {
 
 // AB#ST-014, criteria 1-2: checks every submitted value, then stores all of them and writes an audit row for each value that
 // changed. Returns the messages by setting key (empty when saved). Nothing is stored when any value is refused.
+// AB#ST-027, criterion 2 (PERM-24): the audit rows are inserted in the same transaction as the saved values, with the actor
+// (the signed-in administrator's email, passed by the route). They are committed before this function returns, so a change
+// that is saved is always audited, and a failed write rolls back both the value and its audit row.
 export function saveSettings(
   dbPath: string,
   submitted: Record<string, string>,

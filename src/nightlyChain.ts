@@ -376,6 +376,35 @@ export async function rerunNightlyJob(dbPath: string, code: string, clock: () =>
   return runExclusive(dbPath, code, () => runStepAndLog(dbPath, step, clock));
 }
 
+// AB#ST-027, criterion 2 (PERM-24): the audit table of admin re-runs (who re-ran which job, when, and whether it succeeded).
+export function ensureJobRerunAuditSchema(db: DatabaseSync): void {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS PAM_JOB_RERUN_AUDIT (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_code TEXT NOT NULL,
+  success INTEGER NOT NULL CHECK (success IN (0, 1)),
+  rerun_by TEXT NOT NULL,
+  rerun_at TEXT NOT NULL
+);
+`);
+}
+
+// AB#ST-027, criterion 2 (PERM-24): writes one audit row for a completed re-run, with the signed-in administrator's email.
+export function auditJobRerun(dbPath: string, code: string, actor: string, success: boolean, at: Date): void {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureJobRerunAuditSchema(db);
+    db.prepare('INSERT INTO PAM_JOB_RERUN_AUDIT (job_code, success, rerun_by, rerun_at) VALUES (?, ?, ?, ?)').run(
+      code,
+      success ? 1 : 0,
+      actor,
+      at.toISOString()
+    );
+  } finally {
+    db.close();
+  }
+}
+
 export interface JobLastRun {
   startedAt: string;
   endedAt: string;
