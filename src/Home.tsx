@@ -8,6 +8,7 @@ import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { LOAD_MORE_STEP, LoadMore, pageRangeLabel } from './Pager';
 import { readQuickLinks } from './quickLinks';
+import type { MyPamActivityRow } from './userActivity';
 
 export type HomeSortKey =
   | 'fain' | 'alerts' | 'recipient' | 'portfolio' | 'grantProgram' | 'programOffice' | 'gmo' | 'budgetPeriodEnd' | 'projectPeriodEnd';
@@ -51,6 +52,8 @@ export interface HomeProps {
   showPaymentRequests?: boolean;
   // AB#ST-003, criterion 1 (FR-HOME-03, BR-MET-04): the four Grant Progress tile counts for the user's grants.
   grantProgress?: GrantProgressCounts;
+  // AB#ST-007, criterion 1 (FR-HOME-07): the user's own recent PAM actions, newest first, each with a link to its record.
+  myActivity?: MyPamActivityRow[];
 }
 
 // AB#ST-003, criterion 1: the four Grant Progress tiles in their 2x2 order.
@@ -186,6 +189,7 @@ export function HomePage({
   // AB#ST-005, AC1: My Assigned Grants is sorted by FAIN by default.
   sort = 'fain', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
   showPaymentRequests = true, grantProgress = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 },
+  myActivity = [],
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#ST-005, AC4: a UEI tile reads pam.metrics.trendDays.uei (80 days by default); every other tile uses 30 days.
   const tileTrendDays = (item: string): number => trendDaysFor(/\bUEI\b/i.test(item) ? 'uei' : 'default');
@@ -445,6 +449,21 @@ export function HomePage({
                 <li key={l.label}><a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a></li>
               ))}
             </ul>
+          </section>
+          {/* AB#ST-007, criterion 1 (FR-HOME-07): My PAM Activity, newest first; each line links to its record. */}
+          <section className="card" aria-labelledby="act-h">
+            <h2 id="act-h">My PAM Activity</h2>
+            {myActivity.length === 0 ? (
+              <p>No recent activity.</p>
+            ) : (
+              <ul>
+                {myActivity.map((a, i) => (
+                  <li key={`${a.href}-${i}`}>
+                    <a href={a.href}>{a.action}: {a.detail}</a> <span>{a.at}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
           {alertCards.map((c) => (
             <section className="card" key={c.title} aria-label={c.title}>
