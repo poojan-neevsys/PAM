@@ -24,7 +24,7 @@ import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
 import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters } from './contactStore';
-import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS } from './contactStore';
+import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_FILTER_GRID } from './contactStore';
 import { GroupRecordPage } from './GroupRecordPage';
 import { grantProgramHref, portfolioHref, programOfficeHref } from './RecordLinks';
 import { demoTablesEmpty, seedDemoData, seedEmailTemplates } from './seed';
@@ -612,18 +612,32 @@ export function createServer(
         } catch {
           return send(400, 'Bad request');
         }
-        if (!/^\/grants\/\d+$/.test(back.pathname)) return send(400, 'Bad request');
+        // AB#ST-019, FR-FLT-01: the Grants grid (By Grant, /grants, or Grant Detail) is the grid these filters belong to.
+        if (!/^\/grants(\/\d+)?$/.test(back.pathname)) return send(400, 'Bad request');
         const params = new URLSearchParams(back.search);
         params.delete('saved');
         params.delete('saveError');
+        params.delete('saveFilter');
         const name = (body.get('name') ?? '').trim();
+        // AB#ST-019, VAL-22 (AC5, AC6): the name is required and at most 100 characters; the dialog stays open with the message.
         if (name === '' || name.length > 100) {
           params.set('saveError', '1');
+          params.set('saveFilter', '1');
+        } else if (store.savedFilterNameTaken(user.email, name, GRANTS_SAVED_FILTER_GRID)) {
+          // AB#ST-019, AC4 (VAL-22): a name the user already has on this grid is refused with its message.
+          params.set('saveError', 'duplicate');
+          params.set('saveFilter', '1');
         } else {
           // AB#ST-024, AC1: a completed save stores the filter in PAM_USER_SAVED_FILTER (via addSavedFilter).
           // AB#ST-031, criterion 3: the optional "make default" box makes the saved filter the user's default.
+          // AB#ST-019, AC1 / AC3: the filter values, the keyword and the selected tab are stored for this user and grid.
           const makeDefault = body.get('makeDefault') === '1';
-          store.addSavedFilter(user.email, name, grantFiltersFrom(new URLSearchParams(back.search)).filters, makeDefault);
+          const current = grantFiltersFrom(new URLSearchParams(back.search));
+          store.addSavedFilter(user.email, name, current.filters, makeDefault, {
+            gridId: GRANTS_SAVED_FILTER_GRID,
+            keyword: current.keyword,
+            tab: back.searchParams.get('tab') ?? '',
+          });
           params.set('saved', '1');
         }
         const qs = params.toString();
@@ -1753,6 +1767,10 @@ export function createServer(
         if (defaulted !== undefined) return send(303, '', { Location: defaulted });
         // AB#ST-012, FR-GRID-02: multi-select filters (see grantFiltersFrom).
         const { filters, keyword } = grantFiltersFrom(url.searchParams);
+        // AB#ST-019, FR-FLT-01 / AC4-AC6: the "Save Filters As…" dialog and its result (saved, or refused with its message).
+        const saveError = url.searchParams.get('saveError');
+        const filterNotice: 'saved' | 'saveError' | 'duplicate' | undefined =
+          saveError === 'duplicate' ? 'duplicate' : saveError === '1' ? 'saveError' : undefined;
         // AB#ST-011, criteria 1-2 (FR-GRID-01): the keyword search narrows the grid's grants.
         const gid = Number(url.searchParams.get('grant'));
         const selected = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
@@ -1773,6 +1791,9 @@ export function createServer(
             ...gridColumnProps(store, req, url),
             // AB#ST-020, criterion 1 (FR-FLT-02): the signed-in user's own saved filters, shown in the "Filters" row.
             savedFilters: savedFiltersFor(store, req),
+            // AB#ST-019, FR-FLT-01: the Save Filters As… dialog (?saveFilter=1, or reopened after a refused save) and its notice.
+            saveOpen: url.searchParams.get('saveFilter') === '1' || filterNotice !== undefined,
+            filterNotice,
             // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
             assignmentsByGrant: store.listAssignmentsByGrant(),
           })

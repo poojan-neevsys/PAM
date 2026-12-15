@@ -520,6 +520,9 @@ const GROUP_RECORD_COLUMNS: Record<GroupRecordKind, string> = {
 // AB#ST-020, FR-FLT-02: the Grants filter fields a saved filter can set.
 const SAVED_FILTER_FIELDS: (keyof GrantFilters)[] = ['portfolio', 'region', 'grantProgram', 'programOffice', 'status', 'gms', 'gmo', 'po', 'pao', 'ao', 'pipd'];
 
+// AB#ST-019, criterion 2: the grid id of the Grants grid's saved filters (PAM_USER_SAVED_FILTER.GRID_ID).
+export const GRANTS_SAVED_FILTER_GRID = 'grants';
+
 // AB#ST-020, criterion 1: the filter values of a stored saved filter (JSON by field name). Unknown fields and blank values
 // are dropped; a value that is not valid JSON sets no filter.
 function parseSavedFilterValues(raw: string): GrantFilters {
@@ -721,6 +724,17 @@ export class ContactStore {
     if (!sfcols.some((c) => c.name === 'IS_DEFAULT')) {
       this.db.exec('ALTER TABLE PAM_USER_SAVED_FILTER ADD COLUMN IS_DEFAULT INTEGER NOT NULL DEFAULT 0');
     }
+    // AB#ST-019, criteria 1-2: each saved filter belongs to one grid (GRID_ID) and keeps the keyword and the selected tab.
+    // Existing rows were all saved from the Grants grid.
+    if (!sfcols.some((c) => c.name === 'GRID_ID')) {
+      this.db.exec(`ALTER TABLE PAM_USER_SAVED_FILTER ADD COLUMN GRID_ID TEXT NOT NULL DEFAULT '${GRANTS_SAVED_FILTER_GRID}'`);
+    }
+    if (!sfcols.some((c) => c.name === 'KEYWORD')) {
+      this.db.exec("ALTER TABLE PAM_USER_SAVED_FILTER ADD COLUMN KEYWORD TEXT NOT NULL DEFAULT ''");
+    }
+    if (!sfcols.some((c) => c.name === 'TAB')) {
+      this.db.exec("ALTER TABLE PAM_USER_SAVED_FILTER ADD COLUMN TAB TEXT NOT NULL DEFAULT ''");
+    }
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
     // only rows marked 'sent' whose log write did not finish are completed now.
     this.flushEmailAudits();
@@ -728,10 +742,11 @@ export class ContactStore {
 
   // AB#ST-020, FR-FLT-02, criterion 1: the saved filters of one user (PAM_USER_SAVED_FILTER), oldest first. Only the
   // user's own filters are read; the query is parameterized.
-  listSavedFilters(userEmail: string): { id: number; name: string; filters: GrantFilters; isDefault: boolean }[] {
+  // AB#ST-019, criterion 2: the filters of one grid only (GRID_ID).
+  listSavedFilters(userEmail: string, gridId: string = GRANTS_SAVED_FILTER_GRID): { id: number; name: string; filters: GrantFilters; isDefault: boolean }[] {
     const rows = this.db
-      .prepare('SELECT ID AS id, NAME AS name, FILTERS AS filters, IS_DEFAULT AS isDefault FROM PAM_USER_SAVED_FILTER WHERE USER_EMAIL = ? ORDER BY ID')
-      .all(userEmail) as unknown as { id: number; name: string; filters: string; isDefault: number }[];
+      .prepare('SELECT ID AS id, NAME AS name, FILTERS AS filters, IS_DEFAULT AS isDefault FROM PAM_USER_SAVED_FILTER WHERE USER_EMAIL = ? AND GRID_ID = ? ORDER BY ID')
+      .all(userEmail, gridId) as unknown as { id: number; name: string; filters: string; isDefault: number }[];
     return rows
       .filter((r) => String(r.name).trim() !== '')
       .map((r) => ({
@@ -778,25 +793,50 @@ export class ContactStore {
     return Number(result.changes) > 0;
   }
 
+  // AB#ST-019, criterion 2 (VAL-22): true when the user already has a saved filter with this name on this grid (the name is
+  // compared as trimmed, case-sensitively). Parameterized.
+  savedFilterNameTaken(userEmail: string, name: string, gridId: string = GRANTS_SAVED_FILTER_GRID): boolean {
+    const row = this.db
+      .prepare('SELECT ID AS id FROM PAM_USER_SAVED_FILTER WHERE USER_EMAIL = ? AND GRID_ID = ? AND NAME = ?')
+      .get(userEmail, gridId, name.trim());
+    return row !== undefined;
+  }
+
   // AB#ST-023, FR-FLT-05 (criteria 1-2): "Save filter" on Grant Detail stores the current filters under a name, as the
   // signed-in user's own filter (PAM_USER_SAVED_FILTER). Only the Grants filter fields with values are kept, as JSON; the
   // name and the JSON are bound parameters. The new filter is not the default unless makeDefault is set (AB#ST-031,
   // criterion 3): then it becomes the only default of the user's filters, in the same transaction as the insert.
   // Returns the new filter's id.
-  addSavedFilter(userEmail: string, name: string, filters: GrantFilters, makeDefault = false): number {
+  // AB#ST-019, criteria 1-2: the grid (gridId), the keyword text and the selected tab are stored with the filter.
+  addSavedFilter(
+    userEmail: string,
+    name: string,
+    filters: GrantFilters,
+    makeDefault = false,
+    view: { gridId?: string; keyword?: string; tab?: string } = {}
+  ): number {
     const values: Partial<Record<keyof GrantFilters, string[]>> = {};
     for (const f of SAVED_FILTER_FIELDS) {
       const v = filterValues(filters[f]);
       if (v.length > 0) values[f] = v;
     }
+    const gridId = view.gridId ?? GRANTS_SAVED_FILTER_GRID;
     const insert = () => this.db
-      .prepare('INSERT INTO PAM_USER_SAVED_FILTER (USER_EMAIL, NAME, FILTERS, IS_DEFAULT, CREATED_AT) VALUES (?, ?, ?, 0, ?)')
-      .run(userEmail, name.trim(), JSON.stringify(values), new Date().toISOString());
+      .prepare('INSERT INTO PAM_USER_SAVED_FILTER (USER_EMAIL, NAME, FILTERS, GRID_ID, KEYWORD, TAB, IS_DEFAULT, CREATED_AT) VALUES (?, ?, ?, ?, ?, ?, 0, ?)')
+      .run(
+        userEmail,
+        name.trim(),
+        JSON.stringify(values),
+        gridId,
+        (view.keyword ?? '').trim().slice(0, 100),
+        (view.tab ?? '').trim().slice(0, 100),
+        new Date().toISOString()
+      );
     if (!makeDefault) return Number(insert().lastInsertRowid);
     this.db.exec('BEGIN');
     try {
       const id = Number(insert().lastInsertRowid);
-      this.db.prepare('UPDATE PAM_USER_SAVED_FILTER SET IS_DEFAULT = 0 WHERE USER_EMAIL = ?').run(userEmail);
+      this.db.prepare('UPDATE PAM_USER_SAVED_FILTER SET IS_DEFAULT = 0 WHERE USER_EMAIL = ? AND GRID_ID = ?').run(userEmail, gridId);
       this.db.prepare('UPDATE PAM_USER_SAVED_FILTER SET IS_DEFAULT = 1 WHERE ID = ? AND USER_EMAIL = ?').run(id, userEmail);
       this.db.exec('COMMIT');
       return id;

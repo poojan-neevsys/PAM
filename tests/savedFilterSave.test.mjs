@@ -26,9 +26,13 @@ test('addSavedFilter stores the trimmed name and non-empty Grants filter values 
 
   assert.equal(id, 17);
   assert.match(sql, /INSERT INTO PAM_USER_SAVED_FILTER/);
-  assert.match(sql, /IS_DEFAULT, CREATED_AT\) VALUES \(\?, \?, \?, 0, \?\)/);
+  assert.match(sql, /GRID_ID, KEYWORD, TAB, IS_DEFAULT, CREATED_AT\) VALUES \(\?, \?, \?, \?, \?, \?, 0, \?\)/);
   assert.equal(args[0], 'person@example.com');
   assert.equal(args[1], 'My filter');
   assert.deepEqual(JSON.parse(args[2]), { portfolio: ['North'], region: ['West'] });
-  assert.equal(Number.isNaN(Date.parse(args[3])), false);
+  // AB#ST-019: the grid defaults to the Grants grid; no keyword or tab was given.
+  assert.equal(args[3], 'grants');
+  assert.equal(args[4], '');
+  assert.equal(args[5], '');
+  assert.equal(Number.isNaN(Date.parse(args[6])), false);
 });
