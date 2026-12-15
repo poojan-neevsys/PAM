@@ -1,4 +1,4 @@
-import type { AssignedGrantRow, PaymentRequestRow } from './contactStore';
+import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
 import { paymentRequestAlertList } from './paymentRequestAlerts';
 import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
@@ -46,7 +46,17 @@ export interface HomeProps {
   // AB#ST-002, criterion 2 (FR-HOME-02, PERM-01): My Assigned Payment Requests is shown only to the payment approval
   // feature group (FEATURE_MPA); the server sets this, and the panel is left out otherwise.
   showPaymentRequests?: boolean;
+  // AB#ST-003, criterion 1 (FR-HOME-03, BR-MET-04): the four Grant Progress tile counts for the user's grants.
+  grantProgress?: GrantProgressCounts;
 }
+
+// AB#ST-003, criterion 1: the four Grant Progress tiles in their 2x2 order.
+export const GRANT_PROGRESS_TILES: { key: keyof GrantProgressCounts; label: string }[] = [
+  { key: 'paasCompleted', label: 'PAAs Completed' },
+  { key: 'nccsCompleted', label: 'NCCs Completed' },
+  { key: 'sf425Completed', label: 'SF-425s Completed' },
+  { key: 'ueisRenewed', label: 'UEIs Renewed' },
+];
 
 export const QUICK_LINKS = [
   { label: 'GrantSolutions', href: 'https://www.grantsolutions.gov' },
@@ -152,7 +162,7 @@ const TOP_NAV: { href: string; label: string }[] = [
 export function HomePage({
   assignedCount, paymentRequests, noted, noteError, earlierCounts, allGrants, grants, filters,
   sort = 'projectPeriodEnd', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
-  showPaymentRequests = true,
+  showPaymentRequests = true, grantProgress = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 },
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#ST-005, AC4: a UEI tile reads pam.metrics.trendDays.uei (80 days by default); every other tile uses 30 days.
   const tileTrendDays = (item: string): number => trendDaysFor(/\bUEI\b/i.test(item) ? 'uei' : 'default');
@@ -219,6 +229,18 @@ export function HomePage({
       <p>The metrics below are based on the {assignedCount} Grants assigned to you.</p>
       <div className="home-cols" style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
         <div className="home-left" style={{ flex: '3 1 0', minWidth: 0 }}>
+          {/* AB#ST-003, criterion 1 (FR-HOME-03, BR-MET-04): Grant Progress (Last 30 Days), a 2x2 tile block of the user's grants. */}
+          <section aria-labelledby="gp-h">
+            <h2 id="gp-h">Grant Progress (Last 30 Days)</h2>
+            <ul style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, listStyle: 'none', padding: 0 }}>
+              {GRANT_PROGRESS_TILES.map((t) => (
+                <li key={t.key} className="card">
+                  <p>{t.label}</p>
+                  <p><strong>{grantProgress[t.key]}</strong></p>
+                </li>
+              ))}
+            </ul>
+          </section>
           <AlertCharts items={chartItems} />
 
           {/* AB#ST-002, criteria 1-3 (FR-HOME-02): the panel is shown only to the payment approval feature group. */}

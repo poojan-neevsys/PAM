@@ -537,6 +537,17 @@ export function sortAssignments(list: Assignment[]): Assignment[] {
   );
 }
 
+// AB#ST-003, criterion 1 (FR-HOME-03, BR-MET-04): the look-back of the Grant Progress tiles, in days.
+export const GRANT_PROGRESS_DAYS = 30;
+
+// AB#ST-003, criterion 1: the four Grant Progress tile counts on Home.
+export interface GrantProgressCounts {
+  paasCompleted: number;
+  nccsCompleted: number;
+  sf425Completed: number;
+  ueisRenewed: number;
+}
+
 export const EVENT_RECORD_TYPES = ['grant', 'recipient', 'paymentRequest'] as const;
 export type EventRecordType = (typeof EVENT_RECORD_TYPES)[number];
 
@@ -1115,6 +1126,39 @@ export class ContactStore {
       alerts: (alertStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
       noteTags: (tagStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
     }));
+  }
+
+  // AB#ST-003, criteria 1-2 (FR-HOME-03, BR-MET-04): Grant Progress tiles for the given grants, from the grant event log in
+  // the last 30 days up to now. Assumptions: a PAA or NCC event whose status becomes COMPLETE, an SF-425 event whose status
+  // becomes APPROVED, and a UEI event whose expiration date moves later are the completed work. Event types are matched by
+  // name (word match), since the event log stores the type text. Parameterized; the grant ids are bound values.
+  grantProgressCounts(grantIds: number[], now: Date = new Date()): GrantProgressCounts {
+    const counts: GrantProgressCounts = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 };
+    const ids = [...new Set(grantIds)].filter((id) => Number.isInteger(id));
+    if (ids.length === 0) return counts;
+    const to = now.toISOString();
+    const from = new Date(now.getTime() - GRANT_PROGRESS_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    // AB#ST-003, criterion 2: grant history may be keyed "g-<id>" or by the bare number, so both forms of each grant id are matched.
+    const recordIds = ids.flatMap((id) => [grantRecordId(id), String(id)]);
+    const rows = this.db
+      .prepare(
+        `SELECT event_type AS eventType, old_value AS oldValue, new_value AS newValue FROM event_log
+         WHERE record_type = 'grant' AND record_id IN (${recordIds.map(() => '?').join(', ')}) AND created_at >= ? AND created_at <= ?`
+      )
+      .all(...recordIds, from, to) as unknown as { eventType: string; oldValue: string; newValue: string }[];
+    const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+    for (const r of rows) {
+      const type = r.eventType.trim();
+      const oldText = r.oldValue.trim();
+      const newText = r.newValue.trim();
+      const oldStatus = oldText.toUpperCase();
+      const newStatus = newText.toUpperCase();
+      if (/\bPAA\b/i.test(type) && newStatus === 'COMPLETE' && oldStatus !== 'COMPLETE') counts.paasCompleted += 1;
+      else if (/\bNCC\b/i.test(type) && newStatus === 'COMPLETE' && oldStatus !== 'COMPLETE') counts.nccsCompleted += 1;
+      else if (/\bSF-?425\b/i.test(type) && newStatus === 'APPROVED' && oldStatus !== 'APPROVED') counts.sf425Completed += 1;
+      else if (/\bUEI\b/i.test(type) && isDate(oldText) && isDate(newText) && newText > oldText) counts.ueisRenewed += 1;
+    }
+    return counts;
   }
 
   // AB#ST-010, criterion 1-2 (FR-GEN-09): the grant ids and portfolio of each not-closed grant that carries the record's
