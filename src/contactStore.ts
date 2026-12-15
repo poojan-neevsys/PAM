@@ -997,6 +997,9 @@ export class ContactStore {
     // AB#ST-016, criterion 3 (FR-HIS-01): Sent Email events written before email_id existed get the id of their sent email
     // when it can be established: the same grant, subject and template, sent within about a minute of the event (the closest
     // one is taken). Events with no such email keep 0 (no "View Email" link). Only rows still at 0 are touched.
+    // AB#ST-012, criterion 1 (NFR-AUD-04): the event_log update trigger refuses every UPDATE, so it is lifted only for this
+    // one-time link backfill (it runs on every start, so it cannot fail on the trigger); installLogImmutability() reinstates it.
+    this.db.exec('DROP TRIGGER IF EXISTS event_log_no_update');
     this.db
       .prepare(
         `UPDATE event_log SET email_id = COALESCE((
@@ -1043,9 +1046,47 @@ export class ContactStore {
     if (!sfcols.some((c) => c.name === 'TAB')) {
       this.db.exec("ALTER TABLE PAM_USER_SAVED_FILTER ADD COLUMN TAB TEXT NOT NULL DEFAULT ''");
     }
+    // AB#ST-012, criterion 1 (NFR-AUD-04): history and email log rows are write-once. Installed after the migrations above.
+    this.installLogImmutability();
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
     // only rows marked 'sent' whose log write did not finish are completed now.
     this.flushEmailAudits();
+  }
+
+  // AB#ST-012, criterion 1 (NFR-AUD-04): the database refuses any UPDATE or DELETE of the history and email log tables, so a
+  // refused attempt leaves the entry unchanged. No user update of event_log is allowed, email_id included; the Sent Email
+  // link is set only by the one-time backfill in the constructor, which lifts this trigger while it runs.
+  private installLogImmutability(): void {
+    for (const table of ['grant_history', 'contact_history', 'pam_email_sent', 'pam_email_sent_attachment']) {
+      this.db.exec(
+        `CREATE TRIGGER IF NOT EXISTS ${table}_no_update BEFORE UPDATE ON ${table} BEGIN SELECT RAISE(ABORT, 'History and email logs cannot be changed.'); END`
+      );
+      this.db.exec(
+        `CREATE TRIGGER IF NOT EXISTS ${table}_no_delete BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, 'History and email logs cannot be deleted.'); END`
+      );
+    }
+    this.db.exec(
+      "CREATE TRIGGER IF NOT EXISTS event_log_no_update BEFORE UPDATE ON event_log BEGIN SELECT RAISE(ABORT, 'History and email logs cannot be changed.'); END"
+    );
+    this.db.exec(
+      "CREATE TRIGGER IF NOT EXISTS event_log_no_delete BEFORE DELETE ON event_log BEGIN SELECT RAISE(ABORT, 'History and email logs cannot be deleted.'); END"
+    );
+    this.installIntakeLogImmutability();
+  }
+
+  // AB#ST-012, criterion 1 (NFR-AUD-04): the received-email and workflow event-history tables are written by the MPA intake,
+  // so they may not exist yet. Their triggers are installed for each table that exists; this runs at construction and
+  // before the store reads those tables, so a table created later is protected once the store next uses it.
+  private installIntakeLogImmutability(): void {
+    for (const table of ['PAM_EMAIL_RECEIVED', 'PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY']) {
+      if (!this.hasTable(table)) continue;
+      this.db.exec(
+        `CREATE TRIGGER IF NOT EXISTS ${table}_no_update BEFORE UPDATE ON ${table} BEGIN SELECT RAISE(ABORT, 'History and email logs cannot be changed.'); END`
+      );
+      this.db.exec(
+        `CREATE TRIGGER IF NOT EXISTS ${table}_no_delete BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, 'History and email logs cannot be deleted.'); END`
+      );
+    }
   }
 
   // AB#ST-015, criterion 1 (FR-ADM-03): every email template with its on/off state, for the Email templates screen.
@@ -1994,6 +2035,7 @@ export class ContactStore {
   // Matching is by that association only, never by subject text.
   listPaymentRequestReceivedEmails(requestRef: string): PaymentRequestEmail[] {
     if (requestRef.trim() === '' || !this.hasTable('PAM_WF_PAYMENT_REQUEST') || !this.hasTable('PAM_EMAIL_RECEIVED')) return [];
+    this.installIntakeLogImmutability();
     const linkTable = 'PAM_WF_PAYMENT_REQUEST_EMAIL_RECEIVED';
     const linked = this.hasTable(linkTable)
       ? `OR e.ID IN (SELECT l.EMAIL_RECEIVED_ID FROM ${linkTable} l JOIN PAM_WF_PAYMENT_REQUEST lr ON lr.ID = l.REQUEST_ID WHERE lr.REQUEST_REF = ?)`
@@ -2015,6 +2057,7 @@ export class ContactStore {
   // ST-012 criterion 3: the PMS email the request was created from (its EMAIL_RECEIVED_ID), as received.
   getPaymentRequestOriginalEmail(requestRef: string): PaymentRequestEmail | undefined {
     if (requestRef.trim() === '' || !this.hasTable('PAM_WF_PAYMENT_REQUEST') || !this.hasTable('PAM_EMAIL_RECEIVED')) return undefined;
+    this.installIntakeLogImmutability();
     const row = this.db
       .prepare(
         `SELECT e.ID AS id, e.FROM_ADDRESS AS senderEmail, e.TO_ADDRESSES AS toAddresses, e.CC_ADDRESSES AS ccAddresses,
@@ -2134,6 +2177,7 @@ export class ContactStore {
   listPaymentRequestHistory(requestRef: string): EventLogEntry[] {
     const logged = this.listEvents('paymentRequest', requestRef, []);
     const t = 'PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY';
+    this.installIntakeLogImmutability();
     const workflow = this.hasTable('PAM_WF_PAYMENT_REQUEST') && this.hasTable(t)
       ? (this.db
           .prepare(
