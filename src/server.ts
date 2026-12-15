@@ -26,6 +26,8 @@ import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, pars
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab } from './assignmentAlerts';
 import { CarryoverAlertsReport } from './CarryoverAlertsReport';
 import { carryoverAlertRows, carryoverTile, carryoverTotals } from './carryoverAlerts';
+import { CloseoutAlertsReport } from './CloseoutAlertsReport';
+import { closeoutAlertRows, closeoutTiles } from './closeoutAlerts';
 import { ContactDetail } from './ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from './AddRecipientContact';
 import type { AddRecipientContactProps, WizardOrigin, WizardState } from './AddRecipientContact';
@@ -219,6 +221,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports\/assignment-alerts$/,
   // AB#ST-003, FR-RPT-02: the Carryover Alerts report (read-only page, ALL_USERS).
   /^\/reports\/carryover-alerts$/,
+  // AB#ST-004, FR-RPT-03: the Closeout Alerts report (read-only page, ALL_USERS).
+  /^\/reports\/closeout-alerts$/,
   /^\/grant-programs$/,
   /^\/program-offices$/,
   /^\/portfolios$/,
@@ -2536,6 +2540,22 @@ export function createServer(
           })
         );
         return send(200, htmlPage('Carryover Alerts', page, '/reports/carryover-alerts'));
+      }
+
+      // AB#ST-004, criteria 1-2 (FR-RPT-03, BR-ALR-21 to 23): the Closeout Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
+      // Rows are the not-closed grants with a closeout alert; the three tiles are counted over those rows, with their trends.
+      if (req.method === 'GET' && url.pathname === '/reports/closeout-alerts') {
+        const today = new Date().toISOString().slice(0, 10);
+        const rows = closeoutAlertRows(store.listGrants({}), grantAlertsByGrant(store), today);
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const page = renderToStaticMarkup(
+          createElement(CloseoutAlertsReport, {
+            rows,
+            tiles: closeoutTiles(rows, store.listActiveGrantAlerts(), today),
+            paging,
+          })
+        );
+        return send(200, htmlPage('Closeout Alerts', page, '/reports/closeout-alerts'));
       }
 
       // ST-005: read-only recipient Contact Detail.

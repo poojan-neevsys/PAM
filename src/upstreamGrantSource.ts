@@ -1,5 +1,19 @@
 import type { UpstreamGrant, UpstreamGrantAssignment, UpstreamGrantSource } from './mpaRouting';
-import { isHeldInPam } from './grantDataScope';
+
+// AB#ST-028, criterion 1 (BR-GEN-06): the scope rule of grantDataScope.ts (isHeldInPam), kept in step with it here. It is
+// inlined because the tests load this module directly, and its relative imports must not need a file extension.
+// Fail closed: only a valid calendar date on or after October 1, 2019 is held in PAM.
+const PAM_DATA_START_DATE = '2019-10-01';
+function isHeldInPam(projectStart: unknown): boolean {
+  if (typeof projectStart !== 'string') return false;
+  const match = /^(\d{4}-\d{2}-\d{2})(?:$|[T ])/.exec(projectStart.trim());
+  if (!match) return false;
+  const date = match[1];
+  // Reject impossible dates such as 2019-13-45.
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return false;
+  return date >= PAM_DATA_START_DATE;
+}
 
 // AB#ST-005, criterion 1 (FR-MPA-01, BR-MPA-64): the Upstream source ("Upstream Ingest Ad Hoc") used by the MPA intake and
 // routing flows to load a grant that is not in PAM yet. The endpoint comes from PAM_UPSTREAM_INGEST_URL. Unset means no
