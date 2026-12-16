@@ -86,9 +86,10 @@ const GRID_TAG_COLORS = {
 type GridTagTone = keyof typeof GRID_TAG_COLORS;
 const GRID_TAG_TONE_BY_ALERT: ReadonlyMap<string, GridTagTone> = new Map<string, GridTagTone>([
   ...['SF-425 Review 14+ Days', 'SF-425 Delinquent 14+ Days', 'Closeout Past Due', 'UEI Expired', 'PmtReq Overdue'].map((n): [string, GridTagTone] => [n, 'red']),
-  ...['UEI Exp 120 Days', 'Full Drawdown 120 Days', 'Carryover Available', 'No GMS', 'No GMO', 'No PO', 'No PAO', 'UEI Exp 60 Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'New Recipient'].map((n): [string, GridTagTone] => [n, 'blue']),
-  ...['SF-425 Review', 'SF-425 Delinquent', 'No Drawdown 180+ Days', 'NCC 30 Days Until Close', 'PAA Active 45+ Days', 'UEI Exp 30 Days', 'PmtReq Pending', 'PmtReq Due Soon'].map((n): [string, GridTagTone] => [n, 'yellow']),
-  ...['No Drawdown 90 Days', 'Closeout Period', 'NCC Past End Date', 'PAA Past End Date'].map((n): [string, GridTagTone] => [n, 'grey']),
+  // The catalogue names (alertCatalogue.ts) are listed beside the BR-ALR-02 names, so each alert gets its tone whichever name it carries.
+  ...['UEI Exp 120 Days', 'Full Drawdown 120 Days', 'Full Draw 120 Days', 'Carryover Available', 'No GMS', 'No GMO', 'No PO', 'No PAO', 'UEI Exp 60 Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'New Recipient'].map((n): [string, GridTagTone] => [n, 'blue']),
+  ...['SF-425 Review', 'SF-425 Delinquent', 'No Drawdown 180+ Days', 'No Draw 180+ Days', 'NCC 30 Days Until Close', 'PAA Active 45+ Days', 'UEI Exp 30 Days', 'PmtReq Pending', 'PmtReq Due Soon'].map((n): [string, GridTagTone] => [n, 'yellow']),
+  ...['No Drawdown 90 Days', 'No Draw 90 Days', 'Closeout Period', 'NCC Past End Date', 'PAA Past End Date'].map((n): [string, GridTagTone] => [n, 'grey']),
   ['Closeout Ready', 'green'],
 ]);
 
