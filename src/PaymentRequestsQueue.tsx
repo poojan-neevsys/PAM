@@ -574,7 +574,11 @@ fetch(url,{credentials:'same-origin',headers:{'Accept':'text/html'}}).then(funct
 if(html===null||mine!==seq)return;var doc=new DOMParser().parseFromString(html,'text/html');
 var ids=needForm?['pr-tabs','pr-list','pr-filters']:['pr-tabs','pr-list'];
 needForm=false;
-ids.forEach(function(id){var fresh=doc.getElementById(id),cur=current(id);if(fresh&&cur)cur.replaceWith(document.importNode(fresh,true));});
+// AB#ST-037, NFR-USE-07, criterion 1: keep the scroll position of the page and of the list across the replacement.
+var pos={x:window.pageXOffset||0,y:window.pageYOffset||0,list:0};
+var before=current('pr-list');if(before)pos.list=before.scrollTop||0;
+ids.forEach(function(id){var fresh=doc.getElementById(id),cur=current(id);if(fresh&&cur){var n=document.importNode(fresh,true);cur.replaceWith(n);if(id==='pr-list')n.scrollTop=pos.list;}});
+if(window.scrollTo&&(pos.x||pos.y))window.scrollTo(pos.x,pos.y);
 }).catch(function(){});
 }
 function refresh(){load(window.location.href,false);}
