@@ -51,6 +51,10 @@ import type { AmendmentAlertFilters, AmendmentTab } from './amendmentAlerts';
 import { NccAlertsReport } from './NccAlertsReport';
 import { NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from './nccAlerts';
 import type { NccAlertFilters, NccAlertTab } from './nccAlerts';
+import { Sf425AlertsReport } from './Sf425AlertsReport';
+import { SF425_ALERT_NAMES, filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425FilterOptions, sf425StatusBreakdown } from './sf425Alerts';
+import type { Sf425AlertFilters, Sf425AlertsTab, Sf425TrendSeries } from './sf425Alerts';
+import { recipientMetrics } from './recipientMetrics';
 import { RecipientAlertsReport } from './RecipientAlertsReport';
 import { UEI_ALERT_TYPES, parseRecipientAlertsView, ueiAlertView } from './recipientAlerts';
 import type { RecipientAlertsView } from './recipientAlerts';
@@ -396,6 +400,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports\/amendment-alerts$/,
   // AB#ST-007, FR-RPT-06: the NCC Alerts report (read-only page, ALL_USERS).
   /^\/reports\/ncc-alerts$/,
+  // AB#FIX-06, FR-RPT-07: the SF-425 Alerts report (read-only page, ALL_USERS).
+  /^\/reports\/sf425-alerts$/,
   // AB#ST-010, FR-RPT-09: the Recipient Alerts report, UEI view (read-only page, ALL_USERS).
   /^\/reports\/recipient-alerts$/,
   // AB#ST-009, FR-RPT-08: the Payment Request Alerts report (read-only page, ALL_USERS). Its rows are payment request data,
@@ -2863,6 +2869,14 @@ export function createServer(
           p.set('tab', t);
           return `${url.pathname}?${p.toString()}`;
         };
+        // AB#ST-023, criteria 1-2 (FR-REC-01): the Total Recipients and Average Grants tiles and the two donuts, from the recipients with
+        // active grants (recipientMetrics). Business type comes from each grant's record; the UEI status from its active alerts.
+        const businessTypeByGrant = new Map(all.map((g) => [g.id, g.businessType] as const));
+        const metrics = recipientMetrics(
+          store.listRecipients().filter((r) => r.activeGrants > 0),
+          grantAlertsByGrant(store),
+          businessTypeByGrant
+        );
         const page = renderToStaticMarkup(
           createElement(RecipientGrid, {
             rows,
@@ -2873,6 +2887,7 @@ export function createServer(
             options: recipientGridOptions(all),
             paging,
             path: url.pathname,
+            metrics,
           })
         );
         return send(200, contactsShell('Recipients', page));
@@ -3364,6 +3379,65 @@ export function createServer(
           })
         );
         return send(200, htmlPage('NCC Alerts', page, '/reports/ncc-alerts'));
+      }
+
+      // AB#FIX-06, criteria 1-3 (FR-RPT-07, BR-ALR-30 to BR-ALR-33): the SF-425 Alerts report, read-only, ALL_USERS (see
+      // ALL_USERS_PAGES). Rows are the SF-425 reports of every grant that carry an SF-425 alert. Active tab = reports not submitted
+      // on grants not CLOSED; All tab = every such report. The filters apply to both tabs.
+      if (req.method === 'GET' && url.pathname === '/reports/sf425-alerts') {
+        const tab: Sf425AlertsTab = parseSf425AlertsTab(url.searchParams.get('tab'));
+        // An explicit empty status (status: []) keeps every grant, closed grants included (the tiles count the not-closed grants).
+        const grants = store.listGrants({ status: [] });
+        const allRows = sf425AlertRows(grants, store.grantPortfolios(), (grantId) => store.listFfrReports(grantId, true));
+        const filters: Sf425AlertFilters = {
+          q: (url.searchParams.get('q') ?? '').slice(0, 100),
+          alert: multiParam(url.searchParams, 'alert'),
+          portfolio: multiParam(url.searchParams, 'portfolio'),
+          region: multiParam(url.searchParams, 'region'),
+          grantProgram: multiParam(url.searchParams, 'grantProgram'),
+          programOffice: multiParam(url.searchParams, 'programOffice'),
+          gsModule: multiParam(url.searchParams, 'gsModule'),
+          frequency: multiParam(url.searchParams, 'frequency'),
+          status: multiParam(url.searchParams, 'status'),
+          gms: multiParam(url.searchParams, 'gms'),
+          gmo: multiParam(url.searchParams, 'gmo'),
+          po: multiParam(url.searchParams, 'po'),
+          pao: multiParam(url.searchParams, 'pao'),
+        };
+        const rows = filterSf425AlertRows(allRows, tab, filters);
+        // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
+        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const tabBase = new URLSearchParams(url.searchParams);
+        tabBase.delete('tab');
+        tabBase.delete('page');
+        tabBase.delete('size');
+        const tabHref = (t: Sf425AlertsTab) => {
+          const p = new URLSearchParams(tabBase);
+          p.set('tab', t);
+          return `${url.pathname}?${p.toString()}`;
+        };
+        // AB#FIX-06, criterion 1 (SF-425 Delinquency Alert Trend): the daily counts of the SF-425 alerts over the 6-month window
+        // (the alert metrics snapshot), one series per alert; the grid filters do not change the chart.
+        const range = alertMetricRange(new Date());
+        const trend: Sf425TrendSeries[] = alertMetricSeries(readAlertMetricRows(store.path, range), range.days, SF425_ALERT_NAMES)
+          .filter((s) => SF425_ALERT_NAMES.includes(s.label))
+          .map((s) => ({ alert: s.label, values: s.values }));
+        const page = renderToStaticMarkup(
+          createElement(Sf425AlertsReport, {
+            rows,
+            tiles: sf425AlertTiles(grants, store.listActiveGrantAlerts()),
+            statusChart: sf425StatusBreakdown(allRows),
+            trendDays: range.days,
+            trend,
+            tab,
+            tabHref,
+            filters,
+            options: sf425FilterOptions(allRows),
+            paging,
+            path: url.pathname,
+          })
+        );
+        return send(200, htmlPage('SF-425 Alerts', page, '/reports/sf425-alerts'));
       }
 
       // AB#ST-010, FR-RPT-09 (criteria 1-3): the Recipient Alerts report, UEI view (the default view), read-only, ALL_USERS
