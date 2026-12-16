@@ -4,7 +4,7 @@ import { AlertBadges } from './PaymentRequestsQueue';
 import { GridFilterSelect, MetricTile } from './gridControls';
 import type { GridFilterOption } from './gridControls';
 import { percentOver30Days } from './alertCards';
-import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
+import { ExternalLink, FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
 import { trendDaysFor } from './metricTrends';
 import { countLevelLabel } from './grantMetricTiles';
@@ -456,7 +456,7 @@ export function HomePage({
             {/* AB#ST-006, criterion 2: each link opens in a new tab. */}
             <ul>
               {QUICK_LINKS.map((l) => (
-                <li key={l.label}><a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a></li>
+                <li key={l.label}><ExternalLink href={l.href}>{l.label}</ExternalLink></li>
               ))}
             </ul>
           </section>

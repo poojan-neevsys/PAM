@@ -347,6 +347,8 @@ thead th a{color:inherit}
    8px-based units (--s1 to --s4), buttons and inputs use the USWDS 4px corner radius, and focus uses the USWDS focus ring. */
 body{margin:0;font-family:"Public Sans Web","Public Sans","Helvetica Neue",Helvetica,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
 a{color:var(--primary)}
+/* AB#ST-025, AC2 (NFR-USE-03): visible focus ring on the common interactive controls (USWDS focus ring). */
+input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 /* AB#ST-025, AC1 (NFR-USE-03): the shared header is navy (#264A67, as on the Contacts screen), on every page. */
 .topbar{position:sticky;top:0;z-index:5;height:56px;display:flex;align-items:center;padding:0 var(--s3);background:#264A67;color:#fff}
 .topbar .brand{color:#fff;font-weight:700;font-size:20px;text-decoration:none;letter-spacing:1px}

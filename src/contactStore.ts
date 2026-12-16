@@ -1600,6 +1600,15 @@ export class ContactStore {
     };
   }
 
+  // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's stored USASpending address, '' when none is recorded.
+  // Read only when the grant record carries the column (the column is synced from UPV2_GRANT); otherwise nothing is shown.
+  getGrantUsaspendingUrl(grantId: number): string {
+    const columns = this.db.prepare('PRAGMA table_info(grant_record)').all() as unknown as { name: string }[];
+    if (!columns.some((c) => String(c.name) === 'usaspending_url')) return '';
+    const row = this.db.prepare('SELECT usaspending_url AS url FROM grant_record WHERE id = ?').get(grantId) as unknown as { url: string } | undefined;
+    return String(row?.url ?? '').trim();
+  }
+
   // AB#ST-016, criterion 2 (FR-GDP-05): records the recipient's EIN and UEI registration status of a grant (parameterized).
   // Stamps the grant record's Last Updated time, as the other grant record writes do.
   setGrantRecipientRegistration(grantId: number, ein: string, registrationStatus: string): boolean {

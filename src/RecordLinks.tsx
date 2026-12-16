@@ -1,6 +1,28 @@
+import type { ReactNode } from 'react';
+
 // AB#ST-003 (FR-GEN-03, FR-GEN-09): links to record pages. A link between PAM pages has no target, so it opens in the
 // same browser tab (criterion 3). Links to outside systems open in a new tab (criterion 4, see Quick Links in Home.tsx).
 // Email addresses use EmailLink (criterion 5).
+
+// AB#ST-061, criteria 1-2 (TR-INT-07): a link to an outside system opens in a new tab. rel=noopener keeps the new page
+// from reaching this one.
+export const EXTERNAL_LINK_PROPS = { target: '_blank', rel: 'noopener noreferrer' } as const;
+
+// AB#ST-061, criteria 1-2: an outside link that opens in a new tab.
+export function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
+  return <a href={href} {...EXTERNAL_LINK_PROPS}>{children}</a>;
+}
+
+// AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending link, opening in a new tab. Only an absolute
+// https address is linked; a missing or other value shows nothing.
+// The check is a pattern (not the URL class) so it behaves the same wherever this module is loaded.
+const HTTPS_ADDRESS = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[^\s<>"']*)?$/i;
+export function UsaSpendingLink({ href }: { href: string }) {
+  const v = href.trim();
+  if (v === '' || v.length > 2000) return null;
+  if (!HTTPS_ADDRESS.test(v)) return null;
+  return <ExternalLink href={v}>USASpending</ExternalLink>;
+}
 
 // Grant Detail by the grant's id (the By Grant view with the grant selected).
 export const grantDetailHref = (id: number): string => `/grants/${id}`;

@@ -865,6 +865,8 @@ function grantRailData(store: ContactStore, grant: GrantRow): GrantRailData {
     ueiRegistrationStatus: details.ueiRegistrationStatus,
     ueiExpirationDate: details.ueiExpirationDate,
     activity: store.listGrantActivity(grant.id, GRANT_ACTIVITY_LIMIT),
+    // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending link (shown only when recorded).
+    usaspendingUrl: store.getGrantUsaspendingUrl(grant.id),
   };
 }
 
