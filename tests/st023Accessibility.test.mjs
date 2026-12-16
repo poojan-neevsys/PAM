@@ -13,7 +13,8 @@ function contrastRatio(hex1, hex2) {
 }
 
 test('common interactive controls have visible focus indicators', () => {
-  assert.match(PAM_CSS, /input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible\{outline:2px solid var\(--primary\)/);
+  // Updated for AB#ST-025, AC2: the focus ring is the USWDS ring (4px solid #2491ff), which replaced the ST-023 outline.
+  assert.match(PAM_CSS, /input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible\{outline:4px solid #2491ff/);
   assert.match(PAM_CSS, /\.topbar :focus-visible,thead th :focus-visible\{outline:2px solid #fff/);
 });
 
