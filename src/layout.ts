@@ -35,7 +35,7 @@ export function htmlPage(title: string, body: string, current: string, extraBody
   const csrfToken = navContextSource()?.csrfToken;
   const csrfMeta = csrfToken ? `<meta name="csrf-token" content="${esc(csrfToken)}">` : '';
   const csrfScript = csrfToken ? `<script>${CSRF_SCRIPT}</script>` : '';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfMeta}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${testBannerBlock()}${header}<div class="shell"><div class="content">${freshnessLine()}${body}</div></div>${csrfScript}${labelFallbackBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfMeta}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${testBannerBlock()}${header}<div class="shell"><div class="content">${freshnessLine()}${body}</div></div>${csrfScript}${labelFallbackBlock()}${gridRowSelectBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // AB#ST-023, criterion 2 (NFR-USE-01): safety net for inputs whose page template gave no label. An input with no associated label
@@ -340,6 +340,53 @@ function labelFallbackBlock(): string {
   return `<script>${LABEL_FALLBACK_SCRIPT}</script>`;
 }
 
+// AB#ST-007, AC2 (00-shared.md Grid): a click (or Enter / Space on a focused row) selects one row of any list grid, and the
+// selected row shows the #264A64 style. Clicks on links and form controls keep their own action.
+// AB#ST-007, AC1-AC4 (FR-UI-02, 00-shared.md Grid): the same script gives every list grid (a table with a header) its grid
+// treatment: rows are selectable, an empty value shows a dash, a grid with no rows shows "No items available", and a grid
+// with rows shows its "N items" count (the pager total when the grid is paged). Grids with their own markup keep it.
+const GRID_ROW_SELECT_SCRIPT = `(function(){
+var SEL='table tbody tr[data-selectable-row]';
+function selectRow(tr){var was=tr.getAttribute('aria-selected')==='true';var rows=tr.parentNode.querySelectorAll('tr');
+for(var i=0;i<rows.length;i++)rows[i].removeAttribute('aria-selected');if(!was)tr.setAttribute('aria-selected','true');}
+document.addEventListener('click',function(e){var t=e.target;if(!t||!t.closest||e.defaultPrevented)return;
+if(t.closest('a,button,input,select,textarea,label,summary'))return;var tr=t.closest(SEL);if(tr)selectRow(tr);});
+document.addEventListener('keydown',function(e){if(e.key!=='Enter'&&e.key!==' ')return;var t=e.target;
+if(!t||!t.matches||!t.matches(SEL))return;e.preventDefault();selectRow(t);});
+function enhance(){
+var tables=document.querySelectorAll('table');
+for(var t=0;t<tables.length;t++){var table=tables[t];
+if(!table.tHead||table.hasAttribute('data-no-grid'))continue;
+var data=0,hasEmpty=false,ncols=table.tHead.rows.length?table.tHead.rows[0].cells.length:0;
+var bodies=table.tBodies;
+for(var b=0;b<bodies.length;b++){var rows=bodies[b].rows;
+for(var r=0;r<rows.length;r++){var tr=rows[r];
+if(tr.querySelector('.grid-empty')){hasEmpty=true;continue;}
+if(tr.cells.length===0)continue;
+data++;
+if(!tr.hasAttribute('data-selectable-row'))tr.setAttribute('data-selectable-row','true');
+if(!tr.hasAttribute('tabindex'))tr.setAttribute('tabindex','0');
+for(var c=0;c<tr.cells.length;c++){var td=tr.cells[c];if(td.children.length===0&&td.textContent.trim()===''){td.textContent='–';}}
+}}
+if(data===0&&!hasEmpty&&ncols>0){
+var tb=bodies.length?bodies[0]:table.createTBody();
+var tr2=document.createElement('tr');var td2=document.createElement('td');td2.colSpan=ncols;
+var p2=document.createElement('p');p2.className='grid-empty';p2.setAttribute('role','status');p2.textContent='No items available';
+td2.appendChild(p2);tr2.appendChild(td2);tb.appendChild(tr2);}
+var next=table.nextElementSibling;
+if(next&&next.classList.contains('grid-count'))continue;
+var total=data;
+var pc=next&&next.querySelector?next.querySelector('.pager-count'):null;
+if(pc){var m=/ of ([\\d,]+)$/.exec(pc.textContent||'');if(m)total=parseInt(m[1].replace(/,/g,''),10);}
+var cp=document.createElement('p');cp.className='grid-count';var cs=document.createElement('strong');cs.textContent=total.toLocaleString('en-US');
+cp.appendChild(cs);cp.appendChild(document.createTextNode(' items'));table.parentNode.insertBefore(cp,table.nextSibling);
+}}
+enhance();
+})();`;
+function gridRowSelectBlock(): string {
+  return `<script>${GRID_ROW_SELECT_SCRIPT}</script>`;
+}
+
 // AB#ST-001, criterion 1 (02-home-nav-menu.md): a caret menu closes when the user clicks outside it or presses Esc. Esc returns
 // focus to the menu's label when focus was inside the menu.
 const NAV_MENU_SCRIPT = `(function(){
@@ -355,12 +402,12 @@ function navMenuBlock(): string {
 
 // Home page shell (AB#ST-028, NFR-USE-06): top navigation bar only (no sidebar).
 export function homeShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${testBannerBlock()}${topBar('/home')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${testBannerBlock()}${topBar('/home')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${gridRowSelectBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // Contacts shell (matches 12_Contacts_By_Recipient.png): dark top navigation bar, no sidebar.
 export function contactsShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell">${testBannerBlock()}${topBar('/recipients')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell">${testBannerBlock()}${topBar('/recipients')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${gridRowSelectBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 export const PAM_CSS = `
@@ -437,15 +484,27 @@ h2{font-size:20px;margin:0 0 var(--s2)}
 h3{font-size:16px;margin:var(--s2) 0 var(--s1)}
 table{width:100%;border-collapse:collapse;margin:var(--s2) 0}
 caption{text-align:left;color:var(--muted);padding-bottom:var(--s1)}
-th,td{padding:var(--s1) var(--s2);text-align:left;border-bottom:1px solid var(--border)}
-thead th{background:var(--primary);color:#fff;font-weight:600}
+th,td{padding:var(--s1) var(--s2);text-align:left;border-bottom:1px solid var(--row-line)}
+/* AB#ST-007, AC1 (FR-UI-02, 00-shared.md Grid): no header background; 11px bold #222222 header with a 1px #E5E5E5 line under it. */
+thead th{background:transparent;color:var(--text);font-weight:700;font-size:11px}
 thead th.sortable{padding:0}
-thead th.sortable:hover{background:#004a85}
+thead th.sortable:hover{background:transparent}
 thead th.sortable button.sort-button{width:100%;text-align:left;border:0;border-radius:0;background:transparent;color:inherit;cursor:pointer;padding:var(--s1) var(--s2)}
-thead th.sortable button.sort-button:hover{filter:none;background:#004a85}
-tbody tr:nth-child(even){background:#F5F7FA}
-tbody tr:hover{background:#E3EEF8}
-tbody tr[aria-selected="true"]{outline:2px solid var(--primary);outline-offset:-2px}
+thead th.sortable button.sort-button:hover{filter:none;background:transparent}
+/* AB#ST-007, AC1 (00-shared.md Grid): 11px cells, row lines, no zebra stripes; record links #336A90 without underline. */
+table td{font-size:11px}
+table a{color:var(--link);text-decoration:none}
+tbody tr{background:var(--card-bg)}
+/* AB#ST-007, AC2 (00-shared.md Grid): a selected row is #264A64 with white text. */
+tbody tr[aria-selected="true"]{background:var(--brand);color:#fff}
+tbody tr[aria-selected="true"] a{color:#fff}
+tbody tr[aria-selected="true"] td{border-bottom-color:var(--brand)}
+tbody tr[data-selectable-row]{cursor:pointer}
+/* AB#ST-007, AC3 (00-shared.md Grid): "N items" bottom right of the grid, the number in bold. */
+.grid-count{display:flex;justify-content:flex-end;align-items:baseline;gap:4px;margin:var(--s1) 0 0;font-size:11px;color:var(--text)}
+.grid-count strong{font-weight:700}
+/* AB#ST-007, AC4 (00-shared.md Grid): "No items available" centred, 11px. */
+.grid-empty{margin:0;text-align:center;font-size:11px}
 tbody th[scope=row]{font-weight:600}
 .table-scroll{overflow-x:auto;max-width:100%}
 .contacts-table td:first-child input[type=radio]{margin:0}
@@ -453,7 +512,8 @@ input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--mute
 /* AB#ST-023, criterion 1 (NFR-USE-01): a visible focus indicator on the common interactive controls (USWDS 4px focus ring). */
 input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:4px solid #2491ff;outline-offset:0}
 /* AB#ST-023, criterion 1 (NFR-USE-01): focus stays visible on the dark top bar and dark table headers. */
-.topbar :focus-visible,thead th :focus-visible{outline:2px solid #fff;outline-offset:2px}
+.topbar :focus-visible{outline:2px solid #fff;outline-offset:2px}
+thead th :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 main.recipients-page thead th :focus-visible{outline-color:var(--primary)}
 input[type=radio],input[type=checkbox]{padding:0;accent-color:var(--primary)}
 label{font-weight:600}

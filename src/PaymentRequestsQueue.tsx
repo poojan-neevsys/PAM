@@ -97,15 +97,25 @@ export function gridAlertStyle(alert: string): { background: string; color: stri
   return GRID_TAG_COLORS[GRID_TAG_TONE_BY_ALERT.get(alert) ?? 'blue'];
 }
 
+// AB#ST-007, AC1 (00-shared.md, Grid): an empty value shows a dash (FR-GEN-08, the same dash as emptyValue.ts). Kept here, not
+// imported, because this module is loaded by a plain test harness that cannot resolve .ts imports.
+export const GRID_EMPTY_DASH = '–';
+function dashIfEmpty(v: unknown): string {
+  const s = v === null || v === undefined ? '' : String(v);
+  return s.trim() === '' ? GRID_EMPTY_DASH : s;
+}
+
 // AB#ST-004, criterion 1 (BR-ALR-02, FR-GEN-04): one alert badge per alert, in display order, with its colours.
+// AB#ST-007, AC3 (00-shared.md, Alert badges): 9px semibold tags, one per line, an empty list shows the dash.
 export function AlertBadges({ alerts }: { alerts: readonly string[] }) {
+  if (alerts.length === 0) return <>{GRID_EMPTY_DASH}</>;
   return (
     <>
       {sortAlertsByDisplayOrder(alerts).map((a, i) => (
         <span
           key={`${i}-${a}`}
           className="badge"
-          style={{ ...gridAlertStyle(a), display: 'inline-block', padding: '0 0.4rem', marginRight: '0.25rem', borderRadius: '4px' }}
+          style={{ ...gridAlertStyle(a), display: 'table', padding: '2px 4px', marginBottom: '2px', fontSize: '9px', fontWeight: 600, borderRadius: '2px' }}
         >
           {a}
         </span>
@@ -360,6 +370,8 @@ function options(values: string[], label: (v: string) => string = (v) => v): { v
 // AB#ST-003, criterion 1: each value of a Request ID opens its own record (a joined value matches no single record).
 // Rows without the per-value lists (older data) fall back to the single value.
 function ValueList({ values, hrefFor }: { values: string[]; hrefFor: (v: string) => string }) {
+  // AB#ST-007, AC1: an empty value shows a dash.
+  if (values.length === 0) return <>{GRID_EMPTY_DASH}</>;
   return (
     <>
       {values.map((v, i) => (
@@ -418,7 +430,7 @@ export function PaymentRequestsQueue({
   // AB#ST-010: the single request the queue was opened with (?id=), kept in the header sort links.
   requestId?: string;
 }) {
-  const { Pager, NoItemsMessage, defaultPageSize, pageWindow } = pagerModule();
+  const { Pager, NoItemsMessage, defaultPageSize, pageWindow, formatCount } = pagerModule();
   // AB#ST-026, criterion 1: every filter of the queue is the shared multi-select.
   const { GridFilterSelect, FilterSearchBox, FilterIconButtons } = gridControlsModule();
   const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
@@ -502,7 +514,8 @@ export function PaymentRequestsQueue({
         <p id="pr-default-sort">
           {order === undefined ? 'Default sort: queue order (no column sorted). Select a column header to sort.' : 'Select a column header to change the sort.'}
         </p>
-        <table aria-label={tabLabel}>
+        {/* AB#ST-007, AC2: a row can be selected (one at a time, shown in #264A64). */}
+        <table aria-label={tabLabel} data-selectable="true">
           <thead>
             <tr>
               {/* AB#ST-014, criteria 1-2: a header click sorts ascending, then descending; the sorted header shows an arrow. */}
@@ -518,7 +531,8 @@ export function PaymentRequestsQueue({
                   >
                     <a href={queueHref(tab, filters, undefined, undefined, `${c.sort}:${next}`, requestId)} className="sort-button">
                       {c.label}
-                      {active && <span aria-hidden="true"> {dir === 'desc' ? '▼' : '▲'}</span>}
+                      {/* AB#ST-007, AC1 (00-shared.md Grid): every sortable header shows a sort arrow, also in the default state. */}
+                      <span aria-hidden="true"> {active ? (dir === 'desc' ? '▼' : '▲') : '↕'}</span>
                     </a>
                   </th>
                 );
@@ -531,7 +545,7 @@ export function PaymentRequestsQueue({
               <tr><td colSpan={columns.length}><NoItemsMessage /></td></tr>
             ) : (
               shown.map((r) => (
-                <tr key={r.id}>
+                <tr key={r.id} tabIndex={0} data-selectable-row="true">
                   <td><a href={`/payment-requests/${r.id}`}>{r.requestNumber}</a></td>
                   <td><AlertBadges alerts={paymentRequestAlertList(r)} /></td>
                   {/* AB#ST-003, criterion 1: each FAIN opens Grant Detail and each recipient opens Recipient Detail. */}
@@ -541,14 +555,14 @@ export function PaymentRequestsQueue({
                   <td>
                     <ValueList values={listOf(r.recipientValues, r.recipient)} hrefFor={(v) => `/recipient-detail?name=${encodeURIComponent(v)}`} />
                   </td>
-                  <td>{formatEtDateTime(r.receivedDate)}</td>
-                  <td>{formatEtDateTime(r.dueDate)}</td>
-                  <td>{r.owners}</td>
+                  <td>{formatEtDateTime(r.receivedDate) || GRID_EMPTY_DASH}</td>
+                  <td>{formatEtDateTime(r.dueDate) || GRID_EMPTY_DASH}</td>
+                  <td>{dashIfEmpty(r.owners)}</td>
                   {archive && (
                     <>
-                      <td>{r.decision}</td>
-                      <td>{r.decisionBy}</td>
-                      <td>{formatEtDateTime(r.decisionOn)}</td>
+                      <td>{dashIfEmpty(r.decision)}</td>
+                      <td>{dashIfEmpty(r.decisionBy)}</td>
+                      <td>{formatEtDateTime(r.decisionOn) || GRID_EMPTY_DASH}</td>
                     </>
                   )}
                 </tr>
@@ -556,6 +570,8 @@ export function PaymentRequestsQueue({
             )}
           </tbody>
         </table>
+        {/* AB#ST-007, AC3 (00-shared.md, Grid): "N items" bottom right of the grid. */}
+        <p className="grid-count" id="pr-item-count"><strong>{formatCount(matching.length)}</strong> items</p>
         {/* AB#ST-013, FR-GRID-03: paging controls and the count. */}
         <Pager
           idPrefix="pr"

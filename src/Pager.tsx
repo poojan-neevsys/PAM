@@ -38,7 +38,8 @@ export function pageWindow(total: number, requestedPage: number, size: number): 
   return { page, pages, start, end: Math.min(total, start + size) };
 }
 
-function formatCount(n: number): string {
+// AB#ST-007, AC3: thousands separators for counts (23,893); also used by the "N items" count of a grid.
+export function formatCount(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
