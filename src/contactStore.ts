@@ -1132,14 +1132,6 @@ export class ContactStore {
     this.flushEmailAudits();
   }
 
-  // AB#ST-059, criterion 2 (TR-INT-05): one failed Upstream writeback attempt, kept in UPV2_ADMIN_WRITEBACK_ERROR_LOG.
-  // Only the error message is stored (never the payload, which is personal data); bound parameters only.
-  logWritebackError(grantId: number, attempt: number, message: string): void {
-    this.db
-      .prepare('INSERT INTO UPV2_ADMIN_WRITEBACK_ERROR_LOG (GRANT_ID, ATTEMPT, MESSAGE, CREATED_AT) VALUES (?, ?, ?, ?)')
-      .run(grantId, attempt, message.slice(0, 500), new Date().toISOString());
-  }
-
   // AB#ST-041, TR-DAT-03 (criterion 1): the records one grant joins to, each read by the key the requirement names. All values
   // are bound parameters. Undefined when the grant does not exist. grantRelationships.ts assembles these rows.
   //   Grant -> PMS summary: GRANT_PK (grant_id); PMS summary -> PMS line items: GRANT_DOCNUMBER (document_number);

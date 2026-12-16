@@ -260,6 +260,8 @@ export function buildDailyNotificationEmail(
     text,
     html,
     attachments: [],
+    // AB#ST-060, criterion 1: MPA email (test mode from pam.mpa.testMode).
+    emailType: 'mpa',
   };
 }
 

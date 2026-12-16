@@ -1,5 +1,6 @@
 import net from 'node:net';
-import { isTestModeOn } from './featureFlags';
+import type { EmailType } from './featureFlags';
+import { emailTestRecipientsRaw, isEmailTestModeOn } from './featureFlags';
 
 // ST-008 (N-01): file attached to an outgoing email (the original PMS email attachments).
 export interface OutgoingAttachment {
@@ -19,6 +20,8 @@ export interface OutgoingEmail {
   // Sanitized rich-text body (HTML part), including the bold signature.
   html?: string;
   attachments?: OutgoingAttachment[];
+  // AB#ST-060, criterion 1 (TR-INT-06): 'mpa' for MPA email, 'user' for user-sent email (the default).
+  emailType?: EmailType;
 }
 
 const b64 = (s: string) => (Buffer.from(s, 'utf8').toString('base64').match(/.{1,76}/g) ?? ['']).join('\r\n');
@@ -39,6 +42,21 @@ const configError = (message: string) => new MailConfigError(message);
 // AB#ST-058, criterion 1: the PAM mailbox is the shared PAM mailbox (PAM_EMAIL_BCC). Every message is sent from it,
 // for both the MAIL FROM envelope and the From header; the sender address supplied by the caller is never used.
 const pamMailboxAddress = (): string => clean(process.env.PAM_EMAIL_BCC ?? '');
+
+// AB#ST-060, criterion 1: when test mode is on, the intended recipients are listed at the top of the body so the test
+// reviewer can see who the email was meant for.
+const intendedRecipientLines = (mail: OutgoingEmail): string[] => {
+  const list = (addresses: string[]) => addresses.map(clean).join(', ') || '(none)';
+  return [
+    'TEST MODE: this email was sent to test recipients only.',
+    `Intended To: ${list(mail.to)}`,
+    `Intended Cc: ${list(mail.cc)}`,
+    `Intended Bcc: ${list(mail.bcc)}`,
+  ];
+};
+
+const escapeHtml = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
 
 // AB#ST-058, criterion 2: failed sends are retried up to SEND_ATTEMPTS times in total, RETRY_DELAY_MS apart.
 const SEND_ATTEMPTS = 3;
@@ -65,8 +83,11 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
     // Real recipients, Cc and the shared mailbox are dropped from the envelope and the headers. Refused when test mode is
     // on and no test address is configured.
     // AB#ST-035, criterion 1 (NFR-MNT-04.2): the runtime test mode switch (PAM_TEST_MODE) also turns test mode on; it is read per send.
-    const testMode = isTestModeOn(process.env);
-    const testList = (process.env.PAM_EMAIL_ADMINS ?? '')
+    // AB#ST-060, criteria 1-2 (TR-INT-06): the email type picks the switch (pam.mpa.testMode or pam.email.testMode, on by
+    // default) and the test recipients: pam.mpa.testRecipients for MPA email (falls back to the test list), otherwise the test list.
+    const emailType: EmailType = mail.emailType ?? 'user';
+    const testMode = isEmailTestModeOn(emailType, process.env);
+    const testList = emailTestRecipientsRaw(emailType, process.env)
       .split(/[;,]/)
       .map((a) => clean(a))
       .filter((a, i, all) => a !== '' && all.findIndex((b) => b.toLowerCase() === a.toLowerCase()) === i);
@@ -83,6 +104,15 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
         ? mail.bcc
         : [...mail.bcc, shared];
     const rcpts = [...toList, ...ccList, ...bcc];
+    // AB#ST-060, criterion 1: in test mode the intended recipients are listed at the top of both body parts.
+    const intended = testMode ? intendedRecipientLines(mail) : [];
+    const textBody = intended.length > 0 ? [...intended, '', mail.text].join('\n') : mail.text;
+    const htmlBody =
+      mail.html === undefined
+        ? ''
+        : intended.length > 0
+          ? `<p>${intended.map(escapeHtml).join('<br>')}</p>${mail.html}`
+          : mail.html;
     // Body: text/plain, or multipart/alternative when HTML is present (N-01: HTML with plain-text alternative).
     const bodyType =
       mail.html !== undefined
@@ -95,15 +125,15 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
             'Content-Type: text/plain; charset=utf-8',
             'Content-Transfer-Encoding: base64',
             '',
-            b64(mail.text),
+            b64(textBody),
             '--pam-alt-boundary',
             'Content-Type: text/html; charset=utf-8',
             'Content-Transfer-Encoding: base64',
             '',
-            b64(mail.html),
+            b64(htmlBody),
             '--pam-alt-boundary--',
           ]
-        : [mail.text.replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..')];
+        : [textBody.replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..')];
     // ST-008 (N-01): attachments make the message multipart/mixed; the body becomes its first part.
     const attachments = mail.attachments ?? [];
     const attachmentLines = attachments.flatMap((a) => [
