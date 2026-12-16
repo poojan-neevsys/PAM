@@ -3,6 +3,7 @@ import { EmailLink } from './EmailLink';
 import { ValueLink, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
+import { FilterIconButtons } from './gridControls';
 import type { GridPaging } from './Pager';
 
 export interface ContactsByContactProps {
@@ -103,6 +104,16 @@ export function ContactsByContact({
     <main>
       <h1>Contacts - By Contact</h1>
       <form method="get" action="/contacts-by-contact" aria-label="Filters">
+        {/* AB#ST-006, criterion 3 (FR-UI-02, 00-shared.md Filter bar): the Export, Saved filters and Refresh icon buttons at the end of the first row. */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+          <FilterIconButtons
+            idPrefix="contacts"
+            exportHref={`/contacts-by-contact/export?${exportParams.toString()}`}
+            exportLabel="Export contacts to Excel"
+            savedFiltersHref="/saved-filters"
+            refreshHref={`/contacts-by-contact?${exportParams.toString()}`}
+          />
+        </div>
         <fieldset>
           <legend>Show</legend>
           <label>
@@ -207,17 +218,6 @@ export function ContactsByContact({
       </aside>
       </div>
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the contacts. */}
-      {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the contacts that match the scope and filters. */}
-      <p>
-        <a
-          id="contacts-export"
-          href={`/contacts-by-contact/export?${exportParams.toString()}`}
-          aria-label="Export contacts to Excel"
-          title="Export to Excel"
-        >
-          <span aria-hidden="true">&#x2B07;</span> Export
-        </a>
-      </p>
       {paging && <Pager idPrefix="contacts" label="Contacts pages" total={result.rows.length} {...paging} />}
     </main>
   );

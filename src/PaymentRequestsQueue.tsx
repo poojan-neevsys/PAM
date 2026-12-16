@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import type { PaymentQueueRow } from './contactStore';
 import type * as PagerModule from './Pager';
 import type * as GridControlsModule from './gridControls';
@@ -139,12 +140,14 @@ export interface QueueFilters {
   decision: string[];
   decisionBy: string[];
   decisionOn: string[];
+  // AB#ST-006, criterion 1: the SEARCH box text (one value; blank means no keyword search).
+  keyword?: string[];
 }
 
 // AB#ST-012, AC4: the page defaults. This page has no pre-selected filters, so Clear Filters resets to none selected.
 export const QUEUE_DEFAULT_FILTERS: QueueFilters = {
   portfolio: [], region: [], grantProgram: [], programOffice: [], recipient: [], gsModule: [], gms: [], gmo: [], alert: [],
-  decision: [], decisionBy: [], decisionOn: [],
+  decision: [], decisionBy: [], decisionOn: [], keyword: [],
 };
 
 const ARCHIVE_FILTER_KEYS: (keyof QueueFilters)[] = ['decision', 'decisionBy', 'decisionOn'];
@@ -222,7 +225,17 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
   const decision = want('decision');
   const decisionBy = want('decisionBy');
   const decisionOn = want('decisionOn');
+  // AB#ST-006, criterion 1: the SEARCH text matches any of the request's shown values (case-insensitive).
+  const keyword = (want('keyword')[0] ?? '').trim().toLowerCase();
+  const keywordMatch = (r: PaymentQueueRow) => keyword === '' || [
+    String(r.requestNumber),
+    paymentRequestAlertList(r).join(' '),
+    listOf(r.fainValues, r.fain).join(' '),
+    listOf(r.recipientValues, r.recipient).join(' '),
+    String(r.owners),
+  ].some((v) => v.toLowerCase().includes(keyword));
   return rows.filter((r) =>
+    keywordMatch(r) &&
     anyMatch(portfolio, [r.portfolio]) &&
     anyMatch(region, [r.region]) &&
     anyMatch(grantProgram, [r.grantProgram]) &&
@@ -385,6 +398,10 @@ export function queueExportTable(rows: PaymentQueueRow[], archive: boolean): str
   ];
 }
 
+// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): row layout and the 28px square icon buttons at the end of row one.
+const FILTER_ROW_STYLE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 };
+const FILTER_ICON_GROUP_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none' };
+
 export function PaymentRequestsQueue({
   rows, tab, filters, nowMs, page = 1, pageSize, sort, dir = 'asc', requestId,
 }: {
@@ -403,7 +420,7 @@ export function PaymentRequestsQueue({
 }) {
   const { Pager, NoItemsMessage, defaultPageSize, pageWindow } = pagerModule();
   // AB#ST-026, criterion 1: every filter of the queue is the shared multi-select.
-  const { GridFilterSelect } = gridControlsModule();
+  const { GridFilterSelect, FilterSearchBox, FilterIconButtons } = gridControlsModule();
   const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
   const matching = sortQueueRows(queueRowsFor(rows, tab, filters, nowMs), sort, dir);
   const size = pageSize ?? defaultPageSize('paymentRequests');
@@ -435,44 +452,50 @@ export function PaymentRequestsQueue({
       <form id="pr-filters" method="get" action="/payment-requests" aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
         {order !== undefined && <input type="hidden" name="order" value={order} />}
-        <GridFilterSelect multiple id="pq-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={options(rows.map((r) => r.portfolio))} />
-        <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={options(rows.map((r) => r.region))} />
-        <GridFilterSelect multiple id="pq-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options(rows.map((r) => r.grantProgram))} />
-        <GridFilterSelect multiple id="pq-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={options(rows.map((r) => r.programOffice))} />
-        <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
-        <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options(rows.map((r) => r.gsModule))} />
-        <GridFilterSelect multiple id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={options(rows.flatMap((r) => r.gms.split(', ')))} />
-        <GridFilterSelect multiple id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={options(rows.flatMap((r) => r.gmo.split(', ')))} />
-        <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={options(rows.flatMap((r) => paymentRequestAlertList(r)))} />
-        {archive && (
-          <>
-            <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={options(rows.map((r) => r.decision))} />
-            <GridFilterSelect multiple id="pq-decisionBy" name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options(rows.map((r) => r.decisionBy))} />
-            <GridFilterSelect
-              multiple
-              id="pq-decisionOn"
-              name="decisionOn"
-              label="Decision On"
-              selected={filters.decisionOn}
-              options={options(rows.map((r) => r.decisionOn), formatEtDateTime)}
-            />
-          </>
-        )}
-        <button type="submit">Filter</button>
-        <a id="pr-clear" href={`/payment-requests?tab=${tab}`}>Clear Filters</a>{' '}
-        {/* AB#ST-016, criterion 1: Refresh reloads the queue at its current URL, so the applied filters stay applied. */}
-        <a id="pr-refresh" href={queueHref(tab, filters, undefined, undefined, order, requestId)}>
-          <span aria-hidden="true">&#x27F3;</span> Refresh
-        </a>{' '}
-        {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the rows that match the tab, filters and sort. */}
-        <a
-          id="pr-export"
-          href={`/payment-requests/export?${exportParams.toString()}`}
-          aria-label="Export payment requests to Excel"
-          title="Export to Excel"
-        >
-          <span aria-hidden="true">&#x2B07;</span> Export
-        </a>
+        {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box, the first filters and,
+            at its end, the Export, Saved filters and Refresh icon buttons. */}
+        <div className="pr-filter-row" style={FILTER_ROW_STYLE}>
+          <FilterSearchBox id="pq-keyword" value={filters.keyword?.[0] ?? ''} />
+          <GridFilterSelect multiple id="pq-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={options(rows.map((r) => r.portfolio))} />
+          <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={options(rows.map((r) => r.region))} />
+          <GridFilterSelect multiple id="pq-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options(rows.map((r) => r.grantProgram))} />
+          <GridFilterSelect multiple id="pq-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={options(rows.map((r) => r.programOffice))} />
+          {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the rows that match the tab, filters and sort.
+              AB#ST-006, criterion 3: the Saved filters icon opens the user's saved filters.
+              AB#ST-016, criterion 1: Refresh reloads the queue at its current URL, so the applied filters stay applied. */}
+          <FilterIconButtons
+            idPrefix="pr"
+            exportHref={`/payment-requests/export?${exportParams.toString()}`}
+            exportLabel="Export payment requests to Excel"
+            savedFiltersHref="/saved-filters"
+            refreshHref={queueHref(tab, filters, undefined, undefined, order, requestId)}
+          />
+        </div>
+        <div className="pr-filter-row" style={FILTER_ROW_STYLE}>
+          <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
+          <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options(rows.map((r) => r.gsModule))} />
+          <GridFilterSelect multiple id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={options(rows.flatMap((r) => r.gms.split(', ')))} />
+          <GridFilterSelect multiple id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={options(rows.flatMap((r) => r.gmo.split(', ')))} />
+          <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={options(rows.flatMap((r) => paymentRequestAlertList(r)))} />
+          {archive && (
+            <>
+              <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={options(rows.map((r) => r.decision))} />
+              <GridFilterSelect multiple id="pq-decisionBy" name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options(rows.map((r) => r.decisionBy))} />
+              <GridFilterSelect
+                multiple
+                id="pq-decisionOn"
+                name="decisionOn"
+                label="Decision On"
+                selected={filters.decisionOn}
+                options={options(rows.map((r) => r.decisionOn), formatEtDateTime)}
+              />
+            </>
+          )}
+          <div style={FILTER_ICON_GROUP_STYLE}>
+            <button type="submit">Filter</button>
+            <a id="pr-clear" href={`/payment-requests?tab=${tab}`}>Clear Filters</a>
+          </div>
+        </div>
       </form>
       <div className="table-scroll" id="pr-list">
         {/* AB#ST-014, FR-GRID-04: each page states its default sort. */}

@@ -1,4 +1,4 @@
-import { GridFilterSelect } from './gridControls';
+import { FilterIconButtons, FilterSearchBox, GridFilterSelect } from './gridControls';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { recipientDetailHref } from './RecordLinks';
 import { NoItemsMessage, Pager } from './Pager';
@@ -37,9 +37,17 @@ export interface RecipientGridProps {
   path?: string;
 }
 
+// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
+const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
+
 // AB#ST-024, FR-REC-02 (criteria 1-3): the Recipients grid with the Active and All tabs, the filters and the search.
 export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, paging, path = '/recipients' }: RecipientGridProps) {
   const shown = paging ? rows.slice(paging.win.start, paging.win.end) : rows;
+  // AB#ST-016, criterion 1: Refresh reloads this grid with its tab, search and applied filters.
+  const refreshParams = new URLSearchParams({ tab });
+  if (keyword !== '') refreshParams.set('q', keyword);
+  for (const f of RECIPIENT_GRID_FILTERS) for (const v of filters[f.name]) refreshParams.append(f.name, v);
+  const refreshQuery = refreshParams.toString();
   return (
     <main className="recipients-page">
       <h1>Recipients</h1>
@@ -57,22 +65,24 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
       </nav>
       <form method="get" action={path} aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
-        <p>
-          <label htmlFor="recipient-grid-q">Search Recipient or UEI</label>
-          <input id="recipient-grid-q" type="search" name="q" defaultValue={keyword} />
-        </p>
-        {/* AB#ST-026, criterion 1: the shared multi-select. Selected values stay listed even when the data no longer offers them. */}
-        {RECIPIENT_GRID_FILTERS.map((f) => (
-          <GridFilterSelect
-            key={f.name}
-            multiple
-            id={`filter-${f.name}`}
-            name={f.name}
-            label={f.label}
-            selected={filters[f.name]}
-            options={[...new Set([...(options[f.name] ?? []), ...filters[f.name]])].map((v) => ({ value: v, label: v }))}
-          />
-        ))}
+        {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box, the filter boxes and, at
+            its end, the Saved filters and Refresh icon buttons (this grid has no export). */}
+        <div style={FILTER_ROW_STYLE}>
+          <FilterSearchBox id="recipient-grid-q" name="q" value={keyword} />
+          {/* AB#ST-026, criterion 1: the shared multi-select. Selected values stay listed even when the data no longer offers them. */}
+          {RECIPIENT_GRID_FILTERS.map((f) => (
+            <GridFilterSelect
+              key={f.name}
+              multiple
+              id={`filter-${f.name}`}
+              name={f.name}
+              label={f.label}
+              selected={filters[f.name]}
+              options={[...new Set([...(options[f.name] ?? []), ...filters[f.name]])].map((v) => ({ value: v, label: v }))}
+            />
+          ))}
+          <FilterIconButtons idPrefix="recipients" savedFiltersHref="/saved-filters" refreshHref={`${path}?${refreshQuery}`} />
+        </div>
         <button type="submit">Apply filters</button>{' '}
         <a id="recipient-grid-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
       </form>
