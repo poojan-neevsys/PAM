@@ -181,6 +181,27 @@ function refreshLicenseGroups(db: DatabaseSync, now: Date): number {
   return groups.length;
 }
 
+// AB#ST-050, criterion 3 (TR-JOB-03): the midnight refresh of NEXUS_USER_LICENSE on its own (the license counts are also
+// refreshed by the daily capture). Returns the number of license groups written.
+export function refreshUserLicenses(dbPath: string, now: Date = new Date()): number {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureUserAccountSchema(db);
+    ensureUsageCaptureSchema(db);
+    db.exec('BEGIN');
+    try {
+      const groups = refreshLicenseGroups(db, now);
+      db.exec('COMMIT');
+      return groups;
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  } finally {
+    db.close();
+  }
+}
+
 // AB#ST-012, criteria 1: one daily capture run. Returns the number of rows written per table. Every value is a bound
 // parameter; table names are fixed in code.
 export function captureDailyUsage(dbPath: string, now: Date = new Date()): UsageCaptureCounts {
