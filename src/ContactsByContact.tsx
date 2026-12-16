@@ -103,6 +103,12 @@ export function ContactsByContact({
   return (
     <main>
       <h1>Contacts - By Contact</h1>
+      {/* AB#ST-021, criterion 1 (FR-UI-08): BY GRANT, BY RECIPIENT and BY CONTACT tabs replace the sidebar links. */}
+      <nav className="view-tabs" aria-label="Contacts views">
+        <a href="/grants">By Grant</a>
+        <a href="/contacts-by-recipient">By Recipient</a>
+        <a href="/contacts-by-contact" className="active" aria-current="page">By Contact</a>
+      </nav>
       <form method="get" action="/contacts-by-contact" aria-label="Filters">
         {/* AB#ST-006, criterion 3 (FR-UI-02, 00-shared.md Filter bar): the Export, Saved filters and Refresh icon buttons at the end of the first row. */}
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
