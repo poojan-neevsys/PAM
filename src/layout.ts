@@ -111,8 +111,24 @@ export type NavSection = 'home' | 'payments' | 'grants' | 'recipients' | 'contac
 
 // AB#ST-002, criterion 4: the top navigation section that a page belongs to (so its item is underlined).
 // Send Email and the recipient contact pages are opened from a grant (?grant=) or a recipient (?recipient=).
+// Checks whether the query string has the named parameter. Written without URLSearchParams so the module also runs in a bare
+// script context (the layout tests evaluate this file in a vm context that has no URLSearchParams).
+function hasParam(search: string, name: string): boolean {
+  return search
+    .replace(/^\?/, '')
+    .split('&')
+    .some((pair) => {
+      const key = pair.split('=')[0];
+      try {
+        return decodeURIComponent(key.replace(/\+/g, ' ')) === name;
+      } catch {
+        return key === name;
+      }
+    });
+}
+
 function sectionFor(path: string, search: string): NavSection | undefined {
-  const q = new URLSearchParams(search);
+  const q = { has: (name: string) => hasParam(search, name) };
   const under = (base: string) => path === base || path.startsWith(`${base}/`);
   if (path === '/home' || path === '/home/export') return 'home';
   if (under('/payment-requests') || under('/payment-review-inboxes')) return 'payments';
@@ -407,10 +423,7 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 .topbar .appian-launcher{flex:none;width:16px;height:16px;margin-left:var(--s1);background:radial-gradient(circle,#fff 1.6px,transparent 2px) 0 0/5.4px 5.4px}
 .topbar .appian-mark{flex:none;margin-left:var(--s2);color:#fff;font-weight:700;font-size:14px;letter-spacing:-.3px}
 .shell{display:flex;min-height:calc(100vh - 48px)}
-.sidebar{width:208px;flex:none;background:#fff;border-right:1px solid var(--border);padding:var(--s2) var(--s1);display:flex;flex-direction:column;gap:var(--s1)}
-.sidebar a{display:block;padding:var(--s1) var(--s2);border-radius:8px;color:var(--text);text-decoration:none}
-.sidebar a:hover{background:var(--bg)}
-.sidebar a.active{background:var(--primary);color:#fff;font-weight:600}
+/* AB#ST-002, criterion 1 (00-shared.md Page shell): no left sidebar on any page; sub-pages use the tabs below. */
 /* AB#ST-001, criterion 4 (00-shared.md): content has 12px side margins; the page title sits 24px under the top bar. */
 .content{flex:1;min-width:0;padding:var(--s3) 12px}
 main{background:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.12);padding:var(--s3);margin-bottom:var(--s3)}
@@ -464,9 +477,11 @@ body:has(main.recipients-page) .topbar{background:var(--brand)}
 main.recipients-page{background:#fff;border-radius:0;box-shadow:none;padding:var(--s2) var(--s3);font-size:12px;color:#222}
 main.recipients-page h1{font-size:20px;font-weight:700;margin:0 0 var(--s2)}
 main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1px solid var(--border);padding-bottom:var(--s1)}
-.view-tabs{display:flex;gap:var(--s1);margin-bottom:var(--s2)}
-.view-tabs a{padding:6px 8px;font-size:11px;font-weight:600;text-transform:uppercase;color:#264A67;text-decoration:none;border-radius:3px}
-.view-tabs a.active{background:#264A67;color:#fff}
+/* AB#ST-002, criterion 2 (00-shared.md Tabs): UPPERCASE 10px bold labels in the brand colour, 6px 8px padding, 12px apart;
+   the active tab has the brand background, white text and a 2px radius. */
+.view-tabs{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:var(--s2)}
+.view-tabs a{padding:6px 8px;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--brand);text-decoration:none;border-radius:2px}
+.view-tabs a.active{background:var(--brand);color:#fff}
 .report-tiles{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s2)}
 .report-tiles li{flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:#fff}
 .report-tiles .tile-count{display:block;font-size:24px;color:var(--primary)}
@@ -520,8 +535,6 @@ td,th{overflow-wrap:anywhere}
 .topnav{margin-left:0;gap:0}
 .topnav a,.topnav summary{padding:0 10px}
 .topnav .user-menu summary{max-width:140px}
-.sidebar{width:176px}
-.sidebar a{padding:var(--s1)}
 .content{padding:var(--s2)}
 main{padding:var(--s2)}
 .home-cols{flex-wrap:wrap}
