@@ -92,8 +92,10 @@ export const USER_ADMIN_GROUPS: string[] = [ADMINISTRATOR_GROUP, USER_MANAGEMENT
 export const EMAIL_TEMPLATES_GROUPS: string[] = [ADMINISTRATOR_GROUP];
 // AB#ST-007, criterion 1 / PERM-08 (FR-MGT-07): Combined Metrics page (route policy in server.ts). The user part of the page
 // is shown only to the user-metrics group.
-export const COMBINED_METRICS_GROUPS: string[] = MANAGEMENT_GROUPS;
+// AB#FIX-04, criterion 3 (FR-MGT-07): the metrics feature groups also open Combined Metrics, not only OGM Tech.
+export const COMBINED_METRICS_ALERTS_GROUP = 'FEATURE_METRICS_ALERTS';
 export const COMBINED_METRICS_USERS_GROUP = 'FEATURE_METRICS_USERS';
+export const COMBINED_METRICS_GROUPS: string[] = [...MANAGEMENT_GROUPS, COMBINED_METRICS_ALERTS_GROUP, COMBINED_METRICS_USERS_GROUP];
 
 export interface NavContext {
   path: string; // request path, used to highlight the selected page (AB#ST-002, criterion 4)
@@ -223,16 +225,17 @@ function navMenu(label: string, items: NavItem[]): string {
 }
 
 // AB#ST-001, FR-RPT (Reports menu items, in this order). An item with no href has no page yet and is shown disabled.
+// AB#FIX-04, criterion 1: every report whose page exists has its link. SF-425 Alerts opens the Reports page (the SF-425 list, /reports).
 export const REPORT_MENU_ITEMS: { label: string; href?: string }[] = [
-  { label: 'Amendment Alerts' },
+  { label: 'Amendment Alerts', href: '/reports/amendment-alerts' },
   { label: 'Assignment Alerts', href: '/reports/assignment-alerts' },
-  { label: 'Carryover Alerts' },
-  { label: 'Closeout Alerts' },
-  { label: 'Drawdown Alerts' },
-  { label: 'NCC Alerts' },
-  { label: 'Payment Request Alerts' },
-  { label: 'Recipient Alerts' },
-  { label: 'SF-425 Alerts' },
+  { label: 'Carryover Alerts', href: '/reports/carryover-alerts' },
+  { label: 'Closeout Alerts', href: '/reports/closeout-alerts' },
+  { label: 'Drawdown Alerts', href: '/reports/drawdown-alerts' },
+  { label: 'NCC Alerts', href: '/reports/ncc-alerts' },
+  { label: 'Payment Request Alerts', href: '/reports/payment-request-alerts' },
+  { label: 'Recipient Alerts', href: '/reports/recipient-alerts' },
+  { label: 'SF-425 Alerts', href: '/reports' },
 ];
 
 // AB#ST-002, criterion 1 (FR-RPT): Reports is a menu. `path` is the request path, used to mark the open report.
@@ -288,12 +291,17 @@ export function topNav(fallbackPath: string): string {
   if (groups.has(OGM_TECH_GROUP)) {
     managementItems.push({ href: '/alert-metrics', label: 'Alert Metrics', on: p === '/alert-metrics' });
   }
-  // AB#ST-007, criterion 1 (PERM-08): Combined Metrics for the metrics feature groups.
+  // AB#ST-007, criterion 1 (PERM-08) / AB#FIX-04, criterion 3: Combined Metrics for the metrics feature groups.
   if (COMBINED_METRICS_GROUPS.some((g) => groups.has(g))) {
     managementItems.push({ href: '/combined-metrics', label: 'Combined Metrics', on: p === '/combined-metrics' });
   }
-  // AB#ST-021, criterion 1 (PERM-05): the tab itself is shown only to OGM_TECH_USERS, whatever other groups the user has.
-  if (managementItems.length > 0 && MANAGEMENT_GROUPS.some((g) => groups.has(g))) {
+  // AB#FIX-04, criterion 2 (FR-MGT-08): Payment Review Inboxes for the users the route policy lets open it.
+  if (PAYMENT_REVIEW_INBOX_VIEW_GROUPS.some((g) => groups.has(g))) {
+    managementItems.push({ href: '/payment-review-inboxes', label: 'Payment Review Inboxes', on: p === '/payment-review-inboxes' });
+  }
+  // AB#ST-021, criterion 1 (PERM-05): the Management tab lists only the items the user may open. The OGM_TECH_USERS pages are
+  // still listed only for that group (above); a user with no item here does not see the tab.
+  if (managementItems.length > 0) {
     parts.push(navMenu('Management', managementItems));
   }
   // AB#ST-025, criteria 1-2 (PERM-10) / AB#ST-013, criterion 1 (FR-ADM-01): the administration pages are listed in their own
