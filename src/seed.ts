@@ -305,20 +305,8 @@ export function seedDemoGrantDetails(path: string): void {
   }
 }
 
-// Idempotent: adds the email templates when no template has that name.
-export function seedEmailTemplates(path: string): void {
-  const db = new DatabaseSync(path);
-  try {
-    for (const t of [UEI_REMINDER_TEMPLATE, UEI_EXPIRED_TEMPLATE, SF425_OVERDUE_TEMPLATE, NO_DRAWDOWN_TEMPLATE, FULL_DRAWDOWN_TEMPLATE]) {
-      if (!db.prepare('SELECT id FROM gmpa_email_template WHERE name = ?').get(t.name)) {
-        db.prepare('INSERT INTO gmpa_email_template (name, alert_type, subject, body, active) VALUES (?, ?, ?, ?, ?)')
-          .run(t.name, t.alertType, t.subject, t.body, 1);
-      }
-    }
-  } finally {
-    db.close();
-  }
-}
+// AB#ST-040, TR-DAT-02 (criterion 1): the rebuild/seed path no longer writes to the older GMPA_ model (gmpa_email_template).
+// The template texts above stay as constants; they are not seeded into any GMPA_ table.
 
 
 // True when grant_record and grant_assignment both have no rows.
@@ -339,6 +327,5 @@ if (typeof require !== 'undefined' && require.main === module) {
   new ContactStore(path); // creates tables if missing
   seedDemoData(path);
   seedDemoGrantDetails(path);
-  seedEmailTemplates(path);
   console.log('Demo data seeded.');
 }
