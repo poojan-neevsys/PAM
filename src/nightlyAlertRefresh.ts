@@ -1236,15 +1236,19 @@ function newRecipientBudgetRows(db: DatabaseSync): CarryoverBudgetRow[] {
 
 // AB#ST-012, criterion 1: the alert store. GMPA_ALERT holds the active alerts only; a cleared alert is removed from it
 // and kept in GMPA_ALERT_EVENT. The unique key gives one row per alert on its subject.
+// AB#ST-046, criterion 1 (TR-DAT-08): each GMPA_ALERT row references its type by ALERT_TYPE_ID -> GMPA_ALERT_TYPE.ID. The
+// type code (ALERT_TYPE_CODE) is kept alongside it, so existing readers of the code still work.
 export function ensureAlertSchema(db: DatabaseSync): void {
   db.exec(`
 CREATE TABLE IF NOT EXISTS GMPA_ALERT_TYPE (
+  ID INTEGER NULL,
   CODE TEXT PRIMARY KEY,
   NAME TEXT NOT NULL,
   SUBJECT_KIND TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS GMPA_ALERT (
   ID INTEGER PRIMARY KEY AUTOINCREMENT,
+  ALERT_TYPE_ID INTEGER NULL REFERENCES GMPA_ALERT_TYPE (ID),
   ALERT_TYPE_CODE TEXT NOT NULL,
   SUBJECT_KIND TEXT NOT NULL,
   SUBJECT_KEY TEXT NOT NULL,
@@ -1275,6 +1279,23 @@ CREATE TABLE IF NOT EXISTS grant_sf425_report (
   const sf425Columns = new Set(selectAll<{ name: string }>(db, 'PRAGMA table_info(grant_sf425_report)').map((c) => c.name));
   if (!sf425Columns.has('agency_review_date')) db.exec('ALTER TABLE grant_sf425_report ADD COLUMN agency_review_date TEXT NULL');
   if (!sf425Columns.has('status')) db.exec('ALTER TABLE grant_sf425_report ADD COLUMN status TEXT NULL');
+  // AB#ST-046, criterion 1: databases created before ALERT_TYPE_ID get the ID on the type table (numbered in code order, so each
+  // existing type gets a distinct ID) and the reference on the alert table, filled from the type code.
+  const typeColumns = new Set(selectAll<{ name: string }>(db, 'PRAGMA table_info(GMPA_ALERT_TYPE)').map((c) => c.name));
+  if (!typeColumns.has('ID')) {
+    db.exec('ALTER TABLE GMPA_ALERT_TYPE ADD COLUMN ID INTEGER NULL');
+    db.exec(
+      `UPDATE GMPA_ALERT_TYPE SET ID = (SELECT COUNT(*) FROM GMPA_ALERT_TYPE t2 WHERE t2.CODE <= GMPA_ALERT_TYPE.CODE) WHERE ID IS NULL`
+    );
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS UX_GMPA_ALERT_TYPE_ID ON GMPA_ALERT_TYPE (ID)');
+  const alertColumns = new Set(selectAll<{ name: string }>(db, 'PRAGMA table_info(GMPA_ALERT)').map((c) => c.name));
+  if (!alertColumns.has('ALERT_TYPE_ID')) {
+    db.exec('ALTER TABLE GMPA_ALERT ADD COLUMN ALERT_TYPE_ID INTEGER NULL REFERENCES GMPA_ALERT_TYPE (ID)');
+    db.exec(
+      `UPDATE GMPA_ALERT SET ALERT_TYPE_ID = (SELECT t.ID FROM GMPA_ALERT_TYPE t WHERE t.CODE = GMPA_ALERT.ALERT_TYPE_CODE) WHERE ALERT_TYPE_ID IS NULL`
+    );
+  }
 }
 
 export interface AlertRefreshResult {
@@ -1340,8 +1361,10 @@ export function refreshNightlyAlerts(
 
     db.exec('BEGIN');
     try {
+      // AB#ST-046, criterion 1: a new type takes the next ID; an existing type keeps its ID.
       const upsertType = db.prepare(
-        `INSERT INTO GMPA_ALERT_TYPE (CODE, NAME, SUBJECT_KIND) VALUES (?, ?, ?)
+        `INSERT INTO GMPA_ALERT_TYPE (ID, CODE, NAME, SUBJECT_KIND)
+         VALUES ((SELECT COALESCE(MAX(ID), 0) + 1 FROM GMPA_ALERT_TYPE), ?, ?, ?)
          ON CONFLICT (CODE) DO UPDATE SET NAME = excluded.NAME, SUBJECT_KIND = excluded.SUBJECT_KIND`
       );
       for (const rule of rules) upsertType.run(rule.code, rule.name, rule.subjectKind);
@@ -1353,8 +1376,10 @@ export function refreshNightlyAlerts(
       ) as StoredAlert[];
       const storedKeys = new Set(stored.map((s) => alertKey(s.typeCode, s.subjectKind, s.subjectKey)));
 
+      // AB#ST-046, criterion 1: the alert row references its type by ALERT_TYPE_ID (the type was upserted above in this transaction).
       const insertAlert = db.prepare(
-        'INSERT INTO GMPA_ALERT (ALERT_TYPE_CODE, SUBJECT_KIND, SUBJECT_KEY, GRANT_FAIN, RAISED_AT) VALUES (?, ?, ?, ?, ?)'
+        `INSERT INTO GMPA_ALERT (ALERT_TYPE_ID, ALERT_TYPE_CODE, SUBJECT_KIND, SUBJECT_KEY, GRANT_FAIN, RAISED_AT)
+         VALUES ((SELECT ID FROM GMPA_ALERT_TYPE WHERE CODE = ?), ?, ?, ?, ?, ?)`
       );
       const deleteAlert = db.prepare(
         'DELETE FROM GMPA_ALERT WHERE ALERT_TYPE_CODE = ? AND SUBJECT_KIND = ? AND SUBJECT_KEY = ?'
@@ -1368,7 +1393,7 @@ export function refreshNightlyAlerts(
       let raised = 0;
       for (const [key, c] of current) {
         if (storedKeys.has(key)) continue;
-        insertAlert.run(c.typeCode, c.subjectKind, c.subjectKey, c.grantFain, at);
+        insertAlert.run(c.typeCode, c.typeCode, c.subjectKind, c.subjectKey, c.grantFain, at);
         insertEvent.run(c.typeCode, c.subjectKind, c.subjectKey, c.grantFain, 'RAISED', at);
         raised += 1;
       }
