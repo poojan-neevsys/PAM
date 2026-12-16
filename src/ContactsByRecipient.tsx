@@ -7,7 +7,7 @@ import type { Assignment, RecipientFilters, RecipientRow } from './contactStore'
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
-import { RecipientMetricsPanel } from './RecipientMetrics';
+import { RecipientMetricsPanel } from './RecipientMetricsView';
 import type { RecipientMetricsData } from './recipientMetrics';
 
 export interface ContactsByRecipientProps {

@@ -19,7 +19,7 @@ import type { NccRow } from './ncc';
 import type { GrantHistoryView } from './GrantHistory';
 import type { ObligationPeriodChart } from './ObligationPeriodChart';
 import type { ObligationKey } from './grantObligationPeriod';
-import type { FinancialSummaryProps } from './FinancialSummary';
+import type { FinancialSummaryProps } from './FinancialSummaryView';
 import type { FinancialFilter, PmsFinancialLine } from './financialSummary';
 
 // AB#ST-010, AC1 / AB#ST-004: render functions for the pieces of the grant views drawn by other modules.
