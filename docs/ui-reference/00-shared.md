@@ -1,4 +1,13 @@
-# 00 Shared design and components
+﻿# 00 Shared design and components
+
+## Rules for every UI story
+
+- Screenshots are in docs/ui-reference/screens/. Each spec names its screenshot on its "Image:" line. Open it and match it.
+- Match layout, section order, labels, casing, colors and spacing. Where the screenshot and the written spec differ, the written spec wins.
+- Visual change only. Keep routes, permissions, data rules and filter behavior as they are. Every existing test must still pass.
+- The screenshots show real names, emails and phone numbers. Use them for layout only. Never copy a name, email, phone, FAIN, recipient name or count into code, seed data or tests.
+- Do not reproduce the Appian logo or the app-switcher icon.
+- Build shared parts once (tokens, shell, filter bar, grid, badges, tiles, charts) and reuse them.
 
 Applies to every PAM page. Measured on 1900 px wide screenshots.
 
@@ -42,7 +51,7 @@ Chart palette, in this order: #507847, #82C272, #00A88F, #0087AC, #005FAA, #2644
 - White, radius 4px, very light shadow (0 1px 2px rgba(0,0,0,.08)), padding 12px.
 - Title 18px semibold #264A64, then a 1px #E5E5E5 rule full width, 12px gap.
 - An optional right-aligned button sits on the title line (button-grey style, 11px bold).
-- Collapsible cards show a chevron before the title ("˅ All Recipients").
+- Collapsible cards show a chevron before the title ("Ë… All Recipients").
 
 ## Two-column page
 
@@ -66,7 +75,7 @@ Report pages put the main card on the left (about 73% width) and a stack of summ
 ## Grid
 
 - No header background. Header 11px bold #222222, 12px padding, a 1px #E5E5E5 line under it. Long headers wrap onto two lines.
-- Sort indicator: a thin arrow (↑ ascending, ↓ descending) left of the sorted header.
+- Sort indicator: a thin arrow (â†‘ ascending, â†“ descending) left of the sorted header.
 - Rows: 11px text, about 32px high, 1px #E5E5E5 line between rows, no zebra stripes. Multi-value cells put one value per line.
 - Record links use #336A90, no underline. Email addresses in side panels use #336A90 with a dotted underline.
 - An empty value shows a dash (-).
@@ -89,7 +98,7 @@ Small tags, 9px semibold, 2px 4px padding, radius 2px, one per line when there a
 
 - White box, 1px #D4D4D4 border, no radius, padding 10px, min height 84px.
 - Label 11px #6B6B6B on top, value 20px bold #264A64 under it.
-- Optional third line in 9px italic #9B9C9B: a trend "↓ 52,967 (73%) vs. 30 days ago" (arrow up or down) or a share "14% of Active Grants".
+- Optional third line in 9px italic #9B9C9B: a trend "â†“ 52,967 (73%) vs. 30 days ago" (arrow up or down) or a share "14% of Active Grants".
 - Tiles in a row share the width equally. In a right-side card they sit 2 per row; a single summary tile spans the full width above them.
 
 ## Charts
@@ -108,3 +117,4 @@ Clicking a row opens a panel on the right (about 40% width) and the list narrows
 - Date and time: M/D/YYYY h:mm AM/PM, for example 9/25/2026 1:57 PM. Report pages that show the zone add it: 10/1/2026 12:53 PM EDT.
 - Date only: M/D/YYYY. Period: M/D/YYYY-M/D/YYYY.
 - Numbers use thousands separators: 23,893.
+
