@@ -438,4 +438,31 @@ body.contacts-shell main.recipients-page table{margin:0}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:var(--s1) var(--s2);margin:0 0 var(--s2)}
 dt{font-weight:600}
 dd{margin:0}
+/* AB#ST-024, criterion 1 (NFR-USE-02): main pages fit a 1366 x 768 laptop screen in current Edge and Chrome on Windows without
+   horizontal page scrolling. Flex and grid children may shrink, long text wraps, images scale down, and at 1366px or less the
+   sidebar, padding and table cells are tighter. Wide tables keep their own scroll area (.table-scroll) rather than the page. */
+.shell,.content,main,.home-cols,.home-left,.home-right{min-width:0;max-width:100%}
+img,video,svg{max-width:100%;height:auto}
+td,th{overflow-wrap:anywhere}
+/* AB#ST-024, criterion 1: the top bar cannot grow wider than the screen. The brand keeps its size, the navigation may shrink,
+   and a long signed-in user name is cut off with an ellipsis (its full text stays in the page for screen readers). */
+.topbar{min-width:0;max-width:100%}
+.topbar .brand{flex:none}
+.topnav{min-width:0;max-width:100%}
+.topnav .user-menu{min-width:0;flex:0 1 auto}
+.topnav .user-menu summary{display:block;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:1366px){
+.topbar{padding:0 var(--s2)}
+.topnav{margin-left:var(--s2);gap:0}
+.topnav a,.topnav summary{padding:var(--s1) 6px}
+.topnav .user-menu summary{max-width:140px}
+.sidebar{width:176px}
+.sidebar a{padding:var(--s1)}
+.content{padding:var(--s2)}
+main{padding:var(--s2)}
+.home-cols{flex-wrap:wrap}
+.home-right{flex:1 1 220px;min-width:0}
+th,td{padding:var(--s1)}
+form[aria-label=Filters] input,form[aria-label=Filters] select{min-width:120px}
+}
 `;
