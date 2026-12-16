@@ -1,7 +1,7 @@
 import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
 import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
 import { AlertBadges } from './PaymentRequestsQueue';
-import { GridFilterSelect, MetricTile } from './gridControls';
+import { FilterSearchBox, GridFilterSelect, MetricTile } from './gridControls';
 import type { GridFilterOption } from './gridControls';
 import { percentOver30Days } from './alertCards';
 import { ExternalLink, FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
@@ -367,13 +367,11 @@ export function HomePage({
 
           <section aria-labelledby="ag-h">
             <h2 id="ag-h">My Assigned Grants ({gridTotal})</h2>
-            <form method="get" action="/home" aria-label="Filters">
-              <p>
-                <label htmlFor="h-q">Keyword</label>
-                {/* AB#ST-011, criterion 1 (FR-GRID-01): keyword search box placeholder. */}
-                <input id="h-q" name="q" type="search" placeholder="Search using keywords..." defaultValue={filters.q} maxLength={100} />
-              </p>
-              <p><button type="submit">Search</button></p>
+            <form method="get" action="/home" aria-label="Filters" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+              {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box (SEARCH button), the
+                  filter boxes and, at its end, the Export, Saved filters and Refresh icon buttons. */}
+              {/* AB#ST-011, criterion 1 (FR-GRID-01): keyword search box and its placeholder. */}
+              <FilterSearchBox id="h-q" name="q" value={filters.q} />
               <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={homeOptions(uniq(allGrants.map((g) => g.portfolio)))} />
               <GridFilterSelect id="h-region" name="region" label="Region" selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />
               <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />
@@ -385,9 +383,11 @@ export function HomePage({
               <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project Period End Date" selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />
               <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />
               <GridFilterSelect id="h-alert" name="alert" label="Alert" selected={filters.alert} options={homeOptions(alertTypes)} />
-              <button type="submit" formAction="/home/export" className="btn-secondary" aria-label="Export" title="Export"><span aria-hidden="true">⤓</span></button>
-              <button type="submit" className="btn-secondary" aria-label="Filter" title="Filter"><span aria-hidden="true">⏷</span></button>
-              <button type="button" id="home-refresh" className="btn-secondary" aria-label="Refresh" title="Refresh"><span aria-hidden="true">⟳</span></button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none' }}>
+                <button type="submit" formAction="/home/export" className="btn-secondary" aria-label="Export" title="Export"><span aria-hidden="true">⤓</span></button>
+                <a id="home-saved-filters" href="/saved-filters" className="btn-secondary" aria-label="Saved filters" title="Saved filters"><span aria-hidden="true">⏷</span></a>
+                <button type="button" id="home-refresh" className="btn-secondary" aria-label="Refresh" title="Refresh"><span aria-hidden="true">⟳</span></button>
+              </div>
             </form>
             <div className="table-scroll">
               <table id="home-grants">

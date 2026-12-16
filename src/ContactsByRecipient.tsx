@@ -3,6 +3,7 @@ import { isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import { MultiFilterSelect } from './ContactsByGrant';
+import { FilterIconButtons } from './gridControls';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager, pageParams } from './Pager';
@@ -25,6 +26,9 @@ export interface ContactsByRecipientProps {
   // AB#ST-013, FR-GRID-03: the page of recipients shown, with its paging controls. Without it every recipient is shown.
   paging?: GridPaging;
 }
+
+// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
+const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
 
 // AB#ST-012, FR-GRID-02: each Recipients filter is a multi-select.
 const FILTER_FIELDS: { name: keyof RecipientFilters; label: string }[] = [
@@ -144,15 +148,26 @@ export function ContactsByRecipient({
       {metrics && <RecipientMetricsPanel metrics={metrics} />}
       <h2 className="list-title">Contacts List by Recipients</h2>
       <form method="get" action="/recipients" aria-label="Filters">
-        {FILTER_FIELDS.map((f) => (
-          <MultiFilterSelect
-            key={f.name}
-            name={f.name}
-            label={f.label}
-            selected={filterValues(filters[f.name])}
-            options={options[f.name] ?? []}
+        {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): the filter boxes, and at the end of the first row the
+            Export, Saved filters and Refresh icon buttons. */}
+        <div style={FILTER_ROW_STYLE}>
+          {FILTER_FIELDS.map((f) => (
+            <MultiFilterSelect
+              key={f.name}
+              name={f.name}
+              label={f.label}
+              selected={filterValues(filters[f.name])}
+              options={options[f.name] ?? []}
+            />
+          ))}
+          <FilterIconButtons
+            idPrefix="recipients"
+            exportHref={`/recipients/export${queryFor(filters, [])}`}
+            exportLabel="Export recipients to Excel"
+            savedFiltersHref="/saved-filters"
+            refreshHref={`/recipients${queryFor(filters, expanded, selected, base)}`}
           />
-        ))}
+        </div>
         <button type="submit">Apply filters</button>{' '}
         {/* AB#ST-012, criterion 4: Clear Filters returns to the page without filters. */}
         <a id="recipients-clear" href="/recipients">Clear Filters</a>
@@ -221,17 +236,6 @@ export function ContactsByRecipient({
       {shownRecipients.length === 0 && <NoItemsMessage />}
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the recipients. */}
       {paging && <Pager idPrefix="recipients" label="Recipients pages" total={recipients.length} {...paging} />}
-      {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the recipients that match the filters (every page). */}
-      <p>
-        <a
-          id="recipients-export"
-          href={`/recipients/export${queryFor(filters, [])}`}
-          aria-label="Export recipients to Excel"
-          title="Export to Excel"
-        >
-          <span aria-hidden="true">&#x2B07;</span> Export
-        </a>
-      </p>
       {selected !== undefined && (
         <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
           <h2 id="assignments-title">Assignments - {selected}</h2>

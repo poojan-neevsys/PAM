@@ -9,6 +9,7 @@ import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from './gridColumns';
+import { FilterIconButtons, FilterSearchBox, GridFilterSelect } from './gridControls';
 // Type-only imports are erased at run time. The components that draw the alerts, cards, tiles and rail are passed in
 // through GrantViewRenderers (see server.ts), so this module loads with the grid and filter code only.
 import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
@@ -428,19 +429,22 @@ export function MultiFilterSelect({
   selected: string[];
   options: string[];
 }) {
-  const id = `filter-${name}`;
+  // AB#ST-006, criterion 1 (00-shared.md, Filter bar): drawn as the shared bordered filter box ("Any" when nothing is selected).
   const items = [...new Set([...options, ...selected])];
   return (
-    <p>
-      <label htmlFor={id}>{label}</label>{' '}
-      <select id={id} name={name} multiple defaultValue={selected}>
-        {items.map((v) => (
-          <option key={v} value={v}>{v}</option>
-        ))}
-      </select>
-    </p>
+    <GridFilterSelect
+      multiple
+      id={`filter-${name}`}
+      name={name}
+      label={label}
+      selected={selected}
+      options={items.map((v) => ({ value: v, label: v }))}
+    />
   );
 }
+
+// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
+const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
 
 // The Filters form of the Grants view. Shared with the record pages (AB#ST-010, criterion 2, FR-GRID), so the same
 // filters apply there. hiddenFields keep the page's own context (e.g. the record's value) when the form is submitted.
@@ -459,6 +463,7 @@ export function GrantFilterForm({
   savedFilterHref,
   manageHref,
   saveAsHref,
+  exportHref,
 }: {
   filters: GrantFilters;
   action: string;
@@ -467,6 +472,8 @@ export function GrantFilterForm({
   options?: Record<string, string[]>;
   clearHref: string;
   refreshHref?: string;
+  // AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon's link (the grants that match the filters); omitted when not given.
+  exportHref?: string;
   savedFilters?: SavedFilter[];
   // AB#ST-020: the link of the grid with the given filters (a saved filter's chip applies or removes it).
   savedFilterHref?: (next: GrantFilters) => string;
@@ -527,36 +534,29 @@ export function GrantFilterForm({
           )}
         </ul>
       </details>
-      {/* AB#ST-011, criterion 1 (FR-GRID-01): the keyword search box and its placeholder. */}
-      <p>
-        <label htmlFor="filter-q">Keyword</label>{' '}
-        <input
-          id="filter-q"
-          name="q"
-          type="text"
-          maxLength={100}
-          placeholder={KEYWORD_PLACEHOLDER}
-          defaultValue={keyword}
+      {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the keyword search (SEARCH button), the
+          filter boxes and, at its end, the Export, Saved filters and Refresh icon buttons. AB#ST-011, criterion 1 (FR-GRID-01):
+          the keyword travels as "q". */}
+      <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
+        <FilterSearchBox id="filter-q" name="q" value={keyword} />
+        {FILTER_FIELDS.map((f) => (
+          <MultiFilterSelect
+            key={f.name}
+            name={f.name}
+            label={f.label}
+            selected={filterValues(filters[f.name])}
+            options={options[f.name] ?? []}
+          />
+        ))}
+        <FilterIconButtons
+          idPrefix="grid"
+          exportHref={exportHref}
+          exportLabel="Export grants to Excel"
+          savedFiltersHref={manageHref}
+          refreshHref={refreshHref}
         />
-      </p>
-      {FILTER_FIELDS.map((f) => (
-        <MultiFilterSelect
-          key={f.name}
-          name={f.name}
-          label={f.label}
-          selected={filterValues(filters[f.name])}
-          options={options[f.name] ?? []}
-        />
-      ))}
-      <button type="submit">Apply filters</button>{' '}
-      {refreshHref !== undefined && (
-        <>
-          {' '}
-          <a id="grid-refresh" href={refreshHref}>
-            <span aria-hidden="true">&#x27F3;</span> Refresh
-          </a>
-        </>
-      )}
+      </div>
+      <button type="submit">Apply filters</button>
     </form>
   );
 }
@@ -947,6 +947,7 @@ export function ContactsByGrant({
         savedFilterHref={(next) => `${basePath}${savedFilterQuery(next, keyword)}`}
         manageHref="/saved-filters"
         saveAsHref={saveAsHref}
+        exportHref={`/grants/export${queryFor(filters, undefined, obligationBase, keyword)}`}
       />
       {saveOpen && <SaveFilterDialog returnTo={saveBack} notice={filterNotice} />}
       {filterNotice === 'saved' && <p role="status">Filter saved.</p>}
@@ -970,17 +971,6 @@ export function ContactsByGrant({
         checked={columnPicker?.checked}
         error={columnPicker?.error}
       />
-      {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the grants that match the filters. */}
-      <p>
-        <a
-          id="grid-export"
-          href={`/grants/export${queryFor(filters, undefined, obligationBase, keyword)}`}
-          aria-label="Export grants to Excel"
-          title="Export to Excel"
-        >
-          <span aria-hidden="true">&#x2B07;</span> Export
-        </a>
-      </p>
       {!detail && selected && (
         <AssignmentsPanel
           selected={selected}

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 // AB#ST-026, criterion 1 (NFR-USE-04): the filter select and the metric tile shared by every page that has a filter or a tile.
 // Home, the Payment Requests Queue, the Recipients grid and the Grants metric tiles all draw them from here, so they look and
@@ -22,32 +22,131 @@ type GridFilterSelectProps = {
   | { multiple?: false; selected: string }
 );
 
+// AB#ST-006, criterion 1 and FR-UI-02 (00-shared.md, Filter bar): the look of one filter box. A 1px #D4D4D4 border, 28px high,
+// the label in 9px bold UPPERCASE #222222 with a thin divider, the value, "Any" in italic #9B9C9B when nothing is selected,
+// and a caret at the right edge. Styles are classes because the select's markup is fixed by the filter tests.
+const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position:relative;flex:1 1 180px;min-width:0;height:28px;box-sizing:border-box;border:1px solid #D4D4D4;background:#FFFFFF;padding:0 6px 0 8px;font-family:"Open Sans","Segoe UI",Arial,sans-serif;font-size:9px;font-weight:700;text-transform:uppercase;color:#222222;}
+.pam-filter-box>label{white-space:nowrap;line-height:26px;padding-right:6px;margin-right:6px;border-right:1px solid #D4D4D4;}
+.pam-filter-box .pam-filter-value{position:relative;flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;}
+.pam-filter-box select{width:100%;min-width:0;height:100%;border:0;background:transparent;font-family:inherit;font-size:11px;font-weight:700;text-transform:none;color:#222222;padding:0;appearance:none;-webkit-appearance:none;text-overflow:ellipsis;}
+.pam-filter-box[data-empty="true"] select{color:transparent;}
+.pam-filter-box .pam-filter-any{position:absolute;left:0;top:50%;transform:translateY(-50%);font-size:11px;font-style:italic;font-weight:400;text-transform:none;color:#9B9C9B;pointer-events:none;}
+.pam-filter-box .pam-filter-clear{flex:none;width:14px;height:14px;margin-left:4px;padding:0;border:0;border-radius:50%;background:#6B6B6B;color:#FFFFFF;font-size:9px;line-height:14px;text-align:center;cursor:pointer;}
+.pam-filter-box .pam-filter-caret{flex:none;margin-left:4px;font-size:9px;color:#222222;pointer-events:none;}`;
+
+// AB#ST-006, criterion 2: the clear icon on a selected value. It empties the filter and submits the form it belongs to (the
+// queue's own submit handler keeps the page in step). Installed once per page: the guard stops a second copy from adding a
+// second listener.
+const FILTER_CLEAR_SCRIPT = `(function(){if(window.pamFilterClear)return;window.pamFilterClear=true;document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-filter-clear]'):null;if(!b)return;e.preventDefault();var s=document.getElementById(b.getAttribute('data-filter-clear'));if(!s)return;if(s.multiple){for(var i=0;i<s.options.length;i++)s.options[i].selected=false;}else{s.value='';}if(s.form){if(s.form.requestSubmit)s.form.requestSubmit();else s.form.submit();}});})();`;
+
 // AB#ST-026, criterion 1: the one filter select of the pages. Single-valued filters (Home) show an "All" choice first;
 // multi-valued filters (the queue and the Recipients grid) list their values.
+// AB#ST-006, criteria 1-2: the select is drawn as a bordered filter box with its label, an "Any" placeholder and a clear icon.
 export function GridFilterSelect(props: GridFilterSelectProps) {
   const { id, name, label, options } = props;
-  if (props.multiple) {
-    return (
-      <p>
-        <label htmlFor={id}>{label}</label>{' '}
-        <select id={id} name={name} multiple defaultValue={props.selected}>
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>{o.label}</option>
-          ))}
-        </select>
-      </p>
-    );
-  }
+  const empty = props.multiple ? props.selected.length === 0 : props.selected === '';
+  const select = props.multiple ? (
+    <select id={id} name={name} multiple defaultValue={props.selected}>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>{o.label}</option>
+      ))}
+    </select>
+  ) : (
+    <select id={id} name={name} defaultValue={props.selected}>
+      <option value="">All</option>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>{o.label}</option>
+      ))}
+    </select>
+  );
   return (
-    <p>
+    <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'}>
+      <style>{FILTER_BAR_CSS}</style>
       <label htmlFor={id}>{label}</label>
-      <select id={id} name={name} defaultValue={props.selected}>
-        <option value="">All</option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>{o.label}</option>
-        ))}
-      </select>
-    </p>
+      <span className="pam-filter-value">
+        {empty && <span className="pam-filter-any" aria-hidden="true">Any</span>}
+        {select}
+      </span>
+      {!empty && (
+        <button type="button" className="pam-filter-clear" data-filter-clear={id} aria-label={`Clear ${label}`}>
+          &#x2715;
+        </button>
+      )}
+      <span className="pam-filter-caret" aria-hidden="true">&#x25BE;</span>
+      <script dangerouslySetInnerHTML={{ __html: FILTER_CLEAR_SCRIPT }} />
+    </div>
+  );
+}
+
+// AB#ST-006, criterion 1 (00-shared.md, Filter bar): the search box, a magnifier icon, the italic placeholder and the SEARCH
+// button. The keyword travels as the "keyword" query parameter unless the page names it otherwise (name).
+export function FilterSearchBox({ id, value, name = 'keyword', style }: { id: string; value: string; name?: string; style?: CSSProperties }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', flex: '1 1 240px', minWidth: 0, height: 28, boxSizing: 'border-box', border: '1px solid #D4D4D4', background: '#FFFFFF', padding: '0 6px', gap: 6, ...style }}>
+      <span aria-hidden="true" style={{ color: '#264A64', fontSize: 11, flex: 'none' }}>&#x2315;</span>
+      <input
+        id={id}
+        type="search"
+        name={name}
+        defaultValue={value}
+        placeholder="Search using keywords..."
+        aria-label="Search using keywords"
+        style={{ flex: '1 1 auto', minWidth: 0, border: 0, outline: 'none', background: 'transparent', fontFamily: 'inherit', fontSize: 11, color: '#222222' }}
+      />
+      <button
+        type="submit"
+        style={{ flex: 'none', height: 20, padding: '0 6px', border: '1px solid #264A64', background: '#FFFFFF', color: '#264A64', fontFamily: 'inherit', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', cursor: 'pointer' }}
+      >
+        SEARCH
+      </button>
+    </div>
+  );
+}
+
+// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the square 28px icon buttons at the end of the first filter row.
+// Export, Saved filters and Refresh are links with ids `${idPrefix}-export`, `${idPrefix}-saved-filters` and
+// `${idPrefix}-refresh`. A button is left out when its href is not given (a page with no export omits Export).
+const FILTER_ICON_GROUP_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none' };
+const FILTER_ICON_BUTTON_STYLE: CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', position: 'relative', flex: 'none',
+  width: 28, height: 28, boxSizing: 'border-box', border: '1px solid #D4D4D4', background: '#FFFFFF', color: '#264A64',
+  fontSize: 13, textDecoration: 'none',
+};
+const SR_ONLY_STYLE: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+
+export function FilterIconButtons({
+  idPrefix, exportHref, exportLabel = 'Export to Excel', savedFiltersHref, refreshHref,
+}: {
+  idPrefix: string;
+  exportHref?: string;
+  // The label of the Export link (its accessible name), for example "Export payment requests to Excel".
+  exportLabel?: string;
+  savedFiltersHref?: string;
+  refreshHref?: string;
+}) {
+  return (
+    <div style={FILTER_ICON_GROUP_STYLE}>
+      {exportHref !== undefined && (
+        <a id={`${idPrefix}-export`} href={exportHref} aria-label={exportLabel} title="Export to Excel" style={FILTER_ICON_BUTTON_STYLE}>
+          <span aria-hidden="true">&#x2B07;</span>
+          <span style={SR_ONLY_STYLE}>Export</span>
+        </a>
+      )}
+      {savedFiltersHref !== undefined && (
+        <a id={`${idPrefix}-saved-filters`} href={savedFiltersHref} aria-label="Saved filters" title="Saved filters" style={FILTER_ICON_BUTTON_STYLE}>
+          <svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24">
+            <path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" fill="currentColor" />
+          </svg>
+          <span style={SR_ONLY_STYLE}>Saved filters</span>
+        </a>
+      )}
+      {refreshHref !== undefined && (
+        <a id={`${idPrefix}-refresh`} href={refreshHref} aria-label="Refresh" title="Refresh" style={FILTER_ICON_BUTTON_STYLE}>
+          <span aria-hidden="true">&#x27F3;</span>
+          <span style={SR_ONLY_STYLE}>Refresh</span>
+        </a>
+      )}
+    </div>
   );
 }
 
