@@ -165,7 +165,7 @@ export function RecipientAlertsReport({
             key={f.name}
             name={f.name}
             label={f.label}
-            selected={filters[f.name]}
+            selected={filters[f.name] ?? []}
             options={options[f.name] ?? []}
           />
         ))}

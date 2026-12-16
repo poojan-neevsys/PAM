@@ -72,6 +72,16 @@ function wantedValues(values: readonly string[]): string[] {
   return values.map((v) => v.trim().toLowerCase()).filter((v) => v !== '');
 }
 
+// AB#ST-020, criterion 1 (08-09-recipients.md, ALERT filter): the UEI alert names are shown as "UEI Exp 30 Days" and
+// "UEI Expired" on the grid, but the ALERT default names them "UEI Expiring in 30 Days". Both spellings of a UEI window
+// are matched as the same alert, so the default ALERT selection finds the same rows as the grid's alert names.
+function alertMatchKey(name: string): string {
+  const v = name.trim().toLowerCase();
+  if (v === 'uei expired') return 'uei-expired';
+  const m = /^uei exp(?:iring in)? (\d+) days$/.exec(v);
+  return m ? `uei-exp-${m[1]}` : v;
+}
+
 // AB#ST-024, criterion 2: rows of the Recipients grid. Grants are filtered first (so the counts follow the filters), then
 // grouped by recipient name; a grant without a name is grouped by its UEI. The Active tab keeps recipients with at least one
 // grant that is not CLOSED. The search matches the recipient name and the UEI (case-insensitive). Sorted by name, ascending.
@@ -89,7 +99,7 @@ export function recipientGridRows(
     programOffice: wantedValues(filters.programOffice),
     recipientState: wantedValues(filters.recipientState),
     businessType: wantedValues(filters.businessType),
-    alert: wantedValues(filters.alert),
+    alert: wantedValues(filters.alert).map(alertMatchKey),
   };
   const fieldMatches = (field: string, wanted: string[]) => wanted.length === 0 || wanted.includes(field.trim().toLowerCase());
   const grantMatches = (g: RecipientGridGrant) =>
@@ -99,7 +109,7 @@ export function recipientGridRows(
     fieldMatches(g.programOffice, want.programOffice) &&
     fieldMatches(g.recipientState, want.recipientState) &&
     fieldMatches(g.businessType, want.businessType) &&
-    (want.alert.length === 0 || g.alerts.some((a) => want.alert.includes(a.trim().toLowerCase())));
+    (want.alert.length === 0 || g.alerts.some((a) => want.alert.includes(alertMatchKey(a))));
 
   type Group = {
     name: string;
