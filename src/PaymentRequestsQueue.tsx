@@ -127,14 +127,23 @@ export function AlertBadges({ alerts }: { alerts: readonly string[] }) {
 
 export type QueueTab = 'active' | 'needsRouting' | 'overdue' | 'dueSoon' | 'archive';
 
-// Tab order and labels (FR-MPA-03). A tab is shown only when it has items (ST-010 AC1).
+// AB#ST-015, criterion 1 (FR-UI-05): the four queue tabs in Appian order, each always shown with its live count.
+// The 'dueSoon' queue is not one of the four tabs, so it is not listed here.
 export const QUEUE_TABS: { key: QueueTab; label: string }[] = [
   { key: 'active', label: 'Active' },
   { key: 'needsRouting', label: 'Needs Routing' },
   { key: 'overdue', label: 'Overdue' },
-  { key: 'dueSoon', label: 'Due in 1 Day' },
   { key: 'archive', label: 'Archive' },
 ];
+
+// AB#ST-015, criterion 1: the card title shown for each tab.
+export const QUEUE_CARD_TITLES: Record<QueueTab, string> = {
+  active: 'Active Payment Requests',
+  needsRouting: 'Needs Routing Payment Requests',
+  overdue: 'Overdue Payment Requests',
+  dueSoon: 'Due in 1 Day Payment Requests',
+  archive: 'Archive Payment Requests',
+};
 
 // AB#ST-012, FR-GRID-02: each filter is a multi-select; its selected values are a list (empty = not filtered).
 export interface QueueFilters {
@@ -451,7 +460,8 @@ export function PaymentRequestsQueue({
     <main>
       <h1>Payment Requests Queue</h1>
       <nav id="pr-tabs" className="view-tabs" aria-label="Payment request queues">
-        {QUEUE_TABS.filter((t) => counts[t.key] > 0).map((t) => (
+        {/* AB#ST-015, criterion 1: every tab is shown, with its live count, even when the count is 0. */}
+        {QUEUE_TABS.map((t) => (
           <a
             key={t.key}
             href={queueHref(t.key, filters)}
@@ -511,6 +521,8 @@ export function PaymentRequestsQueue({
         </div>
       </form>
       <div className="table-scroll" id="pr-list">
+        {/* AB#ST-015, criterion 1: the card title follows the tab. */}
+        <h2 id="pr-card-title">{QUEUE_CARD_TITLES[tab]}</h2>
         {/* AB#ST-014, FR-GRID-04: each page states its default sort. */}
         <p id="pr-default-sort">
           {order === undefined ? 'Default sort: queue order (no column sorted). Select a column header to sort.' : 'Select a column header to change the sort.'}
