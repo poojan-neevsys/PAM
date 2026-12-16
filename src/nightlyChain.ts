@@ -547,7 +547,8 @@ export function readLastJobRuns(dbPath: string, steps: readonly NightlyChainStep
   }
 }
 
-const IDENTIFIER = /^[A-Z][A-Z0-9_]*$/;
+// AB#ST-021, criterion 2: names are letters, digits and underscores only (either case; SQLite names are case-insensitive).
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 // AB#ST-015, criterion 3: loads rows into a staging copy of the table, validates them, and only then replaces the table
 // content in one transaction. A failed load or validation leaves the prior data in the table and drops the staging copy.

@@ -69,10 +69,21 @@ export function validateGrantHistoryFilter(f: GrantHistoryFilter): GrantHistoryE
   return undefined;
 }
 
+// The day shown in the Date column (M/D/YYYY) as yyyy-mm-dd, so it can be compared with the filter dates. Empty when not recorded.
+function isoDayOf(raw: string): string {
+  const shown = formatStoredDate(raw);
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(shown);
+  if (!m) return '';
+  return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+}
+
 // The events inside the filters (the dates are inclusive, by the day shown in the Date column).
 export function filterGrantHistory(entries: GrantActivityEntry[], f: GrantHistoryFilter): GrantActivityEntry[] {
+  const dateFilterActive = f.startDate !== '' || f.endDate !== '';
   return entries.filter((e) => {
-    const day = formatStoredDate(e.createdAt);
+    const day = isoDayOf(e.createdAt);
+    // An entry with no recorded day cannot be placed inside a date range, so it is left out whenever a date filter is set.
+    if (dateFilterActive && day === '') return false;
     return (f.startDate === '' || day >= f.startDate) &&
       (f.endDate === '' || day <= f.endDate) &&
       (f.eventType === '' || e.eventType === f.eventType);
