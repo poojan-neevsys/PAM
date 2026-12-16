@@ -6,7 +6,7 @@ import { mailTargets, parseAssignedEmails, readMpaRoutingSettings, uniqueEmails 
 import type { MpaRoutingSettings } from './mpaRouting';
 
 // ST-023 (FR-MPA-14, PF-04, BR-MPA-50, N-06): the daily "Pending Action" and "Overdue" notification emails.
-// The job runs once a day at pam.mpa.reminderTime (default 8:00 AM ET); see mpaDailyNotificationsCli.ts.
+// The job runs once a day at 8:00 AM ET (TR-JOB-05, ST-052); see mpaDailyNotificationsCli.ts.
 
 const ZONE = 'America/New_York';
 const STATUS_NEEDS_ROUTING = 'Needs Routing';
@@ -119,7 +119,7 @@ export function dayWindow(ymd: string): { start: number; end: number } {
   return { start: etWallClock(ymd, 0, 0), end: etWallClock(addDays(ymd, 1), 0, 0) };
 }
 
-// AB#ST-023, criterion 1 (BR-MPA-50): the daily run time, pam.mpa.reminderTime, as "HH:MM" Eastern time.
+// AB#ST-052, criterion 1 (TR-JOB-05, BR-MPA-50): the daily run time is fixed at 8:00 AM Eastern time.
 export interface ReminderTime {
   hour: number;
   minute: number;
@@ -127,12 +127,12 @@ export interface ReminderTime {
 
 export const DEFAULT_REMINDER_TIME = '08:00';
 
-// Reads pam.mpa.reminderTime (PAM_MPA_REMINDER_TIME); the default is 8:00 AM ET. Refuses (throws) a value that is not HH:MM.
+// AB#ST-052, criterion 1: the recurring schedule is fixed at 8:00 AM ET. PAM_MPA_REMINDER_TIME may be left unset or set
+// to 08:00; any other value is refused (throws) so the job can never run at another time.
 export function readReminderTime(env: Record<string, string | undefined> = process.env): ReminderTime {
   const raw = (env.PAM_MPA_REMINDER_TIME ?? '').trim() || DEFAULT_REMINDER_TIME;
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(raw);
-  if (!match) throw new Error('MPA reminder time is not configured as HH:MM (24 hour, Eastern time).');
-  return { hour: Number(match[1]), minute: Number(match[2]) };
+  if (raw !== DEFAULT_REMINDER_TIME) throw new Error('MPA reminder time must be 08:00 (Eastern time).');
+  return { hour: 8, minute: 0 };
 }
 
 // AB#ST-018 / AB#ST-023, criterion 1 (BR-MPA-50, FR-MPA-14): the next instant (ms) at which the daily run is due.
