@@ -7,6 +7,7 @@ import { captureDailyUsage } from './usageCapture';
 import { sendJobFailureEmail } from './jobFailureEmail';
 import type { JobFailure } from './jobFailureEmail';
 import { logEvent, scheduledJobMailer } from './opsMonitoring';
+import { loadUpstreamTableRows } from './upstreamGrantSource';
 
 // AB#ST-015 (FR-ALR-01, PF-09): the nightly load and alert refresh chain, run as `npm run nightly-chain`.
 // Assumption: the steps run in the order of NIGHTLY_CHAIN_STEPS, one pass per run. The times are Eastern time.
@@ -15,8 +16,9 @@ import { logEvent, scheduledJobMailer } from './opsMonitoring';
 // Assumption: a failed step stops the chain, because each later step depends on the data of the earlier ones.
 // AB#ST-017, criterion 1: the usage capture and alert metrics steps are marked independent, so they still run at their
 // scheduled times when an earlier load step failed (they do not depend on those loads).
-// Assumption: no Upstream full-refresh feed is defined in this repository (no contract for these tables). A load job with
-// no registered feed fails before it touches any table. The failure is logged, the chain stops, and the prior data is kept.
+// AB#ST-047, criterion 1 (TR-DAT-09, TR-JOB-01): in a production build the load jobs load their tables from Upstream (see
+// UPSTREAM_FULL_REFRESH_FEEDS). A load job with no registered feed fails before it touches any table. The failure is logged,
+// the chain stops, and the prior data is kept.
 // AB#ST-021, criterion 1: a load job whose feed is registered (UPSTREAM_FULL_REFRESH_FEEDS) loads its rows through the
 // staged full refresh (replaceTableFromStaging): a failed load keeps the last good data, and the job is then logged as failed.
 // AB#ST-021, criterion 2: a full refresh replaces the table content in one transaction, so a re-run never duplicates rows.
@@ -38,29 +40,76 @@ const UPSTREAM_FULL_REFRESH_NOT_CONFIGURED = 'Upstream full refresh is not confi
 type FullRefreshRow = ReadonlyArray<string | number | null>;
 
 // AB#ST-015, criterion 3: a full-refresh feed for one load job. loadRows returns the complete current set of rows from
-// Upstream; validateRows rejects an invalid set before any live row is replaced.
+// Upstream, in the order of columns; validateRows rejects an invalid set before any live row is replaced. When columns is
+// omitted, the columns are the live table's columns (read from the database).
 export interface FullRefreshFeed {
   table: string;
-  columns: readonly string[];
-  loadRows: (dbPath: string) => Promise<ReadonlyArray<FullRefreshRow>> | ReadonlyArray<FullRefreshRow>;
+  columns?: readonly string[];
+  loadRows: (
+    dbPath: string,
+    columns: readonly string[]
+  ) => Promise<ReadonlyArray<FullRefreshRow>> | ReadonlyArray<FullRefreshRow>;
   validateRows: (rows: ReadonlyArray<FullRefreshRow>) => void;
 }
 
-// AB#ST-015, criterion 3 / AB#ST-021, criterion 1: the registered feeds by job code. None is defined in this repository yet
-// (no Upstream contract for these tables), so every load job currently fails before it writes a table.
-export const UPSTREAM_FULL_REFRESH_FEEDS: Partial<Record<string, FullRefreshFeed>> = {};
+// AB#ST-047, criterion 1 (TR-DAT-09, TR-JOB-01): the production Upstream feed of a load job. The rows are read from Upstream
+// (loadUpstreamTableRows). Assumption: a load whose answer has no rows is rejected, so an empty answer never wipes a table.
+function upstreamTableFeed(code: string, table: string): FullRefreshFeed {
+  return {
+    table,
+    loadRows: (_dbPath, columns) => loadUpstreamTableRows(code, columns),
+    validateRows: (rows) => {
+      if (rows.length === 0) throw new Error('Upstream table response has no rows.');
+    },
+  };
+}
 
-// AB#ST-015, criterion 3; AB#ST-021, criteria 1-2: a full-refresh load job. It loads the rows into staging, validates them and
-// replaces the table content in one transaction (replaceTableFromStaging). With no feed registered for the job code, it
-// fails with this error before any table is written, so the prior data is kept.
+// AB#ST-047, criterion 1 (TR-DAT-09, TR-JOB-01): the table each nightly load job replaces from Upstream. Assumption: the table
+// names are not given in this repository; they are the tables of the PAM schema for each job, to be confirmed against the
+// production schema. Only the table names are fixed in code (checked by replaceTableFromStaging before use in SQL).
+const UPSTREAM_LOAD_TABLES: Record<string, string> = {
+  REFERENCE_DATA: 'REFERENCE_DATA',
+  GRANTS_AND_LINKS: 'GRANT_RECORD',
+  PMS_DOCUMENTS_AND_LINES: 'PMS_DOCUMENT_LINE',
+  ASSIGNMENTS: 'GRANT_ASSIGNMENT',
+  CONTACTS: 'CONTACT',
+  APPLICATIONS: 'APPLICATION',
+  RECIPIENTS: 'RECIPIENT',
+  REGISTRATION: 'REGISTRATION',
+  HISTORY: 'GRANT_HISTORY',
+};
+
+// AB#ST-015, criterion 3 / AB#ST-021, criterion 1 / AB#ST-047, criterion 1: the registered feeds by job code. Every nightly load
+// job has its production Upstream feed here (TR-JOB-01).
+export const UPSTREAM_FULL_REFRESH_FEEDS: Partial<Record<string, FullRefreshFeed>> = Object.fromEntries(
+  Object.entries(UPSTREAM_LOAD_TABLES).map(([code, table]) => [code, upstreamTableFeed(code, table)])
+);
+
+// AB#ST-047, criterion 1: the columns of a live table, read from the database so a load keeps the table's own layout.
+function liveTableColumns(dbPath: string, table: string): string[] {
+  if (!IDENTIFIER.test(table)) throw new Error('Invalid table or column name.');
+  const db = new DatabaseSync(dbPath);
+  try {
+    const rows = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+    if (rows.length === 0) throw new Error('Target table is not available.');
+    return rows.map((r) => String(r.name));
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-015, criterion 3; AB#ST-021, criteria 1-2; AB#ST-047, criterion 1: a full-refresh load job. It loads the rows into staging,
+// validates them and replaces the table content in one transaction (replaceTableFromStaging). With no feed registered for the
+// job code, it fails with this error before any table is written, so the prior data is kept.
 function upstreamFullRefresh(code: string): (dbPath: string) => Promise<object> {
   return async (dbPath) => {
     const feed = UPSTREAM_FULL_REFRESH_FEEDS[code];
     if (!feed) throw new Error(UPSTREAM_FULL_REFRESH_NOT_CONFIGURED);
-    const rows = await feed.loadRows(dbPath);
+    const columns = feed.columns ?? liveTableColumns(dbPath, feed.table);
+    const rows = await feed.loadRows(dbPath, columns);
     const db = new DatabaseSync(dbPath);
     try {
-      const recordsWritten = replaceTableFromStaging(db, feed.table, feed.columns, rows, feed.validateRows);
+      const recordsWritten = replaceTableFromStaging(db, feed.table, columns, rows, feed.validateRows);
       return { recordsWritten };
     } finally {
       db.close();

@@ -66,11 +66,11 @@ export function parseUpstreamGrant(raw: unknown): UpstreamGrant | null {
   };
 }
 
-// Reads the response body as text, stopping as soon as it exceeds MAX_UPSTREAM_RESPONSE_BYTES.
-async function readBoundedBody(response: Response): Promise<string> {
+// Reads the response body as text, stopping as soon as it exceeds the byte limit.
+async function readBoundedBody(response: Response, maxBytes: number = MAX_UPSTREAM_RESPONSE_BYTES): Promise<string> {
   const tooLarge = () => new Error('Upstream grant response is too large.');
   const declared = response.headers.get('content-length');
-  if (declared !== null && Number(declared) > MAX_UPSTREAM_RESPONSE_BYTES) throw tooLarge();
+  if (declared !== null && Number(declared) > maxBytes) throw tooLarge();
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -79,7 +79,7 @@ async function readBoundedBody(response: Response): Promise<string> {
     const { done, value } = await reader.read();
     if (done) break;
     total += value.byteLength;
-    if (total > MAX_UPSTREAM_RESPONSE_BYTES) {
+    if (total > maxBytes) {
       await reader.cancel();
       throw tooLarge();
     }
@@ -109,31 +109,31 @@ function parseConfiguredUrl(value: string | undefined, allowedProtocols: string[
   return allowedProtocols.includes(url.protocol) ? url : null;
 }
 
-// Reads PAM_UPSTREAM_INGEST_URL and returns the Upstream source, or null when no endpoint is configured.
-// Throws when the configured value is not an absolute http(s) URL, so a misconfiguration is not skipped silently.
-// When an endpoint is configured, the OAuth settings and client secret are required too (fail closed): without them no
-// request is sent to Upstream.
-export function createUpstreamGrantSource(
-  env: Record<string, string | undefined> = process.env
-): UpstreamGrantSource | null {
-  const configured = (env.PAM_UPSTREAM_INGEST_URL ?? '').trim();
-  if (configured === '') return null;
-  const endpoint = parseConfiguredUrl(configured, ['http:', 'https:']);
-  if (!endpoint) throw new Error('Upstream ingest URL is not configured.');
+interface UpstreamTokenConfig {
+  tokenEndpoint: URL;
+  clientId: string;
+  clientSecret: string;
+}
+
+// Reads the OAuth settings. Throws when they are missing, so no request is sent to Upstream without them (fail closed).
+function readTokenConfig(env: Record<string, string | undefined>): UpstreamTokenConfig {
   // The token endpoint receives the client secret, so it must be https.
   const tokenEndpoint = parseConfiguredUrl(env.PAM_UPSTREAM_TOKEN_URL, ['https:']);
   if (!tokenEndpoint) throw new Error('Upstream token URL is not configured.');
   const clientId = (env.PAM_UPSTREAM_CLIENT_ID ?? '').trim();
   const clientSecret = (env.PAM_UPSTREAM_CLIENT_SECRET ?? '').trim();
   if (clientId === '' || clientSecret === '') throw new Error('Upstream OAuth client is not configured.');
+  return { tokenEndpoint, clientId, clientSecret };
+}
 
+// Returns a function that gives a valid bearer token, requesting a new one when none is cached or the cached one is about to
+// expire. Errors are generic: neither the secret nor the Upstream answer is included.
+function makeAccessTokenGetter(config: UpstreamTokenConfig): () => Promise<string> {
   let cached: { token: string; expiresAt: number } | null = null;
-  // Returns a valid bearer token, requesting a new one when none is cached or the cached one is about to expire.
-  // Errors are generic: neither the secret nor the Upstream answer is included.
-  const getAccessToken = async (): Promise<string> => {
+  return async (): Promise<string> => {
     if (cached && Date.now() < cached.expiresAt) return cached.token;
-    const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64');
-    const response = await fetch(tokenEndpoint.toString(), {
+    const basic = Buffer.from(`${config.clientId}:${config.clientSecret}`, 'utf8').toString('base64');
+    const response = await fetch(config.tokenEndpoint.toString(), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -170,6 +170,20 @@ export function createUpstreamGrantSource(
     };
     return cached.token;
   };
+}
+
+// Reads PAM_UPSTREAM_INGEST_URL and returns the Upstream source, or null when no endpoint is configured.
+// Throws when the configured value is not an absolute http(s) URL, so a misconfiguration is not skipped silently.
+// When an endpoint is configured, the OAuth settings and client secret are required too (fail closed): without them no
+// request is sent to Upstream.
+export function createUpstreamGrantSource(
+  env: Record<string, string | undefined> = process.env
+): UpstreamGrantSource | null {
+  const configured = (env.PAM_UPSTREAM_INGEST_URL ?? '').trim();
+  if (configured === '') return null;
+  const endpoint = parseConfiguredUrl(configured, ['http:', 'https:']);
+  if (!endpoint) throw new Error('Upstream ingest URL is not configured.');
+  const getAccessToken = makeAccessTokenGetter(readTokenConfig(env));
 
   return {
     async findGrantByDocumentNumber(documentNumber: string): Promise<UpstreamGrant | null> {
@@ -209,4 +223,64 @@ export function createUpstreamGrantSource(
       return parseUpstreamGrant(parsed);
     },
   };
+}
+
+// AB#ST-047, criterion 1 (TR-DAT-09, TR-JOB-01): the nightly load jobs load their tables from Upstream in a production build.
+// Assumption: no Upstream table contract is defined in this repository. The table feed is one GET per load job at
+// PAM_UPSTREAM_TABLES_URL/{job code} (https), authorized with the same OAuth client as the grant source. The answer is JSON
+// {"rows": [{"<COLUMN>": value, ...}, ...]}; each row is read into the table's columns in order, and a missing column is null.
+// Values are strings, finite numbers or null. These details must be checked against the real Upstream contract.
+const UPSTREAM_TABLE_TIMEOUT_MS = 120_000;
+const MAX_UPSTREAM_TABLE_RESPONSE_BYTES = 50_000_000;
+const MAX_UPSTREAM_TABLE_ROWS = 500_000;
+const MAX_UPSTREAM_TABLE_TEXT = 4000;
+
+export type UpstreamTableRow = ReadonlyArray<string | number | null>;
+
+// Loads the complete current set of rows of one load job from Upstream, in the given column order. Throws (fail closed) when the
+// table source is not configured, the request fails, or the answer is not a valid row set.
+export async function loadUpstreamTableRows(
+  jobCode: string,
+  columns: readonly string[],
+  env: Record<string, string | undefined> = process.env
+): Promise<UpstreamTableRow[]> {
+  const base = parseConfiguredUrl(env.PAM_UPSTREAM_TABLES_URL, ['https:']);
+  if (!base) throw new Error('Upstream table URL is not configured.');
+  const getAccessToken = makeAccessTokenGetter(readTokenConfig(env));
+  const baseText = base.toString().endsWith('/') ? base.toString() : `${base.toString()}/`;
+  const url = new URL(jobCode, baseText);
+  const accessToken = await getAccessToken();
+  const response = await fetch(url.toString(), {
+    method: 'GET',
+    headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+    redirect: 'error',
+    signal: AbortSignal.timeout(UPSTREAM_TABLE_TIMEOUT_MS),
+  });
+  // The error does not include the response or the table content.
+  if (!response.ok) throw new Error('Upstream table request failed.');
+  const body = await readBoundedBody(response, MAX_UPSTREAM_TABLE_RESPONSE_BYTES);
+  const invalid = () => new Error('Upstream table response is invalid.');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    throw invalid();
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw invalid();
+  const rawRows = (parsed as Record<string, unknown>).rows;
+  if (!Array.isArray(rawRows) || rawRows.length > MAX_UPSTREAM_TABLE_ROWS) throw invalid();
+  return rawRows.map((raw) => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw invalid();
+    const record = raw as Record<string, unknown>;
+    return columns.map((column): string | number | null => {
+      const value = record[column];
+      if (value === undefined || value === null) return null;
+      if (typeof value === 'string') {
+        if (value.length > MAX_UPSTREAM_TABLE_TEXT) throw invalid();
+        return value;
+      }
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+      throw invalid();
+    });
+  });
 }
