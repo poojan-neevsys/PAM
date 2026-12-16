@@ -262,6 +262,8 @@ export function buildDailyNotificationEmail(
     attachments: [],
     // AB#ST-060, criterion 1: MPA email (test mode from pam.mpa.testMode).
     emailType: 'mpa',
+    // AB#FIX-03, criterion 3 (N-06, N-07): a system email, sent from the no-reply address.
+    systemSender: true,
   };
 }
 

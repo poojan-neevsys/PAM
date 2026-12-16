@@ -507,8 +507,39 @@ export function seedDemoDataset(path: string): void {
   }
 }
 
-// AB#ST-040, TR-DAT-02 (criterion 1): the rebuild/seed path no longer writes to the older GMPA_ model (gmpa_email_template).
-// The template texts above stay as constants; they are not seeded into any GMPA_ table.
+// AB#FIX-03, criterion 1 (TPL-01 to TPL-05): the five alert templates loaded into gmpa_email_template at start-up.
+export const ALERT_EMAIL_TEMPLATES = [
+  UEI_REMINDER_TEMPLATE,
+  UEI_EXPIRED_TEMPLATE,
+  SF425_OVERDUE_TEMPLATE,
+  NO_DRAWDOWN_TEMPLATE,
+  FULL_DRAWDOWN_TEMPLATE,
+];
+
+// AB#FIX-03, criterion 1: inserts each of TPL-01 to TPL-05 whose name is not yet in gmpa_email_template. A row that exists is left as
+// it is (text and on/off state), so nothing is duplicated and an administrator's choice is kept. Only these templates are written;
+// other seed data stays out of the GMPA_ tables (AB#ST-040). Parameterized and idempotent.
+export function seedEmailTemplates(path: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    // Same table definition as ContactStore, so this also works on a database the store has not opened yet.
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS gmpa_email_template (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, alert_type TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1)"
+    );
+    db.exec('BEGIN');
+    const find = db.prepare('SELECT id FROM gmpa_email_template WHERE name = ?');
+    const add = db.prepare('INSERT INTO gmpa_email_template (name, alert_type, subject, body, active) VALUES (?, ?, ?, ?, 1)');
+    for (const t of ALERT_EMAIL_TEMPLATES) {
+      if (!find.get(t.name)) add.run(t.name, t.alertType, t.subject, t.body);
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  } finally {
+    db.close();
+  }
+}
 
 
 // True when grant_record and grant_assignment both have no rows.
@@ -537,6 +568,7 @@ if (typeof require !== 'undefined' && require.main === module) {
   } finally {
     addendumDb.close();
   }
+  seedEmailTemplates(path); // AB#FIX-03, criterion 1: TPL-01 to TPL-05 when missing
   seedDemoData(path); // seed
   seedDemoGrantDetails(path);
   seedDemoDataset(path); // AB#ST-043, criterion 1: the demo dataset (recipients, grants, payment requests, users, test mode)

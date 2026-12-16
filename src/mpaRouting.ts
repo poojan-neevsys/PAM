@@ -460,6 +460,8 @@ export function buildDeadLetterEmail(
     attachments: (original?.attachments ?? []).map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content })),
     // AB#ST-060, criterion 1: MPA email (test mode from pam.mpa.testMode).
     emailType: 'mpa',
+    // AB#FIX-03, criterion 3 (N-03): a system email, sent from the no-reply address.
+    systemSender: true,
   };
 }
 
