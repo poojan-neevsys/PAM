@@ -1,4 +1,4 @@
-import { MultiFilterSelect } from './ContactsByGrant';
+import { GridFilterSelect } from './gridControls';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { recipientDetailHref } from './RecordLinks';
 import { NoItemsMessage, Pager } from './Pager';
@@ -61,13 +61,16 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
           <label htmlFor="recipient-grid-q">Search Recipient or UEI</label>
           <input id="recipient-grid-q" type="search" name="q" defaultValue={keyword} />
         </p>
+        {/* AB#ST-026, criterion 1: the shared multi-select. Selected values stay listed even when the data no longer offers them. */}
         {RECIPIENT_GRID_FILTERS.map((f) => (
-          <MultiFilterSelect
+          <GridFilterSelect
             key={f.name}
+            multiple
+            id={`filter-${f.name}`}
             name={f.name}
             label={f.label}
             selected={filters[f.name]}
-            options={options[f.name] ?? []}
+            options={[...new Set([...(options[f.name] ?? []), ...filters[f.name]])].map((v) => ({ value: v, label: v }))}
           />
         ))}
         <button type="submit">Apply filters</button>{' '}

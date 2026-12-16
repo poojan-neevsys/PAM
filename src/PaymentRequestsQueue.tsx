@@ -1,11 +1,17 @@
 import type { PaymentQueueRow } from './contactStore';
 import type * as PagerModule from './Pager';
+import type * as GridControlsModule from './gridControls';
 
 // AB#ST-013, FR-GRID-03 and AB#ST-009 (MSG-07): the paging helpers, the Pager and the empty-grid message. They are loaded
 // when the queue is rendered, not when this module loads, because a plain test harness loads this module without
 // resolving .tsx imports (the queue's pure helpers are tested that way).
 function pagerModule(): typeof PagerModule {
   return require('./Pager');
+}
+
+// AB#ST-026, criterion 1: the shared filter select (gridControls.tsx), loaded the same way as the Pager.
+function gridControlsModule(): typeof GridControlsModule {
+  return require('./gridControls');
 }
 
 // ST-010 (FR-MPA-03): Payment Requests Queue at Home -> Payment Requests.
@@ -338,20 +344,6 @@ function options(values: string[], label: (v: string) => string = (v) => v): { v
     .map((v) => ({ value: v, label: label(v) }));
 }
 
-// AB#ST-012, FR-GRID-02: a multi-select. Nothing selected means the filter is not applied.
-function FilterSelect({ name, label, value, items }: { name: string; label: string; value: string[]; items: { value: string; label: string }[] }) {
-  return (
-    <p>
-      <label htmlFor={`pq-${name}`}>{label}</label>
-      <select id={`pq-${name}`} name={name} multiple defaultValue={value}>
-        {items.map((o) => (
-          <option key={o.value} value={o.value}>{o.label}</option>
-        ))}
-      </select>
-    </p>
-  );
-}
-
 // AB#ST-003, criterion 1: each value of a Request ID opens its own record (a joined value matches no single record).
 // Rows without the per-value lists (older data) fall back to the single value.
 function ValueList({ values, hrefFor }: { values: string[]; hrefFor: (v: string) => string }) {
@@ -410,6 +402,8 @@ export function PaymentRequestsQueue({
   requestId?: string;
 }) {
   const { Pager, NoItemsMessage, defaultPageSize, pageWindow } = pagerModule();
+  // AB#ST-026, criterion 1: every filter of the queue is the shared multi-select.
+  const { GridFilterSelect } = gridControlsModule();
   const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
   const matching = sortQueueRows(queueRowsFor(rows, tab, filters, nowMs), sort, dir);
   const size = pageSize ?? defaultPageSize('paymentRequests');
@@ -441,24 +435,26 @@ export function PaymentRequestsQueue({
       <form id="pr-filters" method="get" action="/payment-requests" aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
         {order !== undefined && <input type="hidden" name="order" value={order} />}
-        <FilterSelect name="portfolio" label="Portfolio" value={filters.portfolio} items={options(rows.map((r) => r.portfolio))} />
-        <FilterSelect name="region" label="Region" value={filters.region} items={options(rows.map((r) => r.region))} />
-        <FilterSelect name="grantProgram" label="Grant Program" value={filters.grantProgram} items={options(rows.map((r) => r.grantProgram))} />
-        <FilterSelect name="programOffice" label="Program Office" value={filters.programOffice} items={options(rows.map((r) => r.programOffice))} />
-        <FilterSelect name="recipient" label="Recipient" value={filters.recipient} items={options(rows.map((r) => r.recipient))} />
-        <FilterSelect name="gsModule" label="GMM/MGM" value={filters.gsModule} items={options(rows.map((r) => r.gsModule))} />
-        <FilterSelect name="gms" label="GMS" value={filters.gms} items={options(rows.flatMap((r) => r.gms.split(', ')))} />
-        <FilterSelect name="gmo" label="GMO" value={filters.gmo} items={options(rows.flatMap((r) => r.gmo.split(', ')))} />
-        <FilterSelect name="alert" label="Alert" value={filters.alert} items={options(rows.flatMap((r) => paymentRequestAlertList(r)))} />
+        <GridFilterSelect multiple id="pq-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={options(rows.map((r) => r.portfolio))} />
+        <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={options(rows.map((r) => r.region))} />
+        <GridFilterSelect multiple id="pq-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options(rows.map((r) => r.grantProgram))} />
+        <GridFilterSelect multiple id="pq-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={options(rows.map((r) => r.programOffice))} />
+        <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
+        <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options(rows.map((r) => r.gsModule))} />
+        <GridFilterSelect multiple id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={options(rows.flatMap((r) => r.gms.split(', ')))} />
+        <GridFilterSelect multiple id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={options(rows.flatMap((r) => r.gmo.split(', ')))} />
+        <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={options(rows.flatMap((r) => paymentRequestAlertList(r)))} />
         {archive && (
           <>
-            <FilterSelect name="decision" label="Decision" value={filters.decision} items={options(rows.map((r) => r.decision))} />
-            <FilterSelect name="decisionBy" label="Decision By" value={filters.decisionBy} items={options(rows.map((r) => r.decisionBy))} />
-            <FilterSelect
+            <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={options(rows.map((r) => r.decision))} />
+            <GridFilterSelect multiple id="pq-decisionBy" name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options(rows.map((r) => r.decisionBy))} />
+            <GridFilterSelect
+              multiple
+              id="pq-decisionOn"
               name="decisionOn"
               label="Decision On"
-              value={filters.decisionOn}
-              items={options(rows.map((r) => r.decisionOn), formatEtDateTime)}
+              selected={filters.decisionOn}
+              options={options(rows.map((r) => r.decisionOn), formatEtDateTime)}
             />
           </>
         )}

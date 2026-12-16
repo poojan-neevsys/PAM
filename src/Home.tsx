@@ -1,6 +1,8 @@
 import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
 import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
-import { gridAlertStyle } from './PaymentRequestsQueue';
+import { AlertBadges } from './PaymentRequestsQueue';
+import { GridFilterSelect, MetricTile } from './gridControls';
+import type { GridFilterOption } from './gridControls';
 import { percentOver30Days } from './alertCards';
 import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
@@ -139,7 +141,7 @@ export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
           <tr key={r.id}>
             {/* AB#ST-003, criterion 1: the Request ID opens Payment Request Detail; FAIN and recipient open their records. */}
             <td><a href={paymentRequestDetailHref(r.id)}>{r.requestNumber}</a></td>
-            <td>{paymentRequestAlertList(r).map((a) => <span key={a} className="badge" style={gridAlertStyle(a)}>{a}</span>)}</td>
+            <td><AlertBadges alerts={paymentRequestAlertList(r)} /></td>
             <td><FainLink fain={r.fain} /></td>
             <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
             <td>{r.receivedDate}</td>
@@ -178,18 +180,9 @@ function uniq(vals: string[]): string[] {
   return [...new Set(vals.filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
 }
 
-function Select({ name, label, value, options }: { name: string; label: string; value: string; options: string[] }) {
-  return (
-    <p>
-      <label htmlFor={`h-${name}`}>{label}</label>
-      <select id={`h-${name}`} name={name} defaultValue={value}>
-        <option value="">All</option>
-        {options.map((o) => (
-          <option key={o} value={o}>{o}</option>
-        ))}
-      </select>
-    </p>
-  );
+// AB#ST-026, criterion 1: the filter options of a Home filter (the values as their own labels).
+function homeOptions(values: string[]): GridFilterOption[] {
+  return values.map((v) => ({ value: v, label: v }));
 }
 
 const TOP_NAV: { href: string; label: string }[] = [
@@ -326,10 +319,7 @@ export function HomePage({
             <h2 id="gp-h">Grant Progress (Last 30 Days)</h2>
             <ul style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, listStyle: 'none', padding: 0 }}>
               {GRANT_PROGRESS_TILES.map((t) => (
-                <li key={t.key} className="card">
-                  <p>{t.label}</p>
-                  <p><strong>{grantProgress[t.key]}</strong></p>
-                </li>
+                <MetricTile key={t.key} label={t.label} value={grantProgress[t.key]} />
               ))}
             </ul>
           </section>
@@ -380,17 +370,17 @@ export function HomePage({
                 <input id="h-q" name="q" type="search" placeholder="Search using keywords..." defaultValue={filters.q} maxLength={100} />
               </p>
               <p><button type="submit">Search</button></p>
-              <Select name="portfolio" label="Portfolio" value={filters.portfolio} options={uniq(allGrants.map((g) => g.portfolio))} />
-              <Select name="region" label="Region" value={filters.region} options={uniq(allGrants.map((g) => g.region))} />
-              <Select name="grantProgram" label="Grant Program" value={filters.grantProgram} options={uniq(allGrants.map((g) => g.grantProgram))} />
-              <Select name="programOffice" label="Program Office" value={filters.programOffice} options={uniq(allGrants.map((g) => g.programOffice))} />
+              <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={homeOptions(uniq(allGrants.map((g) => g.portfolio)))} />
+              <GridFilterSelect id="h-region" name="region" label="Region" selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />
+              <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />
+              <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />
               {/* AB#ST-005, AC2 (FR-HOME-05): the Recipient filter of the common set. */}
-              <Select name="recipient" label="Recipient" value={filters.recipient} options={uniq(allGrants.map((g) => g.recipient))} />
-              <Select name="gmo" label="GMM/MGM" value={filters.gmo} options={uniq(allGrants.map((g) => g.gmo))} />
-              <Select name="budgetEnd" label="Budget Period End Date" value={filters.budgetEnd} options={uniq(allGrants.map((g) => g.budgetPeriodEnd))} />
-              <Select name="projectEnd" label="Project Period End Date" value={filters.projectEnd} options={uniq(allGrants.map((g) => g.projectPeriodEnd))} />
-              <Select name="noteTag" label="Note Tag" value={filters.noteTag} options={uniq(allGrants.flatMap((g) => g.noteTags))} />
-              <Select name="alert" label="Alert" value={filters.alert} options={alertTypes} />
+              <GridFilterSelect id="h-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={homeOptions(uniq(allGrants.map((g) => g.recipient)))} />
+              <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />
+              <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />
+              <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project Period End Date" selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />
+              <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />
+              <GridFilterSelect id="h-alert" name="alert" label="Alert" selected={filters.alert} options={homeOptions(alertTypes)} />
               <button type="submit" formAction="/home/export" className="btn-secondary" aria-label="Export" title="Export"><span aria-hidden="true">⤓</span></button>
               <button type="submit" className="btn-secondary" aria-label="Filter" title="Filter"><span aria-hidden="true">⏷</span></button>
               <button type="button" id="home-refresh" className="btn-secondary" aria-label="Refresh" title="Refresh"><span aria-hidden="true">⟳</span></button>
@@ -417,7 +407,7 @@ export function HomePage({
                         {/* AB#ST-003, criteria 1-2: FAIN, recipient, Grant Program and Program Office open their record pages. */}
                         <td><ValueLink href={grantDetailHref(g.id)} value={g.fain} /></td>
                         {/* AB#ST-025, AC1 (NFR-USE-03): each alert badge takes its colour from the alert tag table (BR-ALR-02). */}
-                        <td>{g.alerts.map((a) => <span key={a} className="badge" style={gridAlertStyle(a)}>{a}</span>)}</td>
+                        <td><AlertBadges alerts={g.alerts} /></td>
                         <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
                         {/* AB#ST-003, criterion 2 (FR-GEN-09): each Portfolio, Grant Program and Program Office value opens its own record. */}
                         <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
