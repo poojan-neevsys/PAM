@@ -86,9 +86,10 @@ export const QUICK_LINKS = readQuickLinks();
 // alert of the listed type. The optional cards are shown only when the user has an alerted grant in them.
 // Assumption: the alert names of Assignments and Carryover & Closeout are not in the repository; the names here are assumed.
 // AB#ST-037, criterion 1 (BR-MET-03): the Drawdown and SF-425 cards state the level they count at (grant).
+// AB#ST-013, AC2 (01-home-dashboard.md): the Drawdowns, Amendments (PAA) and SF-425s cards, in this order.
 export const METRIC_CARDS: { title: string; icon: string; items: string[]; optional?: boolean; level?: CountLevel }[] = [
   { title: 'Drawdowns', icon: '$', items: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days'], level: 'grant' },
-  { title: 'PAAs & NCCs', icon: '✎', items: ['PAA Active 45+ Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'NCC 30 Days Until Close'] },
+  { title: 'Amendments (PAA)', icon: '✎', items:['PAA Active 45+ Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'NCC 30 Days Until Close'] },
   { title: 'SF-425s', icon: '§', items: ['SF-425 Delinquent'], level: 'grant' },
   { title: 'UEIs', icon: '#', items: ['UEI Exp 120 Days', 'UEI Expired'] },
   { title: 'Assignments', icon: '⚑', items: ['No GMS', 'No GMO'], optional: true },
@@ -361,33 +362,41 @@ export function HomePage({
                 }}
               />
               {/* AB#ST-002, criterion 3: "See All" opens the Payment Requests queue (FR-MPA-03). */}
-              <a href="/payment-requests">See All</a>
+              {/* AB#ST-013, criterion 1: "See All" is a centred, underlined link under the grid (01-home-dashboard.md). */}
+              <p style={{ textAlign: 'center' }}><a href="/payment-requests" style={{ textDecoration: 'underline' }}>See All</a></p>
             </section>
           )}
 
           <section aria-labelledby="ag-h">
-            <h2 id="ag-h">My Assigned Grants ({gridTotal})</h2>
+            {/* AB#ST-013, criterion 2 (FR-UI-04, 01-home-dashboard.md): the card title "My Assigned Grants" with the
+                "Add PAM Note to Selected Grants" button on the title line, on the right. The button submits the note form below. */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <h2 id="ag-h">My Assigned Grants</h2>
+              <button type="submit" form="home-note-form" id="home-note" className="btn-secondary" disabled>Add PAM Note to Selected Grants</button>
+            </div>
             <form method="get" action="/home" aria-label="Filters" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 }}>
               {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box (SEARCH button), the
                   filter boxes and, at its end, the Export, Saved filters and Refresh icon buttons. */}
               {/* AB#ST-011, criterion 1 (FR-GRID-01): keyword search box and its placeholder. */}
+              {/* AB#ST-013, criterion 2 (01-home-dashboard.md): filters in the spec order. Row 1: Search, PORTFOLIO, REGION,
+                  GRANT PROGRAM, PROGRAM OFFICE, then the icon buttons. Row 2: GMM/MGM, BUDGET PERIOD END DATE, PROJECT PERIOD END
+                  DATE, NOTE TAG, ALERT. */}
               <FilterSearchBox id="h-q" name="q" value={filters.q} />
               <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={homeOptions(uniq(allGrants.map((g) => g.portfolio)))} />
               <GridFilterSelect id="h-region" name="region" label="Region" selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />
               <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />
               <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />
-              {/* AB#ST-005, AC2 (FR-HOME-05): the Recipient filter of the common set. */}
-              <GridFilterSelect id="h-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={homeOptions(uniq(allGrants.map((g) => g.recipient)))} />
-              <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />
-              <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />
-              <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project Period End Date" selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />
-              <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />
-              <GridFilterSelect id="h-alert" name="alert" label="Alert" selected={filters.alert} options={homeOptions(alertTypes)} />
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none' }}>
                 <button type="submit" formAction="/home/export" className="btn-secondary" aria-label="Export" title="Export"><span aria-hidden="true">⤓</span></button>
                 <a id="home-saved-filters" href="/saved-filters" className="btn-secondary" aria-label="Saved filters" title="Saved filters"><span aria-hidden="true">⏷</span></a>
                 <button type="button" id="home-refresh" className="btn-secondary" aria-label="Refresh" title="Refresh"><span aria-hidden="true">⟳</span></button>
               </div>
+              <div aria-hidden="true" style={{ flexBasis: '100%', height: 0 }} />
+              <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />
+              <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />
+              <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project Period End Date" selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />
+              <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />
+              <GridFilterSelect id="h-alert" name="alert" label="Alert" selected={filters.alert} options={homeOptions(alertTypes)} />
             </form>
             <div className="table-scroll">
               <table id="home-grants">
@@ -449,7 +458,6 @@ export function HomePage({
                 <label htmlFor="h-tag">Note tag (optional)</label>
                 <input id="h-tag" name="tag" maxLength={50} />
               </p>
-              <button type="submit" id="home-note" disabled>Add PAM Note to Selected Grants</button>
             </form>
           </section>
         </div>
