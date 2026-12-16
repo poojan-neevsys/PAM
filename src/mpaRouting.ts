@@ -504,6 +504,10 @@ export interface MpaRoutingDetails {
   documentNumber: string;
   recipientName: string;
   requestedAmount: string;
+  // AB#ST-065, criterion 2 (FR-MPA-07, BR-MPA-65): the subaccount and payee account numbers of the request. They route the
+  // request only when no document number is given.
+  subaccountNumber?: string;
+  payeeAccountNumber?: string;
 }
 
 function tableExists(db: DatabaseSync, name: string): boolean {
@@ -715,23 +719,50 @@ export function storeUpstreamGrant(db: DatabaseSync, grant: UpstreamGrant, docum
   return grantId;
 }
 
+// AB#ST-065, criterion 2 (FR-MPA-07, BR-MPA-65): the document number of the latest routed request that has the same
+// subaccount and payee account pair. Returns '' when no routed request has the pair (or a value is missing).
+export function findRoutedDocumentNumberBySubaccountAndPayee(
+  db: DatabaseSync,
+  subaccountNumber: string,
+  payeeAccountNumber: string
+): string {
+  const subaccount = subaccountNumber.trim();
+  const payee = payeeAccountNumber.trim();
+  if (subaccount === '' || payee === '' || !tableExists(db, 'PAM_WF_PAYMENT_REQUEST')) return '';
+  const row = db
+    .prepare(
+      `SELECT COALESCE(ROUTED_DOCUMENT_NUMBER, '') AS documentNumber
+       FROM PAM_WF_PAYMENT_REQUEST
+       WHERE SUBACCOUNT_NUMBER = ? AND PAYEE_ACCOUNT_NUMBER = ? AND COALESCE(ROUTED_DOCUMENT_NUMBER, '') <> ''
+       ORDER BY ID DESC
+       LIMIT 1`
+    )
+    .get(subaccount, payee) as unknown as { documentNumber: string } | undefined;
+  return row ? row.documentNumber.trim() : '';
+}
+
 // AC1-AC3 (FR-MPA-02): the routing input of a request: grant and owners found from its document number.
 // Owners are the active primary GMS / GMO assignments of the grant plus the active Payment Review Inboxes of
 // its grant program (BR-MPA-10 to 14). No grant (or no owner) gives an input that routes to Needs Routing.
 // AB#ST-005, criterion 1: loadedGrantId is the grant just loaded from Upstream; it is used instead of a lookup.
+// AB#ST-065, criterion 2: without a document number, the document number is found from the subaccount and payee pair.
 export function resolveRoutingInput(
   db: DatabaseSync,
   details: MpaRoutingDetails,
   now: Date = new Date(),
   loadedGrantId: number | null = null
 ): RoutingInput {
+  const documentNumber =
+    details.documentNumber.trim() !== ''
+      ? details.documentNumber
+      : findRoutedDocumentNumberBySubaccountAndPayee(db, details.subaccountNumber ?? '', details.payeeAccountNumber ?? '');
   const base = {
-    documentNumber: details.documentNumber,
+    documentNumber,
     recipientName: details.recipientName,
     requestedAmount: details.requestedAmount,
   };
   // AB#ST-007, criterion 1 (BR-MPA-10): parsed document number -> PMS document number summary -> grant -> grant program.
-  const summary = findDocumentNumberSummary(db, details.documentNumber);
+  const summary = findDocumentNumberSummary(db, documentNumber);
   // AB#ST-007, criterion 3 (BR-MPA-11, split FAIN): the owners of every grant of the summary are combined.
   // The loaded grant (if any) is added to the summary grants; duplicates are removed.
   const grantIds = [...new Set([...(loadedGrantId !== null ? [loadedGrantId] : []), ...summary.map((g) => g.grantId)])];

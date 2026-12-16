@@ -817,10 +817,20 @@ export async function processMpaIntakeMessage(
         storeRequestDetails(db, requestId, requestDetails);
         // AB#ST-005, criterion 1: the grant is loaded first, then the request is routed.
         const loadedGrantId = upstreamGrant ? storeUpstreamGrant(db, upstreamGrant, details.documentNumber) : null;
+        // AB#ST-065, criterion 2: the subaccount and payee pair routes the request when the email gives no document number.
         return routePaymentRequest(
           db,
           requestId,
-          resolveRoutingInput(db, details, new Date(), loadedGrantId),
+          resolveRoutingInput(
+            db,
+            {
+              ...details,
+              subaccountNumber: requestDetails.subaccountNumber,
+              payeeAccountNumber: requestDetails.payeeAccountNumber,
+            },
+            new Date(),
+            loadedGrantId
+          ),
           routingSettings
         );
       });

@@ -546,6 +546,18 @@ export function readRequestRejectionReason(dbPath: string, requestRef: string): 
   }
 }
 
+// AB#ST-065, criterion 6 (AC6): a decision made in PAM on a request that is already decided. The error keeps the message
+// "Action not allowed." (other callers match on it) and carries alreadySubmitted, so the in-app routes can show
+// "A Decision Has Already Been Submitted" to the user.
+function alreadySubmittedError(): Error {
+  return Object.assign(new Error('Action not allowed.'), { alreadySubmitted: true });
+}
+
+// AB#ST-065, criterion 6: true when the error is the already-submitted refusal of alreadySubmittedError.
+export function isAlreadySubmittedError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { alreadySubmitted?: unknown }).alreadySubmitted === true;
+}
+
 // AB#ST-016, criterion 3 (BAN-05): the user and time stored with the decision, read for the Approved banner. Empty
 // strings when no decision is stored for the request.
 export function readRequestDecisionStamp(dbPath: string, requestRef: string): { user: string; at: string } {
@@ -749,7 +761,11 @@ export async function recordPaymentRequestDecision(
     const precheckFacts = readRequestActionFacts(db, requestId, visibleRow.decision, now.getTime());
     if (!requestActionAllowed(decision, precheckFacts)) {
       // AB#ST-022, criterion 2 (AC4, BR-MPA-32): a later decision made in PAM on a decided request gets N-05.
-      if (isRequestDecided(precheckFacts)) await notifyAlreadySubmitted(requestRef, actorEmail, env, mailer, source);
+      // AB#ST-065, criterion 6: the in-app caller is also told "already submitted" (alreadySubmittedError).
+      if (isRequestDecided(precheckFacts)) {
+        await notifyAlreadySubmitted(requestRef, actorEmail, env, mailer, source);
+        throw alreadySubmittedError();
+      }
       throw new Error('Action not allowed.');
     }
     // AB#ST-016, criterion 1 (BR-MPA-22): an Approve with an invalid stored value is refused before any email is prepared.
@@ -797,7 +813,7 @@ export async function recordPaymentRequestDecision(
       db.exec('BEGIN');
     } catch (err) {
       await answerIfDecidedMeanwhile(err);
-      if (decidedMeanwhile) throw new Error('Action not allowed.');
+      if (decidedMeanwhile) throw alreadySubmittedError();
       throw err;
     }
     try {
@@ -806,7 +822,7 @@ export async function recordPaymentRequestDecision(
       const facts = readRequestActionFacts(db, requestId, visibleRow.decision, now.getTime());
       if (!requestActionAllowed(decision, facts)) {
         decidedMeanwhile = isRequestDecided(facts);
-        throw new Error('Action not allowed.');
+        throw decidedMeanwhile ? alreadySubmittedError() : new Error('Action not allowed.');
       }
       // AB#ST-016, criterion 1 (BR-MPA-22): checked again inside the transaction, before any write.
       if (decision === 'Approve') assertApproveValues(db, requestId);
@@ -854,7 +870,7 @@ export async function recordPaymentRequestDecision(
       db.exec('ROLLBACK');
       // AB#ST-022, criterion 2 (AC4): the request was decided by a parallel decision after the pre-check.
       await answerIfDecidedMeanwhile(err);
-      if (decidedMeanwhile) throw new Error('Action not allowed.');
+      if (decidedMeanwhile) throw alreadySubmittedError();
       throw err;
     }
     outboxId = outboxRowId;
