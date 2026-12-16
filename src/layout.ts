@@ -226,7 +226,7 @@ function navMenu(label: string, items: NavItem[]): string {
 }
 
 // AB#ST-001, FR-RPT (Reports menu items, in this order). An item with no href has no page yet and is shown disabled.
-// AB#FIX-04, criterion 1: every report whose page exists has its link. SF-425 Alerts opens the Reports page (the SF-425 list, /reports).
+// AB#FIX-04, criterion 1: every report whose page exists has its link. AB#FIX-06, criterion 1: SF-425 Alerts opens its own report page.
 export const REPORT_MENU_ITEMS: { label: string; href?: string }[] = [
   { label: 'Amendment Alerts', href: '/reports/amendment-alerts' },
   { label: 'Assignment Alerts', href: '/reports/assignment-alerts' },
@@ -236,7 +236,7 @@ export const REPORT_MENU_ITEMS: { label: string; href?: string }[] = [
   { label: 'NCC Alerts', href: '/reports/ncc-alerts' },
   { label: 'Payment Request Alerts', href: '/reports/payment-request-alerts' },
   { label: 'Recipient Alerts', href: '/reports/recipient-alerts' },
-  { label: 'SF-425 Alerts', href: '/reports' },
+  { label: 'SF-425 Alerts', href: '/reports/sf425-alerts' },
 ];
 
 // AB#ST-002, criterion 1 (FR-RPT): Reports is a menu. `path` is the request path, used to mark the open report.

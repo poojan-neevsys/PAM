@@ -4,6 +4,8 @@ import { recipientDetailHref } from './RecordLinks';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from './recipientGrid';
+import { RecipientMetricsPanel } from './RecipientMetricsView';
+import type { RecipientMetricsData } from './recipientMetrics';
 
 // AB#ST-024, FR-REC-02: the filters of the Recipients grid, in the order the form shows them.
 export const RECIPIENT_GRID_FILTERS: { name: keyof RecipientGridFilters; label: string }[] = [
@@ -35,13 +37,15 @@ export interface RecipientGridProps {
   paging?: GridPaging;
   // The path the grid is served on (the Recipients entry point is /recipients); the filter form submits to it.
   path?: string;
+  // AB#ST-023, FR-REC-01: the Recipients metrics (tiles and donuts) shown above the grid. Without it no metrics are shown.
+  metrics?: RecipientMetricsData;
 }
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
 const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
 
 // AB#ST-024, FR-REC-02 (criteria 1-3): the Recipients grid with the Active and All tabs, the filters and the search.
-export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, paging, path = '/recipients' }: RecipientGridProps) {
+export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, paging, path = '/recipients', metrics }: RecipientGridProps) {
   const shown = paging ? rows.slice(paging.win.start, paging.win.end) : rows;
   // AB#ST-016, criterion 1: Refresh reloads this grid with its tab, search and applied filters.
   const refreshParams = new URLSearchParams({ tab });
@@ -51,6 +55,8 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
   return (
     <main className="recipients-page">
       <h1>Recipients</h1>
+      {/* AB#ST-023, criteria 1-2 (FR-REC-01): the metric tiles, the two donuts and the fine print, above the grid. */}
+      {metrics !== undefined && <RecipientMetricsPanel metrics={metrics} />}
       <nav className="view-tabs" aria-label="Recipients tabs">
         {RECIPIENT_GRID_TABS.map((t) => (
           <a
