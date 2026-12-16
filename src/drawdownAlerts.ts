@@ -88,6 +88,9 @@ export interface DrawdownTile {
   count: number;
   // Only the first tile: the share of the active grants, as a whole percent; null when there are no active grants.
   percent?: number | null;
+  // AB#ST-009, criterion 1: trend data of the tile (today's count, the count N days ago). Shown as "↓ n (x%) vs. N days ago".
+  // Only set when an earlier count is available; the tiles without it show no trend line.
+  trend?: { today: number; earlier: number; days: number };
 }
 
 // AB#ST-005, criterion 1 / AC3: the tiles. The first counts active grants with a drawdown alert on an active document number,
@@ -104,7 +107,7 @@ export function drawdownTiles(
   return [
     {
       key: 'activeGrants',
-      label: 'Total Active Grants with Drawdown Alerts (% of active)',
+      label: 'Total Active Grants with Drawdown Alerts',
       unit: 'grants',
       count: withDrawdown,
       percent: total > 0 ? Math.round((withDrawdown / total) * 100) : null,

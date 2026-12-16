@@ -1,5 +1,6 @@
 import { MultiFilterSelect } from './ContactsByGrant';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { MetricTrendLine } from './MetricTrend';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
@@ -43,10 +44,17 @@ export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, optio
           <li key={t.key}>
             <span className="tile-label">{t.label}</span>{' '}
             <strong className="tile-count">{t.count}</strong>{' '}
-            {t.percent !== undefined && (
-              <span className="tile-percent">{t.percent === null ? EMPTY_VALUE : `${t.percent}% of active`}</span>
-            )}{' '}
             <span className="tile-unit">{UNIT_TEXT[t.unit]}</span>
+            {/* AB#ST-009, criterion 1 (00-shared.md, Metric tile): the trend line reads "↓ n (x%) vs. 30 days ago". */}
+            {t.trend !== undefined && (
+              <MetricTrendLine today={t.trend.today} earlier={t.trend.earlier} days={t.trend.days} />
+            )}
+            {/* AB#ST-009, criterion 1 (00-shared.md, Metric tile): the share line reads "x% of Active Grants". */}
+            {t.percent !== undefined && (
+              <p className="tile-percent" style={{ margin: 0, fontSize: 9, fontStyle: 'italic', color: '#9B9C9B' }}>
+                {t.percent === null ? EMPTY_VALUE : `${t.percent}% of Active Grants`}
+              </p>
+            )}
           </li>
         ))}
       </ul>

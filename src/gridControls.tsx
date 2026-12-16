@@ -152,11 +152,17 @@ export function FilterIconButtons({
 
 // AB#ST-026, criterion 1 (FR-GEN-05): one metric tile (a card in a list). `children` holds any extra lines of the tile
 // (for example its level or its trend).
+// AB#ST-009, criterion 1 (00-shared.md, Metric tile): white box, 1px #D4D4D4 border, no radius, 10px padding, 84px minimum height,
+// label 11px #6B6B6B, value 20px bold #264A64.
+const METRIC_TILE_STYLE: CSSProperties = {
+  background: '#FFFFFF', border: '1px solid #D4D4D4', borderRadius: 0, boxShadow: 'none', padding: 10, minHeight: 84,
+  boxSizing: 'border-box', listStyle: 'none', fontFamily: '"Open Sans","Segoe UI",Arial,sans-serif',
+};
 export function MetricTile({ label, value, children }: { label: string; value: ReactNode; children?: ReactNode }) {
   return (
-    <li className="card">
-      <p>{label}</p>
-      <p><strong>{value}</strong></p>
+    <li className="card" style={METRIC_TILE_STYLE}>
+      <p style={{ margin: 0, fontSize: 11, color: '#6B6B6B' }}>{label}</p>
+      <p style={{ margin: 0, fontSize: 20, fontWeight: 700, color: '#264A64' }}><strong>{value}</strong></p>
       {children}
     </li>
   );
