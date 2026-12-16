@@ -4,6 +4,7 @@ import type * as MpaIntake from './mpaIntake';
 import type * as ContactStore from './contactStore';
 import type * as FinancialSummary from './financialSummary';
 import type * as AlertCatalogue from './alertCatalogue';
+import type * as CalculatedColumns from './calculatedColumns';
 
 // Loading rule: the unit tests load this file from source as an ES module, where a relative import needs a file extension, so
 // this file has no load-time relative import (the same rule as contactStore.ts). The helpers of the other modules are required
@@ -23,6 +24,9 @@ function financialSummaryModule(): typeof FinancialSummary {
 }
 function alertCatalogueModule(): typeof AlertCatalogue {
   return require('./alertCatalogue');
+}
+function calculatedColumnsModule(): typeof CalculatedColumns {
+  return require('./calculatedColumns');
 }
 
 function zonedDate(instant: Date): string {
@@ -1313,6 +1317,8 @@ export function refreshNightlyAlerts(
     // AB#ST-014: the metric tables and the MPA request table (read by the snapshot) must exist before the transaction.
     ensureAlertMetricSchema(db);
     ensureMpaIntakeSchema(db);
+    // AB#ST-042, criterion 1: the CALC_ columns of the grant and PMS line tables exist before the transaction.
+    calculatedColumnsModule().ensureCalculatedColumnSchema(db);
     const at = now.toISOString();
 
     // Recalculate every rule first (reads only).
@@ -1375,6 +1381,10 @@ export function refreshNightlyAlerts(
         insertEvent.run(s.typeCode, s.subjectKind, s.subjectKey, s.grantFain, 'CLEARED', at);
         cleared += 1;
       }
+
+      // AB#ST-042, criterion 1 (TR-DAT-04): the CALC_ columns are filled after the alerts are stored, so CALC_ALERT_COUNT
+      // reflects this run's alerts. Same transaction, so a failed run leaves them unchanged.
+      calculatedColumnsModule().refreshCalculatedColumns(db);
 
       // AB#ST-014, criteria 1-2 (FR-ALR-03, BR-MET-06): the daily snapshot is stored after the refresh, in the same transaction.
       // AB#ST-038, criterion 1: the snapshot is stamped with the run time.
