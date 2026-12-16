@@ -243,14 +243,11 @@ const SEED_FINANCIAL_LINES: Record<string, SeedFinancialLine[]> = {
   ],
 };
 
-// AB#ST-019, FR-GDP-08 and AB#ST-020, FR-GDP-09 (criterion 1): demo Post-Award Amendments and Non-Competing Continuations
-// per grant, for the Grant Information grids. A grant gets them only when it has none of that kind yet, so re-running the
-// seed does not duplicate them. Run after seedDemoData (the grants must exist).
-export function seedDemoGrantDetails(path: string): void {
+// AB#ST-043, criterion 1: the addendum tables (grant_paa, grant_ncc, grant_pms_fco_line) are created before the seed
+// data is loaded. Same table definitions as ContactStore, so this also works on a database the store has not opened yet.
+export function createAddendumTables(path: string): void {
   const db = new DatabaseSync(path);
   try {
-    db.exec('BEGIN');
-    // Same table definitions as ContactStore, so this also works on a database the store has not opened yet.
     db.exec(
       "CREATE TABLE IF NOT EXISTS grant_paa (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', paa_type TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
     );
@@ -258,6 +255,28 @@ export function seedDemoGrantDetails(path: string): void {
       "CREATE TABLE IF NOT EXISTS grant_ncc (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
     );
     // AB#ST-017, FR-GDP-06: the same table definition as ContactStore.
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_pms_fco_line (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL DEFAULT '', document_status TEXT NOT NULL DEFAULT '', pms_status TEXT NOT NULL DEFAULT '', fy TEXT NOT NULL DEFAULT '', can TEXT NOT NULL DEFAULT '', obligation_start TEXT NOT NULL DEFAULT '', obligation_end TEXT NOT NULL DEFAULT '', authorized REAL NOT NULL DEFAULT 0, charged REAL NOT NULL DEFAULT 0, disbursed REAL NOT NULL DEFAULT 0, expired REAL)"
+    );
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-019, FR-GDP-08 and AB#ST-020, FR-GDP-09 (criterion 1): demo Post-Award Amendments and Non-Competing Continuations
+// per grant, for the Grant Information grids. A grant gets them only when it has none of that kind yet, so re-running the
+// seed does not duplicate them. Run after seedDemoData (the grants must exist) and after createAddendumTables.
+export function seedDemoGrantDetails(path: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('BEGIN');
+    // Idempotent: CREATE TABLE IF NOT EXISTS, so this also works if createAddendumTables was not run first.
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_paa (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', paa_type TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
+    );
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_ncc (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, application_number TEXT NOT NULL DEFAULT '', date_received TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', substatus TEXT NOT NULL DEFAULT '')"
+    );
     db.exec(
       "CREATE TABLE IF NOT EXISTS grant_pms_fco_line (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL DEFAULT '', document_status TEXT NOT NULL DEFAULT '', pms_status TEXT NOT NULL DEFAULT '', fy TEXT NOT NULL DEFAULT '', can TEXT NOT NULL DEFAULT '', obligation_start TEXT NOT NULL DEFAULT '', obligation_end TEXT NOT NULL DEFAULT '', authorized REAL NOT NULL DEFAULT 0, charged REAL NOT NULL DEFAULT 0, disbursed REAL NOT NULL DEFAULT 0, expired REAL)"
     );
@@ -305,6 +324,124 @@ export function seedDemoGrantDetails(path: string): void {
   }
 }
 
+// AB#ST-043, criterion 1 (TR-DAT-05): the demo dataset loaded after the schema and the addendum tables. It brings the
+// database to 40 recipients (grant_record.recipient values), 120 grants (the 8 above plus generated ones), 60 payment
+// requests, one test user per role group and feature group (PAM_APP_USER, PAM_APP_USER_GROUP, PAM_APP_GROUP) and the test
+// mode setting on (PAM_SETTING). Idempotent: rows that exist (by FAIN, request number, email, group or setting key) are kept,
+// and an existing test mode setting is not overwritten, so a value an administrator saved stays.
+export const DEMO_RECIPIENT_COUNT = 40;
+export const DEMO_GRANT_COUNT = 120;
+export const DEMO_PAYMENT_REQUEST_COUNT = 60;
+
+const pad = (n: number, width: number): string => String(n).padStart(width, '0');
+
+const DEMO_RECIPIENTS: string[] = [
+  ...new Set(GRANTS.map((g) => g.recipient)),
+  ...Array.from({ length: DEMO_RECIPIENT_COUNT - 3 }, (_, i) => `Demo Recipient ${pad(i + 1, 2)}`),
+];
+
+interface DemoGrant {
+  fain: string;
+  status: string;
+  recipient: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  gsModule: string;
+}
+
+const DEMO_GRANTS: DemoGrant[] = Array.from({ length: DEMO_GRANT_COUNT - GRANTS.length }, (_, i) => {
+  const water = i % 2 === 0;
+  return {
+    fain: `25-DEMO-${pad(i + 1, 4)}`,
+    status: i % 8 === 7 ? 'Closed' : 'Open',
+    recipient: DEMO_RECIPIENTS[i % DEMO_RECIPIENT_COUNT],
+    region: ['East', 'West', 'Central'][i % 3],
+    grantProgram: water ? 'Clean Water' : 'Clean Air',
+    programOffice: water ? 'Office of Water' : 'Office of Air',
+    gsModule: i % 4 === 0 ? 'MGM' : 'GMM',
+  };
+});
+
+// The user administration and settings modules are loaded lazily, as contactStore is above.
+function loadUserAdmin(): typeof import('./userAdmin') {
+  return require('./userAdmin');
+}
+
+function loadSettings(): typeof import('./settings') {
+  return require('./settings');
+}
+
+export function seedDemoDataset(path: string): void {
+  const admin = loadUserAdmin();
+  const settings = loadSettings();
+  const db = new DatabaseSync(path);
+  try {
+    admin.ensureUserAdminSchema(db);
+    settings.ensureSettingsSchema(db);
+    db.exec('BEGIN');
+    const at = new Date().toISOString();
+
+    const findGrant = db.prepare('SELECT id FROM grant_record WHERE fain = ?');
+    const addGrant = db.prepare(
+      'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office, gs_module, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    for (const g of DEMO_GRANTS) {
+      if (!findGrant.get(g.fain)) {
+        addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, g.gsModule, at);
+      }
+    }
+
+    const findRequest = db.prepare('SELECT id FROM payment_request WHERE request_number = ?');
+    const addRequest = db.prepare(
+      'INSERT INTO payment_request (grant_id, request_number, alert, received_date, due_date) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (let j = 0; j < DEMO_PAYMENT_REQUEST_COUNT; j++) {
+      const requestNumber = `PR-DEMO-${pad(j + 1, 4)}`;
+      if (findRequest.get(requestNumber)) continue;
+      const fain = DEMO_GRANTS[j % DEMO_GRANTS.length].fain;
+      const grant = findGrant.get(fain) as { id: number } | undefined;
+      if (!grant) throw new Error(`Demo grant ${fain} is missing`);
+      addRequest.run(
+        Number(grant.id),
+        requestNumber,
+        j % 2 === 0 ? 'Needs Routing' : '',
+        `2025-${pad((j % 12) + 1, 2)}-${pad((j % 28) + 1, 2)}`,
+        `2026-${pad((j % 12) + 1, 2)}-15`
+      );
+    }
+
+    // AB#ST-043, criterion 1: one test user per role group and feature group (PIV only, no password), in ALL_USERS and its group.
+    const registerGroup = db.prepare('INSERT OR IGNORE INTO PAM_APP_GROUP (group_name, group_type) VALUES (?, ?)');
+    registerGroup.run('ALL_USERS', 'all_users');
+    for (const role of admin.ROLE_GROUP_CHOICES) registerGroup.run(role, 'role');
+    for (const feature of admin.FEATURE_GROUP_CHOICES) registerGroup.run(feature, 'feature');
+    const addUser = db.prepare(
+      'INSERT OR IGNORE INTO PAM_APP_USER (user_email, first_name, last_name, user_type, status, sign_in_method, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    const addLink = db.prepare('INSERT OR IGNORE INTO PAM_APP_USER_GROUP (user_email, group_name) VALUES (?, ?)');
+    for (const group of [...admin.ROLE_GROUP_CHOICES, ...admin.FEATURE_GROUP_CHOICES]) {
+      // Test accounts use example.org addresses only.
+      const email = `test.${group.toLowerCase().replace(/_/g, '.')}@example.org`;
+      const userType = group === 'ADMINISTRATORS' ? 'administrator' : 'basic';
+      addUser.run(email, 'Test', group.replace(/_/g, ' '), userType, 'active', 'piv', at, at);
+      addLink.run(email, 'ALL_USERS');
+      addLink.run(email, group);
+    }
+
+    // AB#ST-043, criterion 1: test mode is on in the seeded settings. Kept when a value is already saved.
+    db.prepare(
+      'INSERT OR IGNORE INTO PAM_SETTING (setting_key, setting_value, updated_at, updated_by) VALUES (?, ?, ?, ?)'
+    ).run('pam.mode.test', 'true', at, 'seed');
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  } finally {
+    db.close();
+  }
+}
+
 // AB#ST-040, TR-DAT-02 (criterion 1): the rebuild/seed path no longer writes to the older GMPA_ model (gmpa_email_template).
 // The template texts above stay as constants; they are not seeded into any GMPA_ table.
 
@@ -324,8 +461,11 @@ export function demoTablesEmpty(path: string): boolean {
 if (typeof require !== 'undefined' && require.main === module) {
   const path = process.env.PAM_DB_PATH ?? 'pam.db';
   const { ContactStore } = loadStore();
-  new ContactStore(path); // creates tables if missing
-  seedDemoData(path);
+  // AB#ST-043, criterion 1: load order is schema, then addendum tables, then seed data.
+  new ContactStore(path); // schema: creates tables if missing
+  createAddendumTables(path); // addendum
+  seedDemoData(path); // seed
   seedDemoGrantDetails(path);
+  seedDemoDataset(path); // AB#ST-043, criterion 1: the demo dataset (recipients, grants, payment requests, users, test mode)
   console.log('Demo data seeded.');
 }
