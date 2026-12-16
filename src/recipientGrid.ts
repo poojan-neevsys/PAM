@@ -21,6 +21,10 @@ export interface RecipientGridFilters {
   programOffice: string[];
   recipientState: string[];
   businessType: string[];
+  // AB#ST-019, AC2 (08-09-recipients.md): the Note Tag and Task Status filters of the card. Optional: a request without them
+  // has no selection. The grant records of this grid carry no note tag or task status, so these selections do not narrow the rows.
+  noteTag?: string[];
+  taskStatus?: string[];
   alert: string[];
 }
 
