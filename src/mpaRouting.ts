@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Mailer, OutgoingAttachment, OutgoingEmail } from './mailer';
-import { isTestModeEnabled } from './featureFlags';
+import { emailTestRecipientsRaw, isEmailTestModeSwitchOn, isTestModeEnabled } from './featureFlags';
 // Role and assignment-activity rules, the same as in contactStore.ts (ST-023 / ST-025). They are kept here, not imported,
 // because the tests load this module directly as TypeScript, and its relative imports must not need a file extension.
 const PRIMARY_ASSIGNMENT_ROLES: readonly string[] = ['GMS Assignment', 'GMO Assignment', 'PO Assignment', 'PAO Assignment', 'Grant PI/PD', 'Grant ADO'];
@@ -77,8 +77,13 @@ export function readMpaRoutingSettings(
     decisionAddress: (env.PAM_MPA_DECISION_ADDRESS ?? '').trim(),
     baseUrl: (env.PAM_BASE_URL ?? '').trim().replace(/\/+$/, ''),
     // AB#ST-035, criterion 1 (NFR-MNT-04.2): the runtime test mode switch (PAM_TEST_MODE) also turns test mode on.
-    testMode: isTestModeEnabled(env) || (env.NODE_ENV ?? '').trim().toLowerCase() !== 'production',
-    testRecipients: uniqueEmails((env.PAM_EMAIL_ADMINS ?? '').split(/[;,]/)),
+    // AB#ST-060, criteria 1-2 (TR-INT-06): pam.mpa.testMode (PAM_MPA_TEST_MODE) is on by default; off only when set to "false".
+    testMode:
+      isTestModeEnabled(env) ||
+      (env.NODE_ENV ?? '').trim().toLowerCase() !== 'production' ||
+      isEmailTestModeSwitchOn('mpa', env),
+    // AB#ST-060, criterion 1: pam.mpa.testRecipients (PAM_MPA_TEST_RECIPIENTS), or the test list when that is empty.
+    testRecipients: uniqueEmails(emailTestRecipientsRaw('mpa', env).split(/[;,]/)),
   };
 }
 
@@ -374,6 +379,8 @@ export function buildAssignmentEmail(
     text,
     html,
     attachments: d.attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content })),
+    // AB#ST-060, criterion 1: MPA email (test mode from pam.mpa.testMode).
+    emailType: 'mpa',
   };
 }
 
@@ -451,6 +458,8 @@ export function buildDeadLetterEmail(
     text,
     html,
     attachments: (original?.attachments ?? []).map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content })),
+    // AB#ST-060, criterion 1: MPA email (test mode from pam.mpa.testMode).
+    emailType: 'mpa',
   };
 }
 

@@ -70,6 +70,38 @@ export function isTestModeOn(
   return isTestModeEnabled(env) || (env.PAM_DEPLOYMENT_ENVIRONMENT ?? '').trim().toLowerCase() !== 'production';
 }
 
+// AB#ST-060, criteria 1-2 (TR-INT-06): the email type decides which test mode switch applies. MPA email uses
+// pam.mpa.testMode (PAM_MPA_TEST_MODE); user-sent email uses pam.email.testMode (PAM_EMAIL_TEST_MODE).
+export type EmailType = 'mpa' | 'user';
+
+// AB#ST-060, criteria 1-2: the switch is on by default. It is off only when its setting is explicitly "false" (production
+// turns it off). Outside production the safety rule of isTestModeOn still holds, so the switch cannot turn test mode off there.
+export function isEmailTestModeSwitchOn(
+  type: EmailType,
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const value = (type === 'mpa' ? env.PAM_MPA_TEST_MODE : env.PAM_EMAIL_TEST_MODE)?.trim().toLowerCase();
+  return value !== 'false';
+}
+
+export function isEmailTestModeOn(
+  type: EmailType,
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return isTestModeOn(env) || isEmailTestModeSwitchOn(type, env);
+}
+
+// AB#ST-060, criterion 1 (TR-INT-06): the raw test recipient list for one email type. MPA email uses pam.mpa.testRecipients
+// (PAM_MPA_TEST_RECIPIENTS) and falls back to the test list (PAM_EMAIL_ADMINS) when that is empty; user-sent email uses
+// PAM_EMAIL_ADMINS. The caller splits and cleans the list.
+export function emailTestRecipientsRaw(
+  type: EmailType,
+  env: Record<string, string | undefined> = process.env
+): string {
+  const mpa = (env.PAM_MPA_TEST_RECIPIENTS ?? '').trim();
+  return type === 'mpa' && mpa !== '' ? mpa : (env.PAM_EMAIL_ADMINS ?? '');
+}
+
 // AB#ST-029, criterion 1 (NFR-MNT-01): no environment-name branching in code. The same build reads only the
 // PAM_FEATURE_CONTACTEDIT setting; each environment's configuration sets it to "true" or "false". Unset means off.
 export function isContactEditEnabled(

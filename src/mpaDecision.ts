@@ -363,6 +363,8 @@ function buildDecisionEmail(
     subject: `RE: ${row.subject}`,
     text,
     attachments: [],
+    // AB#ST-060, criterion 1: MPA email (test mode from pam.mpa.testMode).
+    emailType: 'mpa',
   };
 }
 
@@ -427,6 +429,8 @@ async function sendOutboxEntry(
       subject: payload.mail.subject,
       text: payload.mail.text,
       attachments,
+      // AB#ST-060, criterion 1: decision emails are MPA email (test mode from pam.mpa.testMode).
+      emailType: 'mpa',
     });
     // The log shows the addresses the email was actually sent to.
     const sentPayload: DecisionOutboxPayload = {
@@ -607,6 +611,8 @@ function buildReturnOfFundsEmail(
     subject: `RE: ${row.subject}`,
     text,
     attachments: [],
+    // AB#ST-060, criterion 1: MPA email (test mode from pam.mpa.testMode).
+    emailType: 'mpa',
   };
 }
 
@@ -963,6 +969,8 @@ function buildAlreadySubmittedEmail(requestRef: string, sender: string, env: Rec
     subject: DECISION_ALREADY_SUBMITTED_SUBJECT,
     text,
     attachments: [],
+    // AB#ST-060, criterion 1: MPA email (test mode from pam.mpa.testMode).
+    emailType: 'mpa',
   };
 }
 
