@@ -1048,6 +1048,10 @@ export class ContactStore {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS writeback_error_log(id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, attempt INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
+    // AB#ST-059, criterion 2 (TR-INT-05): Upstream writeback errors (contact and assignment changes) are logged here.
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS UPV2_ADMIN_WRITEBACK_ERROR_LOG (ID INTEGER PRIMARY KEY AUTOINCREMENT, GRANT_ID INTEGER NOT NULL, ATTEMPT INTEGER NOT NULL, MESSAGE TEXT NOT NULL, CREATED_AT TEXT NOT NULL)"
+    );
     // ST-009 AC2: PAM_EMAIL_SENT log of sent emails (with template type).
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS pam_email_sent (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER, recipient TEXT NOT NULL DEFAULT '', sender_name TEXT NOT NULL, sender_email TEXT NOT NULL, to_addresses TEXT NOT NULL, cc_addresses TEXT NOT NULL DEFAULT '', bcc_addresses TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, template_type TEXT NOT NULL, test_mode INTEGER NOT NULL DEFAULT 0, sent_at TEXT NOT NULL)"
@@ -1126,6 +1130,14 @@ export class ContactStore {
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
     // only rows marked 'sent' whose log write did not finish are completed now.
     this.flushEmailAudits();
+  }
+
+  // AB#ST-059, criterion 2 (TR-INT-05): one failed Upstream writeback attempt, kept in UPV2_ADMIN_WRITEBACK_ERROR_LOG.
+  // Only the error message is stored (never the payload, which is personal data); bound parameters only.
+  logWritebackError(grantId: number, attempt: number, message: string): void {
+    this.db
+      .prepare('INSERT INTO UPV2_ADMIN_WRITEBACK_ERROR_LOG (GRANT_ID, ATTEMPT, MESSAGE, CREATED_AT) VALUES (?, ?, ?, ?)')
+      .run(grantId, attempt, message.slice(0, 500), new Date().toISOString());
   }
 
   // AB#ST-041, TR-DAT-03 (criterion 1): the records one grant joins to, each read by the key the requirement names. All values
@@ -1639,10 +1651,19 @@ export class ContactStore {
   }
 
   // ST-016 AC1: writeback error log entry for one failed upstream attempt.
+  // AB#ST-059, TR-INT-05 (AC2): the error is also written to UPV2_ADMIN_WRITEBACK_ERROR_LOG, the admin writeback error log named
+  // by the requirement. The table is created here when it is missing. The existing writeback_error_log table is still written.
   logWritebackError(grantId: number, attempt: number, message: string): void {
+    const createdAt = new Date().toISOString();
+    this.db.exec(
+      'CREATE TABLE IF NOT EXISTS UPV2_ADMIN_WRITEBACK_ERROR_LOG (ID INTEGER PRIMARY KEY AUTOINCREMENT, GRANT_ID INTEGER NOT NULL, ATTEMPT INTEGER NOT NULL, MESSAGE TEXT NOT NULL, CREATED_AT TEXT NOT NULL)'
+    );
+    this.db
+      .prepare('INSERT INTO UPV2_ADMIN_WRITEBACK_ERROR_LOG (GRANT_ID, ATTEMPT, MESSAGE, CREATED_AT) VALUES (?, ?, ?, ?)')
+      .run(grantId, attempt, message, createdAt);
     this.db
       .prepare('INSERT INTO writeback_error_log (grant_id, attempt, message, created_at) VALUES (?, ?, ?, ?)')
-      .run(grantId, attempt, message, new Date().toISOString());
+      .run(grantId, attempt, message, createdAt);
   }
 
   listWritebackErrors(): { grantId: number; attempt: number; message: string }[] {
