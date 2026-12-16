@@ -83,7 +83,7 @@ import { FinancialSummary } from './FinancialSummaryView';
 import { ObligationPeriodChart } from './ObligationPeriodChart';
 import { SentEmailView } from './SentEmailView';
 import { grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref } from './RecordLinks';
-import { demoTablesEmpty, seedDemoData, seedDemoGrantDetails, seedEmailTemplates } from './seed';
+import { demoTablesEmpty, seedDemoData, seedDemoGrantDetails } from './seed';
 import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled, testModeStartupError } from './featureFlags';
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
@@ -3996,7 +3996,6 @@ if (require.main === module) {
     seedDemoData(dbPath);
     seedDemoGrantDetails(dbPath);
   }
-  seedEmailTemplates(dbPath);
   const port = Number(process.env.PORT ?? 3000);
   logEvent('info', 'server.started', { port });
   createServer(store).listen(port);
