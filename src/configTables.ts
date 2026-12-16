@@ -72,6 +72,17 @@ function ensureSchema(db: DatabaseSync): void {
   });
 }
 
+// AB#FIX-02, criterion 3 (TR-JOB-01): creates pam_config_item with its default rows when it is missing, so a load into the
+// reference table never refers to a table that does not exist. Existing rows are left as they are.
+export function ensureConfigItemSchema(dbPath: string): void {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureSchema(db);
+  } finally {
+    db.close();
+  }
+}
+
 // Runs the read in one immediate transaction; the database file is opened and closed here.
 function inTransaction<T>(dbPath: string, work: (db: DatabaseSync) => T): T {
   const db = new DatabaseSync(dbPath);
