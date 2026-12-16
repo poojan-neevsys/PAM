@@ -152,13 +152,17 @@ export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
   { code: 'APPLICATIONS', name: 'Applications', scheduledAt: '01:00', run: upstreamFullRefresh('APPLICATIONS') },
   { code: 'RECIPIENTS', name: 'Recipients', scheduledAt: '01:00', run: upstreamFullRefresh('RECIPIENTS') },
   { code: 'REGISTRATION', name: 'Registration', scheduledAt: '01:00', run: upstreamFullRefresh('REGISTRATION') },
+  { code: 'HISTORY', name: 'History', scheduledAt: '03:00', run: upstreamFullRefresh('HISTORY') },
+  // AB#ST-049, criterion 1 (TR-JOB-02): the alert refresh runs after the sync, so it follows the last load step (HISTORY) and
+  // is skipped when that load failed (it is not independent). Its slot is 03:00 so the scheduled instant never falls before
+  // HISTORY's slot. Open decision D-014 (nominal 2 AM versus the load running until about 3 AM) is not decided here: the
+  // refresh starts as soon as the load before it has finished.
   {
     code: 'ALERT_REFRESH',
     name: 'Alert refresh',
-    scheduledAt: '02:00',
+    scheduledAt: '03:00',
     run: (dbPath) => refreshNightlyAlerts(dbPath),
   },
-  { code: 'HISTORY', name: 'History', scheduledAt: '03:00', run: upstreamFullRefresh('HISTORY') },
   // AB#ST-017, criterion 1 (FR-JOB-03): usage capture 5:30-6:00 AM ET, then alert metrics at 6:15 AM ET.
   { code: 'USAGE_CAPTURE', name: 'Usage capture', scheduledAt: '05:30', run: usageCaptureJob, independent: true },
   // The job code is kept from the earlier single step so the logged history still matches.
