@@ -32,7 +32,7 @@ import { createUser, normalizeEmail, savedAccessFor, setUserGroups, setUserStatu
 import { SETTINGS, applySavedSettings, saveSettings, settingsPage } from './settings';
 import { emailTemplatesPage } from './emailTemplateAdmin';
 import { dataLoadMonitorPage } from './dataLoadMonitor';
-import { auditJobRerun, isNightlyJobCode, rerunNightlyJob } from './nightlyChain';
+import { JOB_SWITCHED_OFF, auditJobRerun, isJobOn, isNightlyJobCode, rerunNightlyJob, setJobSwitch } from './nightlyChain';
 import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
@@ -420,6 +420,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // AB#ST-016, criterion 2 (FR-ADM-04): re-running a nightly job from the Data load monitor is for administrators.
   // AB#ST-027, criterion 1 (PERM-24): re-running a job is allowed for ADMINISTRATORS only (ACTION_ADMIN_GROUPS).
   { method: 'POST', path: /^\/admin\/data-load\/rerun$/, groups: ACTION_ADMIN_GROUPS },
+  // AB#ST-054, criterion 1 (TR-JOB-07): turning a job on or off from the Data load monitor is allowed for ADMINISTRATORS only.
+  { method: 'POST', path: /^\/admin\/data-load\/switch$/, groups: ACTION_ADMIN_GROUPS },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -2875,11 +2877,13 @@ export function createServer(
       // re-runs one job of the nightly chain and returns to the monitor with the result.
       if (url.pathname === '/admin/data-load' && req.method === 'GET') {
         const rerun = url.searchParams.get('rerun');
+        const switched = url.searchParams.get('switched');
         const job = (url.searchParams.get('job') ?? '').slice(0, 100);
         return send(
           200,
           dataLoadMonitorPage(store.path, {
-            rerun: rerun === 'ok' || rerun === 'failed' ? rerun : undefined,
+            rerun: rerun === 'ok' || rerun === 'failed' || rerun === 'off' ? rerun : undefined,
+            switched: switched === 'on' || switched === 'off' ? switched : undefined,
             job: isNightlyJobCode(job) ? job : undefined,
           })
         );
@@ -2892,11 +2896,38 @@ export function createServer(
         const job = ((await readBody(req)).get('job') ?? '').slice(0, 100);
         // Server-side check: only a job code of the nightly chain can be re-run.
         if (!isNightlyJobCode(job)) return send(400, 'Bad request');
-        const ok = await rerunNightlyJob(store.path, job);
+        // AB#ST-054, criterion 1: a switched-off job is not run again; the monitor says so.
+        if (!isJobOn(store.path, job)) {
+          return send(303, '', { Location: `/admin/data-load?${new URLSearchParams({ rerun: 'off', job }).toString()}` });
+        }
+        let ok: boolean;
+        try {
+          ok = await rerunNightlyJob(store.path, job);
+        } catch (err) {
+          // AB#ST-054, criterion 1: the job was switched off while the re-run waited for the job lock; nothing ran.
+          if (err instanceof Error && err.message === JOB_SWITCHED_OFF) {
+            return send(303, '', { Location: `/admin/data-load?${new URLSearchParams({ rerun: 'off', job }).toString()}` });
+          }
+          throw err;
+        }
         // AB#ST-027, criterion 2 (PERM-24): the completed re-run is audited with the signed-in administrator.
         auditJobRerun(store.path, job, user.email, ok, new Date());
         const qs = new URLSearchParams({ rerun: ok ? 'ok' : 'failed', job });
         return send(303, '', { Location: `/admin/data-load?${qs.toString()}` });
+      }
+      // AB#ST-054, criterion 1 (TR-JOB-07): an administrator turns a nightly job on or off. Only a job code of the nightly chain and
+      // the state 'on' or 'off' are accepted; the change applies to the next scheduled run and to any re-run.
+      if (url.pathname === '/admin/data-load/switch' && req.method === 'POST') {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        // CSRF: a POST must come from this site.
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const form = await readBody(req);
+        const job = (form.get('job') ?? '').slice(0, 100);
+        const state = form.get('state') ?? '';
+        if (!isNightlyJobCode(job) || (state !== 'on' && state !== 'off')) return send(400, 'Bad request');
+        setJobSwitch(store.path, job, state === 'on', user.email, new Date());
+        return send(303, '', { Location: `/admin/data-load?${new URLSearchParams({ switched: state, job }).toString()}` });
       }
 
       // ST-004: read-only By Contact view with statistics.

@@ -1,13 +1,16 @@
 // AB#ST-016 (FR-ADM-04): Data load monitor. Administrators see each nightly job's last run (start, success flag, records written and
 // run time, from UPV2_LOG_DATASYNC) and re-run a job. The re-run itself is in nightlyChain.ts (rerunNightlyJob); the route is in server.ts.
+// AB#ST-054 (TR-JOB-07): the same page turns each job on or off (nightlyChain.ts, setJobSwitch).
 
 import { htmlPage } from './layout';
 import { EMPTY_VALUE } from './emptyValue';
-import { readLastJobRuns } from './nightlyChain';
+import { nightlyJobStates, readLastJobRuns } from './nightlyChain';
 import type { JobLastRun, NightlyJobStatus } from './nightlyChain';
 
 export const DATA_LOAD_MONITOR_PATH = '/admin/data-load';
 export const DATA_LOAD_RERUN_PATH = '/admin/data-load/rerun';
+// AB#ST-054, criterion 1: the on/off form of a job (POST job=<code>, state=on|off).
+export const DATA_LOAD_SWITCH_PATH = '/admin/data-load/switch';
 
 const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -33,32 +36,47 @@ function recordsOf(run: JobLastRun): string {
 }
 
 export interface DataLoadMonitorView {
-  // 'ok' or 'failed' after a re-run; job is the code of the job that was re-run.
+  // 'ok', 'failed' or 'off' after a re-run; job is the code of the job that was re-run.
   rerun?: string;
+  // AB#ST-054, criterion 1: 'on' or 'off' after a job was switched; job is the code of that job.
+  switched?: string;
   job?: string;
 }
 
-// AB#ST-016, criteria 1-2: the Data load monitor page. Every value is escaped. Each job has its own Re-run button (a POST form).
+// AB#ST-016, criteria 1-2 and AB#ST-054, criterion 1: the Data load monitor page. Every value is escaped. Each job has its own Re-run
+// button and its own Turn on / Turn off button (POST forms), whatever the configuration (PAM_JOB_DISABLED) says.
 export function dataLoadMonitorPage(dbPath: string, view: DataLoadMonitorView = {}): string {
   const jobs: NightlyJobStatus[] = readLastJobRuns(dbPath);
+  const states = nightlyJobStates(dbPath);
   const chosen = jobs.find((j) => j.code === view.job);
   const jobLabel = chosen ? chosen.name : 'The job';
   let notice = '';
   if (view.rerun === 'ok') notice = `<p role="status">${esc(jobLabel)} ran again and finished successfully.</p>`;
   else if (view.rerun === 'failed') notice = `<p role="alert">${esc(jobLabel)} ran again and failed. The run is recorded in the data sync log.</p>`;
+  else if (view.rerun === 'off') notice = `<p role="alert">${esc(jobLabel)} is switched off. Turn it on before it is run again.</p>`;
+  if (view.switched === 'on') notice = `<p role="status">${esc(jobLabel)} is switched on.</p>`;
+  else if (view.switched === 'off') notice = `<p role="status">${esc(jobLabel)} is switched off.</p>`;
 
   const rows = jobs
     .map((job) => {
       const run = job.lastRun;
       const success = run === undefined ? EMPTY_VALUE : run.success ? 'Yes' : 'No';
+      const on = states.get(job.code) ?? false;
+      const stateText = on ? 'On' : 'Off';
+      const switchForm =
+        `<form method="post" action="${DATA_LOAD_SWITCH_PATH}" aria-label="${on ? 'Turn off' : 'Turn on'} ${esc(job.name)}">` +
+        `<input type="hidden" name="job" value="${esc(job.code)}">` +
+        `<input type="hidden" name="state" value="${on ? 'off' : 'on'}">` +
+        `<button type="submit">${on ? 'Turn off' : 'Turn on'}<span class="visually-hidden"> ${esc(job.name)}</span></button></form>`;
       return (
         `<tr><th scope="row">${esc(job.name)}</th>` +
         `<td>${esc(job.scheduledAt)}</td>` +
+        `<td>${esc(stateText)}</td>` +
         `<td>${esc(run === undefined ? EMPTY_VALUE : formatInstant(run.startedAt))}</td>` +
         `<td>${esc(success)}</td>` +
         `<td>${esc(run === undefined ? EMPTY_VALUE : recordsOf(run))}</td>` +
         `<td>${esc(run === undefined ? EMPTY_VALUE : runTimeOf(run))}</td>` +
-        `<td><form method="post" action="${DATA_LOAD_RERUN_PATH}" aria-label="Re-run ${esc(job.name)}">` +
+        `<td>${switchForm}<form method="post" action="${DATA_LOAD_RERUN_PATH}" aria-label="Re-run ${esc(job.name)}">` +
         `<input type="hidden" name="job" value="${esc(job.code)}">` +
         `<button type="submit">Re-run<span class="visually-hidden"> ${esc(job.name)}</span></button></form></td></tr>`
       );
@@ -66,8 +84,8 @@ export function dataLoadMonitorPage(dbPath: string, view: DataLoadMonitorView = 
     .join('');
 
   const body = `<main><h1>Data load monitor</h1>${notice}
-<p>Each nightly job's latest run is read from the data sync log. Re-run starts the job again now.</p>
-<table><caption>Nightly jobs and their last run</caption><thead><tr><th scope="col">Job</th><th scope="col">Scheduled (Eastern)</th><th scope="col">Last run</th><th scope="col">Success</th><th scope="col">Records written</th><th scope="col">Run time</th><th scope="col">Action</th></tr></thead><tbody>${rows}</tbody></table>
+<p>Each nightly job's latest run is read from the data sync log. Re-run starts the job again now. A job that is switched off does not run at its scheduled time and cannot be re-run.</p>
+<table><caption>Nightly jobs and their last run</caption><thead><tr><th scope="col">Job</th><th scope="col">Scheduled (Eastern)</th><th scope="col">State</th><th scope="col">Last run</th><th scope="col">Success</th><th scope="col">Records written</th><th scope="col">Run time</th><th scope="col">Action</th></tr></thead><tbody>${rows}</tbody></table>
 </main>`;
   return htmlPage('Data load monitor', body, DATA_LOAD_MONITOR_PATH);
 }
