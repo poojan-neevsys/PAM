@@ -464,6 +464,14 @@ if (typeof require !== 'undefined' && require.main === module) {
   // AB#ST-043, criterion 1: load order is schema, then addendum tables, then seed data.
   new ContactStore(path); // schema: creates tables if missing
   createAddendumTables(path); // addendum
+  // AB#ST-045, criterion 1 (TR-DAT-07): the UPV2_* additions and the internal tables of the addendum.
+  const upv2 = require('./upv2Addendum') as typeof import('./upv2Addendum');
+  const addendumDb = new DatabaseSync(path);
+  try {
+    upv2.applyUpv2Addendum(addendumDb);
+  } finally {
+    addendumDb.close();
+  }
   seedDemoData(path); // seed
   seedDemoGrantDetails(path);
   seedDemoDataset(path); // AB#ST-043, criterion 1: the demo dataset (recipients, grants, payment requests, users, test mode)
