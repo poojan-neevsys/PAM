@@ -1,5 +1,6 @@
 import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
 import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
+import { gridAlertStyle } from './PaymentRequestsQueue';
 import { percentOver30Days } from './alertCards';
 import { FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
@@ -138,7 +139,7 @@ export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
           <tr key={r.id}>
             {/* AB#ST-003, criterion 1: the Request ID opens Payment Request Detail; FAIN and recipient open their records. */}
             <td><a href={paymentRequestDetailHref(r.id)}>{r.requestNumber}</a></td>
-            <td>{paymentRequestAlertList(r).map((a) => <span key={a} className="badge">{a}</span>)}</td>
+            <td>{paymentRequestAlertList(r).map((a) => <span key={a} className="badge" style={gridAlertStyle(a)}>{a}</span>)}</td>
             <td><FainLink fain={r.fain} /></td>
             <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
             <td>{r.receivedDate}</td>
@@ -415,7 +416,8 @@ export function HomePage({
                         <td><input type="checkbox" name="sel" value={g.id} form="home-note-form" aria-label={`Select ${g.fain}`} /></td>
                         {/* AB#ST-003, criteria 1-2: FAIN, recipient, Grant Program and Program Office open their record pages. */}
                         <td><ValueLink href={grantDetailHref(g.id)} value={g.fain} /></td>
-                        <td>{g.alerts.map((a) => <span key={a} className="badge">{a}</span>)}</td>
+                        {/* AB#ST-025, AC1 (NFR-USE-03): each alert badge takes its colour from the alert tag table (BR-ALR-02). */}
+                        <td>{g.alerts.map((a) => <span key={a} className="badge" style={gridAlertStyle(a)}>{a}</span>)}</td>
                         <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
                         {/* AB#ST-003, criterion 2 (FR-GEN-09): each Portfolio, Grant Program and Program Office value opens its own record. */}
                         <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>

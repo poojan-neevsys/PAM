@@ -5,6 +5,12 @@ import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import { ASSIGNMENT_ALERT_FILTERS } from './assignmentAlerts';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab, AssignmentAlertTile } from './assignmentAlerts';
+import { AlertCharts } from './AlertCharts';
+import type { ChartItem } from './AlertCharts';
+
+// AB#ST-025, AC1 (NFR-USE-03): the donut on this report charts the four per-type tiles (the Total and the combined tile would
+// count the same grants twice).
+const CHART_TILE_LABELS: readonly string[] = ['No GMO Assigned', 'No GMS Assigned', 'No PO', 'No PAO'];
 
 // AB#ST-001, FR-RPT-01: the two tabs, in order.
 const TABS: { tab: AssignmentAlertTab; label: string }[] = [
@@ -37,6 +43,9 @@ export interface AssignmentAlertsReportProps {
 // AB#ST-001, FR-RPT-01 / FR-GRID / FR-FLT: the Assignment Alerts report. Read-only, apart from the Edit Assignment link.
 export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path }: AssignmentAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
+  const chartItems: ChartItem[] = tiles
+    .filter((t) => CHART_TILE_LABELS.includes(t.label))
+    .map((t) => ({ label: t.label, value: t.count }));
   return (
     <main>
       <h1>Assignment Alerts</h1>
@@ -48,6 +57,8 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
           </li>
         ))}
       </ul>
+      {/* AB#ST-025, AC1 (NFR-USE-03): donut chart of the alert types on the report, as on Home. */}
+      <AlertCharts items={chartItems} title="Assignment Alerts by Type" idPrefix="assignment-chart" />
       <nav className="view-tabs" aria-label="Assignment Alerts tabs">
         {TABS.map((t) => (
           <a
