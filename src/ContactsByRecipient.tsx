@@ -25,7 +25,12 @@ export interface ContactsByRecipientProps {
   options?: Record<string, string[]>;
   // AB#ST-013, FR-GRID-03: the page of recipients shown, with its paging controls. Without it every recipient is shown.
   paging?: GridPaging;
+  // AB#FIX-05, criterion 3: the page the links of this view go to (the Contacts By Recipient page, or Recipient Detail's default).
+  path?: string;
 }
+
+// AB#FIX-05, criterion 3 (FR-CON-02): the Contacts By Recipient page. Its rows open the Assignments panel of the recipient.
+export const CONTACTS_BY_RECIPIENT_PATH = '/contacts-by-recipient';
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
 const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
@@ -57,6 +62,10 @@ function queryFor(filters: RecipientFilters, expanded: string[], selected?: stri
 // Key of one contact in one role: the same name in another role is another entry.
 const contactKey = (role: string, name: string): string => `${role}\u0000${name}`;
 
+// AB#FIX-05, criterion 3: the non-link text of a row on the Contacts By Recipient page is a link to the row's Assignments panel
+// (not a tab stop, as on the grants grid); the contact names keep their own links.
+const ROW_LINK_STYLE = { color: 'inherit', textDecoration: 'none' } as const;
+
 // AB#ST-003, criterion 1 / AB#ST-030, criterion 1: the email and phone of a contact.
 interface ContactInfo {
   email: string;
@@ -78,24 +87,26 @@ function contactEmailMap(grants: { id: number }[], assignmentsByGrant: Map<numbe
 
 // AB#ST-003, criterion 1: every contact name opens its Contact Detail, identified by name and email (empty when none).
 // AB#ST-030, criterion 1: the contact's email and phone are shown after the name (an en dash when not recorded).
-function ContactNameLink({ name, role, emails }: { name: string; role: string; emails: Map<string, ContactInfo> }) {
+// openHref (AB#FIX-05, criterion 3): when given, the text after the name links to it.
+function ContactNameLink({ name, role, emails, openHref }: { name: string; role: string; emails: Map<string, ContactInfo>; openHref?: string }) {
   const info = emails.get(contactKey(role, name));
+  const detail = ` (${orEmptyDash(info?.email ?? '')}, ${orEmptyDash(info?.phone ?? '')})`;
   return (
     <>
       <ContactLink name={name} email={info?.email ?? ''} role={role} />
-      {` (${orEmptyDash(info?.email ?? '')}, ${orEmptyDash(info?.phone ?? '')})`}
+      {openHref === undefined ? detail : <a href={openHref} tabIndex={-1} style={ROW_LINK_STYLE}>{detail}</a>}
     </>
   );
 }
 
 // Comma-separated list of contact name links.
-function NameList({ names, role, emails }: { names: string[]; role: string; emails: Map<string, ContactInfo> }) {
+function NameList({ names, role, emails, openHref }: { names: string[]; role: string; emails: Map<string, ContactInfo>; openHref?: string }) {
   return (
     <>
       {names.map((n, i) => (
         <span key={`${i}-${n}`}>
           {i > 0 ? ', ' : ''}
-          <ContactNameLink name={n} role={role} emails={emails} />
+          <ContactNameLink name={n} role={role} emails={emails} openHref={openHref} />
         </span>
       ))}
     </>
@@ -103,16 +114,18 @@ function NameList({ names, role, emails }: { names: string[]; role: string; emai
 }
 
 // ST-003 AC3: comma-separated alphabetical names; extra names behind "show more".
-function Names({ names, role, emails }: { names: string[]; role: string; emails: Map<string, ContactInfo> }) {
+function Names({ names, role, emails, openHref }: { names: string[]; role: string; emails: Map<string, ContactInfo>; openHref?: string }) {
   // AB#ST-008, criterion 1: no contact in this role shows an en dash.
-  if (names.length === 0) return <>{EMPTY_VALUE}</>;
-  if (names.length <= 1) return <NameList names={names} role={role} emails={emails} />;
+  if (names.length === 0) {
+    return openHref === undefined ? <>{EMPTY_VALUE}</> : <a href={openHref} tabIndex={-1} style={ROW_LINK_STYLE}>{EMPTY_VALUE}</a>;
+  }
+  if (names.length <= 1) return <NameList names={names} role={role} emails={emails} openHref={openHref} />;
   return (
     <>
-      <NameList names={names.slice(0, 1)} role={role} emails={emails} />,{' '}
+      <NameList names={names.slice(0, 1)} role={role} emails={emails} openHref={openHref} />,{' '}
       <details>
         <summary>show more</summary>
-        <NameList names={names.slice(1)} role={role} emails={emails} />
+        <NameList names={names.slice(1)} role={role} emails={emails} openHref={openHref} />
       </details>
     </>
   );
@@ -129,6 +142,7 @@ export function ContactsByRecipient({
   options = {},
   paging,
   metrics,
+  path = '/recipients',
 }: ContactsByRecipientProps) {
   // AB#ST-013, FR-GRID-03: one page of the recipients (all of them without paging); links keep the page.
   const shownRecipients = paging ? recipients.slice(paging.win.start, paging.win.end) : recipients;
@@ -141,13 +155,14 @@ export function ContactsByRecipient({
       <h1>Contacts</h1>
       <nav className="view-tabs" aria-label="Contacts views">
         <a href="/grants">By Grant</a>
-        <a href="/recipients" className="active" aria-current="page">By Recipient</a>
+        {/* AB#FIX-05, criterion 3: the By Recipient tab is the Contacts By Recipient page, whatever page this view is drawn on. */}
+        <a href={CONTACTS_BY_RECIPIENT_PATH} className="active" aria-current="page">By Recipient</a>
         <a href="/contacts-by-contact">By Contact</a>
       </nav>
       {/* AB#ST-023, criteria 1-2 (FR-REC-01): metric tiles and charts, above the grid. */}
       {metrics && <RecipientMetricsPanel metrics={metrics} />}
       <h2 className="list-title">Contacts List by Recipients</h2>
-      <form method="get" action="/recipients" aria-label="Filters">
+      <form method="get" action={path} aria-label="Filters">
         {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): the filter boxes, and at the end of the first row the
             Export, Saved filters and Refresh icon buttons. */}
         <div style={FILTER_ROW_STYLE}>
@@ -165,7 +180,7 @@ export function ContactsByRecipient({
             exportHref={`/recipients/export${queryFor(filters, [])}`}
             exportLabel="Export recipients to Excel"
             savedFiltersHref="/saved-filters"
-            refreshHref={`/recipients${queryFor(filters, expanded, selected, base)}`}
+            refreshHref={`${path}${queryFor(filters, expanded, selected, base)}`}
           />
         </div>
         <button type="submit">Apply filters</button>{' '}
@@ -187,12 +202,15 @@ export function ContactsByRecipient({
           const isOpen = expanded.includes(r.name);
           const nextExpanded = isOpen ? expanded.filter((e) => e !== r.name) : [...expanded, r.name];
           const emails = contactEmailMap(r.grants, assignmentsByGrant);
+          // AB#FIX-05, criterion 3 (FR-CON-02): on the Contacts By Recipient page the row opens the recipient's Assignments panel,
+          // grouped by FAIN (?recipient_open=). The recipient name, the [+] control and each contact name keep their own links.
+          const openHref = path === CONTACTS_BY_RECIPIENT_PATH ? `${path}${queryFor(filters, expanded, r.name, base)}` : undefined;
           return (
             <tbody key={r.name}>
               <tr aria-selected={selected === r.name}>
                 <th scope="row">
                   <a
-                    href={`/recipients${queryFor(filters, nextExpanded, selected, base)}`}
+                    href={`${path}${queryFor(filters, nextExpanded, selected, base)}`}
                     aria-expanded={isOpen}
                     aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${r.name}`}
                   >
@@ -201,10 +219,21 @@ export function ContactsByRecipient({
                   {/* AB#ST-003, criterion 6 / FR-GEN-03: the recipient name opens Recipient Detail. */}
                   <a href={recipientDetailHref(r.name)}>{r.name}</a>
                 </th>
-                <td>{r.activeGrants}</td>
+                <td>
+                  {openHref === undefined ? (
+                    r.activeGrants
+                  ) : (
+                    <a
+                      href={openHref}
+                      aria-label={`Open assignments of ${r.name}, ${r.activeGrants} active grants`}
+                    >
+                      {r.activeGrants}
+                    </a>
+                  )}
+                </td>
                 {GRANT_ROLES.map((role) => (
                   <td key={role}>
-                    <Names names={r.people[role]} role={role} emails={emails} />
+                    <Names names={r.people[role]} role={role} emails={emails} openHref={openHref} />
                   </td>
                 ))}
               </tr>
@@ -274,7 +303,7 @@ export function ContactsByRecipient({
               </table>
             </section>
           ))}
-          <a href={`/recipients${queryFor(filters, expanded, undefined, base)}`}>Close</a>
+          <a href={`${path}${queryFor(filters, expanded, undefined, base)}`}>Close</a>
         </aside>
       )}
     </main>
