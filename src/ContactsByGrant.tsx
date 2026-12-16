@@ -314,7 +314,7 @@ export function GrantsGrid({
       </thead>
       <tbody>
         {grants.map((g) => (
-          <tr key={g.id} aria-selected={selectedId === g.id}>
+          <tr key={g.id} aria-selected={selectedId === g.id} data-open-panel="true">
             {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
             <th scope="row">
               <a href={grantDetailHref(g.id)}>{g.fain}</a>
@@ -627,6 +627,7 @@ export function AssignmentsPanel({
 }) {
   return (
     <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
+      <CloseIconLink href={closeHref} />
       <h2 id="assignments-title">Assignments - {selected.fain}</h2>
       {/* AB#ST-007, criterion 2: the Last Updated date of the grant record (yyyy-mm-dd). */}
       <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
@@ -664,8 +665,19 @@ export function AssignmentsPanel({
       </table>
       {/* MSG-07 / ST-009, criterion 1: an assignments grid with no rows shows "No items available". */}
       {assignments.length === 0 && <NoItemsMessage />}
-      <a href={closeHref}>Close</a>
     </aside>
+  );
+}
+
+// AB#ST-012, criteria 1-2 (00-shared.md Side panel): the close icon (square with x) above the panel's top-right corner. A link to
+// closeHref, so it closes the panel with the keyboard too; it is named "Close".
+export function CloseIconLink({ href }: { href: string }) {
+  return (
+    <a href={href} className="panel-close" aria-label="Close" title="Close">
+      <svg aria-hidden="true" focusable="false" width="10" height="10" viewBox="0 0 10 10">
+        <path d="M1 1L9 9M9 1L1 9" stroke="currentColor" strokeWidth="1.5" fill="none" />
+      </svg>
+    </a>
   );
 }
 
@@ -994,50 +1006,61 @@ export function ContactsByGrant({
             hrefFor: (key) => `/grants${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`,
           })
         : null}
-      <GrantFilterForm
-        filters={filters}
-        action={basePath}
-        hiddenFields={hiddenFields}
-        keyword={keyword}
-        options={options}
-        clearHref={`${basePath}?clear=1`}
-        refreshHref={`${basePath}${queryFor(filters, gridGrantId, { ...pagingBase, ...obligationBase }, keyword)}`}
-        savedFilters={savedFilters}
-        savedFilterHref={(next) => `${basePath}${savedFilterQuery(next, keyword)}`}
-        manageHref="/saved-filters"
-        saveAsHref={saveAsHref}
-        exportHref={`/grants/export${queryFor(filters, undefined, obligationBase, keyword)}`}
-      />
-      {saveOpen && <SaveFilterDialog returnTo={saveBack} notice={filterNotice} />}
-      {filterNotice === 'saved' && <p role="status">Filter saved.</p>}
-      <GrantsGrid
-        caption="Grants"
-        grants={shown}
-        selectedId={selected?.id}
-        rowHref={rowHref}
-        columns={columns}
-        portfolios={portfolios}
-        assignmentsByGrant={assignmentsByGrant}
-        alertsByGrant={alertsByGrant}
-        renderAlerts={renderers.alerts}
-      />
-      {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
-      {paging && <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />}
-      {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid (the grid's own saved choice). */}
-      <GridColumnsPicker
-        path={detail ? '/grants' : basePath}
-        query={queryFor(filters, detail ? undefined : selected?.id, { ...pagingBase, ...obligationBase }, keyword)}
-        checked={columnPicker?.checked}
-        error={columnPicker?.error}
-      />
-      {!detail && selected && (
-        <AssignmentsPanel
-          selected={selected}
-          assignments={assignments}
-          selectedUpdatedAt={selectedUpdatedAt}
-          closeHref={`/grants${queryFor(filters, undefined, { ...pagingBase, ...obligationBase }, keyword)}`}
-        />
-      )}
+      {/* AB#ST-012, criteria 1-2 (00-shared.md Side panel): with the Assignments panel open, the list and the panel sit side by side. */}
+      {(() => {
+        const listBlock = (
+          <>
+            <GrantFilterForm
+              filters={filters}
+              action={basePath}
+              hiddenFields={hiddenFields}
+              keyword={keyword}
+              options={options}
+              clearHref={`${basePath}?clear=1`}
+              refreshHref={`${basePath}${queryFor(filters, gridGrantId, { ...pagingBase, ...obligationBase }, keyword)}`}
+              savedFilters={savedFilters}
+              savedFilterHref={(next) => `${basePath}${savedFilterQuery(next, keyword)}`}
+              manageHref="/saved-filters"
+              saveAsHref={saveAsHref}
+              exportHref={`/grants/export${queryFor(filters, undefined, obligationBase, keyword)}`}
+            />
+            {saveOpen && <SaveFilterDialog returnTo={saveBack} notice={filterNotice} />}
+            {filterNotice === 'saved' && <p role="status">Filter saved.</p>}
+            <GrantsGrid
+              caption="Grants"
+              grants={shown}
+              selectedId={selected?.id}
+              rowHref={rowHref}
+              columns={columns}
+              portfolios={portfolios}
+              assignmentsByGrant={assignmentsByGrant}
+              alertsByGrant={alertsByGrant}
+              renderAlerts={renderers.alerts}
+            />
+            {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
+            {paging && <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />}
+            {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid (the grid's own saved choice). */}
+            <GridColumnsPicker
+              path={detail ? '/grants' : basePath}
+              query={queryFor(filters, detail ? undefined : selected?.id, { ...pagingBase, ...obligationBase }, keyword)}
+              checked={columnPicker?.checked}
+              error={columnPicker?.error}
+            />
+          </>
+        );
+        if (detail || !selected) return listBlock;
+        return (
+          <div className="side-split">
+            <div className="side-split-main">{listBlock}</div>
+            <AssignmentsPanel
+              selected={selected}
+              assignments={assignments}
+              selectedUpdatedAt={selectedUpdatedAt}
+              closeHref={`/grants${queryFor(filters, undefined, { ...pagingBase, ...obligationBase }, keyword)}`}
+            />
+          </div>
+        );
+      })()}
       {detail && selected && (
         <section aria-labelledby="grant-detail-title" id="grant-detail">
           <h2 id="grant-detail-title">Grant Detail - {selected.fain}</h2>

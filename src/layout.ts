@@ -359,9 +359,13 @@ var SEL='table tbody tr[data-selectable-row]';
 function selectRow(tr){var was=tr.getAttribute('aria-selected')==='true';var rows=tr.parentNode.querySelectorAll('tr');
 for(var i=0;i<rows.length;i++)rows[i].removeAttribute('aria-selected');if(!was)tr.setAttribute('aria-selected','true');}
 document.addEventListener('click',function(e){var t=e.target;if(!t||!t.closest||e.defaultPrevented)return;
-if(t.closest('a,button,input,select,textarea,label,summary'))return;var tr=t.closest(SEL);if(tr)selectRow(tr);});
+if(t.closest('a,button,input,select,textarea,label,summary'))return;var tr=t.closest(SEL);if(!tr)return;
+if(tr.hasAttribute('data-open-panel')){var a=tr.querySelector('td a');if(a){a.click();return;}}
+selectRow(tr);});
 document.addEventListener('keydown',function(e){if(e.key!=='Enter'&&e.key!==' ')return;var t=e.target;
-if(!t||!t.matches||!t.matches(SEL))return;e.preventDefault();selectRow(t);});
+if(!t||!t.matches||!t.matches(SEL))return;e.preventDefault();
+if(t.hasAttribute('data-open-panel')){var a=t.querySelector('td a');if(a){a.click();return;}}
+selectRow(t);});
 function enhance(){
 var tables=document.querySelectorAll('table');
 for(var t=0;t<tables.length;t++){var table=tables[t];
@@ -455,6 +459,18 @@ export const PAM_CSS = `
 @media (max-width:900px){
 .report-cols{flex-wrap:wrap}
 .report-main,.report-side{flex:1 1 100%;max-width:100%}
+}
+/* AB#ST-012, criteria 1-2 (FR-UI-03, 00-shared.md Side panel): with the Assignments panel open, the list takes about 60% of the
+   width and the panel about 40%. The panel is a card beside the list (not an overlay); its close icon sits above its top-right corner. */
+.side-split{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:100%;min-width:0;padding-top:var(--s3)}
+.side-split-main{flex:60 1 0;min-width:0}
+.side-split>aside#assignments-panel{position:relative;flex:40 1 0;min-width:0;width:auto;max-width:none;display:block;overflow:visible;z-index:auto;background:var(--card-bg);border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin:0}
+.side-split>aside#assignments-panel h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
+.side-split .panel-close{position:absolute;top:calc(-1 * var(--s3));right:0;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:1px solid var(--text);border-radius:0;background:var(--card-bg);color:var(--text);text-decoration:none}
+.side-split .panel-close svg{display:block}
+@media (max-width:900px){
+.side-split{flex-wrap:wrap}
+.side-split-main,.side-split>aside#assignments-panel{flex:1 1 100%;max-width:100%}
 }
 /* AB#ST-001, criterion 4 (00-shared.md Card): white card, 4px radius, light shadow, 12px padding, 12px apart. */
 .card{background:var(--card-bg);border:0;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin-bottom:12px}
