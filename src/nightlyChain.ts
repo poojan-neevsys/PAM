@@ -596,7 +596,11 @@ export function readLastJobRuns(dbPath: string, steps: readonly NightlyChainStep
   }
 }
 
-const IDENTIFIER = /^[A-Z][A-Z0-9_]*$/;
+// Letters, digits and underscores only, so a name is always safe to place in SQL. Both the PAM upper-case table names and
+// lower-case test tables are accepted.
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
+// AB#ST-048, criterion 3: the column that marks a row edited in PAM. Such a row survives the nightly full refresh.
+const MANUAL_FLAG_COLUMN = 'IS_MANUALLY_DEFINED';
 
 // AB#ST-015, criterion 3: loads rows into a staging copy of the table, validates them, and only then replaces the table
 // content in one transaction. A failed load or validation leaves the prior data in the table and drops the staging copy.
@@ -630,9 +634,15 @@ export function replaceTableFromStaging(
       db.exec('ROLLBACK');
       throw e;
     }
+    // AB#ST-048, criterion 3 (TR-JOB-01): rows edited in PAM (IS_MANUALLY_DEFINED = 1) are not replaced by the nightly refresh.
+    // Assumption: the flag, when the live table has it, marks rows that Upstream does not own; they are kept as they are.
+    const hasManualFlag = (
+      db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[]
+    ).some((c) => String(c.name) === MANUAL_FLAG_COLUMN);
+    const keepManualRows = hasManualFlag ? ` WHERE ${MANUAL_FLAG_COLUMN} IS NOT 1` : '';
     db.exec('BEGIN');
     try {
-      db.exec(`DELETE FROM ${table}`);
+      db.exec(`DELETE FROM ${table}${keepManualRows}`);
       db.exec(`INSERT INTO ${table} (${columnList}) SELECT ${columnList} FROM ${staging}`);
       db.exec('COMMIT');
     } catch (e) {
