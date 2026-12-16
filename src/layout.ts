@@ -436,6 +436,17 @@ export const PAM_CSS = `
 .home-cols{display:flex;gap:var(--s3);align-items:flex-start}
 .home-left{flex:3;min-width:0}
 .home-right{flex:1;min-width:220px}
+/* AB#ST-011, criterion 1 (FR-UI-03, 00-shared.md Two-column page): report pages put the main card on the left (about 73%) and the
+   summary stack on the right (about 26%), 12px apart, top-aligned. The stack stays beside the card on wide screens. */
+/* The gap is taken out first, so the two columns share the remaining width in a 73:26 ratio and never exceed the container. */
+.report-cols{display:flex;gap:12px;align-items:flex-start;width:100%}
+.report-main{flex:73 1 0;min-width:0}
+.report-side{flex:26 1 0;min-width:0}
+.report-side .card{margin-bottom:12px}
+@media (max-width:900px){
+.report-cols{flex-wrap:wrap}
+.report-main,.report-side{flex:1 1 100%;max-width:100%}
+}
 /* AB#ST-001, criterion 4 (00-shared.md Card): white card, 4px radius, light shadow, 12px padding, 12px apart. */
 .card{background:var(--card-bg);border:0;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin-bottom:12px}
 /* AB#ST-004, criterion 3 (FR-UI-01, 00-shared.md Card): every card title is 18px semibold #264A64, with a 1px #E5E5E5 rule under it and a 12px gap. */

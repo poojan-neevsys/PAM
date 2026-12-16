@@ -66,24 +66,11 @@ export function PaymentRequestAlertsReport({
   return (
     <main>
       <h1>Payment Request Alerts</h1>
-      {/* AB#ST-009, criterion 1: the tiles (2x2), the breakdown counts by status and the two donuts. */}
-      <section aria-labelledby="pr-alerts-metrics-h">
-        <h2 id="pr-alerts-metrics-h">Payment Request Alerts Metrics</h2>
-        <ul
-          className="report-tiles"
-          aria-label="Payment request alert totals"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(2, max-content)', gap: 8, listStyle: 'none', paddingLeft: 0 }}
-        >
-          {tiles.map((t) => (
-            <li key={t.label}>
-              <span className="tile-label">{t.label}</span>{' '}
-              <strong className="tile-count">{t.count}</strong>
-            </li>
-          ))}
-        </ul>
-        <AlertCharts title="Payment Requests Breakdown" idPrefix="pr-status" items={statusChart} />
-        <AlertCharts title="Archived – Decision Breakdown" idPrefix="pr-decision" items={decisionChart} />
-      </section>
+      {/* AB#ST-011, criterion 1 (00-shared.md Two-column page): the main card (about 73%) holds the grid; the summary stack (about 26%) holds the tiles and the two donuts. */}
+      <div className="report-cols">
+      <div className="report-main">
+      <section className="card" aria-labelledby="pr-alerts-grid-h">
+      <h2 id="pr-alerts-grid-h">All Payment Requests</h2>
       <nav className="view-tabs" aria-label="Payment Request Alerts tabs">
         {TABS.map((t) => (
           <a
@@ -164,6 +151,29 @@ export function PaymentRequestAlertsReport({
       {shown.length === 0 && <NoItemsMessage />}
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the rows. */}
       <Pager idPrefix="payment-request-alerts" label="Payment Request Alerts pages" total={rows.length} {...paging} />
+      </section>
+      </div>
+      {/* AB#ST-011, criterion 1: the summary stack (about 26%): the tiles (2x2) and the two donuts. */}
+      <div className="report-side">
+      <section className="card" aria-labelledby="pr-alerts-metrics-h">
+        <h2 id="pr-alerts-metrics-h">Payment Request Alerts Metrics</h2>
+        <ul
+          className="report-tiles"
+          aria-label="Payment request alert totals"
+          style={{ display: 'grid', gridTemplateColumns: 'repeat(2, max-content)', gap: 8, listStyle: 'none', paddingLeft: 0 }}
+        >
+          {tiles.map((t) => (
+            <li key={t.label}>
+              <span className="tile-label">{t.label}</span>{' '}
+              <strong className="tile-count">{t.count}</strong>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <AlertCharts title="Payment Requests Breakdown" idPrefix="pr-status" items={statusChart} />
+      <AlertCharts title="Archived – Decision Breakdown" idPrefix="pr-decision" items={decisionChart} />
+      </div>
+      </div>
     </main>
   );
 }
