@@ -1,7 +1,7 @@
 /**
  * Feature switches. pam.feature.contactEdit (ST-001, AC1/AC2):
- * off by default (matches Production); on by default in development and test.
- * Override with the PAM_FEATURE_CONTACTEDIT environment variable ("true"/"false").
+ * set with the PAM_FEATURE_CONTACTEDIT environment variable ("true"/"false"); off when unset.
+ * Development and test configurations set it to "true" explicitly (AB#ST-029, NFR-MNT-01).
  */
 export function isUpstreamWritebackEnabled(
   env: Record<string, string | undefined> = process.env
@@ -31,11 +31,10 @@ export function isInactivityEmailsEnabled(
   return env.PAM_FEATURE_INACTIVITYEMAILS?.trim().toLowerCase() === 'true';
 }
 
+// AB#ST-029, criterion 1 (NFR-MNT-01): no environment-name branching in code. The same build reads only the
+// PAM_FEATURE_CONTACTEDIT setting; each environment's configuration sets it to "true" or "false". Unset means off.
 export function isContactEditEnabled(
   env: Record<string, string | undefined> = process.env
 ): boolean {
-  const override = env.PAM_FEATURE_CONTACTEDIT?.trim().toLowerCase();
-  if (override === 'true') return true;
-  if (override === 'false') return false;
-  return env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+  return env.PAM_FEATURE_CONTACTEDIT?.trim().toLowerCase() === 'true';
 }
