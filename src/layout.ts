@@ -1,29 +1,41 @@
-// Shared page shell (top bar + sidebar) and the one stylesheet used by every page.
-
-const NAV: { href: string; label: string }[] = [
-  { href: '/', label: 'Contacts' },
-  { href: '/grants', label: 'By Grant' },
-  { href: '/recipients', label: 'By Recipient' },
-  { href: '/contacts-by-contact', label: 'By Contact' },
-];
+// Shared page shell (Appian-style top bar, no sidebar) and the one stylesheet used by every page.
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-// `current` is the sidebar path to highlight; the title is escaped.
+// AB#ST-001, criterion 3 (FR-UI-01): PAM_DEPLOYMENT_ENVIRONMENT decides whether the test banner shows. Only "production" hides it.
+// process is read at call time, so the module also loads where process is not defined.
+export function isProductionDeployment(): boolean {
+  const env = typeof process !== 'undefined' ? process.env.PAM_DEPLOYMENT_ENVIRONMENT : undefined;
+  return (env ?? '').trim().toLowerCase() === 'production';
+}
+
+// AB#ST-001, criterion 3 (FR-UI-01): the 8px "ACF TEST ENVIRONMENT" strip above the top bar, outside Production only.
+function testBannerBlock(): string {
+  return isProductionDeployment() ? '' : '<div class="test-banner">ACF TEST ENVIRONMENT</div>';
+}
+
+// AB#ST-001, criterion 1 (FR-UI-01, 02-home-nav-menu.md): the shared top bar on every page. It has the ACF brand, the top
+// navigation (always rendered; `fallbackPath` marks the section when no request context is set), the Appian launcher and the Appian mark.
+function topBar(fallbackPath: string): string {
+  return (
+    '<header class="topbar"><a class="brand" href="/"><span>ADMINISTRATION FOR</span><span>CHILDREN &amp; FAMILIES</span></a>' +
+    topNav(fallbackPath) +
+    '<span class="appian-launcher" aria-hidden="true"></span><span class="appian-mark" aria-hidden="true">appian</span></header>'
+  );
+}
+
+// `current` is the request path used to mark the current section; the title is escaped.
+// AB#ST-001, criterion 2 (FR-UI-01): the left sidebar is removed; sub-pages use tabs.
 export function htmlPage(title: string, body: string, current: string, extraBody = ''): string {
-  const links = NAV.map(
-    (n) =>
-      `<a href="${n.href}"${n.href === current ? ' aria-current="page" class="active"' : ''}>${n.label}</a>`
-  ).join('');
-  const header = `<header class="topbar"><a class="brand" href="/">PAM</a>${navContextSource() ? topNav(current) : ''}</header>`;
+  const header = topBar(current);
   // AB#ST-007, criterion 2 (NFR-SEC-08): the CSRF token of the signed-in user (server.ts) is carried in a meta tag and added to
   // every POST form and fetch request by csrfScriptBlock. A page without a signed-in user has no token and no script.
   const csrfToken = navContextSource()?.csrfToken;
   const csrfMeta = csrfToken ? `<meta name="csrf-token" content="${esc(csrfToken)}">` : '';
   const csrfScript = csrfToken ? `<script>${CSRF_SCRIPT}</script>` : '';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfMeta}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${freshnessLine()}${body}</div></div>${csrfScript}${labelFallbackBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfMeta}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${testBannerBlock()}${header}<div class="shell"><div class="content">${freshnessLine()}${body}</div></div>${csrfScript}${labelFallbackBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // AB#ST-023, criterion 2 (NFR-USE-01): safety net for inputs whose page template gave no label. An input with no associated label
@@ -218,6 +230,17 @@ function reportsMenu(path: string): string {
   return `<details class="nav-menu"><summary${on ? ' class="active"' : ''}>Reports</summary><div class="menu">${items}</div></details>`;
 }
 
+// AB#ST-001, criterion 1 (FR-UI-01): initials of the signed-in user for the avatar (escaped).
+function initialsOf(name: string): string {
+  const letters = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => Array.from(w)[0] ?? '')
+    .join('');
+  return esc(letters.toUpperCase());
+}
+
 // `fallbackPath` is used only when no request context is set.
 export function topNav(fallbackPath: string): string {
   const ctx: NavContext = navContextSource() ?? { path: fallbackPath, userName: '', groups: [] };
@@ -279,9 +302,10 @@ export function topNav(fallbackPath: string): string {
   if (USER_METRICS_GROUPS.some((g) => groups.has(g))) {
     parts.push(navLink({ href: '/user-metrics', label: 'User Metrics', on: p === '/user-metrics' }));
   }
+  // AB#ST-001, criterion 1 (FR-UI-01): the user avatar (initials) opens the user menu: name, Settings, Sign out.
   if (ctx.userName !== '') {
     parts.push(
-      `<details class="nav-menu user-menu"><summary>${esc(ctx.userName)}</summary><div class="menu"><span aria-disabled="true">Settings</span><a href="/sign-out">Sign out</a></div></details>`
+      `<details class="nav-menu user-menu"><summary><span class="avatar" aria-hidden="true">${initialsOf(ctx.userName)}</span><span class="visually-hidden">${esc(ctx.userName)}</span></summary><div class="menu"><span class="menu-name">${esc(ctx.userName)}</span><span aria-disabled="true">Settings</span><a href="/sign-out">Sign out</a></div></details>`
     );
   }
   return `<nav class="topnav" aria-label="Main">${parts.join('')}</nav>`;
@@ -300,47 +324,72 @@ function labelFallbackBlock(): string {
   return `<script>${LABEL_FALLBACK_SCRIPT}</script>`;
 }
 
+// AB#ST-001, criterion 1 (02-home-nav-menu.md): a caret menu closes when the user clicks outside it or presses Esc. Esc returns
+// focus to the menu's label when focus was inside the menu.
+const NAV_MENU_SCRIPT = `(function(){
+var ds=document.querySelectorAll('.topnav details');
+function closeOthers(keep){for(var i=0;i<ds.length;i++){if(ds[i]!==keep)ds[i].open=false;}}
+document.addEventListener('click',function(e){var keep=null;for(var i=0;i<ds.length;i++){if(ds[i].contains(e.target)){keep=ds[i];break;}}closeOthers(keep);});
+document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;
+for(var i=0;i<ds.length;i++){if(ds[i].open&&ds[i].contains(document.activeElement)){var s=ds[i].querySelector('summary');if(s)s.focus();}ds[i].open=false;}});
+})();`;
+function navMenuBlock(): string {
+  return `<script>${NAV_MENU_SCRIPT}</script>`;
+}
+
 // Home page shell (AB#ST-028, NFR-USE-06): top navigation bar only (no sidebar).
 export function homeShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${testBannerBlock()}${topBar('/home')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // Contacts shell (matches 12_Contacts_By_Recipient.png): dark top navigation bar, no sidebar.
 export function contactsShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell">${testBannerBlock()}${topBar('/recipients')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 export const PAM_CSS = `
-.topnav{display:flex;gap:var(--s2);margin-left:var(--s3)}
-.topnav a{color:#fff;text-decoration:none;padding:var(--s1)}
-.topnav a.active{font-weight:700;text-decoration:underline;border-bottom:2px solid #fff}
-.topnav .nav-menu{position:relative}
-.topnav summary{cursor:pointer;color:#fff;padding:var(--s1);list-style:none}
+/* AB#ST-001, criteria 1 and 4 (FR-UI-01, 00-shared.md Page shell): the top bar menu. Items are white 11px uppercase, 24px apart
+   (12px padding each side), the current section has a 2px white line under its label, and a caret menu opens a #264A64 panel. */
+.topnav{display:flex;flex:1 1 auto;align-items:stretch;gap:0;margin-left:0;min-width:0;max-width:100%;height:48px}
+.topnav a{color:#fff;text-decoration:none;padding:0 12px;display:flex;align-items:center;height:48px;box-sizing:border-box;font-size:11px;text-transform:uppercase;border-bottom:2px solid transparent}
+.topnav a.active{font-weight:700;border-bottom-color:#fff}
+.topnav .nav-menu{position:relative;display:flex}
+.topnav summary{cursor:pointer;color:#fff;padding:0 12px;list-style:none;display:flex;align-items:center;height:48px;box-sizing:border-box;font-size:11px;text-transform:uppercase;border-bottom:2px solid transparent}
 .topnav summary::-webkit-details-marker{display:none}
-.topnav summary.active{font-weight:700;text-decoration:underline;border-bottom:2px solid #fff}
-.topnav .menu{position:absolute;top:100%;left:0;z-index:10;min-width:180px;display:flex;flex-direction:column;background:#fff;border:1px solid var(--border);border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,.15);padding:var(--s1) 0}
-.topnav .menu a,.topnav .menu span{color:var(--text);padding:var(--s1) var(--s2);white-space:nowrap}
-.topnav .menu a[aria-current=page]{font-weight:700;text-decoration:underline}
-.topnav .menu span[aria-disabled=true]{color:var(--muted)}
+.topnav summary::after{content:"";display:inline-block;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:4px solid #fff}
+.topnav details[open]>summary::after{border-top:0;border-bottom:4px solid #fff}
+.topnav summary.active{font-weight:700;border-bottom-color:#fff}
+.topnav .menu{position:absolute;top:100%;left:0;z-index:10;min-width:160px;display:flex;flex-direction:column;background:var(--brand);border-radius:0;box-shadow:0 2px 6px rgba(0,0,0,.25);padding:0}
+.topnav .menu a,.topnav .menu span{color:#fff;font-size:10px;text-transform:uppercase;padding:12px;white-space:nowrap;display:block;height:auto;border-bottom:0}
+.topnav .menu a[aria-current=page]{font-weight:700;text-decoration:none}
+.topnav .menu span[aria-disabled=true]{color:#fff;opacity:.6}
+.topnav .menu .menu-name{font-weight:700;text-transform:none;font-size:11px;border-bottom:1px solid var(--rule)}
 .topnav .user-menu{margin-left:auto}
-.topnav .user-menu .menu{left:auto;right:0}
+.topnav .user-menu .menu{left:auto;right:0;min-width:200px}
+.topnav .user-menu summary{padding:0 12px}
+.topnav .user-menu summary::after{content:none}
+/* AB#ST-001, criterion 5 (FR-UI-01): the user avatar, 28px circle, #DDDDDD with the initials in the brand colour. */
+.topnav .avatar{display:flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:50%;background:var(--button-grey);color:var(--brand);font-size:11px;font-weight:700}
 .home-cols{display:flex;gap:var(--s3);align-items:flex-start}
 .home-left{flex:3;min-width:0}
 .home-right{flex:1;min-width:220px}
-.card{border:1px solid var(--border);border-radius:8px;padding:var(--s2);margin-bottom:var(--s2)}
+/* AB#ST-001, criterion 4 (00-shared.md Card): white card, 4px radius, light shadow, 12px padding, 12px apart. */
+.card{background:var(--card-bg);border:0;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin-bottom:12px}
 /* AB#ST-025, AC1 (NFR-USE-03): alert badges take their colour inline from gridAlertStyle (BR-ALR-02 tag colours); this is the default. */
 .badge{display:inline-block;background:#E7F6F8;color:#2E6276;border-radius:8px;padding:0 var(--s1);margin-right:4px;font-size:12px}
-.home-left section{background:#fff;border:1px solid var(--border);border-radius:8px;padding:var(--s2);margin-bottom:var(--s2)}
-.home-left section h2{font-size:18px;color:var(--primary)}
-.home-right .card{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12)}
-.home-right .card h2{font-size:16px;color:var(--primary);border-bottom:1px solid var(--border);padding-bottom:var(--s1)}
+.home-left section{background:var(--card-bg);border:0;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin-bottom:12px}
+/* AB#ST-001, criterion 4 (00-shared.md Card): 18px semibold card title in the brand colour, then a 1px rule. */
+.home-left section h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
+.home-right .card{background:var(--card-bg);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.home-right .card h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
 .home-right .card ul{list-style:none;padding-left:0;margin:0}
 .home-right .card li{padding:4px 0}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 thead th a{color:inherit}
 /* AB#ST-023, criterion 3 (NFR-USE-01): --muted is darker than before so grey text, input borders and the
    disabled-look tiles reach WCAG 2.1 AA contrast (4.5:1 text, 3:1 UI component borders) on white. */
-:root{--primary:#005FAA;--success:#82C272;--muted:#6B6B6B;--bg:#F5F7FA;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--danger:#C62828;--text:#1F2933;--border:#DDE3EA}
+/* AB#ST-001, criterion 5 (FR-UI-01): the design tokens of 00-shared.md, defined once here and used by the shell and cards below. */
+:root{--primary:#005FAA;--success:#82C272;--muted:#6B6B6B;--bg:#F5F7FA;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--danger:#C62828;--text:#1F2933;--border:#DDE3EA;--brand:#264A64;--page-bg:#F0F0F0;--card-bg:#FFFFFF;--title:#222222;--rule:#E5E5E5;--button-grey:#DDDDDD;--test-banner:#008000}
 *{box-sizing:border-box}
 /* AB#ST-025, AC2 (NFR-USE-03): open design choices follow the U.S. Web Design System (USWDS). Its base font stack
    (Public Sans, then Helvetica Neue, Helvetica, Roboto, Arial) is used; no web font is loaded. Spacing uses the USWDS
@@ -350,16 +399,23 @@ a{color:var(--primary)}
 /* AB#ST-025, AC2 (NFR-USE-03): visible focus ring on the common interactive controls (USWDS focus ring). */
 input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 /* AB#ST-025, AC1 (NFR-USE-03): the shared header is navy (#264A67, as on the Contacts screen), on every page. */
-.topbar{position:sticky;top:0;z-index:5;height:56px;display:flex;align-items:center;padding:0 var(--s3);background:#264A67;color:#fff}
-.topbar .brand{color:#fff;font-weight:700;font-size:20px;text-decoration:none;letter-spacing:1px}
-.shell{display:flex;min-height:calc(100vh - 56px)}
+/* AB#ST-001, criterion 1 (00-shared.md): the top bar is 48px high, brand colour, with a brand area about 140px wide. */
+.topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 0;background:#264A67;color:#fff}
+.topbar .brand{color:#fff;font-weight:700;font-size:9px;line-height:1.15;text-decoration:none;text-transform:uppercase;flex:0 0 140px;width:140px;box-sizing:border-box;display:flex;flex-direction:column;letter-spacing:0}
+.topbar .brand span{display:block;white-space:nowrap}
+/* AB#ST-001, criterion 1 (02-home-nav-menu.md): the Appian launcher (grid of dots) and the Appian mark at the right of the top bar. */
+.topbar .appian-launcher{flex:none;width:16px;height:16px;margin-left:var(--s1);background:radial-gradient(circle,#fff 1.6px,transparent 2px) 0 0/5.4px 5.4px}
+.topbar .appian-mark{flex:none;margin-left:var(--s2);color:#fff;font-weight:700;font-size:14px;letter-spacing:-.3px}
+.shell{display:flex;min-height:calc(100vh - 48px)}
 .sidebar{width:208px;flex:none;background:#fff;border-right:1px solid var(--border);padding:var(--s2) var(--s1);display:flex;flex-direction:column;gap:var(--s1)}
 .sidebar a{display:block;padding:var(--s1) var(--s2);border-radius:8px;color:var(--text);text-decoration:none}
 .sidebar a:hover{background:var(--bg)}
 .sidebar a.active{background:var(--primary);color:#fff;font-weight:600}
-.content{flex:1;min-width:0;padding:var(--s3)}
+/* AB#ST-001, criterion 4 (00-shared.md): content has 12px side margins; the page title sits 24px under the top bar. */
+.content{flex:1;min-width:0;padding:var(--s3) 12px}
 main{background:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.12);padding:var(--s3);margin-bottom:var(--s3)}
-h1{margin:0 0 var(--s2);font-size:24px}
+/* AB#ST-001, criterion 4: page titles are 20px bold #222222. */
+h1{margin:0 0 var(--s2);font-size:20px;font-weight:700;color:var(--title)}
 h2{font-size:20px;margin:0 0 var(--s2)}
 h3{font-size:16px;margin:var(--s2) 0 var(--s1)}
 table{width:100%;border-collapse:collapse;margin:var(--s2) 0}
@@ -404,7 +460,7 @@ aside[role=dialog]{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);z
 aside[role=dialog]>a:last-child{order:-1;align-self:flex-end}
 aside[role=dialog] table,aside[role=dialog] section{width:100%}
 body:has(main.recipients-page){background:#F0F0F0}
-body:has(main.recipients-page) .topbar{background:#264A67}
+body:has(main.recipients-page) .topbar{background:var(--brand)}
 main.recipients-page{background:#fff;border-radius:0;box-shadow:none;padding:var(--s2) var(--s3);font-size:12px;color:#222}
 main.recipients-page h1{font-size:20px;font-weight:700;margin:0 0 var(--s2)}
 main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1px solid var(--border);padding-bottom:var(--s1)}
@@ -425,10 +481,10 @@ main.recipients-page tbody tr:nth-child(even){background:#fff}
 main.recipients-page tbody th[scope=row]{font-weight:400}
 main.recipients-page tbody th[scope=row] a{color:#1F5C99;text-decoration:none}
 main.recipients-page thead th{border-top:1px solid #e5e5e5}
-body.contacts-shell .topbar{height:47px;background:#264A67;padding:0 var(--s1)}
-body.contacts-shell .topnav{margin-left:var(--s2);gap:var(--s1)}
-body.contacts-shell .topnav a{font-size:12px;text-transform:uppercase;padding:4px 8px}
-body.contacts-shell .topnav a.active{text-decoration:underline;border-bottom:2px solid #fff}
+body.contacts-shell .topbar{height:48px;background:var(--brand);padding:0 var(--s2) 0 0}
+body.contacts-shell .topnav{margin-left:0;gap:0}
+body.contacts-shell .topnav a{font-size:11px;text-transform:uppercase;padding:0 12px}
+body.contacts-shell .topnav a.active{text-decoration:none;border-bottom:2px solid #fff}
 body.contacts-shell .avatar{margin-left:auto;width:28px;height:28px;border-radius:50%;background:#ddd;color:#264A67;font-size:11px;display:flex;align-items:center;justify-content:center}
 body.contacts-shell .content{padding:0}
 body.contacts-shell main.recipients-page{margin:0;padding:var(--s2) 4px;background:#F0F0F0}
@@ -458,11 +514,11 @@ td,th{overflow-wrap:anywhere}
 .topbar .brand{flex:none}
 .topnav{min-width:0;max-width:100%}
 .topnav .user-menu{min-width:0;flex:0 1 auto}
-.topnav .user-menu summary{display:block;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topnav .user-menu summary{display:flex;align-items:center;max-width:200px;overflow:hidden;white-space:nowrap}
 @media (max-width:1366px){
 .topbar{padding:0 var(--s2)}
-.topnav{margin-left:var(--s2);gap:0}
-.topnav a,.topnav summary{padding:var(--s1) 6px}
+.topnav{margin-left:0;gap:0}
+.topnav a,.topnav summary{padding:0 10px}
 .topnav .user-menu summary{max-width:140px}
 .sidebar{width:176px}
 .sidebar a{padding:var(--s1)}
@@ -473,4 +529,7 @@ main{padding:var(--s2)}
 th,td{padding:var(--s1)}
 form[aria-label=Filters] input,form[aria-label=Filters] select{min-width:120px}
 }
+/* AB#ST-001, criteria 3-4 (FR-UI-01): the 8px ACF test strip above the top bar (outside Production) and the #F0F0F0 page background. */
+.test-banner{height:8px;line-height:8px;background:var(--test-banner);color:#fff;font-size:9px;text-align:center;white-space:nowrap;overflow:hidden}
+body{background:var(--page-bg)}
 `;
