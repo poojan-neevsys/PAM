@@ -18,7 +18,6 @@ import {
 } from './mpaIntake';
 import {
   DECISION_KEY_LABEL,
-  findGrantIdByDocumentNumber,
   mailTargets,
   parseAssignedEmails,
   readMpaRoutingSettings,
@@ -72,7 +71,7 @@ export type RequestActionName =
 export interface RequestActionFacts {
   // Stored STATUS (PAM_WF_PAYMENT_REQUEST.STATUS).
   status: string;
-  // Recorded decision (payment_request.decision); non-empty when the request is decided.
+  // Recorded decision (the decided status of PAM_WF_PAYMENT_REQUEST); non-empty when the request is decided.
   decision: string;
   requestReason: string;
   requestedAmount: string;
@@ -264,34 +263,26 @@ function loadOriginalAttachments(db: DatabaseSync, requestId: number): OutgoingA
   return rows.map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content }));
 }
 
-// ST-017 AC1: PMS amounts of the grant that the request's document number belongs to. The amount columns are read
-// only when the grant record holds them; otherwise the value is empty (no amount source is defined in this repository).
-const PMS_AMOUNT_COLUMNS: [keyof PmsGrantAmounts, string][] = [
-  ['authorized', 'pms_authorized_amount'],
-  ['charged', 'pms_charged_amount'],
-  ['disbursed', 'pms_disbursed_amount'],
-  ['expired', 'pms_expired_amount'],
-];
-
+// AB#ST-030, criterion 2 (BR-MPA-06): the PMS amounts of the grant's document number, read from the grant summary's PMS
+// financial lines (grant_pms_fco_line: authorized, charged, disbursed and expired columns). Every line that holds the
+// document number is added up (the document number total, across the grants it is shared by); a NULL expired value is
+// left out of the sum. Empty when no line holds the document number, or when the table does not exist yet.
 function readGrantPmsAmounts(db: DatabaseSync, documentNumber: string): PmsGrantAmounts {
   const empty: PmsGrantAmounts = { authorized: '', charged: '', disbursed: '', expired: '' };
-  // No grant table yet means no grant, so no PMS totals are stored.
-  const hasGrantTable = db
-    .prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'grant_record'")
+  const doc = documentNumber.trim();
+  if (doc === '') return empty;
+  const hasLines = db
+    .prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'grant_pms_fco_line'")
     .get();
-  if (!hasGrantTable) return empty;
-  const grantId = findGrantIdByDocumentNumber(db, documentNumber);
-  if (grantId === null) return empty;
-  // Column names are fixed constants above, never input.
-  const present = new Set(
-    (db.prepare('PRAGMA table_info(grant_record)').all() as unknown as { name: string }[]).map((c) => c.name)
-  );
-  const selects = PMS_AMOUNT_COLUMNS.map(([key, column]) =>
-    present.has(column) ? `COALESCE(CAST(${column} AS TEXT), '') AS ${key}` : `'' AS ${key}`
-  );
+  if (!hasLines) return empty;
+  // An aggregate without GROUP BY always returns one row; SUM over no lines is NULL, which reads as ''.
   const row = db
-    .prepare(`SELECT ${selects.join(', ')} FROM grant_record WHERE id = ?`)
-    .get(grantId) as unknown as PmsGrantAmounts | undefined;
+    .prepare(
+      `SELECT COALESCE(CAST(SUM(authorized) AS TEXT), '') AS authorized, COALESCE(CAST(SUM(charged) AS TEXT), '') AS charged,
+              COALESCE(CAST(SUM(disbursed) AS TEXT), '') AS disbursed, COALESCE(CAST(SUM(expired) AS TEXT), '') AS expired
+       FROM grant_pms_fco_line WHERE document_number = ?`
+    )
+    .get(doc) as unknown as PmsGrantAmounts | undefined;
   return row ? { ...empty, ...row } : empty;
 }
 
@@ -689,13 +680,8 @@ function recordReturnOfFunds(
     .get(requestId) as unknown as { status: string; documentNumber: string } | undefined;
   if (!previous) throw new Error('Payment request not found.');
   // AB#ST-030, criteria 1-2: decision snapshot (PMS totals) and source, written in the same transaction.
+  // AB#ST-029, criterion 1: the decision, its user and time are stored on PAM_WF_PAYMENT_REQUEST by storeDecisionSnapshot.
   storeDecisionSnapshot(db, requestId, status, source, user, nowIso, previous.documentNumber);
-  db.prepare('UPDATE payment_request SET decision = ?, decision_by = ?, decision_on = ? WHERE request_number = ?').run(
-    status,
-    user,
-    nowIso,
-    requestRef
-  );
   db.prepare(
     'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(requestId, 'Request Changed', nowIso, user, 'Status', previous.status, status);
@@ -828,14 +814,9 @@ export async function recordPaymentRequestDecision(
       if (decision === 'Approve') assertApproveValues(db, requestId);
       const previous = (db.prepare('SELECT COALESCE(STATUS, \'\') AS status FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?').get(requestId) as unknown as { status: string } | undefined)?.status ?? '';
       // AB#ST-030, criteria 1-2: decision snapshot (PMS totals) and source, written in the same transaction.
+      // AB#ST-029, criterion 1: the decision, its user and time are stored on PAM_WF_PAYMENT_REQUEST (one table for the queue,
+      // Home, Detail and decision).
       storeDecisionSnapshot(db, requestId, status, source, user, nowIso, row.documentNumber ?? '');
-      // Archive (ST-010): the decision, its user and time are shown on the grant-level request rows of the Request ID.
-      db.prepare('UPDATE payment_request SET decision = ?, decision_by = ?, decision_on = ? WHERE request_number = ?').run(
-        status,
-        user,
-        nowIso,
-        requestRef
-      );
       db.prepare(
         'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
       ).run(requestId, 'Request Changed', nowIso, user, 'Status', previous, status);

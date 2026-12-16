@@ -372,6 +372,86 @@ function loadSettings(): typeof import('./settings') {
   return require('./settings');
 }
 
+// The intake module (PAM_WF_PAYMENT_REQUEST and its schema) is loaded lazily, as the modules above are.
+function loadIntake(): typeof import('./mpaIntake') {
+  return require('./mpaIntake');
+}
+
+const DAY_MS = 86400000;
+
+// AB#ST-029, criteria 1 and 3 (FR-MPA-03, FR-HOME-02): demo payment requests in PAM_WF_PAYMENT_REQUEST, each with a PA Request ID,
+// workflow status, owners and due date. They cover the four queue tabs: Active (Open, due later), Needs Routing (no owners yet),
+// Overdue (Open, due date passed) and Archive (decided). Each request has its received email (PAM_EMAIL_RECEIVED). A request is
+// kept when its demo subject is already stored, so the seed can run again.
+function seedDemoPaymentRequests(db: DatabaseSync, now: Date): void {
+  const intake = loadIntake();
+  const { randomUUID } = require('node:crypto') as typeof import('node:crypto');
+  // The demo requests are routed to grants that have PMS financial lines, so their document numbers resolve to a grant.
+  const withLines = GRANTS.filter((g) => (SEED_FINANCIAL_LINES[g.fain] ?? []).length > 0);
+  const findEmail = db.prepare('SELECT ID AS id FROM PAM_EMAIL_RECEIVED WHERE SUBJECT = ?');
+  const addEmail = db.prepare(
+    `INSERT INTO PAM_EMAIL_RECEIVED (FROM_ADDRESS, TO_ADDRESSES, CC_ADDRESSES, SUBJECT, BODY_TEXT, BODY_HTML, RECEIVED_AT, PROCESSED, OUTCOME)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'processed')`
+  );
+  const addRequest = db.prepare(
+    `INSERT INTO PAM_WF_PAYMENT_REQUEST
+      (EMAIL_RECEIVED_ID, RECEIVED_AT, DUE_AT, DECISION_KEY, STATUS, ASSIGNED_EMAILS, ROUTED_DOCUMENT_NUMBER, REQUESTED_AMOUNT,
+       DECISION_SOURCE, DECISION_USER, DECISION_AT)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const setRef = db.prepare('UPDATE PAM_WF_PAYMENT_REQUEST SET REQUEST_REF = ? WHERE ID = ?');
+  const decidedStatuses = ['Approved', 'Rejected', 'Cancelled'];
+  for (let j = 0; j < DEMO_PAYMENT_REQUEST_COUNT; j++) {
+    const subject = `Demo payment request ${pad(j + 1, 4)}`;
+    if (findEmail.get(subject)) continue;
+    // Tabs by j: 0 Active, 1 Needs Routing, 2 Overdue, 3 Archive.
+    const category = j % 4;
+    const grant = withLines[j % withLines.length];
+    // AB#ST-029, criterion 3: every demo request carries its grant's document number, so its grant's assigned users see it in
+    // their queue (the queue scope). Needs Routing requests keep no owners, since routing is what sets them.
+    const documentNumber = SEED_FINANCIAL_LINES[grant.fain][0].documentNumber;
+    const ownerOf = (role: GrantRole): string => {
+      const person = grant.people.find(([r]) => r === role);
+      return person ? emailFor(person[1]) : '';
+    };
+    // Needs Routing has no owners yet (routing sets them); every other demo request is routed to the grant's GMS and GMO.
+    const owners = category === 1 ? [] : [ownerOf('GMS'), ownerOf('GMO')].filter((e) => e !== '');
+    const received = new Date(now.getTime() - (j + 1) * DAY_MS);
+    // Overdue: the due date passed two days ago. The others are due in three to seven days.
+    const due = category === 2 ? new Date(now.getTime() - 2 * DAY_MS) : new Date(now.getTime() + (3 + (j % 5)) * DAY_MS);
+    const decided = category === 3;
+    const status =
+      category === 1 ? 'Needs Routing' : decided ? decidedStatuses[Math.floor(j / 4) % decidedStatuses.length] : 'Open';
+    const emailId = Number(
+      addEmail.run(
+        'pms.requests@example.org',
+        'mpa.intake@example.org',
+        '',
+        subject,
+        'Demo payment request body.',
+        '',
+        received.toISOString()
+      ).lastInsertRowid
+    );
+    const requestId = Number(
+      addRequest.run(
+        emailId,
+        received.toISOString(),
+        due.toISOString(),
+        randomUUID(),
+        status,
+        owners.join(';'),
+        documentNumber,
+        '1250.00',
+        decided ? 'In App' : null,
+        decided ? owners[0] ?? 'PAM Demo' : null,
+        decided ? new Date(received.getTime() + DAY_MS).toISOString() : null
+      ).lastInsertRowid
+    );
+    setRef.run(intake.formatPaymentRequestId(requestId, received), requestId);
+  }
+}
+
 export function seedDemoDataset(path: string): void {
   const admin = loadUserAdmin();
   const settings = loadSettings();
@@ -379,6 +459,7 @@ export function seedDemoDataset(path: string): void {
   try {
     admin.ensureUserAdminSchema(db);
     settings.ensureSettingsSchema(db);
+    loadIntake().ensureMpaIntakeSchema(db);
     db.exec('BEGIN');
     const at = new Date().toISOString();
 
@@ -392,24 +473,8 @@ export function seedDemoDataset(path: string): void {
       }
     }
 
-    const findRequest = db.prepare('SELECT id FROM payment_request WHERE request_number = ?');
-    const addRequest = db.prepare(
-      'INSERT INTO payment_request (grant_id, request_number, alert, received_date, due_date) VALUES (?, ?, ?, ?, ?)'
-    );
-    for (let j = 0; j < DEMO_PAYMENT_REQUEST_COUNT; j++) {
-      const requestNumber = `PR-DEMO-${pad(j + 1, 4)}`;
-      if (findRequest.get(requestNumber)) continue;
-      const fain = DEMO_GRANTS[j % DEMO_GRANTS.length].fain;
-      const grant = findGrant.get(fain) as { id: number } | undefined;
-      if (!grant) throw new Error(`Demo grant ${fain} is missing`);
-      addRequest.run(
-        Number(grant.id),
-        requestNumber,
-        j % 2 === 0 ? 'Needs Routing' : '',
-        `2025-${pad((j % 12) + 1, 2)}-${pad((j % 28) + 1, 2)}`,
-        `2026-${pad((j % 12) + 1, 2)}-15`
-      );
-    }
+    // AB#ST-029, criteria 1 and 3: the demo payment requests are written to PAM_WF_PAYMENT_REQUEST (the one table the queue reads).
+    seedDemoPaymentRequests(db, new Date(at));
 
     // AB#ST-043, criterion 1: one test user per role group and feature group (PIV only, no password), in ALL_USERS and its group.
     const registerGroup = db.prepare('INSERT OR IGNORE INTO PAM_APP_GROUP (group_name, group_type) VALUES (?, ?)');

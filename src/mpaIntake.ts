@@ -170,6 +170,90 @@ export function ensureMpaIntakeSchema(db: DatabaseSync): void {
       db.exec(`ALTER TABLE PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
     }
   }
+  migratePaymentRequestRows(db);
+}
+
+// AB#ST-029, criterion 1 (FR-MPA-03, BR-MPA-06): the queue, Home, Detail and decision read PAM_WF_PAYMENT_REQUEST only. Grant-level
+// rows of the older payment_request table that have no workflow request yet are copied into PAM_WF_PAYMENT_REQUEST, one request per
+// Request ID (its first row). Each copied request gets a stub received-email row, so its Request ID stays linked. The original
+// rows are left in place and are no longer read. Runs on every schema check; a Request ID already stored is skipped.
+function migratePaymentRequestRows(db: DatabaseSync): void {
+  const tableExists = (name: string): boolean =>
+    !!db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+  if (!tableExists('payment_request')) return;
+  // Columns added to payment_request after its first release are read only when present (older databases).
+  const legacyColumns = new Set(
+    (db.prepare('PRAGMA table_info(payment_request)').all() as unknown as { name: string }[]).map((c) => c.name)
+  );
+  const legacyText = (column: string): string =>
+    legacyColumns.has(column) ? `MAX(COALESCE(p.${column}, ''))` : "''";
+  const pending = db
+    .prepare(
+      `SELECT p.request_number AS requestNumber, MIN(p.grant_id) AS grantId, MIN(p.received_date) AS receivedDate,
+              MIN(p.due_date) AS dueDate, ${legacyText('alert')} AS alert, ${legacyText('decision')} AS decision,
+              ${legacyText('decision_by')} AS decisionBy, ${legacyText('decision_on')} AS decisionOn
+       FROM payment_request p
+       WHERE COALESCE(p.request_number, '') <> ''
+         AND p.request_number NOT IN (SELECT REQUEST_REF FROM PAM_WF_PAYMENT_REQUEST WHERE REQUEST_REF IS NOT NULL)
+       GROUP BY p.request_number
+       ORDER BY MIN(p.id)`
+    )
+    .all() as unknown as {
+      requestNumber: string;
+      grantId: number;
+      receivedDate: string;
+      dueDate: string | null;
+      alert: string;
+      decision: string;
+      decisionBy: string;
+      decisionOn: string;
+    }[];
+  if (pending.length === 0) return;
+  // A date-only value is read as UTC midnight; a value that does not parse gives the migration time.
+  const toIso = (value: string | null | undefined, fallback: string | null): string | null => {
+    const ms = Date.parse((value ?? '').trim());
+    return Number.isNaN(ms) ? fallback : new Date(ms).toISOString();
+  };
+  const nowIso = new Date().toISOString();
+  const grantOwners = db.prepare(
+    "SELECT DISTINCT TRIM(email) AS e FROM grant_assignment WHERE grant_id = ? AND TRIM(email) <> '' AND ((',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMS,%' OR (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%') ORDER BY e"
+  );
+  const grantDocument = tableExists('grant_alert')
+    ? db.prepare("SELECT document_number AS d FROM grant_alert WHERE grant_id = ? AND document_number <> '' ORDER BY id LIMIT 1")
+    : null;
+  const addEmail = db.prepare(
+    `INSERT INTO PAM_EMAIL_RECEIVED (FROM_ADDRESS, TO_ADDRESSES, CC_ADDRESSES, SUBJECT, BODY_TEXT, BODY_HTML, RECEIVED_AT, PROCESSED, OUTCOME)
+     VALUES ('', '', '', ?, '', '', ?, 0, 'migrated-payment-request')`
+  );
+  const addRequest = db.prepare(
+    `INSERT INTO PAM_WF_PAYMENT_REQUEST
+      (EMAIL_RECEIVED_ID, RECEIVED_AT, DUE_AT, DECISION_KEY, STATUS, REQUEST_REF, ASSIGNED_EMAILS, ROUTED_DOCUMENT_NUMBER, DECISION_USER, DECISION_AT)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  for (const p of pending) {
+    const receivedAt = toIso(p.receivedDate, nowIso) ?? nowIso;
+    const dueAt = toIso(p.dueDate, null);
+    const decided = p.decision.trim();
+    const status = decided !== '' ? decided : p.alert.trim() === 'Needs Routing' ? 'Needs Routing' : 'Open';
+    const owners =
+      status === 'Needs Routing'
+        ? []
+        : (grantOwners.all(p.grantId) as unknown as { e: string }[]).map((x) => x.e);
+    const document = grantDocument ? (grantDocument.get(p.grantId) as unknown as { d: string } | undefined)?.d ?? '' : '';
+    const email = addEmail.run(`Migrated payment request ${p.requestNumber}`, receivedAt);
+    addRequest.run(
+      Number(email.lastInsertRowid),
+      receivedAt,
+      dueAt,
+      randomUUID(),
+      status,
+      p.requestNumber,
+      owners.join(';'),
+      document.trim(),
+      p.decisionBy !== '' ? p.decisionBy : null,
+      p.decisionOn !== '' ? toIso(p.decisionOn, p.decisionOn) : null
+    );
+  }
 }
 
 // ST-012 (Request Summary): keeps the requested amount of the intake details with the request. Runs inside the
