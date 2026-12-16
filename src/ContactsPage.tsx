@@ -122,6 +122,12 @@ export function ContactsPage({
   return (
     <main>
       <h1>Contacts</h1>
+      {/* AB#ST-021, criterion 1 (FR-UI-08): BY GRANT, BY RECIPIENT and BY CONTACT tabs replace the sidebar links. */}
+      <nav className="view-tabs" aria-label="Contacts views">
+        <a href="/grants">By Grant</a>
+        <a href="/contacts-by-recipient">By Recipient</a>
+        <a href="/contacts-by-contact">By Contact</a>
+      </nav>
       <form method="get" action="/" aria-label="Filters">
         <p>
           <label htmlFor="filter-q">Search name or email</label>{' '}

@@ -676,6 +676,30 @@ export function AssignmentsPanel({
   );
 }
 
+// AB#ST-021, criteria 1-2 (FR-UI-08): the Contacts views tabs, BY GRANT, BY RECIPIENT and BY CONTACT, drawn in place of the sidebar
+// links on every Contacts page. The tab of the current page is marked with aria-current.
+export function ContactsViewTabs({ current }: { current: 'grant' | 'recipient' | 'contact' }) {
+  const tabs: { key: 'grant' | 'recipient' | 'contact'; label: string; href: string }[] = [
+    { key: 'grant', label: 'By Grant', href: '/grants' },
+    { key: 'recipient', label: 'By Recipient', href: '/contacts-by-recipient' },
+    { key: 'contact', label: 'By Contact', href: '/contacts-by-contact' },
+  ];
+  return (
+    <nav className="view-tabs" aria-label="Contacts views">
+      {tabs.map((t) => (
+        <a
+          key={t.key}
+          href={t.href}
+          className={current === t.key ? 'active' : undefined}
+          aria-current={current === t.key ? 'page' : undefined}
+        >
+          {t.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
 // AB#ST-012, criteria 1-2 (00-shared.md Side panel): the close icon (square with x) above the panel's top-right corner. A link to
 // closeHref, so it closes the panel with the keyboard too; it is named "Close".
 export function CloseIconLink({ href }: { href: string }) {
@@ -1004,6 +1028,11 @@ export function ContactsByGrant({
     <main>
       {paymentAlertsNode}
       <h1>{detail && selected ? selected.fain : 'Grants'}</h1>
+      {/* AB#ST-021, criterion 1 (FR-UI-08): on the Contacts By Grant page the BY GRANT, BY RECIPIENT and BY CONTACT tabs replace
+          the sidebar links. Grant Detail (detail) has no tabs. */}
+      {!detail && (
+        <ContactsViewTabs current="grant" />
+      )}
       {/* AB#ST-017, criterion 1 (FR-UI-06): order of the Grants page is the five metric tiles, the Grant Obligation Period Breakdown
           card, then the All Grants card. */}
       {!detail && metricTiles !== undefined && renderers.metricTiles ? (

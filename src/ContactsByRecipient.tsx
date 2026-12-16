@@ -2,7 +2,7 @@ import { GRANT_ROLES, filterValues } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
-import { CloseIconLink, MultiFilterSelect } from './ContactsByGrant';
+import { CloseIconLink, ContactsViewTabs, MultiFilterSelect } from './ContactsByGrant';
 import { FilterIconButtons } from './gridControls';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
@@ -310,12 +310,10 @@ export function ContactsByRecipient({
   return (
     <main className="recipients-page">
       <h1>Contacts</h1>
-      <nav className="view-tabs" aria-label="Contacts views">
-        <a href="/grants">By Grant</a>
-        {/* AB#FIX-05, criterion 3: the By Recipient tab is the Contacts By Recipient page, whatever page this view is drawn on. */}
-        <a href={CONTACTS_BY_RECIPIENT_PATH} className="active" aria-current="page">By Recipient</a>
-        <a href="/contacts-by-contact">By Contact</a>
-      </nav>
+      {/* AB#ST-021, criterion 1 (FR-UI-08): the BY GRANT, BY RECIPIENT and BY CONTACT tabs, with BY RECIPIENT as the current tab.
+          AB#FIX-05, criterion 3: the By Recipient tab is the Contacts By Recipient page, whatever page this view is drawn on. */}
+      <ContactsViewTabs current="recipient" />
+
       {/* AB#ST-012, criteria 1-2 (00-shared.md Side panel): with the Assignments panel open, the list and the panel sit side by side. */}
       {assignmentsPanel === null ? (
         listBlock
