@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react';
-import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, filterValues, parseRoles } from './contactStore';
+import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, RECIPIENT_CONTACT_ROLES, filterValues, parseRoles, sortAssignments } from './contactStore';
 import type { Assignment, FfrReportView, GrantFilters, GrantRole, GrantRow } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
@@ -14,7 +14,7 @@ import { FilterIconButtons, FilterSearchBox, GridFilterSelect } from './gridCont
 // through GrantViewRenderers (see server.ts), so this module loads with the grid and filter code only.
 import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
 import type { GrantMetricTileData } from './grantMetricTiles';
-import type { GrantRailData } from './GrantDetailRightRail';
+import type { GrantRailData, GrantSummaryData } from './GrantDetailRightRail';
 import type { PostAwardAmendmentRow } from './postAwardAmendments';
 import type { NccRow } from './ncc';
 import type { GrantHistoryView } from './GrantHistory';
@@ -43,15 +43,20 @@ export interface GrantViewRenderers {
 
 // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. Grant Information holds the grant's SF-425 reports (AB#ST-018).
 // AB#ST-022, criterion 1 (FR-GDP-11): History is the event log of the grant.
-export type GrantDetailTab = 'info' | 'history';
+// AB#FIX-05, criterion 1 (FR-GDP-02): Contacts lists the grant's grantor and recipient contacts, between the two tabs above.
+export type GrantDetailTab = 'info' | 'contacts' | 'history';
 export const GRANT_DETAIL_TABS: { key: GrantDetailTab; label: string }[] = [
   { key: 'info', label: 'Grant Information' },
+  { key: 'contacts', label: 'Contacts' },
   { key: 'history', label: 'History' },
 ];
 
 // AB#ST-013, criterion 1: the Grant Detail tab shown (Grant Information when none is given).
 export function parseGrantDetailTab(value: string | null): GrantDetailTab {
-  return value === 'history' ? 'history' : 'info';
+  if (value === 'history') return 'history';
+  // AB#FIX-05, criterion 1: ?tab=contacts opens the Contacts tab.
+  if (value === 'contacts') return 'contacts';
+  return 'info';
 }
 
 export interface ContactsByGrantProps {
@@ -867,6 +872,60 @@ export function NccSection({
   );
 }
 
+// AB#FIX-05, criterion 1 (FR-GDP-02): the Contacts tab of Grant Detail. Lists the grant's grantor and recipient contacts with their
+// roles. Recipient contacts hold the recipient-side roles (RECIPIENT_CONTACT_ROLES); every other role is grantor staff.
+export function GrantContactsSection({ assignments }: { assignments: Assignment[] }) {
+  const rows = sortAssignments(assignments);
+  return (
+    <section aria-labelledby="grant-contacts-title" id="grant-contacts">
+      <h2 id="grant-contacts-title">Contacts</h2>
+      {rows.length === 0 ? (
+        <NoItemsMessage />
+      ) : (
+        <table>
+          <caption>Grantor and recipient contacts of the grant</caption>
+          <thead>
+            <tr>
+              <th scope="col">Contact Type</th>
+              <th scope="col">Role</th>
+              <th scope="col">Name</th>
+              <th scope="col">Phone</th>
+              <th scope="col">Email</th>
+              <th scope="col">Start Date</th>
+              <th scope="col">End Date</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((a, i) => (
+              <tr key={i}>
+                <td>{parseRoles(a.role).some((r) => (RECIPIENT_CONTACT_ROLES as readonly string[]).includes(r)) ? 'Recipient' : 'Grantor'}</td>
+                <td>{orEmptyDash(a.role)}</td>
+                <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+                <td>{orEmptyDash(a.phone)}</td>
+                <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
+                <td>{orEmptyDash(a.startDate)}</td>
+                <td>{orEmptyDash(a.endDate)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+// AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card data of the selected grant (empty values show an en dash).
+function grantSummaryOf(g: GrantRow): GrantSummaryData {
+  return {
+    fundingOpportunityNumber: g.fundingOpportunityNumber ?? '',
+    projectPeriodStart: g.projectPeriodStart ?? '',
+    projectPeriodEnd: g.projectPeriodEnd ?? '',
+    currentDocumentNumber: g.currentDocumentNumber ?? '',
+    currentBudgetStart: g.currentBudgetStart ?? '',
+    currentBudgetEnd: g.currentBudgetEnd ?? '',
+  };
+}
+
 // The Grants page (By Grant), and Grant Detail (/grants/:id) when detail is set: the Filters form, the grid, paging,
 // the column choice and export, the Assignments panel (By Grant) or the Grant Detail tabs with the right rail (Grant Detail).
 export function ContactsByGrant({
@@ -1035,10 +1094,13 @@ export function ContactsByGrant({
                   />
                 </>
               )}
+              {/* AB#FIX-05, criterion 1 (FR-GDP-02): the Contacts tab (grantor and recipient contacts with their roles). */}
+              {tab === 'contacts' && <GrantContactsSection assignments={assignments} />}
               {/* AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab (event log with filters). */}
               {tab === 'history' && history !== undefined && renderers.history ? renderers.history(history) : null}
             </div>
-            {rail !== undefined && renderers.rail ? renderers.rail(rail, assignments) : null}
+            {/* AB#FIX-05, criterion 2 (FR-GDP-03): the right rail carries the Grant Summary card of the selected grant. */}
+            {rail !== undefined && renderers.rail ? renderers.rail({ ...rail, summary: grantSummaryOf(selected) }, assignments) : null}
           </div>
         </section>
       )}

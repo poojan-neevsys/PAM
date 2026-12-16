@@ -19,7 +19,7 @@ import type { XlsxCell } from './xlsxExport';
 import { EMPTY_VALUE } from './emptyValue';
 import { MY_PAM_ACTIVITY_LIMIT, isRecordPagePath, recordUserActivity } from './userActivity';
 import { readMyPamActivity } from './myPamActivity';
-import { ContactsByRecipient } from './ContactsByRecipient';
+import { CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient } from './ContactsByRecipient';
 import { RecipientGrid } from './RecipientGridView';
 import { parseRecipientGridTab, recipientGridRows } from './recipientGrid';
 import type { RecipientGridFilters, RecipientGridTab } from './recipientGrid';
@@ -379,6 +379,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/recipient-detail$/,
   /^\/grant-detail$/,
   /^\/contacts-by-contact$/,
+  // AB#FIX-05, criterion 3 (FR-CON-02): the Contacts By Recipient page (read-only, ALL_USERS).
+  /^\/contacts-by-recipient$/,
   /^\/contact-detail$/,
   // AB#ST-028, criterion 1 (PERM-25): the Reports page lists every report with no row-level restriction (ALL_USERS).
   /^\/reports$/,
@@ -3030,6 +3032,33 @@ export function createServer(
           createElement(ContactsByContact, { result, filters, scope, paging })
         );
         return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
+      }
+
+      // AB#FIX-05, criterion 3 (FR-CON-02): Contacts By Recipient (read-only). The recipients with their active grants and contacts by
+      // role; ?recipient_open= opens the Assignments panel of that recipient, grouped by FAIN (not the plain Recipients list).
+      if (req.method === 'GET' && url.pathname === CONTACTS_BY_RECIPIENT_PATH) {
+        const filters = recipientFiltersFrom(url.searchParams);
+        const recipients = store.listRecipients(filters);
+        // AB#ST-013, FR-GRID-03: the recipients grid pages 20 rows at a time by default.
+        const paging = gridPaging(url.searchParams, url.pathname, recipients.length, defaultPageSize('other'));
+        // The open recipient is read by its exact name; a name that is not on record opens no panel.
+        const openName = (url.searchParams.get('recipient_open') ?? '').slice(0, 200);
+        const open = openName === '' ? undefined : store.listRecipients({ recipient: openName }).find((r) => r.name === openName);
+        const page = renderToStaticMarkup(
+          createElement(ContactsByRecipient, {
+            recipients,
+            filters,
+            options: recipientFilterOptions(store),
+            expanded: url.searchParams.getAll('expand'),
+            selected: open?.name,
+            assignmentsByFain: open ? store.listRecipientAssignments(open.name) : [],
+            // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
+            assignmentsByGrant: store.listAssignmentsByGrant(),
+            paging,
+            path: CONTACTS_BY_RECIPIENT_PATH,
+          })
+        );
+        return send(200, contactsShell('Contacts', page));
       }
 
       // AB#ST-001 (FR-MGT-01, criteria 1-3, PERM-06): Alert Metrics (read-only, OGM_TECH_USERS only; the group check is in allowedGroups,

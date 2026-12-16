@@ -136,7 +136,8 @@ function sectionFor(path: string, search: string): NavSection | undefined {
   if (under('/payment-requests') || under('/payment-review-inboxes')) return 'payments';
   if (under('/grants')) return 'grants';
   if (path === '/recipients' || path === '/recipient-detail' || path === '/recipient-grid') return 'recipients';
-  if (path === '/' || path === '/contacts-by-contact' || path === '/contact-detail') return 'contacts';
+  // AB#FIX-05, criterion 3: the Contacts By Recipient page is a Contacts view.
+  if (path === '/' || path === '/contacts-by-contact' || path === '/contacts-by-recipient' || path === '/contact-detail') return 'contacts';
   if (path === '/send-email') return q.has('recipient') && !q.has('grant') ? 'recipients' : 'grants';
   if (under('/recipient-contacts')) {
     if (q.has('grant')) return 'grants';

@@ -17,8 +17,20 @@ const PRIMARY_ROLES = ['GMS', 'GMO', 'PO', 'PAO'] as const;
 // The role code of a stored role (a "... Assignment" role name is read as its code).
 const roleCode = (role: string): string => role.trim().replace(/ Assignment$/, '');
 
+// AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card of the grant, as recorded (dates yyyy-mm-dd; empty when not recorded).
+export interface GrantSummaryData {
+  fundingOpportunityNumber: string;
+  projectPeriodStart: string;
+  projectPeriodEnd: string;
+  currentDocumentNumber: string;
+  currentBudgetStart: string;
+  currentBudgetEnd: string;
+}
+
 // AB#ST-016, criteria 1-3 (FR-GDP-05): the data of the Grant Detail right rail.
 export interface GrantRailData {
+  // AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card data of the selected grant (the card is shown when given).
+  summary?: GrantSummaryData;
   // Active alerts of the grant (shown as alert cards in BR-ALR-01 order by AlertCards).
   alerts: string[];
   // Recipient of the grant and its State and UEI details, as recorded (empty when not recorded).
@@ -59,6 +71,27 @@ export function activityDetail(e: GrantActivityEntry): string {
 export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailData; assignments: Assignment[] }) {
   return (
     <aside aria-label="Grant details right rail" id="grant-right-rail" style={{ flex: '0 1 320px', minWidth: 260, maxWidth: '100%' }}>
+      {/* AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card; a date or value not recorded shows an en dash. */}
+      {rail.summary !== undefined && (
+        <section aria-labelledby="rail-summary-title" id="rail-summary">
+          <h2 id="rail-summary-title">Grant Summary</h2>
+          <dl>
+            <dt>Funding Opportunity Number</dt>
+            <dd>{orEmptyDash(rail.summary.fundingOpportunityNumber)}</dd>
+            <dt>Project Period Start</dt>
+            <dd>{formatStoredDate(rail.summary.projectPeriodStart) || EMPTY_VALUE}</dd>
+            <dt>Project Period End</dt>
+            <dd>{formatStoredDate(rail.summary.projectPeriodEnd) || EMPTY_VALUE}</dd>
+            <dt>Current Document Number</dt>
+            <dd>{orEmptyDash(rail.summary.currentDocumentNumber)}</dd>
+            <dt>Current Budget Start</dt>
+            <dd>{formatStoredDate(rail.summary.currentBudgetStart) || EMPTY_VALUE}</dd>
+            <dt>Current Budget End</dt>
+            <dd>{formatStoredDate(rail.summary.currentBudgetEnd) || EMPTY_VALUE}</dd>
+          </dl>
+        </section>
+      )}
+
       {/* AB#ST-016, criterion 1 (BR-ALR-03, BR-ALR-01): every active alert of the grant as an alert card, in display order. */}
       <section aria-labelledby="rail-alerts-title" id="rail-alerts">
         <h2 id="rail-alerts-title">Grant Alerts</h2>
