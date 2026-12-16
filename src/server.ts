@@ -84,7 +84,7 @@ import { ObligationPeriodChart } from './ObligationPeriodChart';
 import { SentEmailView } from './SentEmailView';
 import { grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref } from './RecordLinks';
 import { demoTablesEmpty, seedDemoData, seedDemoGrantDetails, seedEmailTemplates } from './seed';
-import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled } from './featureFlags';
+import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled, testModeStartupError } from './featureFlags';
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
@@ -3982,6 +3982,12 @@ if (require.main === module) {
   const transportProblem = transportConfigError(process.env) ?? fipsModeError(process.env);
   if (transportProblem) {
     console.error(transportProblem);
+    process.exit(1);
+  }
+  // AB#ST-036, criteria 1-2 (NFR-MNT-05.2): outside Production PAM does not start unless MPA and email test mode are on.
+  const testModeProblem = testModeStartupError(process.env);
+  if (testModeProblem) {
+    console.error(testModeProblem);
     process.exit(1);
   }
   const dbPath = process.env.PAM_DB_PATH ?? 'pam.db';
