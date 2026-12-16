@@ -782,7 +782,10 @@ function assignmentAlertOptions(grants: AssignmentAlertGrant[]): Record<string, 
 }
 
 // AB#ST-024, FR-REC-02: the Recipients grid filters of a request (repeated parameters, see multiParam).
+// AB#ST-020, AC2 (08-09-recipients.md, FR-UI-07): the ALERT filter defaults to the UEI alerts ("UEI Expired, UEI Exp 30 Days,
+// UEI Exp 60 Days, ...") when the request has no Alert value, as on the Appian page. Clear Filters (no filter values) shows the default again.
 function recipientGridFiltersFrom(p: URLSearchParams): RecipientGridFilters {
+  const alert = multiParam(p, 'alert');
   return {
     portfolio: multiParam(p, 'portfolio'),
     region: multiParam(p, 'region'),
@@ -790,7 +793,7 @@ function recipientGridFiltersFrom(p: URLSearchParams): RecipientGridFilters {
     programOffice: multiParam(p, 'programOffice'),
     recipientState: multiParam(p, 'recipientState'),
     businessType: multiParam(p, 'businessType'),
-    alert: multiParam(p, 'alert'),
+    alert: alert.length > 0 ? alert : [...UEI_ALERT_TYPES],
   };
 }
 
