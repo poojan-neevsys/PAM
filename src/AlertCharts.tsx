@@ -1,4 +1,8 @@
 import type { ReactNode } from 'react';
+import { chartColor } from './chartPalette';
+
+// AB#ST-010, criterion 1: the palette and colour rules live in chartPalette.ts; re-exported here for existing importers.
+export { CHART_PALETTE } from './chartPalette';
 
 // AB#ST-006, MSG-06 and criterion 4: the note shown under the charts.
 export const CHART_NOTE = 'Hover over the data visualizations to view tooltips containing labels and their associated values.';
@@ -12,7 +16,6 @@ export interface ChartItem {
   selected?: boolean;
 }
 
-const COLORS = ['#1f6feb', '#2da44e', '#d29922', '#cf222e', '#8250df', '#0969da', '#bf3989'];
 const DONUT_R = 60;
 const DONUT_STROKE = 24;
 const DONUT_C = 2 * Math.PI * DONUT_R;
@@ -37,7 +40,7 @@ function ChartLink({ item, children }: { item: ChartItem; children: ReactNode })
 export function AlertCharts({ items, title = 'Alert Charts', idPrefix = 'ch' }: { items: ChartItem[]; title?: string; idPrefix?: string }) {
   const total = items.reduce((sum, i) => sum + i.value, 0);
   const max = items.reduce((m, i) => Math.max(m, i.value), 0);
-  const colorOf = (index: number): string => COLORS[index % COLORS.length];
+  const colorOf = (index: number): string => chartColor(items[index].label, index);
 
   // Donut: one ring segment per item with a value, drawn as a dashed stroke around the circle.
   const donut: ReactNode[] = [];
@@ -99,10 +102,10 @@ export function AlertCharts({ items, title = 'Alert Charts', idPrefix = 'ch' }: 
         </svg>
       </div>
       {/* The legend carries the same label and value as the tooltips and gives keyboard users the filter links. */}
-      <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0 }}>
+      <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0, fontSize: 10 }}>
         {items.map((item, index) => (
           <li key={item.label}>
-            <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: colorOf(index), marginRight: 6 }} />
+            <span aria-hidden="true" style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: colorOf(index), marginRight: 6 }} />
             {item.href === undefined ? (
               <span>{tipText(item)}</span>
             ) : (

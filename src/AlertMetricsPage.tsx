@@ -1,9 +1,9 @@
+import { chartColor } from './AlertCharts';
 import { TrendChartPeriod } from './MetricTrend';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import type { AlertMetricFilters, AlertMetricRow, AlertMetricSeries } from './alertMetrics';
 
-const COLORS = ['#1f6feb', '#2da44e', '#d29922', '#cf222e', '#8250df', '#0969da', '#bf3989'];
 const CHART_W = 720;
 const CHART_H = 260;
 const PAD_L = 56; // room for the count scale and its labels
@@ -57,24 +57,33 @@ function AlertMetricTrendChart({ series, days }: { series: AlertMetricSeries[]; 
         <text transform={`translate(12 ${PAD_T + innerH / 2}) rotate(-90)`} textAnchor="middle" fontSize={11}>
           Daily count
         </text>
-        {series.map((s, si) => (
-          <polyline
-            key={s.label}
-            fill="none"
-            stroke={COLORS[si % COLORS.length]}
-            strokeWidth={2}
-            points={s.values.map((v, i) => `${xOf(i)},${yOf(v)}`).join(' ')}
-          >
-            <title>{s.label}</title>
-          </polyline>
-        ))}
+        {/* AB#ST-010, criterion 2 (00-shared.md, Charts): each line has round point markers, and hovering a point or a line shows its label and value. */}
+        {series.map((s, si) => {
+          const color = chartColor(s.label, si, true);
+          return (
+            <g key={s.label} stroke={color} fill={color}>
+              <polyline
+                fill="none"
+                strokeWidth={2}
+                points={s.values.map((v, i) => `${xOf(i)},${yOf(v)}`).join(' ')}
+              >
+                <title>{s.label}</title>
+              </polyline>
+              {s.values.map((v, i) => (
+                <circle key={`${s.label}-${days[i]}`} cx={xOf(i)} cy={yOf(v)} r={3} stroke="none">
+                  <title>{`${s.label}: ${v} (${days[i]})`}</title>
+                </circle>
+              ))}
+            </g>
+          );
+        })}
       </svg>
-      <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0 }}>
+      <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0, fontSize: 10 }}>
         {series.map((s, si) => (
           <li key={s.label}>
             <span
               aria-hidden="true"
-              style={{ display: 'inline-block', width: 12, height: 12, background: COLORS[si % COLORS.length], marginRight: 6 }}
+              style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: chartColor(s.label, si, true), marginRight: 6 }}
             />
             {s.label}
           </li>
