@@ -7,8 +7,9 @@ export interface ChartItem {
   label: string;
   value: number;
   // AB#ST-006, criteria 2-3: the grid filtered to this alert, or the filter cleared when it is already applied.
-  href: string;
-  selected: boolean;
+  // AB#ST-025, criterion 1: a report chart can leave href out; its segments and legend then show no link.
+  href?: string;
+  selected?: boolean;
 }
 
 const COLORS = ['#1f6feb', '#2da44e', '#d29922', '#cf222e', '#8250df', '#0969da', '#bf3989'];
@@ -21,6 +22,16 @@ const BAR_MAX_W = 160;
 
 // AB#ST-006, criterion 1: the tooltip and the legend show the same label and value.
 const tipText = (i: ChartItem): string => `${i.label}: ${i.value}`;
+
+// AB#ST-006, criteria 2-3: a segment or bar is a filter link when the item has an href; otherwise it is a plain group.
+function ChartLink({ item, children }: { item: ChartItem; children: ReactNode }) {
+  if (item.href === undefined) return <g>{children}</g>;
+  return (
+    <a href={item.href} tabIndex={-1} aria-current={item.selected ? 'true' : undefined}>
+      {children}
+    </a>
+  );
+}
 
 // AB#ST-006, criterion 1: a page can show more than one chart; the title and the id prefix tell them apart (defaults as before).
 export function AlertCharts({ items, title = 'Alert Charts', idPrefix = 'ch' }: { items: ChartItem[]; title?: string; idPrefix?: string }) {
@@ -35,7 +46,7 @@ export function AlertCharts({ items, title = 'Alert Charts', idPrefix = 'ch' }: 
     if (item.value <= 0 || total <= 0) return;
     const len = (item.value / total) * DONUT_C;
     donut.push(
-      <a key={item.label} href={item.href} tabIndex={-1} aria-current={item.selected ? 'true' : undefined}>
+      <ChartLink key={item.label} item={item}>
         <circle
           cx={80}
           cy={80}
@@ -49,7 +60,7 @@ export function AlertCharts({ items, title = 'Alert Charts', idPrefix = 'ch' }: 
         >
           <title>{tipText(item)}</title>
         </circle>
-      </a>
+      </ChartLink>
     );
     offset += len;
   });
@@ -59,7 +70,7 @@ export function AlertCharts({ items, title = 'Alert Charts', idPrefix = 'ch' }: 
     const y = index * BAR_ROW;
     const w = max > 0 ? (item.value / max) * BAR_MAX_W : 0;
     return (
-      <a key={item.label} href={item.href} tabIndex={-1} aria-current={item.selected ? 'true' : undefined}>
+      <ChartLink key={item.label} item={item}>
         <text x={0} y={y + 16} fontSize={12}>
           <title>{tipText(item)}</title>
           {item.label}
@@ -68,7 +79,7 @@ export function AlertCharts({ items, title = 'Alert Charts', idPrefix = 'ch' }: 
           <title>{tipText(item)}</title>
         </rect>
         <text x={BAR_LABEL_W + BAR_MAX_W + 8} y={y + 16} fontSize={12}>{item.value}</text>
-      </a>
+      </ChartLink>
     );
   });
 
@@ -92,7 +103,11 @@ export function AlertCharts({ items, title = 'Alert Charts', idPrefix = 'ch' }: 
         {items.map((item, index) => (
           <li key={item.label}>
             <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: colorOf(index), marginRight: 6 }} />
-            <a href={item.href} aria-current={item.selected ? 'true' : undefined}>{tipText(item)}</a>
+            {item.href === undefined ? (
+              <span>{tipText(item)}</span>
+            ) : (
+              <a href={item.href} aria-current={item.selected ? 'true' : undefined}>{tipText(item)}</a>
+            )}
             {item.selected && <span> (filtered; select again to clear)</span>}
           </li>
         ))}

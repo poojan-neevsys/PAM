@@ -328,7 +328,8 @@ export const PAM_CSS = `
 .home-left{flex:3;min-width:0}
 .home-right{flex:1;min-width:220px}
 .card{border:1px solid var(--border);border-radius:8px;padding:var(--s2);margin-bottom:var(--s2)}
-.badge{display:inline-block;background:var(--danger);color:#fff;border-radius:8px;padding:0 var(--s1);margin-right:4px;font-size:12px}
+/* AB#ST-025, AC1 (NFR-USE-03): alert badges take their colour inline from gridAlertStyle (BR-ALR-02 tag colours); this is the default. */
+.badge{display:inline-block;background:#E7F6F8;color:#2E6276;border-radius:8px;padding:0 var(--s1);margin-right:4px;font-size:12px}
 .home-left section{background:#fff;border:1px solid var(--border);border-radius:8px;padding:var(--s2);margin-bottom:var(--s2)}
 .home-left section h2{font-size:18px;color:var(--primary)}
 .home-right .card{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12)}
@@ -341,9 +342,13 @@ thead th a{color:inherit}
    disabled-look tiles reach WCAG 2.1 AA contrast (4.5:1 text, 3:1 UI component borders) on white. */
 :root{--primary:#005FAA;--success:#82C272;--muted:#6B6B6B;--bg:#F5F7FA;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--danger:#C62828;--text:#1F2933;--border:#DDE3EA}
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
+/* AB#ST-025, AC2 (NFR-USE-03): open design choices follow the U.S. Web Design System (USWDS). Its base font stack
+   (Public Sans, then Helvetica Neue, Helvetica, Roboto, Arial) is used; no web font is loaded. Spacing uses the USWDS
+   8px-based units (--s1 to --s4), buttons and inputs use the USWDS 4px corner radius, and focus uses the USWDS focus ring. */
+body{margin:0;font-family:"Public Sans Web","Public Sans","Helvetica Neue",Helvetica,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
 a{color:var(--primary)}
-.topbar{position:sticky;top:0;z-index:5;height:56px;display:flex;align-items:center;padding:0 var(--s3);background:var(--primary);color:#fff}
+/* AB#ST-025, AC1 (NFR-USE-03): the shared header is navy (#264A67, as on the Contacts screen), on every page. */
+.topbar{position:sticky;top:0;z-index:5;height:56px;display:flex;align-items:center;padding:0 var(--s3);background:#264A67;color:#fff}
 .topbar .brand{color:#fff;font-weight:700;font-size:20px;text-decoration:none;letter-spacing:1px}
 .shell{display:flex;min-height:calc(100vh - 56px)}
 .sidebar{width:208px;flex:none;background:#fff;border-right:1px solid var(--border);padding:var(--s2) var(--s1);display:flex;flex-direction:column;gap:var(--s1)}
@@ -369,8 +374,9 @@ tbody tr[aria-selected="true"]{outline:2px solid var(--primary);outline-offset:-
 tbody th[scope=row]{font-weight:600}
 .table-scroll{overflow-x:auto;max-width:100%}
 .contacts-table td:first-child input[type=radio]{margin:0}
-input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:8px;background:#fff;color:var(--text)}
-input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:4px;background:#fff;color:var(--text)}
+/* AB#ST-025, AC2: USWDS focus ring (0.25rem solid #2491ff, no offset). */
+input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:4px solid #2491ff;outline-offset:0}
 /* AB#ST-023, criterion 1 (NFR-USE-01): focus stays visible on the dark top bar and dark table headers. */
 .topbar :focus-visible,thead th :focus-visible{outline:2px solid #fff;outline-offset:2px}
 main.recipients-page thead th :focus-visible{outline-color:var(--primary)}
@@ -381,7 +387,7 @@ form[aria-label=Filters] p{margin:0;display:flex;flex-direction:column;gap:var(-
 form[aria-label=Filters] input,form[aria-label=Filters] select{min-width:140px}
 form:not([aria-label=Filters]) p{display:flex;flex-direction:column;gap:var(--s1);margin:0 0 var(--s2)}
 form:not([aria-label=Filters]) p input,form:not([aria-label=Filters]) p select,form:not([aria-label=Filters]) p textarea{width:100%}
-button,.btn,aside[role=dialog]>a:last-child{display:inline-block;font:inherit;font-weight:600;padding:var(--s1) var(--s2);border-radius:8px;border:2px solid var(--primary);background:var(--primary);color:#fff;cursor:pointer;text-decoration:none}
+button,.btn,aside[role=dialog]>a:last-child{display:inline-block;font:inherit;font-weight:600;padding:var(--s1) var(--s2);border-radius:4px;border:2px solid var(--primary);background:var(--primary);color:#fff;cursor:pointer;text-decoration:none}
 button:hover,.btn:hover{filter:brightness(1.1)}
 button:disabled{background:var(--muted);border-color:var(--muted);cursor:not-allowed}
 .btn-secondary{background:#fff;color:var(--primary)}
