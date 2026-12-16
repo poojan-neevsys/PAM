@@ -46,6 +46,21 @@ export function isTestModeEnabled(
   return env.PAM_TEST_MODE?.trim().toLowerCase() === 'true';
 }
 
+// AB#ST-036, criteria 1-2 (NFR-MNT-05.2): outside Production the application refuses to start when MPA or email test mode
+// is off. The MPA and email test modes are the one test mode switch (PAM_TEST_MODE, see isTestModeEnabled). Returns the
+// message to show when PAM must not start, or null when it may start.
+export function testModeStartupError(env: Record<string, string | undefined> = process.env): string | null {
+  const deployment = (env.PAM_DEPLOYMENT_ENVIRONMENT ?? '').trim().toLowerCase();
+  // AB#ST-036, criterion 1 (fail closed): when NODE_ENV says production but the deployment is not identified as production,
+  // the environment settings disagree. PAM does not start, whatever PAM_TEST_MODE says.
+  if (deployment !== 'production' && (env.NODE_ENV ?? '').trim().toLowerCase() === 'production') {
+    return 'PAM environment settings disagree: NODE_ENV is production but PAM_DEPLOYMENT_ENVIRONMENT is not production. Set both to the same environment.';
+  }
+  if (deployment === 'production') return null;
+  if (isTestModeEnabled(env)) return null;
+  return 'PAM is not running in Production, so MPA and email test mode must be on. Set PAM_TEST_MODE=true, or set PAM_DEPLOYMENT_ENVIRONMENT=production.';
+}
+
 // AB#ST-035, criterion 1: the mail code is in test mode when the test mode switch is on, or when the deployment is not
 // positively identified as production (PAM_DEPLOYMENT_ENVIRONMENT). Switching test mode off never sends to real recipients
 // outside production, so the safety rule of ST-008 (NFR-SEC-09) is kept.
