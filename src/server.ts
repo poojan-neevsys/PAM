@@ -192,7 +192,8 @@ function currentUser(req: http.IncomingMessage): { name: string; email: string }
   return { name, email };
 }
 
-// ST-018: group membership comes from the same trusted proxy as the identity (comma-separated header).
+// ST-018: group membership came from the trusted proxy header (comma-separated). AB#ST-055: no longer used for access; the
+// groups come from the mapped PAM user (resolveAccess). Kept only as a helper.
 function headerGroups(req: http.IncomingMessage): Set<string> {
   if (!currentUser(req)) return new Set();
   const v = req.headers['x-pam-user-groups'];
@@ -209,21 +210,20 @@ interface RequestAccess {
 }
 const requestAccess = new WeakMap<http.IncomingMessage, RequestAccess>();
 
-// Fails closed: when the saved access cannot be read, the user has no access.
+// AB#ST-055, criterion 1 (TR-INT-01): the signed-in identity (email, from HHS AMS SSO through the proxy) is mapped to its PAM user
+// (PAM_APP_USER, matched by the normalised email). The PAM user's status and groups (PAM_APP_USER_GROUP) decide access. An identity
+// with no PAM user record cannot be mapped, so it gets no access: proxy-supplied status and groups are not used for it.
+// Fails closed: when the mapping cannot be read, the user has no access.
 function resolveAccess(req: http.IncomingMessage, dbPath: string): RequestAccess {
   const user = currentUser(req);
   if (!user) return { active: false, groups: new Set() };
   try {
-    const saved = savedAccessFor(dbPath, user.email);
-    if (saved !== undefined) return { active: saved.active, groups: new Set(saved.groups) };
+    const pamUser = savedAccessFor(dbPath, user.email);
+    if (pamUser === undefined) return { active: false, groups: new Set() };
+    return { active: pamUser.active, groups: new Set(pamUser.groups) };
   } catch {
     return { active: false, groups: new Set() };
   }
-  const v = req.headers[PAM_ACCOUNT_STATUS_HEADER];
-  return {
-    active: (Array.isArray(v) ? v[0] : v ?? '').trim().toLowerCase() === 'active',
-    groups: headerGroups(req),
-  };
 }
 
 // ST-018: the groups of the signed-in user for this request (see resolveAccess).
@@ -343,9 +343,9 @@ const ALL_USERS_PAGES: RegExp[] = [
 // work and are open to ALL_USERS; contact and assignment editing is limited to the OGM role groups.
 const OGM_EDIT_GROUPS = ['ROLE_GMS', 'ROLE_GMO', 'ROLE_PORTFOLIO_DIRECTOR', 'ROLE_GRANT_STAFF'];
 
-// ST-001 AC2 (account status): the trusted SSO/account source (the same reverse proxy as the identity) sends the status of
-// the user's PAM account in x-pam-account-status. Only "active" lets the user in. A missing value, "none" (no PAM account)
-// or "deactivated" gives the "no access" page. Group membership is separate: it is checked by the route policy (403).
+// ST-001 AC2 (account status): only an active PAM user gets in (AB#ST-055: the status is the saved PAM user's, see resolveAccess).
+// A signed-in identity with no PAM user record, or a deactivated one, gives the "no access" page. Group membership is checked
+// by the route policy (403). The header below is no longer read for access decisions.
 const PAM_ACCOUNT_STATUS_HEADER = 'x-pam-account-status';
 // AB#ST-013, criterion 2: the account status for this request (saved status for managed users, see resolveAccess).
 function hasActivePamAccount(req: http.IncomingMessage): boolean {

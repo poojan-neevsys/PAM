@@ -284,7 +284,8 @@ export function setUserGroups(dbPath: string, email: string, values: GroupValues
 }
 
 // AB#ST-013, criteria 2-4 (FR-ADM-01): the status and groups saved for a user in PAM_APP_USER / PAM_APP_USER_GROUP.
-// Returns undefined when the user has no saved record (the caller then uses the trusted SSO values).
+// Returns undefined when the user has no saved record. AB#ST-055, criterion 1: the signed-in SSO email is mapped here to its PAM
+// user and groups; the caller (server.ts resolveAccess) refuses an identity that returns undefined.
 export interface SavedAccess {
   active: boolean;
   groups: string[];
