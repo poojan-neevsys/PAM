@@ -3152,6 +3152,8 @@ export function createServer(
             options: assignmentAlertOptions(scope),
             paging,
             path: url.pathname,
+            // AB#FIX-07, criterion 1: the Edit Assignment action is shown only while pam.feature.assignmentEdit is on.
+            editAssignmentEnabled: isAssignmentEditEnabled(),
           })
         );
         return send(200, htmlPage('Assignment Alerts', page, '/reports/assignment-alerts'));
@@ -4100,9 +4102,9 @@ export function createServer(
         // ST-038 (VAL-19 to VAL-21), criteria 1-4.
         const choiceErrors = validateAssignmentChoices(edits);
         if (Object.keys(choiceErrors).length > 0) return show(choiceErrors, false, 400, redisplay);
-        // The chosen action is validated only; saving keeps the existing behaviour (submitted values are stored).
+        // AB#FIX-07, criterion 2: the store applies each row's Change (submitted values), Remove (row removed) or Keep (no change).
         // AB#ST-009, criterion 1: the history rows record the signed-in user.
-        const errors = store.updateGrantorAssignments(grant.id, edits.map(({ action: _a, ...rest }) => rest), currentUser(req)?.name ?? '');
+        const errors = store.updateGrantorAssignments(grant.id, edits, currentUser(req)?.name ?? '');
         if (errors) return show(errors, false, 400, redisplay);
         // AB#ST-059, criteria 1-2 (TR-INT-05): with the switch off (PAM_FEATURE_UPSTREAMWRITEBACK unset or false) the assignment is saved
         // to the PAM database only and no upstream call is made. ST-016 AC1: with the switch on, retry a failing upstream call, log it,

@@ -38,10 +38,13 @@ export interface AssignmentAlertsReportProps {
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#FIX-07, criterion 1 (FR-ASG-00): pam.feature.assignmentEdit. The Edit Assignment action is shown only when the switch is on;
+  // the server answers 404 to Edit Assignment while it is off, so no row may link there.
+  editAssignmentEnabled?: boolean;
 }
 
 // AB#ST-001, FR-RPT-01 / FR-GRID / FR-FLT: the Assignment Alerts report. Read-only, apart from the Edit Assignment link.
-export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path }: AssignmentAlertsReportProps) {
+export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, editAssignmentEnabled = false }: AssignmentAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   const chartItems: ChartItem[] = tiles
     .filter((t) => CHART_TILE_LABELS.includes(t.label))
@@ -113,7 +116,7 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
               <td>{orEmptyDash(g.people.GMO.join(', '))}</td>
               <td>{orEmptyDash(g.people.PO.join(', '))}</td>
               <td>{orEmptyDash(g.people.PAO.join(', '))}</td>
-              <td>{canEditAssignment(g.gsModule) && <a href={editAssignmentHref(g.id)}>Edit Assignment<span className="visually-hidden"> for {g.fain}</span></a>}</td>
+              <td>{editAssignmentEnabled && canEditAssignment(g.gsModule) && <a href={editAssignmentHref(g.id)}>Edit Assignment<span className="visually-hidden"> for {g.fain}</span></a>}</td>
             </tr>
           ))}
         </tbody>

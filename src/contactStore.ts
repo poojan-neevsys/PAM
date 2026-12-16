@@ -2051,9 +2051,12 @@ export class ContactStore {
   // ST-011 AC2: saves grantor assignment edits to the PAM database (no upstream call is made).
   // Returns errors keyed by "<id>" or null when saved.
   // AB#ST-009, criterion 1: the actor (signed-in user name) is recorded with the history rows; empty means "System".
+  // AB#FIX-07, criterion 2 (FR-ASG-01): each edit carries the user's action for its row. "Change" writes the submitted values,
+  // "Remove" deletes the row, "Keep" (or no action) leaves the row as it is. Every change is recorded in the grant history and
+  // the event log, with the old value and the new value (no new value for a removed row).
   updateGrantorAssignments(
     grantId: number,
-    edits: { id: number; name: string; phone: string; email: string; startDate: string; endDate: string }[],
+    edits: { id: number; name: string; phone: string; email: string; startDate: string; endDate: string; action?: string }[],
     actor: string = ''
   ): Record<string, string> | null {
     const valid = new Set(this.listGrantorAssignments(grantId).map((a) => a.id));
@@ -2076,6 +2079,8 @@ export class ContactStore {
         errors[`${e.id}.${field}`] = msg;
       };
       if (!valid.has(e.id)) errors[String(e.id)] = 'Assignment not found.';
+      // AB#FIX-07, criterion 2: a Keep row changes nothing and a Remove row is deleted, so their submitted values are not checked.
+      else if (e.action === 'Keep' || e.action === 'Remove') continue;
       else if (name === '' || name.length > 200) fail('name', 'Enter a name of up to 200 characters.');
       else if (email !== '' && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) fail('email', 'Enter a valid email address.');
       else if (e.phone.trim().length > 30 || !/^[0-9+()\-.\sx]*$/.test(e.phone.trim())) fail('phone', 'Enter a valid phone number.');
@@ -2090,8 +2095,15 @@ export class ContactStore {
       const upd = this.db.prepare(
         'UPDATE grant_assignment SET name = ?, phone = ?, email = ?, start_date = ?, end_date = ?, updated_at = ? WHERE id = ? AND grant_id = ?'
       );
+      const del = this.db.prepare('DELETE FROM grant_assignment WHERE id = ? AND grant_id = ?');
+      // The stored values before any change, so the history shows what was changed.
       const before = new Map(this.listGrantorAssignments(grantId).map((a) => [a.id, a]));
-      for (const e of edits) upd.run(e.name.trim(), e.phone.trim(), e.email.trim(), e.startDate.trim(), e.endDate.trim(), now, e.id, grantId);
+      // AB#FIX-07, criterion 2: Change writes the submitted values, Remove deletes the row, Keep leaves the row as it is.
+      for (const e of edits) {
+        if (e.action === 'Keep' || !before.has(e.id)) continue;
+        if (e.action === 'Remove') del.run(e.id, grantId);
+        else upd.run(e.name.trim(), e.phone.trim(), e.email.trim(), e.startDate.trim(), e.endDate.trim(), now, e.id, grantId);
+      }
       // ST-017 AC1: Edit GMS / GMO Assignment events carry old and new values.
       const show = (a: { name: string; phone: string; email: string; startDate: string; endDate: string }) =>
         `${a.name}; ${a.phone}; ${a.email}; ${a.startDate} - ${a.endDate}`;
@@ -2100,16 +2112,19 @@ export class ContactStore {
       const changedNew: string[] = [];
       for (const e of edits) {
         const old = before.get(e.id);
-        if (!old) continue;
+        if (!old || e.action === 'Keep') continue;
+        const removed = e.action === 'Remove';
         const next = { name: e.name.trim(), phone: e.phone.trim(), email: e.email.trim(), startDate: e.startDate.trim(), endDate: e.endDate.trim() };
-        if (show(old) === show(next)) continue;
+        if (!removed && show(old) === show(next)) continue;
+        // AB#FIX-07, criterion 2: a removed row is recorded with its old value and an empty new value.
+        const newText = removed ? '' : show(next);
         changedOld.push(show(old));
-        changedNew.push(show(next));
+        changedNew.push(removed ? 'Removed' : show(next));
         for (const role of (old.roles ?? parseRoles(old.role)).filter((x) => x === 'GMS' || x === 'GMO')) {
           this.recordEvent({
             recordType: 'grant', recordId: grantRecordId(grantId),
             eventTypeId: role === 'GMS' ? EVENT_TYPE_EDIT_GMS : EVENT_TYPE_EDIT_GMO,
-            eventType: `Edit ${role} Assignment`, oldValue: show(old), newValue: show(next), user: actor,
+            eventType: `Edit ${role} Assignment`, oldValue: show(old), newValue: newText, user: actor,
           });
         }
       }
