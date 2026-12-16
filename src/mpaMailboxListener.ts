@@ -5,6 +5,8 @@ import { processMpaIntakeMessage } from './mpaIntake';
 // AB#ST-019, criterion 1 (FR-JOB-06): the MPA mailbox listener runs continuously and polls the mailbox at least every
 // 2 minutes. The mailbox is a folder of intake messages (one JSON document per email, the MpaIntakeMessage format of
 // mpaIntake.ts) that the mail transport writes to PAM_MPA_MAILBOX_DIR.
+// AB#ST-053, criterion 1 (TR-JOB-06, TR-INT-03): this polling job is the reader of the PMS payment request mailbox. The
+// PMS payment request emails arrive in that folder; each poll reads the new ones and hands them to the intake.
 // Assumption: the mail transport drops each email into that folder; no mail server is contacted by this listener.
 
 // AB#ST-019, criterion 1: the longest allowed gap between two polls (2 minutes).
@@ -40,8 +42,10 @@ export interface MpaMailboxPollResult {
   failed: number;
 }
 
-// One poll of the mailbox folder. Each message file (*.json, in name order) is handed to processMpaIntakeMessage;
-// it is then moved to "processed" or, when it could not be handled, to "failed". Messages in "failed" are not retried.
+// AB#ST-053, criterion 1 (TR-JOB-06): one poll of the mailbox folder reads the new PMS payment request emails. Each new
+// message file (*.json, in name order) is read and handed to processMpaIntakeMessage, which stores every email it is given
+// (PAM_EMAIL_RECEIVED). The message is then moved to "processed" or, when it could not be read or handled, to "failed".
+// Messages in "failed" are not retried. Files already claimed by another poll are skipped.
 export async function pollMpaMailboxOnce(
   dbPath: string,
   settings: MpaMailboxSettings,
