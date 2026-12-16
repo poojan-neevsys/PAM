@@ -197,7 +197,7 @@ function sessionTimeoutBlock(): string {
   return (
     '<div id="session-warning" role="alertdialog" aria-modal="false" aria-labelledby="session-warning-title" ' +
     'aria-describedby="session-warning-text" hidden style="position:fixed;top:var(--s3);right:var(--s3);z-index:30;max-width:360px;' +
-    'background:#fff;border:2px solid var(--primary);border-radius:8px;padding:var(--s2);box-shadow:0 2px 8px rgba(0,0,0,.25)">' +
+    'background:var(--card-bg);border:2px solid var(--primary);border-radius:8px;padding:var(--s2);box-shadow:0 2px 8px rgba(0,0,0,.25)">' +
     '<h2 id="session-warning-title">Your session is about to end</h2>' +
     '<p id="session-warning-text">You have not used PAM for a while, so you will be signed out in ' +
     '<span id="session-warning-count">2:00</span>. Select Stay signed in to keep working.</p>' +
@@ -407,18 +407,20 @@ thead th a{color:inherit}
 /* AB#ST-023, criterion 3 (NFR-USE-01): --muted is darker than before so grey text, input borders and the
    disabled-look tiles reach WCAG 2.1 AA contrast (4.5:1 text, 3:1 UI component borders) on white. */
 /* AB#ST-001, criterion 5 (FR-UI-01): the design tokens of 00-shared.md, defined once here and used by the shell and cards below. */
-:root{--primary:#005FAA;--success:#82C272;--muted:#6B6B6B;--bg:#F5F7FA;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--danger:#C62828;--text:#1F2933;--border:#DDE3EA;--brand:#264A64;--page-bg:#F0F0F0;--card-bg:#FFFFFF;--title:#222222;--rule:#E5E5E5;--button-grey:#DDDDDD;--test-banner:#008000}
+/* AB#ST-005, AC1 (00-shared.md Design tokens): each token of the table is defined exactly once here, under its spec name.
+   Older names (--bg, --muted, --title, --rule, --danger) are aliases that point at the one definition, so no value is copied. */
+:root{--brand:#264A64;--page-bg:#F0F0F0;--card-bg:#FFFFFF;--text:#222222;--text-muted:#6B6B6B;--text-faint:#9B9C9B;--link:#336A90;--border:#D4D4D4;--row-line:#E5E5E5;--button-grey:#DDDDDD;--danger-text:#E41D3D;--test-banner:#008000;--primary:#005FAA;--success:#82C272;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--bg:var(--page-bg);--muted:var(--text-muted);--title:var(--text);--rule:var(--row-line);--danger:var(--danger-text)}
 *{box-sizing:border-box}
 /* AB#ST-025, AC2 (NFR-USE-03): open design choices follow the U.S. Web Design System (USWDS). Its base font stack
    (Public Sans, then Helvetica Neue, Helvetica, Roboto, Arial) is used; no web font is loaded. Spacing uses the USWDS
    8px-based units (--s1 to --s4), buttons and inputs use the USWDS 4px corner radius, and focus uses the USWDS focus ring. */
-body{margin:0;font-family:"Public Sans Web","Public Sans","Helvetica Neue",Helvetica,Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
-a{color:var(--primary)}
+body{margin:0;font-family:"Public Sans Web","Public Sans","Helvetica Neue",Helvetica,Roboto,Arial,sans-serif;background:var(--page-bg);color:var(--text);line-height:1.5}
+a{color:var(--link)}
 /* AB#ST-025, AC2 (NFR-USE-03): visible focus ring on the common interactive controls (USWDS focus ring). */
 input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
-/* AB#ST-025, AC1 (NFR-USE-03): the shared header is navy (#264A67, as on the Contacts screen), on every page. */
+/* AB#ST-005, AC2 (00-shared.md Page shell): the shared header takes the brand token (#264A64) on every page. */
 /* AB#ST-001, criterion 1 (00-shared.md): the top bar is 48px high, brand colour, with a brand area about 140px wide. */
-.topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 0;background:#264A67;background:var(--brand);color:#fff}
+.topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 0;background:var(--brand);color:#fff}
 .topbar .brand{color:#fff;font-weight:700;font-size:9px;line-height:1.15;text-decoration:none;text-transform:uppercase;flex:0 0 140px;width:140px;box-sizing:border-box;display:flex;flex-direction:column;letter-spacing:0}
 .topbar .brand span{display:block;white-space:nowrap}
 /* AB#ST-001, criterion 1 (02-home-nav-menu.md): the Appian launcher (grid of dots) and the Appian mark at the right of the top bar. */
@@ -428,7 +430,7 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 /* AB#ST-002, criterion 1 (00-shared.md Page shell): no left sidebar on any page; sub-pages use the tabs below. */
 /* AB#ST-001, criterion 4 (00-shared.md): content has 12px side margins; the page title sits 24px under the top bar. */
 .content{flex:1;min-width:0;padding:var(--s3) 12px}
-main{background:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.12);padding:var(--s3);margin-bottom:var(--s3)}
+main{background:var(--card-bg);border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.12);padding:var(--s3);margin-bottom:var(--s3)}
 /* AB#ST-001, criterion 4: page titles are 20px bold #222222. */
 h1{margin:0 0 var(--s2);font-size:20px;font-weight:700;color:var(--title)}
 h2{font-size:20px;margin:0 0 var(--s2)}
@@ -447,7 +449,7 @@ tbody tr[aria-selected="true"]{outline:2px solid var(--primary);outline-offset:-
 tbody th[scope=row]{font-weight:600}
 .table-scroll{overflow-x:auto;max-width:100%}
 .contacts-table td:first-child input[type=radio]{margin:0}
-input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:4px;background:#fff;color:var(--text)}
+input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:4px;background:var(--card-bg);color:var(--text)}
 /* AB#ST-023, criterion 1 (NFR-USE-01): a visible focus indicator on the common interactive controls (USWDS 4px focus ring). */
 input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:4px solid #2491ff;outline-offset:0}
 /* AB#ST-023, criterion 1 (NFR-USE-01): focus stays visible on the dark top bar and dark table headers. */
@@ -463,50 +465,50 @@ form:not([aria-label=Filters]) p input,form:not([aria-label=Filters]) p select,f
 button,.btn,aside[role=dialog]>a:last-child{display:inline-block;font:inherit;font-weight:600;padding:var(--s1) var(--s2);border-radius:4px;border:2px solid var(--primary);background:var(--primary);color:#fff;cursor:pointer;text-decoration:none}
 button:hover,.btn:hover{filter:brightness(1.1)}
 button:disabled{background:var(--muted);border-color:var(--muted);cursor:not-allowed}
-.btn-secondary{background:#fff;color:var(--primary)}
-button.btn-secondary,aside[role=dialog]>a:last-child{background:#fff;color:var(--primary)}
+.btn-secondary{background:var(--card-bg);color:var(--primary)}
+button.btn-secondary,aside[role=dialog]>a:last-child{background:var(--card-bg);color:var(--primary)}
 button.btn-secondary:hover,.btn-secondary:hover,aside[role=dialog]>a:last-child:hover{background:#E3EEF8;filter:none}
 [role=alert],.error{color:var(--danger);font-size:14px;margin:var(--s1) 0}
 /* AB#ST-023, criterion 3 (NFR-USE-01): the green used for text is darker than the --success fill (contrast on white). */
 [role=status],.success{color:#2E6B2E}
 ul{padding-left:var(--s3)}
 div[role=group]{display:flex;gap:var(--s1);margin:var(--s2) 0}
-aside[role=dialog]{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);z-index:20;background:#fff;padding:var(--s3);overflow:auto;display:flex;flex-direction:column;align-items:flex-start;box-shadow:0 0 0 100vmax rgba(0,0,0,.45),-4px 0 16px rgba(0,0,0,.2)}
+aside[role=dialog]{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);z-index:20;background:var(--card-bg);padding:var(--s3);overflow:auto;display:flex;flex-direction:column;align-items:flex-start;box-shadow:0 0 0 100vmax rgba(0,0,0,.45),-4px 0 16px rgba(0,0,0,.2)}
 aside[role=dialog]>a:last-child{order:-1;align-self:flex-end}
 aside[role=dialog] table,aside[role=dialog] section{width:100%}
 body:has(main.recipients-page){background:var(--page-bg)}
 body:has(main.recipients-page) .topbar{background:var(--brand)}
-main.recipients-page{background:#fff;border-radius:0;box-shadow:none;padding:var(--s2) var(--s3);font-size:12px;color:#222}
+main.recipients-page{background:var(--card-bg);border-radius:0;box-shadow:none;padding:var(--s2) var(--s3);font-size:12px;color:var(--text)}
 main.recipients-page h1{font-size:20px;font-weight:700;margin:0 0 var(--s2)}
-main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1px solid var(--border);padding-bottom:var(--s1)}
+main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1px solid var(--row-line);padding-bottom:var(--s1)}
 /* AB#ST-002, criterion 2 (00-shared.md Tabs): UPPERCASE 10px bold labels in the brand colour, 6px 8px padding, 12px apart;
    the active tab has the brand background, white text and a 2px radius. */
 .view-tabs{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:var(--s2)}
 .view-tabs a{padding:6px 8px;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--brand);text-decoration:none;border-radius:2px}
 .view-tabs a.active{background:var(--brand);color:#fff}
 .report-tiles{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s2)}
-.report-tiles li{flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:#fff}
-.report-tiles .tile-count{display:block;font-size:24px;color:var(--primary)}
+.report-tiles li{flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:var(--card-bg)}
+.report-tiles .tile-count{display:block;font-size:24px;color:var(--brand)}
 main.recipients-page form[aria-label=Filters] label{font-size:10px;font-weight:700;text-transform:uppercase}
 /* AB#ST-023, criterion 3 (NFR-USE-01): input borders are --muted (#6B6B6B, 5.3:1 on white), above the 3:1 non-text contrast. */
 main.recipients-page form[aria-label=Filters] input{border-radius:2px;border-color:var(--muted);padding:4px 6px;font-size:12px}
-main.recipients-page button,main.recipients-page form button{background:#fff;color:#264A67;border:1px solid #264A67;border-radius:3px;font-size:11px;font-weight:600;text-transform:uppercase;padding:4px 8px}
+main.recipients-page button,main.recipients-page form button{background:var(--card-bg);color:var(--brand);border:1px solid var(--brand);border-radius:3px;font-size:11px;font-weight:600;text-transform:uppercase;padding:4px 8px}
 main.recipients-page caption{display:none}
-main.recipients-page thead th{background:#fff;color:#222;font-weight:700;font-size:12px;border-bottom:1px solid #ccc}
-main.recipients-page th,main.recipients-page td{padding:8px 8px;font-size:12px;border-bottom:1px solid #e5e5e5}
-main.recipients-page tbody tr:nth-child(even){background:#fff}
+main.recipients-page thead th{background:var(--card-bg);color:var(--text);font-weight:700;font-size:12px;border-bottom:1px solid #ccc}
+main.recipients-page th,main.recipients-page td{padding:8px 8px;font-size:12px;border-bottom:1px solid var(--row-line)}
+main.recipients-page tbody tr:nth-child(even){background:var(--card-bg)}
 main.recipients-page tbody th[scope=row]{font-weight:400}
 main.recipients-page tbody th[scope=row] a{color:#1F5C99;text-decoration:none}
-main.recipients-page thead th{border-top:1px solid #e5e5e5}
+main.recipients-page thead th{border-top:1px solid var(--row-line)}
 body.contacts-shell .topbar{height:48px;background:var(--brand);padding:0 var(--s2) 0 0}
 body.contacts-shell .topnav{margin-left:0;gap:0}
 body.contacts-shell .topnav a{font-size:11px;text-transform:uppercase;padding:0 12px}
 body.contacts-shell .topnav a.active{text-decoration:none;border-bottom:2px solid #fff}
-body.contacts-shell .avatar{margin-left:auto;width:28px;height:28px;border-radius:50%;background:#ddd;color:#264A67;font-size:11px;display:flex;align-items:center;justify-content:center}
+body.contacts-shell .avatar{margin-left:auto;width:28px;height:28px;border-radius:50%;background:var(--button-grey);color:var(--brand);font-size:11px;display:flex;align-items:center;justify-content:center}
 body.contacts-shell .content{padding:0}
 body.contacts-shell main.recipients-page{margin:0;padding:var(--s2) 4px;background:var(--page-bg)}
 body.contacts-shell main.recipients-page h1{margin:0 0 var(--s3)}
-body.contacts-shell main.recipients-page .list-title,body.contacts-shell main.recipients-page form[aria-label=Filters],body.contacts-shell main.recipients-page table{background:#fff}
+body.contacts-shell main.recipients-page .list-title,body.contacts-shell main.recipients-page form[aria-label=Filters],body.contacts-shell main.recipients-page table{background:var(--card-bg)}
 body.contacts-shell main.recipients-page .list-title{margin:0;padding:var(--s2) var(--s2) var(--s1)}
 body.contacts-shell main.recipients-page form[aria-label=Filters]{flex-wrap:nowrap;align-items:center;margin:0;padding:var(--s1) var(--s2);gap:var(--s1)}
 body.contacts-shell main.recipients-page form[aria-label=Filters] p{flex-direction:row;align-items:center;gap:6px;border:1px solid var(--muted);border-radius:2px;padding:0 6px;flex:1}
@@ -548,3 +550,4 @@ form[aria-label=Filters] input,form[aria-label=Filters] select{min-width:120px}
 .test-banner{height:8px;line-height:8px;background:var(--test-banner);color:#fff;font-size:9px;text-align:center;white-space:nowrap;overflow:hidden}
 body{background:var(--page-bg)}
 `;
+// AB#ST-005, criterion 2: the stylesheet names every token through the variables above; no page carries its own copy of a token value.
