@@ -98,7 +98,7 @@ import type { QueueFilters, QueueSortKey } from './PaymentRequestsQueue';
 import { LOAD_MORE_STEP, Pager, clampLoadMoreShown, defaultPageSize, gridPaging, parseLoadMoreShown, parsePage, parsePageSize } from './Pager';
 import { PaymentRequestAlertCards, PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
 import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
-import { DECISION_SOURCE_IN_APP, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
+import { DECISION_ALREADY_SUBMITTED_SUBJECT, DECISION_SOURCE_IN_APP, isAlreadySubmittedError, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
 import { extractAddress } from './mpaIntake';
 import { isDecidedRequest, PMT_REQ_TAGS, paymentRequestAlertList, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateRejectReason, validateUpdateRequestValues, VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
 import type { UpdateRequestValues } from './paymentRequestAlerts';
@@ -118,6 +118,23 @@ import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
 import { GrantProgramRoutingForm, PaymentReviewInboxes } from './PaymentReviewInboxes';
 import { MAX_INBOX_EMAIL_ROWS, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxGroups, saveGrantProgramInboxes } from './paymentReviewInbox';
 import { readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError } from './signIn';
+
+// AB#ST-065, criterion 6 (AC6): the in-app answer when a decision is made on a request that is already decided. The page
+// shows "A Decision Has Already Been Submitted" to the user; no request detail beyond the Request ID is shown.
+function alreadySubmittedPage(requestRef: string): string {
+  return htmlPage(
+    DECISION_ALREADY_SUBMITTED_SUBJECT,
+    renderToStaticMarkup(
+      createElement(
+        'main',
+        null,
+        createElement('h1', null, DECISION_ALREADY_SUBMITTED_SUBJECT),
+        createElement('p', { role: 'status' }, `A decision has already been submitted for ${requestRef}. Only the first valid decision is recorded.`)
+      )
+    ),
+    `/payment-requests/${requestRef}`
+  );
+}
 import { noAccessPage, signInFailedPage, userLoginsPage } from './signInPages';
 import { errorText, healthReport, logEvent, recordRepeatedError, withEmailFailureAlerts } from './opsMonitoring';
 
@@ -1577,6 +1594,8 @@ export function createServer(
           const message = err instanceof Error ? err.message : '';
           if (message === 'Payment request not found.') return send(404, 'Not found');
           // ST-028 AC4: an action the request state does not allow is refused (the button being hidden is not enough).
+          // AB#ST-065, criterion 6: a second decision gets "A Decision Has Already Been Submitted".
+          if (isAlreadySubmittedError(err)) return send(409, alreadySubmittedPage(prDecision[1]));
           if (message === 'Action not allowed.') return send(403, 'Forbidden');
           if (message === 'Invalid decision.' || message === 'Invalid payment request.' || message === 'Invalid rejection reason.') {
             return send(400, 'Bad request');
@@ -1951,7 +1970,10 @@ export function createServer(
         if (!row) return send(404, 'Not found');
         const workflow = store.getPaymentRequestWorkflow(requestRef);
         // ST-028 AC4: a decided request takes no further action.
-        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) return send(403, 'Forbidden');
+        // AB#ST-065, criterion 6: a POST on a decided request is a second decision, shown as "already submitted".
+        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) {
+          return req.method === 'POST' ? send(409, alreadySubmittedPage(requestRef)) : send(403, 'Forbidden');
+        }
         const actor = { name: user.name, email: user.email };
         const stored: UpdateRequestValues = {
           requestReason: workflow?.requestReason ?? '',
@@ -1989,6 +2011,8 @@ export function createServer(
             )
           );
         const sendApproveFailure = (err: unknown) => {
+          // AB#ST-065, criterion 6: a second decision gets "A Decision Has Already Been Submitted".
+          if (isAlreadySubmittedError(err)) return send(409, alreadySubmittedPage(requestRef));
           // Fixed messages only: database and mail details are not shown to the user.
           const message = err instanceof Error ? err.message : '';
           if (message === 'Payment request not found.') return send(404, 'Not found');
@@ -2101,7 +2125,10 @@ export function createServer(
         if (!row) return send(404, 'Not found');
         const workflow = store.getPaymentRequestWorkflow(requestRef);
         // ST-028 AC4: a decided request takes no further action.
-        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) return send(403, 'Forbidden');
+        // AB#ST-065, criterion 6: a POST on a decided request is a second decision, shown as "already submitted".
+        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) {
+          return req.method === 'POST' ? send(409, alreadySubmittedPage(requestRef)) : send(403, 'Forbidden');
+        }
         const actor = { name: user.name, email: user.email };
         const stored: UpdateRequestValues = {
           requestReason: workflow?.requestReason ?? '',
@@ -2159,6 +2186,8 @@ export function createServer(
           );
         };
         const sendRejectFailure = (err: unknown) => {
+          // AB#ST-065, criterion 6: a second decision gets "A Decision Has Already Been Submitted".
+          if (isAlreadySubmittedError(err)) return send(409, alreadySubmittedPage(requestRef));
           // Fixed messages only: database and mail details are not shown to the user.
           const message = err instanceof Error ? err.message : '';
           if (message === 'Payment request not found.') return send(404, 'Not found');
@@ -2281,8 +2310,11 @@ export function createServer(
         if (!isPaymentRequestOwner(store.path, requestRef, user.email)) return send(403, 'Forbidden');
         const workflow = store.getPaymentRequestWorkflow(requestRef);
         // ST-028 AC4: a decided request takes no further action.
-        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) return send(403, 'Forbidden');
-        const showCancel = (reason: string, error: string | undefined, code = 200) =>
+        // AB#ST-065, criterion 6: a POST on a decided request is a second decision, shown as "already submitted".
+        if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) {
+          return req.method === 'POST' ? send(409, alreadySubmittedPage(requestRef)) : send(403, 'Forbidden');
+        }
+        const showCancel =(reason: string, error: string | undefined, code = 200) =>
           send(
             code,
             htmlPage(
@@ -2314,6 +2346,8 @@ export function createServer(
             reason
           );
         } catch (err) {
+          // AB#ST-065, criterion 6: a second decision gets "A Decision Has Already Been Submitted".
+          if (isAlreadySubmittedError(err)) return send(409, alreadySubmittedPage(requestRef));
           // Fixed messages only: database and mail details are not shown to the user.
           const message = err instanceof Error ? err.message : '';
           if (message === 'Payment request not found.') return send(404, 'Not found');
