@@ -1,4 +1,4 @@
-import { chartColor } from './AlertCharts';
+import { chartColor } from './chartPalette';
 import { TrendChartPeriod } from './MetricTrend';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
