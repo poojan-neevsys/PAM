@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { ensureAlertSchema, refreshNightlyAlerts } from './nightlyAlertRefresh';
 import { sendDailyMpaNotifications } from './mpaDailyNotifications';
-import { isUsageCaptureEnabled } from './featureFlags';
-import { captureDailyUsage } from './usageCapture';
+import { captureDailyUsage, refreshUserLicenses } from './usageCapture';
 import { sendJobFailureEmail } from './jobFailureEmail';
+import type * as AlertMetricsSnapshot from './alertMetricsSnapshot';
 import type { JobFailure } from './jobFailureEmail';
 import { logEvent, scheduledJobMailer } from './opsMonitoring';
 import { loadUpstreamTableRows } from './upstreamGrantSource';
@@ -118,28 +118,54 @@ function upstreamFullRefresh(code: string): (dbPath: string) => Promise<object> 
 }
 
 // AB#ST-017, criterion 1 (FR-JOB-03): usage capture starts at 5:30 AM ET and must finish within the 5:30-6:00 AM ET window.
-// It runs only when the usage capture is switched on (PAM_FEATURE_USAGECAPTURE); when it is off, nothing is captured.
+// AB#ST-050, criterion 2 (TR-JOB-03): whenever the scheduled job runs, it captures the logins, site and record usage and user
+// management events into NEXUS_USER_LOGIN, NEXUS_USER_ACTIVITY and NEXUS_USER_MANAGEMENT (and refreshes NEXUS_USER_LICENSE).
+// Assumption: the scheduled run is switched on or off by PAM_JOB_DISABLED (AB#ST-020), not by PAM_FEATURE_USAGECAPTURE, so a
+// run that happens is never reported as successful without capturing. The run's counts are returned for the log.
 function usageCaptureJob(dbPath: string): object {
-  if (!isUsageCaptureEnabled()) return { captured: false };
   return { captured: true, ...captureDailyUsage(dbPath) };
 }
 
-// AB#ST-015, criterion 1; AB#ST-017, criterion 1 (FR-JOB-03): alert metrics run at 6:15 AM ET. The alert metrics are stored by
-// the alert refresh (AB#ST-014); this job checks the stored alerts and records their count in the log.
-function usageAndAlertMetrics(dbPath: string): object {
+// Loading rule: the alert metrics module is required on first use (the same rule as nightlyAlertRefresh.ts).
+function alertMetricsSnapshotModule(): typeof AlertMetricsSnapshot {
+  return require('./alertMetricsSnapshot');
+}
+
+// AB#ST-050, criterion 1 (TR-JOB-03): alert metrics run at 6:15 AM ET. The job stores the daily counts per alert metric
+// (GMPA_METRIC, with the MPA figures) for the Eastern day of the run, replacing that day's snapshot (one snapshot per
+// Eastern day, as in alertMetricsSnapshot.ts). It also records the active alert count in the log. One transaction, so a
+// failed run stores nothing.
+function usageAndAlertMetrics(dbPath: string, now: Date = new Date()): object {
   const db = new DatabaseSync(dbPath);
   try {
     ensureAlertSchema(db);
-    const row = db.prepare('SELECT COUNT(*) AS n FROM GMPA_ALERT').get() as unknown as { n: number };
-    return { activeAlerts: Number(row.n) };
+    const metrics = alertMetricsSnapshotModule();
+    metrics.ensureAlertMetricSchema(db);
+    db.exec('BEGIN');
+    try {
+      metrics.storeAlertMetricsSnapshot(db, metrics.zonedDate(now), now);
+      const row = db.prepare('SELECT COUNT(*) AS n FROM GMPA_ALERT').get() as unknown as { n: number };
+      db.exec('COMMIT');
+      return { activeAlerts: Number(row.n), metricsDate: metrics.zonedDate(now) };
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
   } finally {
     db.close();
   }
 }
 
+// AB#ST-050, criterion 3 (TR-JOB-03): NEXUS_USER_LICENSE is refreshed at midnight ET.
+function userLicenseRefreshJob(dbPath: string): object {
+  return { licenseGroups: refreshUserLicenses(dbPath) };
+}
+
 // AB#ST-015, criterion 1: the chain in the order of PF-09.
 export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
   { code: 'REFERENCE_DATA', name: 'Reference data', scheduledAt: '23:00', run: upstreamFullRefresh('REFERENCE_DATA') },
+  // AB#ST-050, criterion 3 (TR-JOB-03): the license refresh at midnight. It reads the user accounts only, so it is independent.
+  { code: 'USER_LICENSE', name: 'User license', scheduledAt: '00:00', run: userLicenseRefreshJob, independent: true },
   { code: 'GRANTS_AND_LINKS', name: 'Grants and links', scheduledAt: '00:00', run: upstreamFullRefresh('GRANTS_AND_LINKS') },
   {
     code: 'PMS_DOCUMENTS_AND_LINES',
