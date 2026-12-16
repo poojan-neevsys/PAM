@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatPaymentRequestId } from './mpaIntake.ts';
+import { formatPaymentRequestId } from '../dist/mpaIntake.js';
 
 test('formats the database ID and received date as the required payment request ID', () => {
   assert.equal(

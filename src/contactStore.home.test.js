@@ -38,6 +38,19 @@ test('assigned payment requests are scoped to the user and ordered newest first'
   insert.run(ownGrant, 'OLD', '2026-01-01');
   insert.run(ownGrant, 'NEW', '2026-02-01');
   insert.run(otherGrant, 'NOT-OWN', '2026-03-01');
+  // AB#ST-029 (PERM-26): requests are scoped by the request's owner emails (the MPA workflow record), not by grant assignments.
+  store.db.exec(`
+    CREATE TABLE PAM_WF_PAYMENT_REQUEST (
+      ID INTEGER PRIMARY KEY,
+      REQUEST_REF TEXT NOT NULL,
+      STATUS TEXT NOT NULL DEFAULT '',
+      ASSIGNED_EMAILS TEXT NOT NULL DEFAULT ''
+    )
+  `);
+  const owners = store.db.prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST (REQUEST_REF, ASSIGNED_EMAILS) VALUES (?, ?)');
+  owners.run('OLD', ' Alice@Example.com ');
+  owners.run('NEW', 'someone@example.com; alice@example.com');
+  owners.run('NOT-OWN', 'bob@example.com');
 
   const requests = store.listAssignedPaymentRequests('alice@example.com');
   assert.deepEqual(requests.map((r) => r.requestNumber), ['NEW', 'OLD']);

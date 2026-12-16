@@ -33,7 +33,7 @@ test('getContactDetail treats start and end dates equal to today as active', () 
     detail.assignments.map(({ fain, status }) => ({ fain, status })),
     [
       { fain: 'FAIN-END', status: 'Active' },
-      { fain: 'FAIN-FUTURE', status: 'Future' },
+      { fain: 'FAIN-FUTURE', status: 'Upcoming' },
       { fain: 'FAIN-START', status: 'Active' },
     ],
   );

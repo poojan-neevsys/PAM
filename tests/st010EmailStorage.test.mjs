@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sendRoutingEmails } from '../src/mpaRouting.ts';
+import { sendRoutingEmails } from '../dist/mpaRouting.js';
 
 test('sendRoutingEmails calls onSent after each successful send and before the next send', async () => {
   const events = [];

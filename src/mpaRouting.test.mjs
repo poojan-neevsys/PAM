@@ -20,6 +20,7 @@ const mockedRequire = (specifier) => {
       isActiveAssignment: () => true,
     };
   }
+  if (specifier === './featureFlags') return require('../dist/featureFlags.js');
   return require(specifier);
 };
 const wrapper = vm.runInThisContext(`(function (exports, require, module, __filename, __dirname) { ${compiled}\n})`, {

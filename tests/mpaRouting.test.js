@@ -26,6 +26,9 @@ Module._load = function (request, parent, isMain) {
       parseRoles: () => [],
     };
   }
+  if (request === './featureFlags' && parent && parent.filename === sourcePath) {
+    return originalLoad.call(this, path.resolve(__dirname, '../dist/featureFlags.js'), parent, isMain);
+  }
   return originalLoad.call(this, request, parent, isMain);
 };
 try {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { replaceTableFromStaging } from '../src/nightlyChain.ts';
+import { replaceTableFromStaging } from '../dist/nightlyChain.js';
 
 function readRows(db) {
   return db.prepare('SELECT id, name FROM GRANTS ORDER BY id').all().map((row) => ({

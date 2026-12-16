@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(join(process.cwd(), 'src/PaymentRequestsQueue.tsx'), 'utf8');
+const source = readFileSync(new URL('./PaymentRequestsQueue.tsx', import.meta.url), 'utf8');
 const scriptMatch = source.match(/export const QUEUE_SCRIPT = `([\s\S]*?)`;/);
 assert.ok(scriptMatch, 'QUEUE_SCRIPT should be present');
 

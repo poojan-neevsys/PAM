@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMpaEmailDetails } from './mpaIntake.ts';
+import { parseMpaEmailDetails } from '../dist/mpaIntake.js';
 
 test('parses details across the subject and body and takes the first amount', () => {
   const details = parseMpaEmailDetails(

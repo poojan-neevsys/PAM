@@ -297,18 +297,30 @@ function carryoverAvailableCandidates(db: DatabaseSync): AlertCandidate[] {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// AB#ST-022, BR-ALR-31 (criteria 1-2): SF-425 Delinquent 14+ Days. The report has no submit date and its due date is
-// present and on or before today minus 14 days (a due date of exactly today minus 14 days is delinquent). Dates are
-// yyyy-mm-dd days; today is the Eastern day of the run.
-export function isSf425Delinquent(submitDate: unknown, dueDate: unknown, today: string): boolean {
-  if (typeof submitDate === 'string' && submitDate.trim() !== '') return false;
-  if (submitDate !== null && submitDate !== undefined && typeof submitDate !== 'string') return false;
+// The due date and today as UTC day starts, for an unsubmitted SF-425 report with a valid due date; null otherwise.
+// Dates are yyyy-mm-dd days; today is the Eastern day of the run.
+function unsubmittedSf425Days(submitDate: unknown, dueDate: unknown, today: string): { dueMs: number; todayMs: number } | null {
+  if (typeof submitDate === 'string' && submitDate.trim() !== '') return null;
+  if (submitDate !== null && submitDate !== undefined && typeof submitDate !== 'string') return null;
   const due = isoDay(dueDate);
   const todayDay = isoDay(today);
-  if (due === '' || todayDay === '') return false;
-  const dueMs = Date.parse(`${due}T00:00:00Z`);
-  const todayMs = Date.parse(`${todayDay}T00:00:00Z`);
-  return dueMs <= todayMs - 14 * DAY_MS;
+  if (due === '' || todayDay === '') return null;
+  return { dueMs: Date.parse(`${due}T00:00:00Z`), todayMs: Date.parse(`${todayDay}T00:00:00Z`) };
+}
+
+// AB#ST-021, BR-ALR-30 (criteria 1-2): SF-425 Delinquent. The report has no submit date, its due date is present, the due
+// date is on or before today and after today minus 14 days (a due date of exactly today minus 14 days is not delinquent;
+// from then on the report is SF-425 Delinquent 14+ Days, see isSf425Delinquent14Days).
+export function isSf425Delinquent(submitDate: unknown, dueDate: unknown, today: string): boolean {
+  const d = unsubmittedSf425Days(submitDate, dueDate, today);
+  return d !== null && d.dueMs <= d.todayMs && d.dueMs > d.todayMs - 14 * DAY_MS;
+}
+
+// AB#ST-022, BR-ALR-31 (criteria 1-2): SF-425 Delinquent 14+ Days. The report has no submit date and its due date is
+// present and on or before today minus 14 days (a due date of exactly today minus 14 days is delinquent).
+export function isSf425Delinquent14Days(submitDate: unknown, dueDate: unknown, today: string): boolean {
+  const d = unsubmittedSf425Days(submitDate, dueDate, today);
+  return d !== null && d.dueMs <= d.todayMs - 14 * DAY_MS;
 }
 
 export interface Sf425ReportRow {
@@ -404,15 +416,34 @@ export function sf425Review14Candidates(rows: readonly Sf425ReviewRow[], today: 
 }
 
 // AB#ST-021, criterion 1: one SF-425 Delinquent candidate per document number (a document number can sit on several grants).
-export function sf425DelinquentCandidates(rows: readonly Sf425ReportRow[], today: string): AlertCandidate[] {
+export function sf425DelinquentCandidates(
+  rows: readonly Sf425ReportRow[],
+  today: string,
+  isDelinquent: (submitDate: unknown, dueDate: unknown, today: string) => boolean = isSf425Delinquent
+): AlertCandidate[] {
   const out = new Map<string, AlertCandidate>();
   for (const r of rows) {
     const doc = String(r.documentNumber ?? '').trim();
     if (doc === '' || out.has(doc)) continue;
-    if (!isSf425Delinquent(r.submitDate, r.dueDate, today)) continue;
+    if (!isDelinquent(r.submitDate, r.dueDate, today)) continue;
     out.set(doc, { subjectKey: doc, grantFain: null });
   }
   return [...out.values()];
+}
+
+// AB#ST-022, criterion 1: one SF-425 Delinquent 14+ Days candidate per document number.
+export function sf425Delinquent14Candidates(rows: readonly Sf425ReportRow[], today: string): AlertCandidate[] {
+  return sf425DelinquentCandidates(rows, today, isSf425Delinquent14Days);
+}
+
+// The SF-425 reports with the fields the Delinquent rules read.
+function selectSf425ReportRows(db: DatabaseSync): Sf425ReportRow[] {
+  return selectAll<Sf425ReportRow>(
+    db,
+    `SELECT r.document_number AS documentNumber, g.fain AS grantFain, r.submit_date AS submitDate, r.due_date AS dueDate
+     FROM grant_sf425_report r JOIN grant_record g ON g.id = r.grant_id
+     ORDER BY r.document_number`
+  );
 }
 
 // AB#ST-023, AB#ST-024: the SF-425 reports with the fields the Review rules read.
@@ -1090,23 +1121,22 @@ export const ALERT_RULES: readonly AlertRule[] = [
     subjectKind: 'GRANT',
     evaluate: (db) => carryoverAvailableCandidates(db),
   },
-  // AB#ST-022, criterion 1 (BR-ALR-31): SF-425 Delinquent 14+ Days on a document number (see isSf425Delinquent).
+  // AB#ST-021, criterion 1 (BR-ALR-30): SF-425 Delinquent on a document number (see isSf425Delinquent).
   // Data gap: grant_sf425_report has no writer in this repository (no SF-425 ingestion source is defined), so this rule
   // raises nothing on a live database until that ingestion is added.
   {
     code: 'SF425_DELINQUENT',
+    name: 'SF-425 Delinquent',
+    subjectKind: 'DOCUMENT',
+    evaluate: (db, now = new Date()) => sf425DelinquentCandidates(selectSf425ReportRows(db), zonedDate(now)),
+  },
+  // AB#ST-022, criterion 1 (BR-ALR-31): SF-425 Delinquent 14+ Days on a document number (see isSf425Delinquent14Days). Same
+  // data gap as SF425_DELINQUENT.
+  {
+    code: 'SF425_DELINQUENT_14',
     name: 'SF-425 Delinquent 14+ Days',
     subjectKind: 'DOCUMENT',
-    evaluate: (db, now = new Date()) =>
-      sf425DelinquentCandidates(
-        selectAll<Sf425ReportRow>(
-          db,
-          `SELECT r.document_number AS documentNumber, g.fain AS grantFain, r.submit_date AS submitDate, r.due_date AS dueDate
-           FROM grant_sf425_report r JOIN grant_record g ON g.id = r.grant_id
-           ORDER BY r.document_number`
-        ),
-        zonedDate(now)
-      ),
+    evaluate: (db, now = new Date()) => sf425Delinquent14Candidates(selectSf425ReportRows(db), zonedDate(now)),
   },
   // AB#ST-023, criterion 1 (BR-ALR-32): SF-425 Review on a document number (see isSf425Review).
   // Data gap: grant_sf425_report (including agency_review_date and status) has no writer in this repository. No SF-425

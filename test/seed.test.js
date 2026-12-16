@@ -33,16 +33,17 @@ function loadSeedModule(insertedRows) {
   return module.exports;
 }
 
-test('seeds the Full Drawdown template with the required body and closing', () => {
+// AB#ST-040, TR-DAT-02: the seed no longer writes templates to the older GMPA_ model (gmpa_email_template); the template
+// texts stay as constants. ST-034 / TPL-05: the Full Drawdown template has the required body and closing.
+test('defines the Full Drawdown template with the required body and closing, without seeding the GMPA_ table', () => {
   const insertedRows = [];
   const seed = loadSeedModule(insertedRows);
-  seed.seedEmailTemplates(':memory:');
+  assert.equal(seed.seedEmailTemplates, undefined);
+  assert.deepEqual(insertedRows, []);
 
-  const row = insertedRows.find(([name]) => name === 'Full Drawdown');
-  assert.ok(row, 'Full Drawdown should be inserted');
-  const [, , subject, body, active] = row;
+  const { name, subject, body } = seed.FULL_DRAWDOWN_TEMPLATE;
+  assert.equal(name, 'Full Drawdown');
   assert.equal(subject, 'Full Drawdown');
-  assert.equal(active, 1);
   assert.ok(body.includes(
     'there has been a full drawdown of funds for Grant ###FAIN### and Document Number ###DocumentNumber### with Obligation Period from ###ObligationPeriod###. ' +
     'No additional funds will be available for the remainder of the obligation period. ' +

@@ -22,7 +22,7 @@ test('core history and sent-email log rows refuse updates and deletes', () => {
   try {
     store.db.prepare("INSERT INTO grant_history (grant_id, event, created_at) VALUES (1, 'original', '2026-01-01')").run();
     store.db.prepare("INSERT INTO contact_history (name, email, event, created_at) VALUES ('A', 'a@example.test', 'original', '2026-01-01')").run();
-    store.db.prepare("INSERT INTO pam_email_sent (sender_name, sender_email, subject, template_type, sent_at) VALUES ('A', 'a@example.test', 'original', 'template', '2026-01-01')").run();
+    store.db.prepare("INSERT INTO pam_email_sent (sender_name, sender_email, to_addresses, subject, template_type, sent_at) VALUES ('A', 'a@example.test', 'b@example.test', 'original', 'template', '2026-01-01')").run();
     store.db.prepare("INSERT INTO pam_email_sent_attachment (email_sent_id, file_name, content_type, size_bytes, content) VALUES (1, 'original.txt', 'text/plain', 1, X'41')").run();
 
     const entries = [

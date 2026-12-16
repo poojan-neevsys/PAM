@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextReminderInstant } from '../src/mpaDailyNotifications.ts';
+import { nextReminderInstant } from '../dist/mpaDailyNotifications.js';
 
 test('nextReminderInstant includes the current instant when it is exactly the reminder time', () => {
   const now = new Date('2025-01-15T13:00:00.000Z'); // 8:00 AM Eastern in winter

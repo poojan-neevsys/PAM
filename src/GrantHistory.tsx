@@ -1,6 +1,6 @@
 import type { GrantActivityEntry } from './contactStore';
 import { EVENT_TYPE_SENT_EMAIL } from './contactStore';
-import { formatStoredDate } from './dataFreshness';
+import { formatStoredDate, storedDateKey } from './dataFreshness';
 import { EMPTY_VALUE } from './emptyValue';
 import { activityDetail } from './GrantDetailRightRail';
 import { NoItemsMessage } from './Pager';
@@ -72,7 +72,8 @@ export function validateGrantHistoryFilter(f: GrantHistoryFilter): GrantHistoryE
 // The events inside the filters (the dates are inclusive, by the day shown in the Date column).
 export function filterGrantHistory(entries: GrantActivityEntry[], f: GrantHistoryFilter): GrantActivityEntry[] {
   return entries.filter((e) => {
-    const day = formatStoredDate(e.createdAt);
+    // Compared as yyyy-mm-dd: the displayed M/D/YYYY date does not sort as text (AB#ST-027 changed the display format).
+    const day = storedDateKey(e.createdAt);
     return (f.startDate === '' || day >= f.startDate) &&
       (f.endDate === '' || day <= f.endDate) &&
       (f.eventType === '' || e.eventType === f.eventType);

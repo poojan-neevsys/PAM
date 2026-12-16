@@ -14,12 +14,14 @@ const compiled = ts.transpileModule(source, {
 }).outputText;
 
 const stubs = {
-  './contactStore': { GRANT_ROLES: ['GMS'] },
+  './contactStore': { GRANT_ROLES: ['GMS'], filterValues: require('../dist/contactStore.js').filterValues },
   './featureFlags': { isAssignmentEditEnabled: () => false, isContactEditEnabled: () => false },
   './EmailLink': { EmailLink: () => null },
   './RecordLinks': { ContactLink: () => null, grantDetailHref: () => '' },
   './dataFreshness': { formatStoredDate: () => '' },
   './emptyValue': { EMPTY_VALUE: '—', orEmptyDash: (value) => value || '—' },
+  './Pager': { NoItemsMessage: () => null, Pager: () => null, pageParams: () => new URLSearchParams() },
+  './gridColumns': { GRANT_GRID_OPTIONAL_COLUMNS: [], defaultGridColumnKeys: () => [] },
   'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') },
 };
 const module = { exports: {} };
@@ -36,7 +38,7 @@ const { matchesGrantKeyword, queryFor } = module.exports;
 const filters = {
   region: '', grantProgram: '', programOffice: '', gms: '', gmo: '', po: '', pao: '', ao: '', pipd: '',
 };
-const grant = { fain: 'ABC-123', people: { GMS: ['Jane Example'] } };
+const grant = { fain: 'ABC-123', people: { GMS: ['Jane Example'], GMO: [] } };
 
 test('grant keyword search matches partial searchable values case-insensitively', () => {
   assert.equal(matchesGrantKeyword(grant, 'bc-1'), true);

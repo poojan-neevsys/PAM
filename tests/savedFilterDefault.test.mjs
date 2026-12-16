@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+// ES module: there is no CommonJS require, so node:sqlite is loaded through createRequire.
+const require = createRequire(import.meta.url);
 
 const sourcePath = resolve(fileURLToPath(new URL('.', import.meta.url)), '../src/contactStore.ts');
 const compiled = ts.transpileModule(readFileSync(sourcePath, 'utf8'), {

@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { contactsShell, homeShell, setNavContextSource } from '../src/layout.ts';
-import { noAccessPage } from '../src/signInPages.ts';
+import { contactsShell, homeShell, setNavContextSource } from '../dist/layout.js';
+import { noAccessPage } from '../dist/signInPages.js';
 
 afterEach(() => {
   setNavContextSource(() => undefined);

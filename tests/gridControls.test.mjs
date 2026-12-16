@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GridFilterSelect, MetricTile } from '../src/gridControls.tsx';
+import { GridFilterSelect, MetricTile } from '../dist/gridControls.js';
 
 test('GridFilterSelect renders a labeled single select with an All option and selected value', () => {
   const html = renderToStaticMarkup(React.createElement(GridFilterSelect, {

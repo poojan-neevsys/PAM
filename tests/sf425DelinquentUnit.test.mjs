@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSf425Delinquent } from '../src/nightlyAlertRefresh.ts';
+import { isSf425Delinquent14Days as isSf425Delinquent } from '../src/nightlyAlertRefresh.ts';
 
 test('SF-425 is delinquent on the exact 14-day boundary and earlier', () => {
   assert.equal(isSf425Delinquent(null, '2025-01-01', '2025-01-15'), true);

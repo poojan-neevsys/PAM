@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeOwnerEmails } from '../src/mpaRouting.ts';
+import { computeOwnerEmails } from '../dist/mpaRouting.js';
 
 test('assignment start date is evaluated using the Eastern calendar date', () => {
   const owners = computeOwnerEmails(

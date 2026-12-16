@@ -40,3 +40,16 @@ export function formatStoredDate(raw: string | undefined): string {
   const d = parseInstant(raw ?? '');
   return d === undefined ? '' : formatDisplayDate(d);
 }
+
+// A stored date-time as its US Eastern calendar date in yyyy-mm-dd form (the day formatStoredDate shows), for comparing with
+// yyyy-mm-dd filter dates. Empty when not recorded.
+const EASTERN_DAY_KEY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+export function storedDateKey(raw: string | undefined): string {
+  const d = parseInstant(raw ?? '');
+  return d === undefined ? '' : EASTERN_DAY_KEY.format(d);
+}

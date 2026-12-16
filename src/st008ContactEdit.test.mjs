@@ -20,7 +20,7 @@ test('PAM contact edits persist changed values and history records old and new v
       jobTitle: 'Director',
       department: 'Operations',
       email: 'person@example.org',
-      phone: '555-0100',
+      phone: '202-555-0100',
       roles: ['AO'],
       portalAccess: false,
       comment: 'Before',
@@ -31,7 +31,7 @@ test('PAM contact edits persist changed values and history records old and new v
 
   const result = store.updateRecipientContact('Original Name', 'person@example.org', {
     name: 'Updated Name',
-    phone: '555-0101',
+    phone: '202-555-0101',
     jobTitle: 'Manager',
     department: 'Programs',
     portalAccess: true,
@@ -42,7 +42,7 @@ test('PAM contact edits persist changed values and history records old and new v
 
   const updated = store.getEditableContact('Updated Name', 'person@example.org');
   assert.equal(updated.name, 'Updated Name');
-  assert.equal(updated.phone, '555-0101');
+  assert.equal(updated.phone, '(202) 555-0101');
   assert.equal(updated.jobTitle, 'Manager');
   assert.equal(updated.department, 'Programs');
   assert.equal(updated.portalAccess, true);

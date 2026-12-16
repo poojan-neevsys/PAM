@@ -241,15 +241,16 @@ function easternWallToInstant(wall: number): Date {
 
 // AB#ST-015, criterion 1: the instant each step is due. The chain belongs to the Eastern night closest to its start
 // (a start at 11 PM, or a manual start later that night, anchors on the same night). A step whose time is earlier than the
-// previous step's time falls on the next day (for example 00:00 after 23:00). A step already due runs at once.
+// previous step's time falls on the next day (for example 00:00 after 23:00). The night starts at noon of the anchor day, so a
+// first step before noon (for example 05:00) is on the morning after it. A step already due runs at once.
 export function scheduledInstants(steps: readonly NightlyChainStep[], chainStart: Date): Date[] {
   const anchorDay = Math.floor((easternWallClock(chainStart) - 12 * HOUR_MS) / DAY_MS) * DAY_MS;
   let dayOffset = 0;
-  let previousMinutes = -1;
+  let previousMinutes = 12 * 60;
   return steps.map((step) => {
     const [hours, minutes] = step.scheduledAt.split(':').map(Number);
     const dayMinutes = hours * 60 + minutes;
-    if (previousMinutes >= 0 && dayMinutes < previousMinutes) dayOffset += 1;
+    if (dayMinutes < previousMinutes) dayOffset += 1;
     previousMinutes = dayMinutes;
     return easternWallToInstant(anchorDay + dayOffset * DAY_MS + dayMinutes * MINUTE_MS);
   });

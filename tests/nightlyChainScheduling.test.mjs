@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NIGHTLY_CHAIN_STEPS, runNightlyChain, scheduledInstants } from '../src/nightlyChain.ts';
+import { NIGHTLY_CHAIN_STEPS, runNightlyChain, scheduledInstants } from '../dist/nightlyChain.js';
 
 test('usage capture and alert metrics are scheduled at their required Eastern times', () => {
   const start = new Date('2025-01-15T04:00:00.000Z'); // 11:00 PM ET on January 14

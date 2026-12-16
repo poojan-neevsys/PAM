@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureUserAdminSchema, setUserStatus } from '../src/userAdmin.ts';
+import { ensureUserAdminSchema, setUserStatus } from '../dist/userAdmin.js';
+import { NO_LICENSE_GROUP } from '../dist/userMetrics.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'pam-user-admin-audit-'));
 after(() => rmSync(directory, { recursive: true, force: true }));
@@ -29,7 +30,9 @@ test('status change for a user with no group rows is written to the management l
     const rows = verify.prepare(`SELECT license_group, status FROM pam_user_management_event
       WHERE user_email = ? ORDER BY occurred_at`).all('person@example.gov');
     const plainRows = rows.map((row) => ({ licenseGroup: String(row.license_group), status: String(row.status) }));
-    assert.deepEqual(plainRows, [{ licenseGroup: 'NO_LICENSE_GROUP', status: 'inactive' }]);
+    // AB#ST-026, criterion 2: logged against the no-group marker (NO_LICENSE_GROUP, whose stored value is "(none)").
+    assert.equal(NO_LICENSE_GROUP, '(none)');
+    assert.deepEqual(plainRows, [{ licenseGroup: NO_LICENSE_GROUP, status: 'inactive' }]);
   } finally {
     verify.close();
   }

@@ -20,10 +20,14 @@ function withEnvironment(values, callback) {
   }
 }
 
-test('contact edit switch defaults off in production and on in development and test', () => {
+// AB#ST-029 (NFR-MNT-01): no environment-name branching. Unset means off in every environment; the development and test
+// configurations turn the switch on by setting PAM_FEATURE_CONTACTEDIT=true.
+test('contact edit switch is off unless configured on, whatever NODE_ENV says', () => {
   assert.equal(isContactEditEnabled({ NODE_ENV: 'production' }), false);
-  assert.equal(isContactEditEnabled({ NODE_ENV: 'development' }), true);
-  assert.equal(isContactEditEnabled({ NODE_ENV: 'test' }), true);
+  assert.equal(isContactEditEnabled({ NODE_ENV: 'development' }), false);
+  assert.equal(isContactEditEnabled({ NODE_ENV: 'test' }), false);
+  assert.equal(isContactEditEnabled({ NODE_ENV: 'development', PAM_FEATURE_CONTACTEDIT: 'true' }), true);
+  assert.equal(isContactEditEnabled({ NODE_ENV: 'test', PAM_FEATURE_CONTACTEDIT: 'true' }), true);
 });
 
 test('contact edit switch accepts explicit true and false environment overrides', () => {
@@ -38,7 +42,7 @@ test('ContactActions renders no actions when the switch is off', () => {
 });
 
 test('ContactActions renders both action labels when the switch is on', () => {
-  withEnvironment({ NODE_ENV: 'test', PAM_FEATURE_CONTACTEDIT: undefined }, () => {
+  withEnvironment({ NODE_ENV: 'test', PAM_FEATURE_CONTACTEDIT: 'true' }, () => {
     const element = ContactActions();
     const labels = element.props.children.map((button) => button.props.children);
     assert.deepEqual(labels, ['Add Recipient Contact', 'Edit Contact']);

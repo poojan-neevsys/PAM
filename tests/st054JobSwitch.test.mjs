@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { isJobOn, nightlyJobStates, setJobSwitch } from '../src/nightlyChain.ts';
+import { isJobOn, nightlyJobStates, setJobSwitch } from '../dist/nightlyChain.js';
 
 test('job switch persists off and on states for a nightly job', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pam-st054-'));

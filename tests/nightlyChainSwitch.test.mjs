@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isJobSwitchedOn } from '../src/nightlyChain.ts';
+import { isJobSwitchedOn } from '../dist/nightlyChain.js';
 
 test('jobs are switched on when no disabled codes are configured', () => {
   assert.equal(isJobSwitchedOn('HISTORY', {}), true);

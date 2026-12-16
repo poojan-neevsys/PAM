@@ -48,12 +48,14 @@ test('smtpMailer logs before sending and retries a failed send', async () => {
   };
   Module._load = function (request, parent, isMain) {
     if (parent?.filename === sourcePath && request === 'node:net') return fakeNet;
-    if (parent?.filename === sourcePath && request === './featureFlags') return { isTestModeOn: () => false };
+    if (parent?.filename === sourcePath && request === './featureFlags') {
+      return { isEmailTestModeOn: () => false, emailTestRecipientsRaw: () => '' };
+    }
     return originalLoad.call(this, request, parent, isMain);
   };
 
   try {
-    const loaded = new Module(sourcePath, module);
+    const loaded = new Module(sourcePath);
     loaded.filename = sourcePath;
     loaded.paths = Module._nodeModulePaths(path.dirname(sourcePath));
     loaded._compile(compiled, sourcePath);

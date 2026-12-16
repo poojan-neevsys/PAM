@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { replaceTableFromStaging } from '../src/nightlyChain.ts';
+import { replaceTableFromStaging } from '../dist/nightlyChain.js';
 
 test('replaceTableFromStaging replaces the table contents and reports the rows written', () => {
   const db = new DatabaseSync(':memory:');

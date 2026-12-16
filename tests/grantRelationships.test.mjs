@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { grantRelatedRecords } from '../src/grantRelationships.ts';
+import { grantRelatedRecords } from '../dist/grantRelationships.js';
 
 test('grantRelatedRecords returns undefined when the grant is absent', () => {
   const store = { readGrantRelationshipRows: () => undefined };

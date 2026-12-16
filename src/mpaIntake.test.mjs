@@ -5,7 +5,7 @@ import {
   ensureMpaIntakeSchema,
   readMpaIntakeSettings,
   receiveMpaEmail,
-} from './mpaIntake.ts';
+} from '../dist/mpaIntake.js';
 
 const email = {
   from: 'sender@example.org',

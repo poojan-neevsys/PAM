@@ -21,6 +21,8 @@ const stubs = {
   './RecordLinks': { ContactLink: () => null, grantDetailHref: () => '' },
   './dataFreshness': { formatStoredDate: () => '' },
   './emptyValue': { EMPTY_VALUE: '—', orEmptyDash: (value) => value || '—' },
+  './Pager': { NoItemsMessage: () => null, Pager: () => null, pageParams: () => new URLSearchParams() },
+  './gridColumns': { GRANT_GRID_OPTIONAL_COLUMNS: [], defaultGridColumnKeys: () => [] },
   'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') },
 };
 const module = { exports: {} };
@@ -36,7 +38,7 @@ const { matchesGrantKeyword, KEYWORD_PLACEHOLDER } = module.exports;
 
 const grant = {
   fain: 'ABC-123',
-  people: { GMS: ['Jane Example'] },
+  people: { GMS: ['Jane Example'], GMO: [] },
 };
 
 test('matches partial FAIN and role-name keywords without regard to case', () => {

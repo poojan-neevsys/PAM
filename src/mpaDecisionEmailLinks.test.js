@@ -20,6 +20,7 @@ function loadRoutingModule() {
   const originalRequire = loaded.require.bind(loaded);
   loaded.require = (request) => {
     if (request === 'node:sqlite') return { DatabaseSync: class DatabaseSync {} };
+    if (request === './featureFlags') return originalRequire(path.join(__dirname, '../dist/featureFlags.js'));
     if (request === './contactStore') {
       return {
         isActiveAssignment: () => true,

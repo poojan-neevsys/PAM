@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { replaceTableFromStaging } from '../src/nightlyChain.ts';
+import { replaceTableFromStaging } from '../dist/nightlyChain.js';
 
 test('full refresh preserves manually defined rows and replaces other rows', () => {
   const db = new DatabaseSync(':memory:');

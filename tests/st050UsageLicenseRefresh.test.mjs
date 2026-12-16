@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureUsageCaptureSchema, refreshUserLicenses } from '../src/usageCapture.ts';
-import { ensureUserAccountSchema } from '../src/userMetrics.ts';
+import { ensureUsageCaptureSchema, refreshUserLicenses } from '../dist/usageCapture.js';
+import { ensureUserAccountSchema } from '../dist/userMetrics.js';
 
 test('refreshUserLicenses replaces stale license rows with current account-group totals', () => {
   const dir = mkdtempSync(join(tmpdir(), 'st050-license-'));

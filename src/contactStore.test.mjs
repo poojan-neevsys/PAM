@@ -30,7 +30,7 @@ test('getContactDetail filters active assignments and retains all associations',
   assert.deepEqual(active.grantAssociations.map((a) => a.fain), ['FAIN-1', 'FAIN-2']);
 
   const all = store.getContactDetail('Contact One', 'one@example.test', 'all', '2025-02-01');
-  assert.deepEqual(all.assignments.map((a) => a.status), ['Active', 'Ended']);
+  assert.deepEqual(all.assignments.map((a) => a.status), ['Active', 'Expired']);
   assert.deepEqual(all.recipients, ['Recipient One']);
   assert.deepEqual(all.departments, ['Office A', 'Office B']);
 });

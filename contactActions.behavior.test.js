@@ -6,7 +6,7 @@ test('enabled contact action buttons invoke their supplied handlers', () => {
   const previousNodeEnv = process.env.NODE_ENV;
   const previousOverride = process.env.PAM_FEATURE_CONTACTEDIT;
   process.env.NODE_ENV = 'test';
-  delete process.env.PAM_FEATURE_CONTACTEDIT;
+  process.env.PAM_FEATURE_CONTACTEDIT = 'true';
 
   try {
     let added = 0;

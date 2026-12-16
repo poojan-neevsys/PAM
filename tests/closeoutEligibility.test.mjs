@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closeoutEligibility } from '../src/closeoutAlerts.ts';
+import { closeoutEligibility } from '../dist/closeoutAlerts.js';
 
 const completeGrant = {
   status: 'ACTIVE',

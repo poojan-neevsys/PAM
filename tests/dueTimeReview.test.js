@@ -19,8 +19,10 @@ test('calculates due times for 20 weekday, weekend, cutoff, and DST cases', () =
     ['Monday 7 PM EST', '2020-11-24T00:00:00.000Z', '2020-11-27T01:00:00.000Z'],
     ['Monday exactly 8 PM EST', '2020-11-24T01:00:00.000Z', '2020-11-28T01:00:00.000Z'],
     ['Tuesday 7 PM EST', '2020-11-25T00:00:00.000Z', '2020-11-28T01:00:00.000Z'],
-    ['Tuesday exactly 8 PM EST', '2020-11-25T01:00:00.000Z', '2020-12-02T01:00:00.000Z'],
-    ['Wednesday 7:59 PM EST', '2020-11-26T00:59:00.000Z', '2020-12-02T01:00:00.000Z'],
+    // At 8 PM: 4 business days (Wed, Thu, Fri, Mon); before 8 PM: 3 (Thu, Fri, Mon). Both are due Mon 11/30 8 PM ET.
+    // Holidays (Thanksgiving 11/26) are not skipped: open decision D-003, see mpaRouting.ts.
+    ['Tuesday exactly 8 PM EST', '2020-11-25T01:00:00.000Z', '2020-12-01T01:00:00.000Z'],
+    ['Wednesday 7:59 PM EST', '2020-11-26T00:59:00.000Z', '2020-12-01T01:00:00.000Z'],
     ['Wednesday exactly 8 PM EST', '2020-11-26T01:00:00.000Z', '2020-12-02T01:00:00.000Z'],
     ['Thursday 7:59 PM EST', '2020-11-27T00:59:00.000Z', '2020-12-02T01:00:00.000Z'],
     ['Thursday exactly 8 PM EST', '2020-11-27T01:00:00.000Z', '2020-12-03T01:00:00.000Z'],

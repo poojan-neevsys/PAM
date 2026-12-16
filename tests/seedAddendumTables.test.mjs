@@ -13,7 +13,8 @@ test('createAddendumTables creates the addendum tables', () => {
     createAddendumTables(path);
     const db = new DatabaseSync(path);
     try {
-      const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      // sqlite_sequence is SQLite's own table for AUTOINCREMENT keys, not one of the addendum tables.
+      const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
         .all()
         .map((row) => row.name)
         .sort();

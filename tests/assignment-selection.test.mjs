@@ -12,7 +12,9 @@ async function loadSelectionScript() {
 }
 
 test('assignment selection shows the selected count and synchronizes select-all state', async () => {
-  const rows = [{ checked: false }, { checked: false }];
+  // Each row checkbox records its listeners like the select-all box, so the test can fire its change event.
+  const checkbox = () => ({ checked: false, listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } });
+  const rows = [checkbox(), checkbox()];
   const all = { checked: false, indeterminate: false, listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
   const link = { textContent: '' };
   const document = {

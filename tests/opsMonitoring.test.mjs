@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { errorText, logEvent } from '../src/opsMonitoring.ts';
+import { errorText, logEvent } from '../dist/opsMonitoring.js';
 
 test('logEvent writes a structured JSON line to the level-appropriate stream', () => {
   const originalWrite = process.stdout.write;

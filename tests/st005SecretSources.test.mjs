@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createUpstreamGrantSource } from '../src/upstreamGrantSource.ts';
-import { smtpMailer } from '../src/mailer.ts';
+import { createUpstreamGrantSource } from '../dist/upstreamGrantSource.js';
+import { smtpMailer } from '../dist/mailer.js';
 
 test('Upstream OAuth credentials are read from the environment and the access token is reused', async () => {
   const originalFetch = globalThis.fetch;

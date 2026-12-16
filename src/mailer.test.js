@@ -55,6 +55,7 @@ mailerModule.paths = Module._nodeModulePaths(path.dirname(sourcePath));
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === 'node:net') return mockNet;
+  if (request === './featureFlags') return originalLoad.call(this, path.join(__dirname, '../dist/featureFlags.js'), parent, isMain);
   return originalLoad.call(this, request, parent, isMain);
 };
 try {
@@ -73,7 +74,23 @@ const mail = {
   text: 'Message',
 };
 
-test('smtpMailer includes the shared mailbox as an envelope recipient without exposing it in headers', async () => {
+// Real recipients (and the shared-mailbox BCC) are only used in production with email test mode off (ST-008, ST-060).
+function useProductionMailSettings(t) {
+  const names = ['PAM_DEPLOYMENT_ENVIRONMENT', 'PAM_TEST_MODE', 'PAM_EMAIL_TEST_MODE', 'PAM_SMTP_USER', 'PAM_SMTP_PASSWORD'];
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  t.after(() => {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  for (const name of names) delete process.env[name];
+  process.env.PAM_DEPLOYMENT_ENVIRONMENT = 'production';
+  process.env.PAM_EMAIL_TEST_MODE = 'false';
+}
+
+test('smtpMailer includes the shared mailbox as an envelope recipient without exposing it in headers', async (t) => {
+  useProductionMailSettings(t);
   process.env.PAM_SMTP_HOST = 'relay.example.com';
   process.env.PAM_EMAIL_BCC = 'shared@example.com';
   activeSocket = undefined;

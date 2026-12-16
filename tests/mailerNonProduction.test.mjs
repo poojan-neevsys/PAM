@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { test } from 'node:test';
-import { smtpMailer } from '../src/mailer.ts';
+import { smtpMailer } from '../dist/mailer.js';
 
 const envKeys = ['NODE_ENV', 'PAM_SMTP_HOST', 'PAM_SMTP_PORT', 'PAM_EMAIL_BCC', 'PAM_EMAIL_ADMINS', 'PAM_SMTP_USER', 'PAM_SMTP_PASSWORD'];
 
@@ -76,6 +76,12 @@ test('non-production mail sends only to the configured test addresses', async (t
     ['RCPT TO:<qa-one@example.test>\r\n', 'RCPT TO:<qa-two@example.test>\r\n'],
   );
   assert.match(smtpWrites, /To: qa-one@example\.test, qa-two@example\.test/);
-  assert.doesNotMatch(smtpWrites, /real-recipient@example\.gov|another-real-recipient@example\.test|hidden-real-recipient@example\.test|shared@example\.test/);
-  assert.doesNotMatch(smtpWrites, /Cc:/);
+  // Envelope and headers never carry the real recipients, and the shared mailbox is only the sender (ST-058), never a recipient.
+  const envelopeAndHeaders = smtpWrites.split('\r\n\r\n')[0];
+  assert.doesNotMatch(envelopeAndHeaders, /real-recipient@example\.gov|another-real-recipient@example\.test|hidden-real-recipient@example\.test/);
+  assert.doesNotMatch(envelopeAndHeaders, /RCPT TO:<shared@example\.test>/);
+  assert.match(envelopeAndHeaders, /MAIL FROM:<shared@example\.test>/);
+  assert.doesNotMatch(envelopeAndHeaders, /^Cc:/m);
+  // ST-060: the intended recipients are listed only in the body, for the test reviewer.
+  assert.match(smtpWrites, /TEST MODE: this email was sent to test recipients only\.\r\nIntended To: real-recipient@example\.gov\r\n/);
 });

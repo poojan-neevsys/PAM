@@ -1,22 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Module } from 'node:module';
-import path from 'node:path';
-import { buildSync } from 'esbuild';
-
-const filename = path.resolve(process.cwd(), 'src/carryoverAlerts.ts');
-const output = buildSync({
-  entryPoints: [filename],
-  bundle: true,
-  platform: 'node',
-  format: 'cjs',
-  write: false,
-}).outputFiles[0].text;
-const loaded = new Module(filename);
-loaded.filename = filename;
-loaded.paths = Module._nodeModulePaths(path.dirname(filename));
-loaded._compile(output, filename);
-const { daysUntil, carryoverTotals, carryoverTile } = loaded.exports;
+// The built module (npm run build): esbuild is not a dependency of this project, and the path does not depend on the cwd.
+import { daysUntil, carryoverTotals, carryoverTile } from '../dist/carryoverAlerts.js';
 
 test('daysUntil calculates whole UTC days and returns null for missing dates', () => {
   assert.equal(daysUntil('2024-02-29', '2024-02-28'), 1);

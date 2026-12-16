@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { recordSignInEvent } from '../src/signIn.ts';
-import { recordUserActivity } from '../src/userActivity.ts';
+import { recordSignInEvent } from '../dist/signIn.js';
+import { recordUserActivity } from '../dist/userActivity.js';
 
 function withTempDb(run) {
   const dir = mkdtempSync(join(tmpdir(), 'pam-st011-'));

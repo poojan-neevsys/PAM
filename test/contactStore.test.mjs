@@ -26,7 +26,8 @@ test('validateRecipientContact reports missing required fields and invalid email
     email: 'not-an-email',
   });
 
-  assert.equal(errors.name, 'Enter the full name.');
-  assert.equal(errors.organization, 'Enter the organization (recipient name or UEI).');
-  assert.equal(errors.email, 'Enter a valid email address.');
+  // ST-037 (VAL-15, VAL-16, VAL-17) messages.
+  assert.equal(errors.name, 'A value is required');
+  assert.equal(errors.organization, 'A value is required');
+  assert.equal(errors.email, 'Email must be a valid email address');
 });

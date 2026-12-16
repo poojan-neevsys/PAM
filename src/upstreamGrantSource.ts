@@ -176,7 +176,8 @@ function makeAccessTokenGetter(config: UpstreamTokenConfig): () => Promise<strin
 
 // Reads PAM_UPSTREAM_INGEST_URL and returns the Upstream source, or null when no endpoint is configured.
 // Throws when the configured value is not an absolute http(s) URL, so a misconfiguration is not skipped silently.
-// The ingest request does not use the OAuth client of the table feed (AB#ST-056 covers the table reads only).
+// AB#ST-005, criterion 2 (NFR-SEC-05): when an endpoint is configured, the OAuth settings and client secret are required too
+// (fail closed), and each ingest request carries the bearer token, which is reused until it is about to expire.
 export function createUpstreamGrantSource(
   env: Record<string, string | undefined> = process.env
 ): UpstreamGrantSource | null {
@@ -184,6 +185,7 @@ export function createUpstreamGrantSource(
   if (configured === '') return null;
   const endpoint = parseConfiguredUrl(configured, ['http:', 'https:']);
   if (!endpoint) throw new Error('Upstream ingest URL is not configured.');
+  const accessToken = makeAccessTokenGetter(readTokenConfig(env));
 
   return {
     async findGrantByDocumentNumber(documentNumber: string): Promise<UpstreamGrant | null> {
@@ -192,6 +194,7 @@ export function createUpstreamGrantSource(
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          Authorization: `Bearer ${await accessToken()}`,
         },
         body: JSON.stringify({ documentNumber }),
         redirect: 'error',

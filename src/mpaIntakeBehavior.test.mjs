@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureMpaIntakeSchema, receiveMpaEmail } from './mpaIntake.ts';
+import { ensureMpaIntakeSchema, receiveMpaEmail } from '../dist/mpaIntake.js';
 
 const settings = {
   processing: true,

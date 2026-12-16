@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { createUser, savedAccessFor, setUserGroups } from '../src/userAdmin.ts';
+import { createUser, savedAccessFor, setUserGroups } from '../dist/userAdmin.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'pam-saved-access-'));
 const dbPath = join(directory, 'pam.db');

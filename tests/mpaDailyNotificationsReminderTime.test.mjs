@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextReminderInstant, readReminderTime } from '../src/mpaDailyNotifications.ts';
+import { nextReminderInstant, readReminderTime } from '../dist/mpaDailyNotifications.js';
 
 test('the daily reminder time is fixed at 8:00 ET', () => {
   assert.deepEqual(readReminderTime({}), { hour: 8, minute: 0 });
