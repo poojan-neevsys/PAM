@@ -130,7 +130,9 @@ export interface ContactsByGrantProps {
 const RAIL_LAYOUT_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-start' } as const;
 const RAIL_MAIN_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
 
-// AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Grants Status is the grant's status field).
+// AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Status is the grant's status field).
+// AB#ST-018, AC2 (FR-UI-06, 07-grants.md): the Filters in the spec's order. Row 1: PORTFOLIO, REGION, GRANT PROGRAM,
+// PROGRAM OFFICE, RECIPIENT, GMM/MGM, STATUS. Row 2: PROJECT END DATE, GMS, GMO, PO, PAO, NOTE TAG, TASK STATUS, ALERT.
 const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
   { name: 'portfolio', label: 'Portfolio' },
   { name: 'region', label: 'Region' },
@@ -139,15 +141,15 @@ const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
   // AB#ST-010, AC5 (FR-GRT-03): Recipient and GMM/MGM filters.
   { name: 'recipient', label: 'Recipient' },
   { name: 'gsModule', label: 'GMM/MGM' },
+  { name: 'status', label: 'Status' },
+  // AB#ST-010, AC5 (FR-GRT-03): Project End Date and Alert filters.
+  { name: 'projectEnd', label: 'Project End Date' },
   { name: 'gms', label: 'GMS' },
   { name: 'gmo', label: 'GMO' },
   { name: 'po', label: 'PO' },
   { name: 'pao', label: 'PAO' },
-  { name: 'ao', label: 'AO' },
-  { name: 'pipd', label: 'PI/PD' },
-  { name: 'status', label: 'Grants Status' },
-  // AB#ST-010, AC5 (FR-GRT-03): Project End Date and Alert filters.
-  { name: 'projectEnd', label: 'Project End Date' },
+  { name: 'noteTag', label: 'Note Tag' },
+  { name: 'taskStatus', label: 'Task Status' },
   { name: 'alert', label: 'Alert' },
 ];
 
@@ -306,6 +308,8 @@ export function GrantsGrid({
       <caption>{caption}</caption>
       <thead>
         <tr>
+          {/* AB#ST-018, AC1-AC2 (07-grants.md): the grid starts with a selection checkbox column, then FAIN. */}
+          <th scope="col"><input type="checkbox" aria-label="Select all grants" /></th>
           <th scope="col">FAIN</th>
           {shown.map((c) => (
             <th scope="col" key={c.key}>{c.label}</th>
@@ -315,6 +319,7 @@ export function GrantsGrid({
       <tbody>
         {grants.map((g) => (
           <tr key={g.id} aria-selected={selectedId === g.id} data-open-panel="true">
+            <td><input type="checkbox" aria-label={`Select grant ${g.fain}`} /></td>
             {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
             <th scope="row">
               <a href={grantDetailHref(g.id)}>{g.fain}</a>
@@ -549,7 +554,9 @@ export function GrantFilterForm({
             key={f.name}
             name={f.name}
             label={f.label}
-            selected={filterValues(filters[f.name])}
+            // AB#ST-018, AC1 (07-grants.md): with no Status chosen (status not in the query) the grid applies the default
+            // statuses, so the STATUS control shows them too. An explicitly empty Status (an empty list) shows nothing.
+            selected={f.name === 'status' && filters.status === undefined ? [...GRANT_STATUS_DEFAULTS] : filterValues(filters[f.name])}
             options={options[f.name] ?? []}
           />
         ))}

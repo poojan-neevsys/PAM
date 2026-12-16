@@ -545,6 +545,9 @@ export interface GrantFilters {
   gmo?: FilterValue;
   po?: FilterValue;
   pao?: FilterValue;
+  // AB#ST-018, AC2 (FR-UI-06, 07-grants.md): NOTE TAG and TASK STATUS filters of the Grants page (the Filters form shows them).
+  noteTag?: FilterValue;
+  taskStatus?: FilterValue;
   ao?: FilterValue;
   pipd?: FilterValue;
   // AB#ST-012, FR-GRID-02: Recipients filters (the grant's recipient State/Territory and Business Type).
