@@ -996,8 +996,15 @@ export function ContactsByGrant({
   return (
     <main>
       {paymentAlertsNode}
-      {!detail && metricTiles !== undefined && renderers.metricTiles ? renderers.metricTiles(metricTiles) : null}
       <h1>{detail && selected ? selected.fain : 'Grants'}</h1>
+      {/* AB#ST-017, criterion 1 (FR-UI-06): order of the Grants page is the five metric tiles, the Grant Obligation Period Breakdown
+          card, then the All Grants card. */}
+      {!detail && metricTiles !== undefined && renderers.metricTiles ? (
+        <>
+          <p>The metrics below are based on active grants. Hover over the data visualizations to view tooltips containing labels and their associated values.</p>
+          {renderers.metricTiles(metricTiles)}
+        </>
+      ) : null}
       {/* AB#ST-009, criteria 1-4 (FR-GRT-02): the stacked bar of active grants by obligation period; a segment filters the grid. */}
       {!detail && obligationCounts !== undefined && renderers.obligationChart
         ? renderers.obligationChart({
@@ -1006,6 +1013,7 @@ export function ContactsByGrant({
             hrefFor: (key) => `/grants${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`,
           })
         : null}
+      {/* AB#ST-017, criterion 1 (FR-UI-06): the All Grants card follows the obligation period card. */}
       {/* AB#ST-012, criteria 1-2 (00-shared.md Side panel): with the Assignments panel open, the list and the panel sit side by side. */}
       {(() => {
         const listBlock = (
@@ -1048,8 +1056,15 @@ export function ContactsByGrant({
             />
           </>
         );
-        if (detail || !selected) return listBlock;
-        return (
+        // AB#ST-017, criterion 1: on the Grants page the list is the "All Grants" card (not on Grant Detail).
+        const allGrantsCard = (body: ReactNode) => detail ? body : (
+          <section aria-labelledby="all-grants-title" id="all-grants">
+            <h2 id="all-grants-title">All Grants</h2>
+            {body}
+          </section>
+        );
+        if (detail || !selected) return allGrantsCard(listBlock);
+        return allGrantsCard(
           <div className="side-split">
             <div className="side-split-main">{listBlock}</div>
             <AssignmentsPanel
