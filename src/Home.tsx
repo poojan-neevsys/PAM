@@ -14,6 +14,7 @@ import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { LOAD_MORE_STEP, LoadMore, clampLoadMoreShown, pageRangeLabel } from './Pager';
 import { readQuickLinks } from './quickLinks';
+import { SF425_REPORT_TILES } from './alertCatalogue';
 import type { MyPamActivityRow } from './userActivity';
 
 export type HomeSortKey =
@@ -86,11 +87,13 @@ export const QUICK_LINKS = readQuickLinks();
 // alert of the listed type. The optional cards are shown only when the user has an alerted grant in them.
 // Assumption: the alert names of Assignments and Carryover & Closeout are not in the repository; the names here are assumed.
 // AB#ST-037, criterion 1 (BR-MET-03): the Drawdown and SF-425 cards state the level they count at (grant).
-// AB#ST-013, AC2 (01-home-dashboard.md): the Drawdowns, Amendments (PAA) and SF-425s cards, in this order.
+// AB#ST-014, AC1 (01-home-dashboard.md): the Drawdowns, Amendments (PAA) and SF-425s cards, in this order, with the spec's
+// alert lists. The SF-425 items are the four SF-425 catalogue alerts; each is shown under its report tile name
+// (Submissions Overdue, Submissions Overdue 14+ Days, Approvals Overdue, Approvals Overdue 14+ Days).
 export const METRIC_CARDS: { title: string; icon: string; items: string[]; optional?: boolean; level?: CountLevel }[] = [
-  { title: 'Drawdowns', icon: '$', items: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days'], level: 'grant' },
+  { title: 'Drawdowns', icon: '$', items: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days', 'Full Drawdown 120 Days'], level: 'grant' },
   { title: 'Amendments (PAA)', icon: '✎', items:['PAA Active 45+ Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'NCC 30 Days Until Close'] },
-  { title: 'SF-425s', icon: '§', items: ['SF-425 Delinquent'], level: 'grant' },
+  { title: 'SF-425s', icon: '§', items: SF425_REPORT_TILES.map((t) => t.alert), level: 'grant' },
   { title: 'UEIs', icon: '#', items: ['UEI Exp 120 Days', 'UEI Expired'] },
   { title: 'Assignments', icon: '⚑', items: ['No GMS', 'No GMO'], optional: true },
   { title: 'Carryover & Closeout', icon: '↻', items: ['Closeout Ready'], optional: true },
@@ -103,6 +106,9 @@ const PAYMENT_REQUEST_CARD: { title: string; icon: string; items: readonly strin
   icon: '✓',
   items: [PMT_REQ_TAGS.needsRouting, PMT_REQ_TAGS.overdue, PMT_REQ_TAGS.dueSoon, PMT_REQ_TAGS.pending],
 };
+
+// AB#ST-014, AC1: the text shown for an alert card item. SF-425 alerts show their report tile name; other items show as they are.
+const cardItemLabel = (item: string): string => SF425_REPORT_TILES.find((t) => t.alert === item)?.tile ?? item;
 
 // AB#ST-004, criteria 1-3: one rendered alert card (its family, counts and sub-count labels).
 interface AlertCardView {
@@ -472,21 +478,7 @@ export function HomePage({
               ))}
             </ul>
           </section>
-          {/* AB#ST-007, criterion 1 (FR-HOME-07): My PAM Activity, newest first; each line links to its record. */}
-          <section className="card" aria-labelledby="act-h">
-            <h2 id="act-h">My PAM Activity</h2>
-            {myActivity.length === 0 ? (
-              <p>No recent activity.</p>
-            ) : (
-              <ul>
-                {myActivity.map((a, i) => (
-                  <li key={`${a.href}-${i}`}>
-                    <a href={a.href}>{a.action}: {a.detail}</a> <span>{a.at}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          {/* AB#ST-014, AC1 (01-home-dashboard.md): the alert summary cards come directly after Quick Links. */}
           {alertCards.map((c) => (
             <section className="card" key={c.title} aria-label={c.title}>
               <h2>
@@ -509,7 +501,7 @@ export function HomePage({
                   return (
                     <li key={i}>
                       {/* AB#ST-004, criterion 3: a sub-count opens My Assigned Grants filtered to its alert. */}
-                      <a href={alertHref(i)}>{i}: <strong>{n}</strong></a>
+                      <a href={alertHref(i)}>{cardItemLabel(i)}: <strong>{n}</strong></a>
                       <br /><span className="appian-check">{check.text}</span>
                       {/* AB#ST-005, criteria 1-3: trend figure when the earlier count is known. */}
                       {earlierCounts && earlierCounts[i] !== undefined && (
@@ -521,6 +513,21 @@ export function HomePage({
               </ul>
             </section>
           ))}
+          {/* AB#ST-007, criterion 1 (FR-HOME-07): My PAM Activity, newest first; each line links to its record. It sits below the alert cards. */}
+          <section className="card" aria-labelledby="act-h">
+            <h2 id="act-h">My PAM Activity</h2>
+            {myActivity.length === 0 ? (
+              <p>No recent activity.</p>
+            ) : (
+              <ul>
+                {myActivity.map((a, i) => (
+                  <li key={`${a.href}-${i}`}>
+                    <a href={a.href}>{a.action}: {a.detail}</a> <span>{a.at}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </aside>
       </div>
     </main>
