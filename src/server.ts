@@ -3911,7 +3911,9 @@ export function createServer(
         // AB#ST-009, criterion 1: the history rows record the signed-in user.
         const errors = store.updateGrantorAssignments(grant.id, edits.map(({ action: _a, ...rest }) => rest), currentUser(req)?.name ?? '');
         if (errors) return show(errors, false, 400, redisplay);
-        // ST-016 AC1: with the writeback switch on, retry a failing upstream call, log it, and do not report success.
+        // AB#ST-059, criteria 1-2 (TR-INT-05): with the switch off (PAM_FEATURE_UPSTREAMWRITEBACK unset or false) the assignment is saved
+        // to the PAM database only and no upstream call is made. ST-016 AC1: with the switch on, retry a failing upstream call, log it,
+        // and do not report success.
         if (isUpstreamWritebackEnabled()) {
           const ok = await writebackWithRetry(
             upstream,
