@@ -8,6 +8,7 @@ import { ExternalLink, FainLink, ValueLink, grantDetailHref, grantProgramHref, p
 import { MetricTrendLine } from './MetricTrend';
 import { trendDaysFor } from './metricTrends';
 import { countLevelLabel } from './grantMetricTiles';
+import { appianVariance } from './alertVariance';
 import type { CountLevel } from './grantMetricTiles';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
@@ -65,6 +66,9 @@ export interface HomeProps {
   grantProgress?: GrantProgressCounts;
   // AB#ST-007, criterion 1 (FR-HOME-07): the user's own recent PAM actions, newest first, each with a link to its record.
   myActivity?: MyPamActivityRow[];
+  // AB#ST-064, criterion 1 (UAT-03): the same day's Appian Test count per alert item (keyed by item label). When an item has
+  // no count, its tile says no Appian Test count is loaded.
+  appianCounts?: Record<string, number>;
 }
 
 // AB#ST-003, criterion 1: the four Grant Progress tiles in their 2x2 order.
@@ -198,7 +202,7 @@ export function HomePage({
   // AB#ST-005, AC1: My Assigned Grants is sorted by FAIN by default.
   sort = 'fain', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
   showPaymentRequests = true, grantProgress = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 },
-  myActivity = [], grantTotal, paymentRequestRows,
+  myActivity = [], grantTotal, paymentRequestRows, appianCounts,
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#ST-005, AC4: a UEI tile reads pam.metrics.trendDays.uei (80 days by default); every other tile uses 30 days.
   const tileTrendDays = (item: string): number => trendDaysFor(/\bUEI\b/i.test(item) ? 'uei' : 'default');
@@ -492,10 +496,13 @@ export function HomePage({
               <ul>
                 {c.items.map((i) => {
                   const n = c.countOf(i);
+                  // AB#ST-064, criterion 1 (UAT-03): the count against the same day's Appian Test count, with any difference explained.
+                  const check = appianVariance(n, appianCounts?.[i]);
                   return (
                     <li key={i}>
                       {/* AB#ST-004, criterion 3: a sub-count opens My Assigned Grants filtered to its alert. */}
                       <a href={alertHref(i)}>{i}: <strong>{n}</strong></a>
+                      <br /><span className="appian-check">{check.text}</span>
                       {/* AB#ST-005, criteria 1-3: trend figure when the earlier count is known. */}
                       {earlierCounts && earlierCounts[i] !== undefined && (
                         <MetricTrendLine today={n} earlier={earlierCounts[i]} days={tileTrendDays(i)} />
