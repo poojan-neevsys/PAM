@@ -255,6 +255,13 @@ export function scheduledInstants(steps: readonly NightlyChainStep[], chainStart
   });
 }
 
+// AB#ST-051, criterion 1 (TR-JOB-04): the instant of an "HH:MM" Eastern wall-clock time on the Eastern calendar day of `now`.
+export function easternInstantOnDay(now: Date, scheduledAt: string): Date {
+  const [hours, minutes] = scheduledAt.split(':').map(Number);
+  const dayStart = Math.floor(easternWallClock(now) / DAY_MS) * DAY_MS;
+  return easternWallToInstant(dayStart + hours * HOUR_MS + minutes * MINUTE_MS);
+}
+
 // Waits until the given instant. Returns at once when the instant has passed.
 export function sleepUntil(dueAt: Date): Promise<void> {
   const delay = dueAt.getTime() - Date.now();
