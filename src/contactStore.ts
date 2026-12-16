@@ -420,6 +420,41 @@ export interface PaymentRequestWorkflow {
   payeeAccountNumber: string;
 }
 
+// AB#ST-029, criterion 1 (FR-MPA-03, FR-HOME-02): one payment request as PAM_WF_PAYMENT_REQUEST holds it. The queue, Home,
+// Payment Request Detail and the decision all read this table (payment_request is no longer read).
+interface PaymentWorkflowRow {
+  id: number;
+  requestNumber: string;
+  status: string;
+  // Recorded decision: the status of a decided request, '' otherwise.
+  decision: string;
+  decisionBy: string;
+  decisionOn: string;
+  // ROUTED_DOCUMENT_NUMBER: the document number the request was routed for ('' when none).
+  documentNumber: string;
+  receivedAt: string;
+  dueAt: string;
+  // ASSIGNED_EMAILS: the owners the request was routed to.
+  ownerEmails: string[];
+}
+
+// One grant a document number belongs to, with the grant values the queue and the Detail page show.
+interface PaymentGrantRef {
+  grantId: number;
+  fain: string;
+  recipient: string;
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  gsModule: string;
+}
+
+// Trimmed, non-empty values without repeats, in their first-seen order.
+function uniqueText(values: readonly string[]): string[] {
+  return [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))];
+}
+
 // AB#ST-012, FR-GRID-02: a filter takes one text value, or the list of values selected in its multi-select.
 export type FilterValue = string | string[];
 
@@ -1154,6 +1189,8 @@ export class ContactStore {
           grant.grantProgram
         )
       : [];
+    const requests = this.paymentRequestRowsForGrant(grantId);
+    const refs = requests.map((r) => r.requestNumber);
     return {
       grant: { ...grant, id: Number(grant.id) },
       pmsSummary: rows(
@@ -1200,27 +1237,40 @@ export class ContactStore {
         'SELECT alert_type AS alertType, document_number AS documentNumber FROM grant_alert WHERE grant_id = ? AND active = 1 ORDER BY id',
         grantId
       ),
-      paymentRequests: rows(
-        'SELECT id, request_number AS requestNumber, alert, decision FROM payment_request WHERE grant_id = ? ORDER BY id',
-        grantId
-      ),
-      paymentRequestEmails: rows(
-        `SELECT e.id, e.payment_request_ref AS paymentRequestRef, e.subject, e.sent_at AS sentAt
-           FROM pam_email_sent e
-          WHERE e.payment_request_ref IN (SELECT p.request_number FROM payment_request p WHERE p.grant_id = ?)
-          ORDER BY e.id`,
-        grantId
-      ),
-      paymentRequestHistory: rows(
-        `SELECT h.record_id AS recordId, h.event_type AS eventType, h.created_at AS createdAt
-           FROM event_log h
-          WHERE h.record_type = 'paymentRequest'
-            AND h.record_id IN (SELECT p.request_number FROM payment_request p WHERE p.grant_id = ?)
-          ORDER BY h.id`,
-        grantId
-      ),
+      // AB#ST-041 / FR-MPA-04: payment requests come from PAM_WF_PAYMENT_REQUEST (not the legacy payment_request table).
+      paymentRequests: requests.map((r) => ({
+        id: r.id,
+        requestNumber: r.requestNumber,
+        alert: paymentRequestAlertTags({ status: r.status, decision: r.decision, dueAt: r.dueAt }, new Date()).join(', '),
+        decision: r.decision,
+      })),
+      paymentRequestEmails: refs.length === 0
+        ? []
+        : rows<GrantRelationshipRows['paymentRequestEmails'][number]>(
+            `SELECT e.id, e.payment_request_ref AS paymentRequestRef, e.subject, e.sent_at AS sentAt
+               FROM pam_email_sent e
+              WHERE e.payment_request_ref IN (${refs.map(() => '?').join(', ')})
+              ORDER BY e.id`,
+            ...refs
+          ),
+      paymentRequestHistory: refs.length === 0
+        ? []
+        : rows<GrantRelationshipRows['paymentRequestHistory'][number]>(
+            `SELECT h.record_id AS recordId, h.event_type AS eventType, h.created_at AS createdAt
+               FROM event_log h
+              WHERE h.record_type = 'paymentRequest'
+                AND h.record_id IN (${refs.map(() => '?').join(', ')})
+              ORDER BY h.id`,
+            ...refs
+          ),
       paymentReviewInboxEmails: inbox.map((r) => String(r.email)),
     };
+  }
+
+  // AB#ST-029, criterion 1 / AB#ST-041 (TR-DAT-03): the payment requests of one grant, read from PAM_WF_PAYMENT_REQUEST. A request
+  // belongs to the grant when its routed document number is one of the grant's document numbers (grantsForDocument).
+  private paymentRequestRowsForGrant(grantId: number): PaymentWorkflowRow[] {
+    return this.paymentRequestWorkflowRows().filter((r) => this.grantsForDocument(r.documentNumber).some((g) => g.grantId === grantId));
   }
 
   // AB#ST-015, criterion 1 (NFR-PRF-02): indexes for the volumes in the requirement. Only indexes are added; no rows change.
@@ -2006,13 +2056,6 @@ export class ContactStore {
     return null;
   }
 
-  // AB#ST-029, criterion 1 (PERM-26): the owner emails of a payment request, lower-cased (ASSIGNED_EMAILS of its MPA
-  // workflow record). Empty when the request has no owner yet.
-  private paymentRequestOwnerEmails(requestRef: string): Set<string> {
-    const wf = this.getPaymentRequestWorkflow(requestRef);
-    return new Set((wf?.ownerEmails ?? []).map((e) => e.trim().toLowerCase()));
-  }
-
   // Home dashboard: undecided payment requests whose owner email is the signed-in user's, most recently received first
   // (the Home panel sorts them oldest first).
   // AB#ST-029, criterion 1 (PERM-26): scoped by the request's owner email, not by the grant's assignments.
@@ -2020,28 +2063,25 @@ export class ContactStore {
   listAssignedPaymentRequests(userEmail: string, now: Date = new Date()): PaymentRequestRow[] {
     const email = userEmail.trim().toLowerCase();
     if (email === '') return [];
-    const rows = (this.db
-      .prepare(
-        `SELECT p.id AS id, p.request_number AS requestNumber, p.alert AS alert, p.decision AS decision, g.fain AS fain, g.recipient AS recipient,
-                p.received_date AS receivedDate, p.due_date AS dueDate
-         FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
-         ORDER BY p.received_date DESC, p.id DESC`
-      )
-      .all() as unknown as (PaymentRequestRow & { decision: string })[])
-      .filter((r) => this.paymentRequestOwnerEmails(r.requestNumber).has(email))
+    // AB#ST-029, criterion 1: read from PAM_WF_PAYMENT_REQUEST; the owners are its ASSIGNED_EMAILS.
+    return this.paymentRequestWorkflowRows()
+      .filter((r) => r.ownerEmails.some((o) => o.toLowerCase() === email))
       // AB#ST-002, criterion 1 (BR-MPA-05): decided requests (recorded decision or decided status) are left out.
-      .filter((r) => !isDecidedRequest({ status: this.getPaymentRequestWorkflow(r.requestNumber)?.status ?? '', decision: r.decision ?? '' }));
-    // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on Home.
-    return rows.map((r) => ({
-      id: r.id,
-      requestNumber: r.requestNumber,
-      alert: r.alert,
-      fain: r.fain,
-      recipient: r.recipient,
-      receivedDate: r.receivedDate,
-      dueDate: r.dueDate,
-      alertTags: this.paymentRequestAlertTagsFor(r.requestNumber, r.decision, r.dueDate, now),
-    }));
+      .filter((r) => !isDecidedRequest({ status: r.status, decision: r.decision }))
+      .map((r) => {
+        const q = this.paymentQueueRowFor(r, now);
+        // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on Home.
+        return {
+          id: q.id,
+          requestNumber: q.requestNumber,
+          alert: q.alert,
+          fain: q.fain,
+          recipient: q.recipient,
+          receivedDate: q.receivedDate,
+          dueDate: q.dueDate,
+          alertTags: q.alertTags ?? [],
+        };
+      });
   }
 
   // AB#ST-025 / BR-MPA-70: alert tags of one payment request. The status and due time come from the MPA workflow
@@ -2118,104 +2158,150 @@ export class ContactStore {
     }));
   }
 
-  // The queue's grant scope: limited to grants assigned to the email when one is given (undefined: every grant).
-  private queueScope(email: string | undefined): { sql: string; params: unknown[] } {
-    return email === undefined
-      ? { sql: '', params: [] }
-      : { sql: 'EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)', params: [email] };
+  // AB#ST-029, criterion 1: the grant assignment of an email on one grant (the queue and Detail scope).
+  private grantAssignedTo(grantId: number, email: string): boolean {
+    return !!this.db
+      .prepare('SELECT 1 AS x FROM grant_assignment a WHERE a.grant_id = ? AND LOWER(TRIM(a.email)) = ? LIMIT 1')
+      .get(grantId, email);
+  }
+
+  // AB#ST-029, criterion 2 (PERM): a request is in a user's queue when the user is one of its owners or is assigned to one of
+  // its grants. Each request is checked on its own, so a row outside the user's scope is never returned.
+  private inQueueScope(r: PaymentWorkflowRow, email: string): boolean {
+    if (r.ownerEmails.some((o) => o.toLowerCase() === email)) return true;
+    return this.grantsForDocument(r.documentNumber).some((g) => this.grantAssignedTo(g.grantId, email));
+  }
+
+  // The requests of the queue: every request when no email is given, otherwise the requests in that user's scope.
+  private paymentRequestsInScope(email: string | undefined): PaymentWorkflowRow[] {
+    const rows = this.paymentRequestWorkflowRows();
+    return email === undefined ? rows : rows.filter((r) => this.inQueueScope(r, email));
   }
 
   // Number of distinct Request IDs in the queue scope.
   private paymentRequestQueueTotal(email: string | undefined): number {
-    const scope = this.queueScope(email);
-    const where = scope.sql === '' ? '' : `WHERE ${scope.sql}`;
-    const row = this.db
-      .prepare(`SELECT COUNT(DISTINCT p.request_number) AS n FROM payment_request p JOIN grant_record g ON g.id = p.grant_id ${where}`)
-      .get(...scope.params) as unknown as { n: number } | undefined;
-    return Number(row?.n ?? 0);
+    return this.paymentRequestsInScope(email).length;
   }
 
   // Queue rows; limited to grants assigned to the email when one is given (undefined: every grant). With a page, the rows of
   // only that page's Request IDs are read, in page order.
   private paymentRequestQueueRows(email: string | undefined, now: Date, page?: GridPage): PaymentQueueRow[] {
-    const scope = this.queueScope(email);
-    const from = 'FROM payment_request p JOIN grant_record g ON g.id = p.grant_id';
-    // AB#ST-039, criterion 1: the page is chosen by Request ID in SQL (LIMIT and OFFSET, most recently received first).
-    let pageNumbers: string[] | undefined;
+    // AB#ST-039, criterion 1: a page is cut from the scoped requests, most recently received first.
+    let rows = this.paymentRequestsInScope(email);
     if (page !== undefined) {
       const p = normalizePage(page);
-      const where = scope.sql === '' ? '' : `WHERE ${scope.sql}`;
-      pageNumbers = (this.db
-        .prepare(`SELECT p.request_number AS requestNumber ${from} ${where} GROUP BY p.request_number ORDER BY MAX(p.received_date) DESC, MAX(p.id) DESC LIMIT ? OFFSET ?`)
-        .all(...scope.params, p.limit, p.offset) as unknown as { requestNumber: string }[]).map((r) => String(r.requestNumber));
-      if (pageNumbers.length === 0) return [];
+      rows = rows.slice(p.offset, p.offset + p.limit);
     }
-    const conditions: string[] = [];
-    const params: unknown[] = [...scope.params];
-    if (scope.sql !== '') conditions.push(scope.sql);
-    if (pageNumbers !== undefined) {
-      conditions.push(`p.request_number IN (${pageNumbers.map(() => '?').join(', ')})`);
-      params.push(...pageNumbers);
-    }
-    const where = conditions.length === 0 ? '' : `WHERE ${conditions.join(' AND ')}`;
-    const rows = this.db
-      .prepare(
-        `SELECT p.id AS id, p.request_number AS requestNumber, p.alert AS alert, p.decision AS decision,
-                p.decision_by AS decisionBy, p.decision_on AS decisionOn, g.id AS grantId, g.fain AS fain,
-                g.recipient AS recipient, g.portfolio AS portfolio, g.region AS region,
-                g.grant_program AS grantProgram, g.program_office AS programOffice, g.gs_module AS gsModule,
-                p.received_date AS receivedDate, p.due_date AS dueDate
-         ${from}
-         ${where}
-         ORDER BY p.received_date DESC, p.id DESC`
-      )
-      .all(...params) as unknown as (Omit<PaymentQueueRow, 'gms' | 'gmo' | 'owners' | 'alertTags'> & { grantId: number })[];
+    return rows.map((r) => this.paymentQueueRowFor(r, now));
+  }
+
+  // AB#ST-029, criteria 1-2 (FR-MPA-03, FR-MPA-04): one Payment Requests Queue row of a request. Its FAIN, recipient and grant
+  // values come from the grants of its routed document number; its owners are the routed owners (ASSIGNED_EMAILS), or the GMS
+  // and GMO names of its grants when no owner is stored. Decision values and alert tags come from the same table.
+  private paymentQueueRowFor(r: PaymentWorkflowRow, now: Date): PaymentQueueRow {
+    const grants = this.grantsForDocument(r.documentNumber);
     const namesStmt = this.db.prepare(
       "SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE ? ORDER BY name"
     );
-    const namesFor = (grantId: number, role: string): string[] =>
-      (namesStmt.all(grantId, `%,${role},%`) as unknown as { name: string }[]).map((x) => x.name);
-    // ST-010 AC2/AC5: a Request ID can carry more than one FAIN (one payment_request row per grant).
-    // Rows with the same Request ID become one row; FAINs, recipients and owners are joined.
-    type Group = { row: Omit<PaymentQueueRow, 'fain' | 'recipient' | 'gms' | 'gmo' | 'owners' | 'alertTags'>; fains: string[]; recipients: string[]; gms: string[]; gmo: string[] };
-    const byRequest = new Map<string, Group>();
-    for (const { grantId, fain, recipient, ...r } of rows) {
-      const gms = namesFor(grantId, 'GMS');
-      const gmo = namesFor(grantId, 'GMO');
-      const group = byRequest.get(r.requestNumber);
-      if (group) {
-        group.fains.push(fain);
-        group.recipients.push(recipient);
-        group.gms.push(...gms);
-        group.gmo.push(...gmo);
-      } else {
-        byRequest.set(r.requestNumber, { row: r, fains: [fain], recipients: [recipient], gms: [...gms], gmo: [...gmo] });
-      }
-    }
-    const uniq = (values: string[]): string[] => [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))];
-    const groups = [...byRequest.values()];
-    if (pageNumbers !== undefined) {
-      // AB#ST-039, criterion 1: a page keeps the order of its Request IDs as chosen in SQL.
-      const order = new Map(pageNumbers.map((n, i) => [n, i] as [string, number]));
-      groups.sort((a, b) => (order.get(a.row.requestNumber) ?? 0) - (order.get(b.row.requestNumber) ?? 0));
-    }
-    return groups.map(({ row, fains, recipients, gms, gmo }) => {
-      const gmsNames = uniq(gms).join(', ');
-      const gmoNames = uniq(gmo).join(', ');
+    const roleNames = (role: string): string[] =>
+      grants.flatMap((g) => (namesStmt.all(g.grantId, `%,${role},%`) as unknown as { name: string }[]).map((x) => x.name));
+    const gms = uniqueText(roleNames('GMS')).join(', ');
+    const gmo = uniqueText(roleNames('GMO')).join(', ');
+    // ST-010 AC2/AC5: a Request ID can carry more than one FAIN; FAINs and recipients are joined, each kept on its own too.
+    const fainValues = uniqueText(grants.map((g) => g.fain));
+    const recipientValues = uniqueText(grants.map((g) => g.recipient));
+    const first = grants[0];
+    return {
+      id: r.id,
+      requestNumber: r.requestNumber,
+      alert: '',
+      decision: r.decision,
+      decisionBy: r.decisionBy,
+      decisionOn: r.decisionOn,
+      fain: fainValues.join(', '),
+      recipient: recipientValues.join(', '),
+      // AB#ST-003, criterion 1: each value links to its own record.
+      fainValues,
+      recipientValues,
+      portfolio: first?.portfolio ?? '',
+      region: first?.region ?? '',
+      grantProgram: first?.grantProgram ?? '',
+      programOffice: first?.programOffice ?? '',
+      gsModule: first?.gsModule ?? '',
+      gms,
+      gmo,
+      owners: r.ownerEmails.length > 0 ? r.ownerEmails.join(', ') : [gms, gmo].filter((n) => n !== '').join(', '),
+      receivedDate: r.receivedAt.slice(0, 10),
+      dueDate: r.dueAt,
+      // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on the queue.
+      alertTags: this.paymentRequestAlertTagsFor(r.requestNumber, r.decision, r.dueAt, now),
+    };
+  }
+
+  // AB#ST-029, criterion 1 (FR-MPA-03, FR-HOME-02): every payment request, read from PAM_WF_PAYMENT_REQUEST (the table the intake,
+  // routing, decision, queue, Home and Detail share). Most recently received first.
+  private paymentRequestWorkflowRows(): PaymentWorkflowRow[] {
+    if (!this.hasTable('PAM_WF_PAYMENT_REQUEST')) return [];
+    const t = 'PAM_WF_PAYMENT_REQUEST';
+    const rows = this.db
+      .prepare(
+        `SELECT ID AS id, REQUEST_REF AS requestNumber, COALESCE(STATUS, '') AS status,
+                ${this.blankIfMissing(t, 'ROUTED_DOCUMENT_NUMBER')} AS documentNumber,
+                ${this.blankIfMissing(t, 'ASSIGNED_EMAILS')} AS assigned,
+                ${this.blankIfMissing(t, 'DUE_AT')} AS dueAt,
+                COALESCE(RECEIVED_AT, '') AS receivedAt,
+                ${this.blankIfMissing(t, 'DECISION_USER')} AS decisionBy,
+                ${this.blankIfMissing(t, 'DECISION_AT')} AS decisionOn
+         FROM PAM_WF_PAYMENT_REQUEST
+         WHERE REQUEST_REF IS NOT NULL AND REQUEST_REF <> ''
+         ORDER BY RECEIVED_AT DESC, ID DESC`
+      )
+      .all() as unknown as {
+        id: number;
+        requestNumber: string;
+        status: string;
+        documentNumber: string;
+        assigned: string;
+        dueAt: string;
+        receivedAt: string;
+        decisionBy: string;
+        decisionOn: string;
+      }[];
+    return rows.map((r) => {
+      const status = String(r.status ?? '').trim();
       return {
-        ...row,
-        fain: uniq(fains).join(', '),
-        recipient: uniq(recipients).join(', '),
-        // AB#ST-003, criterion 1: each value links to its own record.
-        fainValues: uniq(fains),
-        recipientValues: uniq(recipients),
-        gms: gmsNames,
-        gmo: gmoNames,
-        owners: [gmsNames, gmoNames].filter((n) => n !== '').join(', '),
-        // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on the queue.
-        alertTags: this.paymentRequestAlertTagsFor(row.requestNumber, row.decision, row.dueDate, now),
+        id: Number(r.id),
+        requestNumber: String(r.requestNumber),
+        status,
+        // A decided request records its status (Approved, Rejected, Cancelled, Return of Funds) as its decision.
+        decision: DECIDED_STATUSES.includes(status) ? status : '',
+        decisionBy: r.decisionBy ?? '',
+        decisionOn: r.decisionOn ?? '',
+        documentNumber: (r.documentNumber ?? '').trim(),
+        receivedAt: r.receivedAt ?? '',
+        dueAt: r.dueAt ?? '',
+        ownerEmails: uniqueText((r.assigned ?? '').split(';')),
       };
     });
+  }
+
+  // AB#ST-007, criterion 1 (BR-MPA-10) / AB#ST-029: the grants of a routed document number, from the document number lists PAM
+  // holds (budgets, alerts, FFR reports, Upstream loads) and the PMS financial lines of the grant. In grant ID order.
+  private grantsForDocument(documentNumber: string): PaymentGrantRef[] {
+    if (documentNumber === '' || !this.hasTable('grant_record')) return [];
+    const sources = ['grant_document_budget', 'grant_alert', 'grant_ffr_report', 'grant_upstream_document', 'grant_pms_fco_line'].filter(
+      (t) => this.hasTable(t)
+    );
+    if (sources.length === 0) return [];
+    const ids = sources.map((t) => `SELECT grant_id AS grantId FROM ${t} WHERE document_number = ?`).join(' UNION ');
+    return this.db
+      .prepare(
+        `SELECT g.id AS grantId, g.fain AS fain, COALESCE(g.recipient, '') AS recipient, COALESCE(g.portfolio, '') AS portfolio,
+                COALESCE(g.region, '') AS region, COALESCE(g.grant_program, '') AS grantProgram,
+                COALESCE(g.program_office, '') AS programOffice, COALESCE(g.gs_module, '') AS gsModule
+         FROM grant_record g WHERE g.id IN (${ids}) ORDER BY g.id`
+      )
+      .all(...sources.map(() => documentNumber)) as unknown as PaymentGrantRef[];
   }
 
   // ST-012 (FR-MPA-04): grant lines of one Request ID, limited to grants assigned to the user (same scope as the queue).
@@ -2233,29 +2319,24 @@ export class ContactStore {
 
   // Grant lines of one Request ID; limited to grants assigned to the email when one is given (undefined: every grant).
   private paymentRequestGrantLines(requestNumber: string, email: string | undefined): PaymentRequestGrantLine[] {
-    const scope = email === undefined
-      ? ''
-      : ' AND EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)';
-    const rows = this.db
-      .prepare(
-        `SELECT g.id AS grantId, g.fain AS fain, g.recipient AS recipient, g.grant_program AS grantProgram,
-                g.program_office AS programOffice,
-                COALESCE((SELECT a.document_number FROM grant_alert a WHERE a.grant_id = g.id AND a.alert_type = p.alert
-                          AND a.document_number <> '' ORDER BY a.id LIMIT 1), '') AS documentNumber
-         FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
-         WHERE p.request_number = ?${scope}
-         ORDER BY g.fain, g.id`
-      )
-      .all(...(email === undefined ? [requestNumber] : [requestNumber, email])) as unknown as Omit<PaymentRequestGrantLine, 'ownerEmails'>[];
+    // AB#ST-029, criterion 2 / AB#ST-012, criterion 3: the grants of the request's routed document number (PAM_WF_PAYMENT_REQUEST).
+    const request = this.paymentRequestWorkflowRows().find((r) => r.requestNumber === requestNumber);
+    if (!request) return [];
     const ownersStmt = this.db.prepare(
       "SELECT DISTINCT TRIM(email) AS e FROM grant_assignment WHERE grant_id = ? AND TRIM(email) <> '' AND ((',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMS,%' OR (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%') ORDER BY e"
     );
-    const seen = new Set<number>();
     const lines: PaymentRequestGrantLine[] = [];
-    for (const r of rows) {
-      if (seen.has(r.grantId)) continue;
-      seen.add(r.grantId);
-      lines.push({ ...r, ownerEmails: (ownersStmt.all(r.grantId) as unknown as { e: string }[]).map((x) => x.e) });
+    for (const g of this.grantsForDocument(request.documentNumber)) {
+      if (email !== undefined && !this.grantAssignedTo(g.grantId, email)) continue;
+      lines.push({
+        grantId: g.grantId,
+        fain: g.fain,
+        recipient: g.recipient,
+        grantProgram: g.grantProgram,
+        programOffice: g.programOffice,
+        documentNumber: request.documentNumber,
+        ownerEmails: (ownersStmt.all(g.grantId) as unknown as { e: string }[]).map((x) => x.e),
+      });
     }
     return lines;
   }
