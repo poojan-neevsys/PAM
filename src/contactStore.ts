@@ -2852,15 +2852,20 @@ export class ContactStore {
          FROM gmpa_email_template t WHERE t.active = 1 ORDER BY t.name, t.id`
       )
       .all() as unknown as (EmailTemplate & { alertType: string })[];
+    // AB#FIX-03, criterion 2 (TPL-01 to TPL-05): the alert names are the GMPA_ALERT_TYPE names of alertCatalogue.ts (for example
+    // "Full Draw 120 Days", "No Draw 90 Days", "SF-425 Delinquent 14+ Days"), so each template is offered by the alerts it applies to.
     const rules: Record<string, (a: string) => boolean> = {
       'uei 30 day reminder': (a) => a === 'uei exp 30 days',
       'uei 60 day reminder': (a) => a === 'uei exp 60 days',
       'uei expired reminder': (a) => a === 'uei expired',
       // ST-030 / TPL-01: offered by the 120, 60 and 30 day UEI expiration alerts.
       'uei 120 / 60 / 30 day reminder': (a) => a === 'uei exp 120 days' || a === 'uei exp 60 days' || a === 'uei exp 30 days',
-      'sf-425 submission overdue': (a) => a === 'sf-425 delinquent' || a === 'delinquent 14+ days',
-      'no drawdown': (a) => a.startsWith('no drawdown'),
-      'full drawdown': (a) => a === 'full drawdown 120 days',
+      // ST-032 / TPL-03: offered by the SF-425 delinquent alerts (14+ days included).
+      'sf-425 submission overdue': (a) => a === 'sf-425 delinquent' || a === 'sf-425 delinquent 14+ days',
+      // ST-033 / TPL-04: offered by the no drawdown alerts (No Draw 90 / 120 / 180+ Days).
+      'no drawdown': (a) => a.startsWith('no draw'),
+      // ST-034 / TPL-05: offered by the full drawdown alert.
+      'full drawdown': (a) => a === 'full draw 120 days',
     };
     return rows
       .filter((t) => {

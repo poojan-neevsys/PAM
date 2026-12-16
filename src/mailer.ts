@@ -22,6 +22,9 @@ export interface OutgoingEmail {
   attachments?: OutgoingAttachment[];
   // AB#ST-060, criterion 1 (TR-INT-06): 'mpa' for MPA email, 'user' for user-sent email (the default).
   emailType?: EmailType;
+  // AB#FIX-03, criterion 3: a system email (N-03, N-06, N-07) is sent from its From address, the configured no-reply address,
+  // instead of the shared PAM mailbox. Other emails keep the shared PAM mailbox as their sender.
+  systemSender?: boolean;
 }
 
 const b64 = (s: string) => (Buffer.from(s, 'utf8').toString('base64').match(/.{1,76}/g) ?? ['']).join('\r\n');
@@ -39,8 +42,9 @@ const clean = (v: string) => v.replace(/[\r\n]+/g, ' ').trim();
 class MailConfigError extends Error {}
 const configError = (message: string) => new MailConfigError(message);
 
-// AB#ST-058, criterion 1: the PAM mailbox is the shared PAM mailbox (PAM_EMAIL_BCC). Every message is sent from it,
-// for both the MAIL FROM envelope and the From header; the sender address supplied by the caller is never used.
+// AB#ST-058, criterion 1: the PAM mailbox is the shared PAM mailbox (PAM_EMAIL_BCC). The message is sent from it, for both
+// the MAIL FROM envelope and the From header; the sender address supplied by the caller is not used. AB#FIX-03, criterion 3:
+// the exception is a system email (systemSender), which is sent from the no-reply address instead.
 const pamMailboxAddress = (): string => clean(process.env.PAM_EMAIL_BCC ?? '');
 
 // AB#ST-060, criterion 1: when test mode is on, the intended recipients are listed at the top of the body so the test
@@ -71,6 +75,9 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
     // Refuse to send when it is not configured, so no email goes out without the BCC.
     const shared = pamMailboxAddress();
     if (!shared) return reject(configError('shared mailbox not configured'));
+    // AB#FIX-03, criterion 3: a system email is sent from the no-reply address (its From address); refused when that is empty.
+    const sender = mail.systemSender ? clean(mail.from.email) : shared;
+    if (sender === '') return reject(configError('no-reply address not configured'));
     // AB#ST-005, criterion 2 (NFR-SEC-05): the mailbox credentials are read from the environment (PAM_SMTP_USER and
     // PAM_SMTP_PASSWORD), never from the repository. A relay that needs them is only used with both; a partial setting is
     // refused so that mail is never sent with a half-configured login.
@@ -158,7 +165,7 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
             '--pam-mixed-boundary--',
           ];
     const data = [
-      `From: ${clean(mail.from.name).replace(/[<>"]/g, '')} <${shared}>`,
+      `From: ${clean(mail.from.name).replace(/[<>"]/g, '')} <${sender}>`,
       `To: ${toList.map(clean).join(', ')}`,
       ...(ccList.length ? [`Cc: ${ccList.map(clean).join(', ')}`] : []),
       `Subject: ${clean(mail.subject)}`,
@@ -172,7 +179,7 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
         ...(smtpUser !== ''
           ? [`AUTH PLAIN ${Buffer.from(`\0${smtpUser}\0${smtpPassword}`, 'utf8').toString('base64')}`]
           : []),
-        `MAIL FROM:<${shared}>`,
+        `MAIL FROM:<${sender}>`,
         ...rcpts.map((r) => `RCPT TO:<${clean(r)}>`),
         'DATA',
       ],
@@ -203,9 +210,9 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
 // AB#ST-058, criterion 1: the message is logged before each send attempt (recipients counted, no addresses or content).
 function logBeforeSend(attempt: number, mail: OutgoingEmail): void {
   const recipients = mail.to.length + mail.cc.length + mail.bcc.length;
-  console.info(
-    `[email] Sending from ${pamMailboxAddress() || '(PAM mailbox not configured)'} (attempt ${attempt} of ${SEND_ATTEMPTS}, ${recipients} recipient(s)).`
-  );
+  // AB#FIX-03, criterion 3: the log names the sender kind, so a system email is not logged as sent from the shared mailbox.
+  const from = mail.systemSender ? 'the no-reply address' : pamMailboxAddress() || '(PAM mailbox not configured)';
+  console.info(`[email] Sending from ${from} (attempt ${attempt} of ${SEND_ATTEMPTS}, ${recipients} recipient(s)).`);
 }
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

@@ -83,7 +83,7 @@ import { FinancialSummary } from './FinancialSummaryView';
 import { ObligationPeriodChart } from './ObligationPeriodChart';
 import { SentEmailView } from './SentEmailView';
 import { grantProgramHref, paymentRequestDetailHref, portfolioHref, programOfficeHref } from './RecordLinks';
-import { demoTablesEmpty, seedDemoData, seedDemoGrantDetails } from './seed';
+import { demoTablesEmpty, seedDemoData, seedDemoGrantDetails, seedEmailTemplates } from './seed';
 import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled, testModeStartupError } from './featureFlags';
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
@@ -4115,6 +4115,8 @@ if (require.main === module) {
   }
   const dbPath = process.env.PAM_DB_PATH ?? 'pam.db';
   const store = new ContactStore(dbPath);
+  // AB#FIX-03, criterion 1 (TPL-01 to TPL-05): the alert templates are loaded when missing, on every start (no duplicates).
+  seedEmailTemplates(dbPath);
   if (demoTablesEmpty(dbPath)) {
     seedDemoData(dbPath);
     seedDemoGrantDetails(dbPath);
