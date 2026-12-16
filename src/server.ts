@@ -1194,7 +1194,7 @@ export function createServer(
         return send(303, '', { Location: `${back.pathname}${qs ? `?${qs}` : ''}` });
       }
 
-      // Home dashboard: grants are limited to those assigned to the signed-in user; payment requests to those whose owner
+      // Home page (AB#ST-028, NFR-USE-06: report wording): grants are limited to those assigned to the signed-in user; payment requests to those whose owner
       // email is theirs (AB#ST-029, criterion 1, PERM-26). Other pages are not limited.
       if (req.method === 'GET' && (url.pathname === '/home' || url.pathname === '/home/export')) {
         const user = currentUser(req);
