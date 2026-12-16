@@ -12,6 +12,7 @@ const SEGMENT_COLORS: Record<ObligationKey, string> = {
 // AB#ST-009, criteria 1-4 (FR-GRT-02): the stacked bar of active grants by obligation period bucket. The legend below the bar
 // carries the same links (keyboard and screen reader path); each link filters the grid to its bucket, and the selected
 // bucket's link clears the filter. The bar segments are mouse targets only (hidden from assistive technology).
+// AB#ST-017, criterion 1: the card is titled "Grant Obligation Period Breakdown" and sits between the metric tiles and the All Grants card.
 export function ObligationPeriodChart({
   counts,
   selected,
@@ -24,7 +25,7 @@ export function ObligationPeriodChart({
   const total = OBLIGATION_BUCKETS.reduce((n, b) => n + counts[b.key], 0);
   return (
     <section aria-labelledby="obligation-title" id="obligation-period">
-      <h2 id="obligation-title">Obligation Period Breakdown</h2>
+      <h2 id="obligation-title">Grant Obligation Period Breakdown</h2>
       {total === 0 ? (
         <p>No active grants with a budget period.</p>
       ) : (
