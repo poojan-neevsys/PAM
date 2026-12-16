@@ -483,6 +483,14 @@ export function PaymentRequestsQueue({
           <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={options(rows.map((r) => r.region))} />
           <GridFilterSelect multiple id="pq-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options(rows.map((r) => r.grantProgram))} />
           <GridFilterSelect multiple id="pq-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={options(rows.map((r) => r.programOffice))} />
+          {/* AB#ST-016, criterion 2 (docs/ui-reference/03-06-payment-requests-queue.md, Archive): the Archive tab's first row also holds
+              RECIPIENT and GMM/MGM, before the icon buttons. */}
+          {archive && (
+            <>
+              <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
+              <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options(rows.map((r) => r.gsModule))} />
+            </>
+          )}
           {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the rows that match the tab, filters and sort.
               AB#ST-006, criterion 3: the Saved filters icon opens the user's saved filters.
               AB#ST-016, criterion 1: Refresh reloads the queue at its current URL, so the applied filters stay applied. */}
@@ -495,8 +503,13 @@ export function PaymentRequestsQueue({
           />
         </div>
         <div className="pr-filter-row" style={FILTER_ROW_STYLE}>
-          <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
-          <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options(rows.map((r) => r.gsModule))} />
+          {/* AB#ST-016, criterion 1 (spec, Active / Needs Routing / Overdue): row two holds RECIPIENT and GMM/MGM. */}
+          {!archive && (
+            <>
+              <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
+              <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options(rows.map((r) => r.gsModule))} />
+            </>
+          )}
           <GridFilterSelect multiple id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={options(rows.flatMap((r) => r.gms.split(', ')))} />
           <GridFilterSelect multiple id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={options(rows.flatMap((r) => r.gmo.split(', ')))} />
           <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={options(rows.flatMap((r) => paymentRequestAlertList(r)))} />
