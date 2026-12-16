@@ -8,6 +8,7 @@ import type * as AlertMetricsSnapshot from './alertMetricsSnapshot';
 import type { JobFailure } from './jobFailureEmail';
 import { logEvent, scheduledJobMailer } from './opsMonitoring';
 import { loadUpstreamTableRows } from './upstreamGrantSource';
+import { ensureConfigItemSchema } from './configTables';
 
 // AB#ST-015 (FR-ALR-01, PF-09): the nightly load and alert refresh chain, run as `npm run nightly-chain`.
 // Assumption: the steps run in the order of NIGHTLY_CHAIN_STEPS, one pass per run. The times are Eastern time.
@@ -67,8 +68,9 @@ function upstreamTableFeed(code: string, table: string): FullRefreshFeed {
 // AB#ST-047, criterion 1 (TR-DAT-09, TR-JOB-01): the table each nightly load job replaces from Upstream. Assumption: the table
 // names are not given in this repository; they are the tables of the PAM schema for each job, to be confirmed against the
 // production schema. Only the table names are fixed in code (checked by replaceTableFromStaging before use in SQL).
+// AB#FIX-02, criterion 3 (TR-JOB-01): REFERENCE_DATA loads the reference lists, which are the rows of pam_config_item (configTables.ts).
 const UPSTREAM_LOAD_TABLES: Record<string, string> = {
-  REFERENCE_DATA: 'REFERENCE_DATA',
+  REFERENCE_DATA: 'pam_config_item',
   GRANTS_AND_LINKS: 'GRANT_RECORD',
   PMS_DOCUMENTS_AND_LINES: 'PMS_DOCUMENT_LINE',
   ASSIGNMENTS: 'GRANT_ASSIGNMENT',
@@ -161,9 +163,16 @@ function userLicenseRefreshJob(dbPath: string): object {
   return { licenseGroups: refreshUserLicenses(dbPath) };
 }
 
+// AB#FIX-02, criterion 3 (TR-JOB-01): the reference data load. The reference table is created with its defaults when it is
+// missing, then loaded through the staged full refresh.
+async function referenceDataRefresh(dbPath: string): Promise<object> {
+  ensureConfigItemSchema(dbPath);
+  return upstreamFullRefresh('REFERENCE_DATA')(dbPath);
+}
+
 // AB#ST-015, criterion 1: the chain in the order of PF-09.
 export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
-  { code: 'REFERENCE_DATA', name: 'Reference data', scheduledAt: '23:00', run: upstreamFullRefresh('REFERENCE_DATA') },
+  { code: 'REFERENCE_DATA', name: 'Reference data', scheduledAt: '23:00', run: referenceDataRefresh },
   // AB#ST-050, criterion 3 (TR-JOB-03): the license refresh at midnight. It reads the user accounts only, so it is independent.
   { code: 'USER_LICENSE', name: 'User license', scheduledAt: '00:00', run: userLicenseRefreshJob, independent: true },
   { code: 'GRANTS_AND_LINKS', name: 'Grants and links', scheduledAt: '00:00', run: upstreamFullRefresh('GRANTS_AND_LINKS') },

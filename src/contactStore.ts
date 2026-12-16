@@ -932,6 +932,11 @@ export class ContactStore {
     if (!acols.some((c) => c.name === 'portal_access')) {
       this.db.exec('ALTER TABLE grant_assignment ADD COLUMN portal_access INTEGER NOT NULL DEFAULT 0');
     }
+    // AB#FIX-02, criterion 3 (TR-JOB-01, AB#ST-048 criterion 3): the manual flag the nightly full refresh reads on grant_assignment
+    // (a row with IS_MANUALLY_DEFINED = 1 is kept). Added for existing databases; nullable, default 0.
+    if (!acols.some((c) => c.name === 'IS_MANUALLY_DEFINED')) {
+      this.db.exec('ALTER TABLE grant_assignment ADD COLUMN IS_MANUALLY_DEFINED INTEGER NULL DEFAULT 0');
+    }
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS grant_history (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, event TEXT NOT NULL, created_at TEXT NOT NULL)'
     );
@@ -1233,10 +1238,8 @@ export class ContactStore {
           ORDER BY a.id`,
         grantId
       ),
-      alerts: rows(
-        'SELECT alert_type AS alertType, document_number AS documentNumber FROM grant_alert WHERE grant_id = ? AND active = 1 ORDER BY id',
-        grantId
-      ),
+      // AB#FIX-02, criterion 1: the grant's active alerts, read from GMPA_ALERT (see activeAlertRows).
+      alerts: this.activeAlertRows([grantId]).map((a) => ({ alertType: a.alert, documentNumber: a.documentNumber })),
       // AB#ST-041 / FR-MPA-04: payment requests come from PAM_WF_PAYMENT_REQUEST (not the legacy payment_request table).
       paymentRequests: requests.map((r) => ({
         id: r.id,
@@ -1374,14 +1377,10 @@ export class ContactStore {
     const rows = this.db
       .prepare('SELECT id, application_number AS applicationNumber, paa_type AS paaType, date_received AS dateReceived, status, substatus FROM grant_paa WHERE grant_id = ? ORDER BY id')
       .all(grantId) as unknown as Omit<PostAwardAmendmentRecord, 'alerts'>[];
-    const alertRows = this.db
-      .prepare('SELECT alert_type AS alert FROM grant_alert WHERE grant_id = ? AND document_number = ? AND active = 1 ORDER BY id');
     return rows.map((r) => {
       const applicationNumber = String(r.applicationNumber);
       // A PAA without an application number has no alerts of its own.
-      const alerts = applicationNumber.trim() === ''
-        ? []
-        : (alertRows.all(grantId, applicationNumber) as unknown as { alert: string }[]).map((a) => String(a.alert));
+      const alerts = applicationNumber.trim() === '' ? [] : this.applicationAlerts(grantId, applicationNumber);
       return {
         id: Number(r.id),
         applicationNumber,
@@ -1411,14 +1410,10 @@ export class ContactStore {
     const rows = this.db
       .prepare('SELECT id, application_number AS applicationNumber, date_received AS dateReceived, status, substatus FROM grant_ncc WHERE grant_id = ? ORDER BY id')
       .all(grantId) as unknown as Omit<NonCompetingContinuationRecord, 'alerts'>[];
-    const alertRows = this.db
-      .prepare('SELECT alert_type AS alert FROM grant_alert WHERE grant_id = ? AND document_number = ? AND active = 1 ORDER BY id');
     return rows.map((r) => {
       const applicationNumber = String(r.applicationNumber);
       // An NCC without an application number has no alerts of its own.
-      const alerts = applicationNumber.trim() === ''
-        ? []
-        : (alertRows.all(grantId, applicationNumber) as unknown as { alert: string }[]).map((a) => String(a.alert));
+      const alerts = applicationNumber.trim() === '' ? [] : this.applicationAlerts(grantId, applicationNumber);
       return {
         id: Number(r.id),
         applicationNumber,
@@ -1441,14 +1436,14 @@ export class ContactStore {
       .all(grantId) as unknown as Omit<PmsFinancialLine, 'alerts' | 'grants'>[];
     const grantRows = this.db
       .prepare('SELECT g.fain AS grantNumber, l.pms_status AS pmsStatus FROM grant_pms_fco_line l JOIN grant_record g ON g.id = l.grant_id WHERE l.document_number = ? ORDER BY g.fain, l.id');
-    const alertRows = this.db
-      .prepare('SELECT alert_type AS alert FROM grant_alert WHERE grant_id = ? AND document_number = ? AND active = 1 ORDER BY id');
+    // AB#FIX-02, criterion 1: the document alerts of the grant, read from GMPA_ALERT (see activeAlertRows).
+    const documentAlerts = this.activeAlertRows([grantId]).filter((a) => a.documentNumber !== '');
     return rows.map((r) => {
       const documentNumber = String(r.documentNumber);
       const linked = documentNumber.trim() === '';
       const alerts = linked
         ? []
-        : (alertRows.all(grantId, documentNumber) as unknown as { alert: string }[]).map((a) => String(a.alert));
+        : [...new Set(documentAlerts.filter((a) => a.documentNumber === documentNumber).map((a) => a.alert))];
       const grants = linked
         ? []
         : (grantRows.all(documentNumber) as unknown as { grantNumber: string; pmsStatus: string }[]).map((g) => ({
@@ -1892,20 +1887,23 @@ export class ContactStore {
       )
       .all(email) as unknown as Omit<AssignedGrantRow, 'gmo' | 'alerts' | 'noteTags'>[]).filter((r) => activeGrantIds.has(r.id));
     const gmoStmt = this.db.prepare("SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%' ORDER BY name");
-    const alertStmt = this.db.prepare('SELECT alert_type AS t, active_since AS since FROM grant_alert WHERE grant_id = ? AND active = 1 ORDER BY alert_type');
     const tagStmt = this.db.prepare("SELECT DISTINCT tag AS t FROM grant_note WHERE grant_id = ? AND tag <> '' ORDER BY tag");
+    // AB#FIX-02, criterion 1: the active alerts of the grants listed, read from GMPA_ALERT (see activeAlertRows).
+    const alertsByGrant = new Map<number, { alert: string; since: string }[]>();
+    for (const a of this.activeAlertRows(rows.map((r) => r.id))) {
+      alertsByGrant.set(a.grantId, [...(alertsByGrant.get(a.grantId) ?? []), a]);
+    }
     return rows.map((r) => {
-      const alertRows = alertStmt.all(r.id) as unknown as { t: string; since: string }[];
+      const alertRows = alertsByGrant.get(r.id) ?? [];
       // AB#ST-004, BR-MET-05: the earliest known start day of each alert (alerts without one are left out).
       const alertSince: Record<string, string> = {};
       for (const a of alertRows) {
-        const since = String(a.since ?? '').trim().slice(0, 10);
-        if (since !== '' && (alertSince[a.t] === undefined || since < alertSince[a.t])) alertSince[a.t] = since;
+        if (a.since !== '' && (alertSince[a.alert] === undefined || a.since < alertSince[a.alert])) alertSince[a.alert] = a.since;
       }
       return {
         ...r,
         gmo: (gmoStmt.all(r.id) as unknown as { name: string }[]).map((x) => x.name).join(', '),
-        alerts: [...new Set(alertRows.map((x) => x.t))],
+        alerts: [...new Set(alertRows.map((x) => x.alert))],
         alertSince,
         noteTags: (tagStmt.all(r.id) as unknown as { t: string }[]).map((x) => x.t),
       };
@@ -1947,11 +1945,79 @@ export class ContactStore {
 
   // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): every active grant alert with the day it became active (yyyy-mm-dd, empty
   // when unknown). The Grants metric tiles count these per grant; parameterized, no input is read here.
+  // AB#FIX-02, criterion 1: read from GMPA_ALERT joined to GMPA_ALERT_TYPE. One entry per grant and alert; the earliest day kept.
   listActiveGrantAlerts(): { grantId: number; alert: string; since: string }[] {
-    return (this.db
-      .prepare('SELECT grant_id AS grantId, alert_type AS alert, active_since AS since FROM grant_alert WHERE active = 1 ORDER BY id')
-      .all() as unknown as { grantId: number; alert: string; since: string }[])
-      .map((r) => ({ grantId: Number(r.grantId), alert: String(r.alert), since: String(r.since ?? '').trim().slice(0, 10) }));
+    const byKey = new Map<string, { grantId: number; alert: string; since: string }>();
+    for (const r of this.activeAlertRows()) {
+      const key = JSON.stringify([r.grantId, r.alert]);
+      const prev = byKey.get(key);
+      if (prev === undefined) byKey.set(key, { grantId: r.grantId, alert: r.alert, since: r.since });
+      else if (r.since !== '' && (prev.since === '' || r.since < prev.since)) prev.since = r.since;
+    }
+    return [...byKey.values()];
+  }
+
+  // AB#FIX-02, criterion 1 (FR-ALR-01, TR-DAT-08): the active alerts, read from GMPA_ALERT joined to GMPA_ALERT_TYPE (the rows the
+  // nightly alert refresh writes). The alert is the type name (as sf425ReportTiles reads it). A grant holds the grant-level alerts
+  // on its FAIN (documentNumber ''), and the SF-425 and document alerts on its document numbers (grant budgets and SF-425 reports).
+  // APPLICATION alerts are left to applicationAlerts. Active: the refresh deletes an alert it no longer calculates (see
+  // nightlyAlertRefresh.ts, the cleared alerts), so every stored row is active. since is the day raised (yyyy-mm-dd, empty when
+  // unknown). grantIds limits the result when given. Empty until the refresh has created the tables. Parameterized; the ids are bound values.
+  private activeAlertRows(grantIds?: number[]): { grantId: number; alert: string; documentNumber: string; since: string }[] {
+    if (!this.alertTablesExist()) return [];
+    const ids = grantIds === undefined ? undefined : [...new Set(grantIds)].filter((id) => Number.isInteger(id));
+    if (ids !== undefined && ids.length === 0) return [];
+    const params: number[] = ids ?? [];
+    const scope = (column: string) => (ids === undefined ? '' : ` AND ${column} IN (${ids.map(() => '?').join(', ')})`);
+    const byFain = this.db
+      .prepare(
+        `SELECT g.id AS grantId, t.NAME AS alert, '' AS documentNumber, a.RAISED_AT AS raisedAt
+         FROM GMPA_ALERT a
+         JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         JOIN grant_record g ON g.fain = a.GRANT_FAIN
+         WHERE a.SUBJECT_KIND NOT IN ('SF425', 'DOCUMENT', 'APPLICATION')${scope('g.id')}
+         ORDER BY a.ID`
+      )
+      .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
+    const byDocument = this.db
+      .prepare(
+        `SELECT d.grant_id AS grantId, t.NAME AS alert, a.SUBJECT_KEY AS documentNumber, a.RAISED_AT AS raisedAt
+         FROM GMPA_ALERT a
+         JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         JOIN (SELECT grant_id, document_number FROM grant_document_budget
+               UNION SELECT grant_id, document_number FROM grant_ffr_report) d ON d.document_number = a.SUBJECT_KEY
+         WHERE a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')${scope('d.grant_id')}
+         ORDER BY a.ID`
+      )
+      .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
+    return [...byFain, ...byDocument]
+      .map((r) => ({
+        grantId: Number(r.grantId),
+        alert: String(r.alert),
+        documentNumber: String(r.documentNumber ?? '').trim(),
+        since: String(r.raisedAt ?? '').trim().slice(0, 10),
+      }))
+      .sort((x, y) => x.grantId - y.grantId || x.alert.localeCompare(y.alert) || x.documentNumber.localeCompare(y.documentNumber));
+  }
+
+  // AB#FIX-02, criterion 1: the nightly refresh creates GMPA_ALERT and GMPA_ALERT_TYPE; reads return nothing until both exist.
+  private alertTablesExist(): boolean {
+    return this.hasTable('GMPA_ALERT') && this.hasTable('GMPA_ALERT_TYPE');
+  }
+
+  // AB#FIX-02, criterion 1: the active alert names of one application number (PAA or NCC) of a grant, from GMPA_ALERT
+  // (subject kind APPLICATION, on the grant's FAIN). Parameterized.
+  private applicationAlerts(grantId: number, applicationNumber: string): string[] {
+    if (!this.alertTablesExist()) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT t.NAME AS alert FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         WHERE a.SUBJECT_KIND = 'APPLICATION' AND a.SUBJECT_KEY = ?
+           AND a.GRANT_FAIN IN (SELECT g.fain FROM grant_record g WHERE g.id = ?)
+         ORDER BY a.ID`
+      )
+      .all(applicationNumber, grantId) as unknown as { alert: string }[];
+    return [...new Set(rows.map((a) => String(a.alert)))];
   }
 
   // AB#ST-010, criterion 1-2 (FR-GEN-09): the grant ids and portfolio of each not-closed grant that carries the record's
@@ -2289,11 +2355,17 @@ export class ContactStore {
   // holds (budgets, alerts, FFR reports, Upstream loads) and the PMS financial lines of the grant. In grant ID order.
   private grantsForDocument(documentNumber: string): PaymentGrantRef[] {
     if (documentNumber === '' || !this.hasTable('grant_record')) return [];
-    const sources = ['grant_document_budget', 'grant_alert', 'grant_ffr_report', 'grant_upstream_document', 'grant_pms_fco_line'].filter(
-      (t) => this.hasTable(t)
-    );
+    const sources = ['grant_document_budget', 'grant_ffr_report', 'grant_upstream_document', 'grant_pms_fco_line']
+      .filter((t) => this.hasTable(t))
+      .map((t) => `SELECT grant_id AS grantId FROM ${t} WHERE document_number = ?`);
+    // AB#FIX-02, criterion 1: an SF-425 or document alert of the nightly refresh (GMPA_ALERT) links its grant (by FAIN) to the document.
+    if (this.alertTablesExist()) {
+      sources.push(
+        "SELECT g.id AS grantId FROM GMPA_ALERT a JOIN grant_record g ON g.fain = a.GRANT_FAIN WHERE a.SUBJECT_KIND IN ('SF425', 'DOCUMENT') AND a.SUBJECT_KEY = ?"
+      );
+    }
     if (sources.length === 0) return [];
-    const ids = sources.map((t) => `SELECT grant_id AS grantId FROM ${t} WHERE document_number = ?`).join(' UNION ');
+    const ids = sources.join(' UNION ');
     return this.db
       .prepare(
         `SELECT g.id AS grantId, g.fain AS fain, COALESCE(g.recipient, '') AS recipient, COALESCE(g.portfolio, '') AS portfolio,
@@ -2623,15 +2695,13 @@ export class ContactStore {
 
   // ST-026 AC1: document number of the active alert that the template (by id) matches on the grant.
   getAlertDocumentNumber(grantId: number, templateId: number): string {
-    const row = this.db
-      .prepare(
-        `SELECT a.document_number AS d FROM grant_alert a
-         JOIN gmpa_email_template t ON t.alert_type = a.alert_type
-         WHERE a.grant_id = ? AND t.id = ? AND a.active = 1 AND a.document_number <> ''
-         ORDER BY a.id LIMIT 1`
-      )
-      .get(grantId, templateId) as unknown as { d: string } | undefined;
-    return row?.d ?? '';
+    // AB#FIX-02, criterion 1: the template's alert type matched against the grant's active alerts (GMPA_ALERT).
+    const template = this.db
+      .prepare('SELECT alert_type AS alertType FROM gmpa_email_template WHERE id = ?')
+      .get(templateId) as unknown as { alertType: string } | undefined;
+    if (template === undefined) return '';
+    const wanted = String(template.alertType).trim().toLowerCase();
+    return this.activeAlertRows([grantId]).find((a) => a.documentNumber !== '' && a.alert.trim().toLowerCase() === wanted)?.documentNumber ?? '';
   }
 
   // ST-026 AC1: budget start/end dates of a document number on the grant.
@@ -2754,9 +2824,8 @@ export class ContactStore {
         documentNumber: string; reportingPeriod: string; frequency: string; dueDate: string; submitted: number;
         submitDate: string; agencyReviewDate: string; status: string;
       }[];
-    const alertRows = this.db
-      .prepare("SELECT alert_type AS alert, document_number AS documentNumber FROM grant_alert WHERE grant_id = ? AND active = 1 AND document_number <> '' ORDER BY id")
-      .all(grantId) as unknown as { alert: string; documentNumber: string }[];
+    // AB#FIX-02, criterion 1: the document alerts of the grant, read from GMPA_ALERT (see activeAlertRows).
+    const alertRows = this.activeAlertRows([grantId]).filter((a) => a.documentNumber !== '');
     return rows.map((r) => ({
       documentNumber: String(r.documentNumber ?? ''),
       reportingPeriod: String(r.reportingPeriod ?? ''),
@@ -2775,9 +2844,8 @@ export class ContactStore {
   // always offered by the form). A template with a known name is matched by the alerts listed for it;
   // other templates fall back to their stored alert type.
   listEmailTemplates(grantId: number): EmailTemplate[] {
-    const alerts = (this.db
-      .prepare('SELECT DISTINCT alert_type AS t FROM grant_alert WHERE grant_id = ? AND active = 1')
-      .all(grantId) as unknown as { t: string }[]).map((a) => a.t.trim().toLowerCase());
+    // AB#FIX-02, criterion 1: the grant's active alert names, read from GMPA_ALERT (see activeAlertRows).
+    const alerts = [...new Set(this.activeAlertRows([grantId]).map((a) => a.alert.trim().toLowerCase()))];
     const rows = this.db
       .prepare(
         `SELECT t.id AS id, t.name AS name, t.subject AS subject, t.body AS body, t.alert_type AS alertType
@@ -3396,20 +3464,12 @@ export class ContactStore {
     }[];
     const alertsByGrant = new Map<number, string[]>();
     const addAlert = (grantId: number, alert: string): void => {
-      alertsByGrant.set(grantId, [...(alertsByGrant.get(grantId) ?? []), alert]);
+      const list = alertsByGrant.get(grantId) ?? [];
+      if (!list.includes(alert)) alertsByGrant.set(grantId, [...list, alert]);
     };
-    if (p === undefined) {
-      for (const a of this.listActiveGrantAlerts()) addAlert(a.grantId, a.alert);
-    } else if (rows.length > 0) {
-      const ids = rows.map((r) => Number(r.id));
-      const alertRows = this.db
-        .prepare(
-          `SELECT grant_id AS grantId, alert_type AS alert FROM grant_alert
-           WHERE active = 1 AND grant_id IN (${ids.map(() => '?').join(', ')}) ORDER BY id`
-        )
-        .all(...ids) as unknown as { grantId: number; alert: string }[];
-      for (const a of alertRows) addAlert(Number(a.grantId), String(a.alert));
-    }
+    // AB#FIX-02, criterion 1: the badges read the active alerts of GMPA_ALERT (every grant, or only the grants of this page).
+    const alertGrantIds = p === undefined ? undefined : rows.map((r) => Number(r.id));
+    for (const a of this.activeAlertRows(alertGrantIds)) addAlert(a.grantId, a.alert);
     return rows.map((r) => ({
       id: Number(r.id),
       recipient: String(r.recipient ?? ''),
@@ -3572,10 +3632,23 @@ export class ContactStore {
     // AB#ST-010, AC5 (Alert filter): a grant matches when one of its active alert types is selected.
     const alertWanted = filterValues(filters.alert).map((x) => x.toLowerCase());
     if (alertWanted.length > 0) {
-      clauses.push(
-        `g.id IN (SELECT a.grant_id FROM grant_alert a WHERE a.active = 1 AND LOWER(TRIM(a.alert_type)) IN (${alertWanted.map(() => '?').join(', ')}))`
-      );
-      params.push(...alertWanted);
+      // AB#FIX-02, criterion 1: a grant matches when one of its active alerts (GMPA_ALERT, by type name) is selected: an alert on its
+      // FAIN, or an SF-425 or document alert on one of its document numbers.
+      if (this.alertTablesExist()) {
+        const named = alertWanted.map(() => '?').join(', ');
+        clauses.push(
+          `g.id IN (SELECT g2.id FROM grant_record g2 JOIN GMPA_ALERT a ON a.GRANT_FAIN = g2.fain
+                    JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE WHERE LOWER(TRIM(t.NAME)) IN (${named})
+                    UNION
+                    SELECT d.grant_id FROM (SELECT grant_id, document_number FROM grant_document_budget
+                                            UNION SELECT grant_id, document_number FROM grant_ffr_report) d
+                    JOIN GMPA_ALERT a ON a.SUBJECT_KEY = d.document_number AND a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')
+                    JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE WHERE LOWER(TRIM(t.NAME)) IN (${named}))`
+        );
+        params.push(...alertWanted, ...alertWanted);
+      } else {
+        clauses.push('0 = 1');
+      }
     }
     // AB#ST-039, criterion 1 (NFR-PRF-02): the role filters (GMS, GMO, PO, PAO, AO, PI/PD) are matched in SQL against the grant's
     // assignments, so a page of grants is limited by the database. A grant matches when one of its assignments holds the role
