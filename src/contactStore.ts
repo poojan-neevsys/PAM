@@ -469,6 +469,29 @@ export function grantStatusValue(status: string | null | undefined): string {
   return PMS_STATUS_CODES.get(s) ?? GRANT_STATUS_OPTIONS.find((o) => o.toLowerCase() === s) ?? 'Unknown';
 }
 
+// AB#ST-039, criterion 1 (TR-ARC-03): one page of a grid query (SQL LIMIT and OFFSET) and the total number of rows.
+export interface GridPage {
+  limit: number;
+  offset: number;
+}
+
+export interface PagedRows<T> {
+  rows: T[];
+  total: number;
+}
+
+const MAX_GRID_PAGE_SIZE = 500;
+const DEFAULT_GRID_PAGE_SIZE = 50;
+
+// AB#ST-039, criterion 1: page size limited to 1..500 rows and offset to 0 or more; non-numeric values fall back to the defaults.
+function normalizePage(page: GridPage): { limit: number; offset: number } {
+  const limit = Number.isFinite(page.limit)
+    ? Math.min(MAX_GRID_PAGE_SIZE, Math.max(1, Math.trunc(page.limit)))
+    : DEFAULT_GRID_PAGE_SIZE;
+  const offset = Number.isFinite(page.offset) ? Math.max(0, Math.trunc(page.offset)) : 0;
+  return { limit, offset };
+}
+
 export interface GrantFilters {
   portfolio?: FilterValue;
   region?: FilterValue;
@@ -1884,24 +1907,100 @@ export class ContactStore {
     return paymentRequestAlertTags({ status, decision: decision ?? '', dueAt }, now);
   }
 
+  // AB#ST-039, criterion 1 (TR-ARC-03): a read-only screen runs its queries in a read-only transaction. The handle is put in
+  // query_only mode for the duration, so SQLite refuses any write made inside it. A nested call joins the outer read transaction.
+  private readDepth = 0;
+  private readTransaction<T>(fn: () => T): T {
+    if (this.readDepth > 0) return fn();
+    this.db.exec('BEGIN');
+    this.db.exec('PRAGMA query_only = ON');
+    this.readDepth += 1;
+    let ok = false;
+    try {
+      const result = fn();
+      ok = true;
+      return result;
+    } finally {
+      this.readDepth -= 1;
+      this.db.exec('PRAGMA query_only = OFF');
+      this.db.exec(ok ? 'COMMIT' : 'ROLLBACK');
+    }
+  }
+
   // ST-010: payment requests of the user's grants for the Payment Requests Queue, most recently received first.
+  // AB#ST-039, criterion 1: read in a read-only transaction.
   listPaymentRequestQueue(userEmail: string, now: Date = new Date()): PaymentQueueRow[] {
     const email = userEmail.trim().toLowerCase();
     if (email === '') return [];
-    return this.paymentRequestQueueRows(email, now);
+    return this.readTransaction(() => this.paymentRequestQueueRows(email, now));
+  }
+
+  // AB#ST-039, criterion 1 (TR-ARC-03): one page of the Payment Requests Queue (Request IDs, most recently received first),
+  // with the total number of Request IDs. Read in a read-only transaction.
+  listPaymentRequestQueuePage(userEmail: string, page: GridPage, now: Date = new Date()): PagedRows<PaymentQueueRow> {
+    const email = userEmail.trim().toLowerCase();
+    if (email === '') return { rows: [], total: 0 };
+    return this.readTransaction(() => ({
+      rows: this.paymentRequestQueueRows(email, now, page),
+      total: this.paymentRequestQueueTotal(email),
+    }));
   }
 
   // AB#ST-029, criterion 2: every payment request for the Payment Requests Queue and the request pages (no row-level
   // restriction by assignment, as on the other pages). Read-only; the query has no parameters.
+  // AB#ST-039, criterion 1: read in a read-only transaction.
   listAllPaymentRequestQueue(now: Date = new Date()): PaymentQueueRow[] {
-    return this.paymentRequestQueueRows(undefined, now);
+    return this.readTransaction(() => this.paymentRequestQueueRows(undefined, now));
   }
 
-  // Queue rows; limited to grants assigned to the email when one is given (undefined: every grant).
-  private paymentRequestQueueRows(email: string | undefined, now: Date): PaymentQueueRow[] {
-    const scope = email === undefined
-      ? ''
-      : 'WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)';
+  // AB#ST-039, criterion 1 (TR-ARC-03): the paged form of listAllPaymentRequestQueue. Read in a read-only transaction.
+  listAllPaymentRequestQueuePage(page: GridPage, now: Date = new Date()): PagedRows<PaymentQueueRow> {
+    return this.readTransaction(() => ({
+      rows: this.paymentRequestQueueRows(undefined, now, page),
+      total: this.paymentRequestQueueTotal(undefined),
+    }));
+  }
+
+  // The queue's grant scope: limited to grants assigned to the email when one is given (undefined: every grant).
+  private queueScope(email: string | undefined): { sql: string; params: unknown[] } {
+    return email === undefined
+      ? { sql: '', params: [] }
+      : { sql: 'EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)', params: [email] };
+  }
+
+  // Number of distinct Request IDs in the queue scope.
+  private paymentRequestQueueTotal(email: string | undefined): number {
+    const scope = this.queueScope(email);
+    const where = scope.sql === '' ? '' : `WHERE ${scope.sql}`;
+    const row = this.db
+      .prepare(`SELECT COUNT(DISTINCT p.request_number) AS n FROM payment_request p JOIN grant_record g ON g.id = p.grant_id ${where}`)
+      .get(...scope.params) as unknown as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  // Queue rows; limited to grants assigned to the email when one is given (undefined: every grant). With a page, the rows of
+  // only that page's Request IDs are read, in page order.
+  private paymentRequestQueueRows(email: string | undefined, now: Date, page?: GridPage): PaymentQueueRow[] {
+    const scope = this.queueScope(email);
+    const from = 'FROM payment_request p JOIN grant_record g ON g.id = p.grant_id';
+    // AB#ST-039, criterion 1: the page is chosen by Request ID in SQL (LIMIT and OFFSET, most recently received first).
+    let pageNumbers: string[] | undefined;
+    if (page !== undefined) {
+      const p = normalizePage(page);
+      const where = scope.sql === '' ? '' : `WHERE ${scope.sql}`;
+      pageNumbers = (this.db
+        .prepare(`SELECT p.request_number AS requestNumber ${from} ${where} GROUP BY p.request_number ORDER BY MAX(p.received_date) DESC, MAX(p.id) DESC LIMIT ? OFFSET ?`)
+        .all(...scope.params, p.limit, p.offset) as unknown as { requestNumber: string }[]).map((r) => String(r.requestNumber));
+      if (pageNumbers.length === 0) return [];
+    }
+    const conditions: string[] = [];
+    const params: unknown[] = [...scope.params];
+    if (scope.sql !== '') conditions.push(scope.sql);
+    if (pageNumbers !== undefined) {
+      conditions.push(`p.request_number IN (${pageNumbers.map(() => '?').join(', ')})`);
+      params.push(...pageNumbers);
+    }
+    const where = conditions.length === 0 ? '' : `WHERE ${conditions.join(' AND ')}`;
     const rows = this.db
       .prepare(
         `SELECT p.id AS id, p.request_number AS requestNumber, p.alert AS alert, p.decision AS decision,
@@ -1909,11 +2008,11 @@ export class ContactStore {
                 g.recipient AS recipient, g.portfolio AS portfolio, g.region AS region,
                 g.grant_program AS grantProgram, g.program_office AS programOffice, g.gs_module AS gsModule,
                 p.received_date AS receivedDate, p.due_date AS dueDate
-         FROM payment_request p JOIN grant_record g ON g.id = p.grant_id
-         ${scope}
+         ${from}
+         ${where}
          ORDER BY p.received_date DESC, p.id DESC`
       )
-      .all(...(email === undefined ? [] : [email])) as unknown as (Omit<PaymentQueueRow, 'gms' | 'gmo' | 'owners' | 'alertTags'> & { grantId: number })[];
+      .all(...params) as unknown as (Omit<PaymentQueueRow, 'gms' | 'gmo' | 'owners' | 'alertTags'> & { grantId: number })[];
     const namesStmt = this.db.prepare(
       "SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE ? ORDER BY name"
     );
@@ -1937,7 +2036,13 @@ export class ContactStore {
       }
     }
     const uniq = (values: string[]): string[] => [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))];
-    return [...byRequest.values()].map(({ row, fains, recipients, gms, gmo }) => {
+    const groups = [...byRequest.values()];
+    if (pageNumbers !== undefined) {
+      // AB#ST-039, criterion 1: a page keeps the order of its Request IDs as chosen in SQL.
+      const order = new Map(pageNumbers.map((n, i) => [n, i] as [string, number]));
+      groups.sort((a, b) => (order.get(a.row.requestNumber) ?? 0) - (order.get(b.row.requestNumber) ?? 0));
+    }
+    return groups.map(({ row, fains, recipients, gms, gmo }) => {
       const gmsNames = uniq(gms).join(', ');
       const gmoNames = uniq(gmo).join(', ');
       return {
@@ -3022,22 +3127,51 @@ export class ContactStore {
 
   // AB#ST-024, FR-REC-02 / BR-GEN-11: every grant (CLOSED ones included) with the fields of the Recipients grid. Read-only;
   // the queries have no parameters.
+  // AB#ST-039, criterion 1: read in a read-only transaction.
   listRecipientGridGrants(): RecipientGridGrant[] {
-    const alertsByGrant = new Map<number, string[]>();
-    for (const a of this.listActiveGrantAlerts()) {
-      alertsByGrant.set(a.grantId, [...(alertsByGrant.get(a.grantId) ?? []), a.alert]);
-    }
+    return this.readTransaction(() => this.recipientGridRows());
+  }
+
+  // AB#ST-039, criterion 1 (TR-ARC-03): one page of the Recipients grid rows (SQL LIMIT and OFFSET, same order as
+  // listRecipientGridGrants), with the total number of grants. Read in a read-only transaction.
+  listRecipientGridGrantsPage(page: GridPage): PagedRows<RecipientGridGrant> {
+    return this.readTransaction(() => {
+      const count = this.db.prepare('SELECT COUNT(*) AS n FROM grant_record').get() as unknown as { n: number } | undefined;
+      return { rows: this.recipientGridRows(page), total: Number(count?.n ?? 0) };
+    });
+  }
+
+  // Recipients grid rows; with a page, only the requested rows are read (and only their active alerts).
+  private recipientGridRows(page?: GridPage): RecipientGridGrant[] {
+    const p = page === undefined ? undefined : normalizePage(page);
+    const limitSql = p === undefined ? '' : ' LIMIT ? OFFSET ?';
     const rows = this.db
       .prepare(
         `SELECT id, recipient, recipient_state AS recipientState, business_type AS businessType, uei,
                 uei_expiration_date AS ueiExpirationDate, status, portfolio, region,
                 grant_program AS grantProgram, program_office AS programOffice
-         FROM grant_record ORDER BY recipient, fain, id`
+         FROM grant_record ORDER BY recipient, fain, id${limitSql}`
       )
-      .all() as unknown as {
+      .all(...(p === undefined ? [] : [p.limit, p.offset])) as unknown as {
       id: number; recipient: string; recipientState: string; businessType: string; uei: string;
       ueiExpirationDate: string; status: string; portfolio: string; region: string; grantProgram: string; programOffice: string;
     }[];
+    const alertsByGrant = new Map<number, string[]>();
+    const addAlert = (grantId: number, alert: string): void => {
+      alertsByGrant.set(grantId, [...(alertsByGrant.get(grantId) ?? []), alert]);
+    };
+    if (p === undefined) {
+      for (const a of this.listActiveGrantAlerts()) addAlert(a.grantId, a.alert);
+    } else if (rows.length > 0) {
+      const ids = rows.map((r) => Number(r.id));
+      const alertRows = this.db
+        .prepare(
+          `SELECT grant_id AS grantId, alert_type AS alert FROM grant_alert
+           WHERE active = 1 AND grant_id IN (${ids.map(() => '?').join(', ')}) ORDER BY id`
+        )
+        .all(...ids) as unknown as { grantId: number; alert: string }[];
+      for (const a of alertRows) addAlert(Number(a.grantId), String(a.alert));
+    }
     return rows.map((r) => ({
       id: Number(r.id),
       recipient: String(r.recipient ?? ''),
@@ -3121,8 +3255,24 @@ export class ContactStore {
   }
 
   // ST-002 AC1/AC2: By Grant rows, excluding CLOSED grants, with filters.
+  // AB#ST-039, criterion 1: read in a read-only transaction.
   listGrants(filters: GrantFilters = {}): GrantRow[] {
-    return this.grantRows(filters);
+    return this.readTransaction(() => this.grantRows(filters));
+  }
+
+  // AB#ST-039, criterion 1 (TR-ARC-03): one page of the By Grant rows (SQL LIMIT and OFFSET, same order as listGrants), with the
+  // total number of matching grants. Read in a read-only transaction.
+  listGrantsPage(filters: GrantFilters, page: GridPage): PagedRows<GrantRow> {
+    return this.readTransaction(() => ({ rows: this.grantRows(filters, undefined, page), total: this.grantCount(filters) }));
+  }
+
+  // Number of grants matching the filters (the same filters as grantRows, without paging).
+  private grantCount(filters: GrantFilters): number {
+    const { where, params } = this.grantWhere(filters);
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM grant_record g WHERE ${where}`)
+      .get(...params) as unknown as { n: number } | undefined;
+    return Number(row?.n ?? 0);
   }
 
   // AB#ST-015, criterion 1 (NFR-PRF-02): the grant filters are applied by the database (bound parameters, indexed where a
@@ -3189,13 +3339,46 @@ export class ContactStore {
       );
       params.push(...alertWanted);
     }
+    // AB#ST-039, criterion 1 (NFR-PRF-02): the role filters (GMS, GMO, PO, PAO, AO, PI/PD) are matched in SQL against the grant's
+    // assignments, so a page of grants is limited by the database. A grant matches when one of its assignments holds the role
+    // and a name that passes the filter (the same rules as filterMatches).
+    const roleFilters: [GrantRole, FilterValue | undefined][] = [
+      ['GMS', filters.gms],
+      ['GMO', filters.gmo],
+      ['PO', filters.po],
+      ['PAO', filters.pao],
+      ['AO', filters.ao],
+      ['PI/PD', filters.pipd],
+    ];
+    for (const [role, f] of roleFilters) {
+      if (filterValues(f).length === 0) continue;
+      // Stored roles are comma-separated; the role must be one whole value of the list (case-sensitive, as in expandRoles).
+      params.push(`,${role},`);
+      let nameTest: string;
+      if (Array.isArray(f)) {
+        const wanted = filterValues(f).map((x) => x.toLowerCase());
+        nameTest = `LOWER(TRIM(a.name)) IN (${wanted.map(() => '?').join(', ')})`;
+        params.push(...wanted);
+      } else {
+        const term = (f ?? '').trim().toLowerCase().replace(/[!%_]/g, (m) => `!${m}`);
+        nameTest = "LOWER(a.name) LIKE ? ESCAPE '!'";
+        params.push(`%${term}%`);
+      }
+      clauses.push(
+        `EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND INSTR(',' || REPLACE(a.role, ' ', '') || ',', ?) > 0 AND ${nameTest})`
+      );
+    }
     return { where: clauses.length === 0 ? '1 = 1' : clauses.join(' AND '), params };
   }
 
   // Grant rows of the filters (or of one grant id), CLOSED grants left out by the status defaults.
-  private grantRows(filters: GrantFilters, grantId?: number): GrantRow[] {
+  private grantRows(filters: GrantFilters, grantId?: number, page?: GridPage): GrantRow[] {
     const { where, params } = this.grantWhere(filters, grantId);
-    const scope = { sql: `SELECT g.id FROM grant_record g WHERE ${where}`, params };
+    // AB#ST-039, criterion 1 (TR-ARC-03): a page is limited in SQL (LIMIT and OFFSET) in the same order as the full list.
+    const p = page === undefined ? undefined : normalizePage(page);
+    const limitSql = p === undefined ? '' : ' LIMIT ? OFFSET ?';
+    const gridParams: unknown[] = p === undefined ? params : [...params, p.limit, p.offset];
+    const scope = { sql: `SELECT g.id FROM grant_record g WHERE ${where} ORDER BY g.fain, g.id${limitSql}`, params: gridParams };
     const grants = this.db
       .prepare(
         `SELECT g.id AS id, g.fain AS fain, g.recipient AS recipient, g.region AS region, g.grant_program AS grantProgram,
@@ -3203,13 +3386,13 @@ export class ContactStore {
                 g.recipient_state AS recipientState, g.business_type AS businessType,
                 g.project_period_end AS projectPeriodEnd, g.budget_period_end AS budgetPeriodEnd,
                 g.project_period_start AS projectPeriodStart, g.funding_opportunity_number AS fundingOpportunityNumber
-         FROM grant_record g WHERE ${where} ORDER BY g.fain, g.id`
+         FROM grant_record g WHERE ${where} ORDER BY g.fain, g.id${limitSql}`
       )
-      .all(...params) as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
+      .all(...gridParams) as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
     const currentBudget = this.currentBudgetByGrant(undefined, scope);
     const assignments = this.db
       .prepare(`SELECT grant_id AS grantId, role, name FROM grant_assignment WHERE grant_id IN (${scope.sql}) ORDER BY name`)
-      .all(...params) as unknown as { grantId: number; role: string; name: string }[];
+      .all(...gridParams) as unknown as { grantId: number; role: string; name: string }[];
     // AB#ST-015, criterion 1 (NFR-PRF-02): the expanded assignments grouped by grant in one pass, so each grant reads only its
     // own assignments (the work grows with grants plus assignments, not grants times assignments).
     const expandedByGrant = new Map<number, { role: string; name: string }[]>();
@@ -3240,16 +3423,8 @@ export class ContactStore {
         currentBudgetEnd: currentBudget.has(g.id) ? (currentBudget.get(g.id)?.budgetEnd ?? '') : (g.budgetPeriodEnd ?? ''),
       };
     });
-    // The role filters look at the names held in each role, so they are applied to the matched grants.
-    const roleFilters: [GrantRole, FilterValue | undefined][] = [
-      ['GMS', filters.gms],
-      ['GMO', filters.gmo],
-      ['PO', filters.po],
-      ['PAO', filters.pao],
-      ['AO', filters.ao],
-      ['PI/PD', filters.pipd],
-    ];
-    return rows.filter((g) => roleFilters.every(([r, f]) => filterValues(f).length === 0 || g.people[r].some((n) => filterMatches(n, f))));
+    // The role filters are applied in SQL (grantWhere), so every row returned here already matches them.
+    return rows;
   }
 
   // AB#ST-028, criterion 1 (PERM-25): every SF-425 report of every grant, with no row-level restriction by portfolio or
@@ -3333,8 +3508,9 @@ export class ContactStore {
   }
 
   // AB#ST-015, criterion 1 (NFR-PRF-02): one grant, read by its id (the same status defaults as listGrants).
+  // AB#ST-039, criterion 1: read in a read-only transaction.
   getGrant(id: number): GrantRow | undefined {
-    return this.grantRows({}, id)[0];
+    return this.readTransaction(() => this.grantRows({}, id)[0]);
   }
 
   listAssignments(grantId: number): Assignment[] {
