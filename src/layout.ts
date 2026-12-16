@@ -23,8 +23,20 @@ export function htmlPage(title: string, body: string, current: string, extraBody
   const csrfToken = navContextSource()?.csrfToken;
   const csrfMeta = csrfToken ? `<meta name="csrf-token" content="${esc(csrfToken)}">` : '';
   const csrfScript = csrfToken ? `<script>${CSRF_SCRIPT}</script>` : '';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfMeta}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${freshnessLine()}${body}</div></div>${csrfScript}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfMeta}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><nav class="sidebar" aria-label="Main">${links}</nav><div class="content">${freshnessLine()}${body}</div></div>${csrfScript}${labelFallbackBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
+
+// AB#ST-023, criterion 2 (NFR-USE-01): safety net for inputs whose page template gave no label. An input with no associated label
+// (no <label for>, no wrapping <label>, no aria-label or aria-labelledby) gets its placeholder, title or name as its accessible name.
+// Page templates label their inputs in the source; this only covers any that do not.
+const LABEL_FALLBACK_SCRIPT = `(function(){
+var els=document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]),select,textarea');
+for(var i=0;i<els.length;i++){var el=els[i];
+if(el.getAttribute('aria-label')||el.getAttribute('aria-labelledby'))continue;
+if(el.labels&&el.labels.length>0)continue;
+var t=el.getAttribute('placeholder')||el.getAttribute('title')||el.getAttribute('name')||'';
+if(t!=='')el.setAttribute('aria-label',t);}
+})();`;
 
 // AB#ST-007, criterion 2 (NFR-SEC-08): adds the CSRF token (x-csrf-token header, or the _csrf field on forms) to every POST that the
 // page sends: form submissions (including forms built by the page scripts), form.submit() and fetch. The server refuses a POST
@@ -283,15 +295,19 @@ function csrfHead(): string {
 function csrfScriptBlock(): string {
   return navContextSource()?.csrfToken ? `<script>${CSRF_SCRIPT}</script>` : '';
 }
+// AB#ST-023, criterion 2 (NFR-USE-01): the label safety net, on every shell.
+function labelFallbackBlock(): string {
+  return `<script>${LABEL_FALLBACK_SCRIPT}</script>`;
+}
 
 // Home dashboard shell: top navigation bar only (no sidebar).
 export function homeShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/home')}</header><div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // Contacts shell (matches 12_Contacts_By_Recipient.png): dark top navigation bar, no sidebar.
 export function contactsShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell"><header class="topbar"><a class="brand" href="/">PAM</a>${topNav('/recipients')}</header><div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 export const PAM_CSS = `
@@ -321,7 +337,9 @@ export const PAM_CSS = `
 .home-right .card li{padding:4px 0}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 thead th a{color:inherit}
-:root{--primary:#005FAA;--success:#82C272;--muted:#9D9D9D;--bg:#F5F7FA;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--danger:#C62828;--text:#1F2933;--border:#DDE3EA}
+/* AB#ST-023, criterion 3 (NFR-USE-01): --muted is darker than before so grey text, input borders and the
+   disabled-look tiles reach WCAG 2.1 AA contrast (4.5:1 text, 3:1 UI component borders) on white. */
+:root{--primary:#005FAA;--success:#82C272;--muted:#6B6B6B;--bg:#F5F7FA;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--danger:#C62828;--text:#1F2933;--border:#DDE3EA}
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
 a{color:var(--primary)}
@@ -352,7 +370,10 @@ tbody th[scope=row]{font-weight:600}
 .table-scroll{overflow-x:auto;max-width:100%}
 .contacts-table td:first-child input[type=radio]{margin:0}
 input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:8px;background:#fff;color:var(--text)}
-input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+/* AB#ST-023, criterion 1 (NFR-USE-01): focus stays visible on the dark top bar and dark table headers. */
+.topbar :focus-visible,thead th :focus-visible{outline:2px solid #fff;outline-offset:2px}
+main.recipients-page thead th :focus-visible{outline-color:var(--primary)}
 input[type=radio],input[type=checkbox]{padding:0;accent-color:var(--primary)}
 label{font-weight:600}
 form[aria-label=Filters]{display:flex;flex-flow:row wrap;align-items:flex-end;gap:var(--s2);margin-bottom:var(--s2)}
@@ -367,7 +388,8 @@ button:disabled{background:var(--muted);border-color:var(--muted);cursor:not-all
 button.btn-secondary,aside[role=dialog]>a:last-child{background:#fff;color:var(--primary)}
 button.btn-secondary:hover,.btn-secondary:hover,aside[role=dialog]>a:last-child:hover{background:#E3EEF8;filter:none}
 [role=alert],.error{color:var(--danger);font-size:14px;margin:var(--s1) 0}
-[role=status],.success{color:var(--success)}
+/* AB#ST-023, criterion 3 (NFR-USE-01): the green used for text is darker than the --success fill (contrast on white). */
+[role=status],.success{color:#2E6B2E}
 ul{padding-left:var(--s3)}
 div[role=group]{display:flex;gap:var(--s1);margin:var(--s2) 0}
 aside[role=dialog]{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);z-index:20;background:#fff;padding:var(--s3);overflow:auto;display:flex;flex-direction:column;align-items:flex-start;box-shadow:0 0 0 100vmax rgba(0,0,0,.45),-4px 0 16px rgba(0,0,0,.2)}
@@ -385,7 +407,8 @@ main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1p
 .report-tiles li{flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:#fff}
 .report-tiles .tile-count{display:block;font-size:24px;color:var(--primary)}
 main.recipients-page form[aria-label=Filters] label{font-size:10px;font-weight:700;text-transform:uppercase}
-main.recipients-page form[aria-label=Filters] input{border-radius:2px;border-color:#ccc;padding:4px 6px;font-size:12px}
+/* AB#ST-023, criterion 3 (NFR-USE-01): input borders are --muted (#6B6B6B, 5.3:1 on white), above the 3:1 non-text contrast. */
+main.recipients-page form[aria-label=Filters] input{border-radius:2px;border-color:var(--muted);padding:4px 6px;font-size:12px}
 main.recipients-page button,main.recipients-page form button{background:#fff;color:#264A67;border:1px solid #264A67;border-radius:3px;font-size:11px;font-weight:600;text-transform:uppercase;padding:4px 8px}
 main.recipients-page caption{display:none}
 main.recipients-page thead th{background:#fff;color:#222;font-weight:700;font-size:12px;border-bottom:1px solid #ccc}
@@ -405,7 +428,7 @@ body.contacts-shell main.recipients-page h1{margin:0 0 var(--s3)}
 body.contacts-shell main.recipients-page .list-title,body.contacts-shell main.recipients-page form[aria-label=Filters],body.contacts-shell main.recipients-page table{background:#fff}
 body.contacts-shell main.recipients-page .list-title{margin:0;padding:var(--s2) var(--s2) var(--s1)}
 body.contacts-shell main.recipients-page form[aria-label=Filters]{flex-wrap:nowrap;align-items:center;margin:0;padding:var(--s1) var(--s2);gap:var(--s1)}
-body.contacts-shell main.recipients-page form[aria-label=Filters] p{flex-direction:row;align-items:center;gap:6px;border:1px solid #ccc;border-radius:2px;padding:0 6px;flex:1}
+body.contacts-shell main.recipients-page form[aria-label=Filters] p{flex-direction:row;align-items:center;gap:6px;border:1px solid var(--muted);border-radius:2px;padding:0 6px;flex:1}
 body.contacts-shell main.recipients-page form[aria-label=Filters] p input{border:0;flex:1;min-width:0}
 body.contacts-shell main.recipients-page table{margin:0}
 .tracker{display:flex;flex-wrap:wrap;gap:var(--s1);list-style:none;padding:0;margin:0 0 var(--s2)}
