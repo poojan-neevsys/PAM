@@ -1,5 +1,6 @@
 import { nextReminderInstant, readReminderTime, sendDailyMpaNotifications } from './mpaDailyNotifications';
 import type { ReminderTime } from './mpaDailyNotifications';
+import { scheduledJobMailer } from './opsMonitoring';
 
 // ST-023 (FR-MPA-14, PF-04, BR-MPA-50): the daily job entry point, run as `npm run mpa-daily-notifications`.
 // AB#ST-023, criterion 1: by default the process stays running and runs the job every day at pam.mpa.reminderTime
@@ -11,7 +12,8 @@ import type { ReminderTime } from './mpaDailyNotifications';
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 function runJob(dbPath: string): Promise<void> {
-  return sendDailyMpaNotifications(dbPath)
+  // AB#ST-031, criterion 2: the scheduled email goes through the alerting mailer (email failure alert).
+  return sendDailyMpaNotifications(dbPath, process.env, scheduledJobMailer)
     .then((result) => {
       // Only counts are written; no addresses or request content.
       process.stdout.write(`${JSON.stringify(result)}\n`);

@@ -6,6 +6,7 @@ import { isUsageCaptureEnabled } from './featureFlags';
 import { captureDailyUsage } from './usageCapture';
 import { sendJobFailureEmail } from './jobFailureEmail';
 import type { JobFailure } from './jobFailureEmail';
+import { logEvent, scheduledJobMailer } from './opsMonitoring';
 
 // AB#ST-015 (FR-ALR-01, PF-09): the nightly load and alert refresh chain, run as `npm run nightly-chain`.
 // Assumption: the steps run in the order of NIGHTLY_CHAIN_STEPS, one pass per run. The times are Eastern time.
@@ -123,7 +124,8 @@ export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
     code: 'MPA_NOTIFICATIONS',
     name: 'MPA notifications',
     scheduledAt: '08:00',
-    run: (dbPath) => sendDailyMpaNotifications(dbPath),
+    // AB#ST-031, criterion 2: the scheduled email goes through the alerting mailer (email failure alert).
+    run: (dbPath) => sendDailyMpaNotifications(dbPath, process.env, scheduledJobMailer),
   },
 ];
 
@@ -388,7 +390,9 @@ export async function runNightlyChain(
   const completed: string[] = [];
   let failedJob: string | null = null;
   const switchedOn = options.switchedOn ?? ((code: string) => isJobSwitchedOn(code));
-  const notifyFailure = options.notifyFailure ?? ((failure: JobFailure) => sendJobFailureEmail(failure));
+  // AB#ST-031, criterion 2: the failure email goes through the alerting mailer, so a failed send alerts the support team.
+  const notifyFailure =
+    options.notifyFailure ?? ((failure: JobFailure) => sendJobFailureEmail(failure, process.env, scheduledJobMailer));
   const dueTimes = options.waitUntil ? scheduledInstants(steps, clock()) : null;
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index];
@@ -402,6 +406,8 @@ export async function runNightlyChain(
       completed.push(step.code);
     } else {
       if (failedJob === null) failedJob = step.code;
+      // AB#ST-031, criterion 2: a sync (scheduled job) failure is logged as a structured error and alerts the support team below.
+      logEvent('error', 'job.failed', { job: step.code });
       // AB#ST-031, criterion 1 (N-10): each failed scheduled job sends the "Job failure" email. A failed send does not change
       // the result: the failure is still logged and the run reports it (the CLI exits non-zero).
       try {

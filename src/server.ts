@@ -119,6 +119,7 @@ import { GrantProgramRoutingForm, PaymentReviewInboxes } from './PaymentReviewIn
 import { MAX_INBOX_EMAIL_ROWS, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxGroups, saveGrantProgramInboxes } from './paymentReviewInbox';
 import { readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError } from './signIn';
 import { noAccessPage, signInFailedPage, userLoginsPage } from './signInPages';
+import { errorText, healthReport, logEvent, recordRepeatedError, withEmailFailureAlerts } from './opsMonitoring';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -923,6 +924,8 @@ export function createServer(
   mailer: Mailer = smtpMailer,
   upstream: UpstreamClient = unconfiguredUpstreamClient
 ): http.Server {
+  // AB#ST-031, criterion 2: a failed email is logged and alerts the support team (the send still fails for the caller).
+  mailer = withEmailFailureAlerts(mailer);
   const onRequest = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const send = (status: number, body: string, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers });
@@ -934,6 +937,18 @@ export function createServer(
       // Shared stylesheet used by every page.
       if (req.method === 'GET' && url.pathname === '/pam.css') {
         return send(200, PAM_CSS, { 'Content-Type': 'text/css; charset=utf-8' });
+      }
+
+      // AB#ST-031, criterion 1 (NFR-MNT-03): the health check endpoint. Platform probes call it without signing in. It shows
+      // only the application status, the database check and the uptime (503 when the database cannot be reached).
+      if (req.method === 'GET' && url.pathname === '/health') {
+        const report = healthReport(store.path);
+        res.writeHead(report.status === 'ok' ? 200 : 503, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(JSON.stringify(report));
+        return;
       }
 
       // ST-018 AC1/AC2: server-side group check for every page and action (hiding UI is not enough).
@@ -3917,7 +3932,10 @@ export function createServer(
       }
 
       return send(404, 'Not found');
-    } catch {
+    } catch (e) {
+      // AB#ST-031, criterion 2: the failure is logged (method and error only, no request data) and counted for the repeated-error alert.
+      logEvent('error', 'request.failed', { method: req.method ?? '', error: errorText(e) });
+      recordRepeatedError('request');
       return send(500, 'Something went wrong.');
     }
   };
@@ -3974,5 +3992,6 @@ if (require.main === module) {
   }
   seedEmailTemplates(dbPath);
   const port = Number(process.env.PORT ?? 3000);
+  logEvent('info', 'server.started', { port });
   createServer(store).listen(port);
 }
