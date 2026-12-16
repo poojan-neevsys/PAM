@@ -2,7 +2,7 @@ import { GRANT_ROLES, filterValues } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
-import { MultiFilterSelect } from './ContactsByGrant';
+import { CloseIconLink, MultiFilterSelect } from './ContactsByGrant';
 import { FilterIconButtons } from './gridControls';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
@@ -150,15 +150,10 @@ export function ContactsByRecipient({
   // AB#ST-003, criterion 1: grant ids of the selected recipient, so each FAIN in its Assignments panel opens Grant Detail.
   const grantIdByFain = new Map<string, number>();
   for (const g of recipients.find((r) => r.name === selected)?.grants ?? []) grantIdByFain.set(g.fain, g.id);
-  return (
-    <main className="recipients-page">
-      <h1>Contacts</h1>
-      <nav className="view-tabs" aria-label="Contacts views">
-        <a href="/grants">By Grant</a>
-        {/* AB#FIX-05, criterion 3: the By Recipient tab is the Contacts By Recipient page, whatever page this view is drawn on. */}
-        <a href={CONTACTS_BY_RECIPIENT_PATH} className="active" aria-current="page">By Recipient</a>
-        <a href="/contacts-by-contact">By Contact</a>
-      </nav>
+
+  // The list of recipients: metric tiles, filters, grid and paging.
+  const listBlock = (
+    <>
       {/* AB#ST-023, criteria 1-2 (FR-REC-01): metric tiles and charts, above the grid. */}
       {metrics && <RecipientMetricsPanel metrics={metrics} />}
       <h2 className="list-title">Contacts List by Recipients</h2>
@@ -207,7 +202,8 @@ export function ContactsByRecipient({
           const openHref = path === CONTACTS_BY_RECIPIENT_PATH ? `${path}${queryFor(filters, expanded, r.name, base)}` : undefined;
           return (
             <tbody key={r.name}>
-              <tr aria-selected={selected === r.name}>
+              {/* AB#ST-012, criterion 1 (00-shared.md Side panel): the row carries the panel link, so Enter or Space opens the panel. */}
+              <tr aria-selected={selected === r.name} data-open-panel={openHref === undefined ? undefined : 'true'}>
                 <th scope="row">
                   <a
                     href={`${path}${queryFor(filters, nextExpanded, selected, base)}`}
@@ -265,46 +261,69 @@ export function ContactsByRecipient({
       {shownRecipients.length === 0 && <NoItemsMessage />}
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the recipients. */}
       {paging && <Pager idPrefix="recipients" label="Recipients pages" total={recipients.length} {...paging} />}
-      {selected !== undefined && (
-        <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
-          <h2 id="assignments-title">Assignments - {selected}</h2>
-          {isContactEditEnabled() && (
-            <a href={`/recipient-contacts/new?recipient=${encodeURIComponent(selected)}`}>Add Recipient Contact</a>
-          )}{' '}
-          <a href={`/send-email?recipient=${encodeURIComponent(selected)}`}>Send Email</a>
-          {assignmentsByFain.map((grp) => (
-            <section key={grp.fain} aria-label={`FAIN ${grp.fain}`}>
-              <h3>
-                {grantIdByFain.has(grp.fain) ? <a href={grantDetailHref(grantIdByFain.get(grp.fain) ?? 0)}>{grp.fain}</a> : grp.fain}
-              </h3>
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Role</th>
-                    <th scope="col">Name</th>
-                    <th scope="col">Phone</th>
-                    <th scope="col">Email</th>
-                    <th scope="col">Start Date</th>
-                    <th scope="col">End Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {grp.assignments.map((a, i) => (
-                    <tr key={i}>
-                      <td>{orEmptyDash(a.role)}</td>
-                      <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
-                      <td>{orEmptyDash(a.phone)}</td>
-                      <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
-                      <td>{orEmptyDash(a.startDate)}</td>
-                      <td>{orEmptyDash(a.endDate)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-          ))}
-          <a href={`${path}${queryFor(filters, expanded, undefined, base)}`}>Close</a>
-        </aside>
+    </>
+  );
+
+  // AB#ST-012, criteria 1-2 (00-shared.md Side panel): the Assignments panel, beside the list while a recipient is open.
+  const assignmentsPanel = selected !== undefined ? (
+    <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
+      <CloseIconLink href={`${path}${queryFor(filters, expanded, undefined, base)}`} />
+      <h2 id="assignments-title">Assignments - {selected}</h2>
+      {isContactEditEnabled() && (
+        <a href={`/recipient-contacts/new?recipient=${encodeURIComponent(selected)}`}>Add Recipient Contact</a>
+      )}{' '}
+      <a href={`/send-email?recipient=${encodeURIComponent(selected)}`}>Send Email</a>
+      {assignmentsByFain.map((grp) => (
+        <section key={grp.fain} aria-label={`FAIN ${grp.fain}`}>
+          <h3>
+            {grantIdByFain.has(grp.fain) ? <a href={grantDetailHref(grantIdByFain.get(grp.fain) ?? 0)}>{grp.fain}</a> : grp.fain}
+          </h3>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Role</th>
+                <th scope="col">Name</th>
+                <th scope="col">Phone</th>
+                <th scope="col">Email</th>
+                <th scope="col">Start Date</th>
+                <th scope="col">End Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {grp.assignments.map((a, i) => (
+                <tr key={i}>
+                  <td>{orEmptyDash(a.role)}</td>
+                  <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+                  <td>{orEmptyDash(a.phone)}</td>
+                  <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
+                  <td>{orEmptyDash(a.startDate)}</td>
+                  <td>{orEmptyDash(a.endDate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ))}
+    </aside>
+  ) : null;
+
+  return (
+    <main className="recipients-page">
+      <h1>Contacts</h1>
+      <nav className="view-tabs" aria-label="Contacts views">
+        <a href="/grants">By Grant</a>
+        {/* AB#FIX-05, criterion 3: the By Recipient tab is the Contacts By Recipient page, whatever page this view is drawn on. */}
+        <a href={CONTACTS_BY_RECIPIENT_PATH} className="active" aria-current="page">By Recipient</a>
+        <a href="/contacts-by-contact">By Contact</a>
+      </nav>
+      {/* AB#ST-012, criteria 1-2 (00-shared.md Side panel): with the Assignments panel open, the list and the panel sit side by side. */}
+      {assignmentsPanel === null ? (
+        listBlock
+      ) : (
+        <div className="side-split">
+          <div className="side-split-main">{listBlock}</div>
+          {assignmentsPanel}
+        </div>
       )}
     </main>
   );
