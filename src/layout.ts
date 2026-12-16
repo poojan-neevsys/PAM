@@ -391,6 +391,8 @@ export const PAM_CSS = `
 .home-right{flex:1;min-width:220px}
 /* AB#ST-001, criterion 4 (00-shared.md Card): white card, 4px radius, light shadow, 12px padding, 12px apart. */
 .card{background:var(--card-bg);border:0;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin-bottom:12px}
+/* AB#ST-004, criterion 3 (FR-UI-01, 00-shared.md Card): every card title is 18px semibold #264A64, with a 1px #E5E5E5 rule under it and a 12px gap. */
+.card h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
 /* AB#ST-025, AC1 (NFR-USE-03): alert badges take their colour inline from gridAlertStyle (BR-ALR-02 tag colours); this is the default. */
 .badge{display:inline-block;background:#E7F6F8;color:#2E6276;border-radius:8px;padding:0 var(--s1);margin-right:4px;font-size:12px}
 .home-left section{background:var(--card-bg);border:0;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin-bottom:12px}
@@ -416,7 +418,7 @@ a{color:var(--primary)}
 input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 /* AB#ST-025, AC1 (NFR-USE-03): the shared header is navy (#264A67, as on the Contacts screen), on every page. */
 /* AB#ST-001, criterion 1 (00-shared.md): the top bar is 48px high, brand colour, with a brand area about 140px wide. */
-.topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 0;background:#264A67;color:#fff}
+.topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 0;background:#264A67;background:var(--brand);color:#fff}
 .topbar .brand{color:#fff;font-weight:700;font-size:9px;line-height:1.15;text-decoration:none;text-transform:uppercase;flex:0 0 140px;width:140px;box-sizing:border-box;display:flex;flex-direction:column;letter-spacing:0}
 .topbar .brand span{display:block;white-space:nowrap}
 /* AB#ST-001, criterion 1 (02-home-nav-menu.md): the Appian launcher (grid of dots) and the Appian mark at the right of the top bar. */
@@ -472,7 +474,7 @@ div[role=group]{display:flex;gap:var(--s1);margin:var(--s2) 0}
 aside[role=dialog]{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);z-index:20;background:#fff;padding:var(--s3);overflow:auto;display:flex;flex-direction:column;align-items:flex-start;box-shadow:0 0 0 100vmax rgba(0,0,0,.45),-4px 0 16px rgba(0,0,0,.2)}
 aside[role=dialog]>a:last-child{order:-1;align-self:flex-end}
 aside[role=dialog] table,aside[role=dialog] section{width:100%}
-body:has(main.recipients-page){background:#F0F0F0}
+body:has(main.recipients-page){background:var(--page-bg)}
 body:has(main.recipients-page) .topbar{background:var(--brand)}
 main.recipients-page{background:#fff;border-radius:0;box-shadow:none;padding:var(--s2) var(--s3);font-size:12px;color:#222}
 main.recipients-page h1{font-size:20px;font-weight:700;margin:0 0 var(--s2)}
@@ -502,7 +504,7 @@ body.contacts-shell .topnav a{font-size:11px;text-transform:uppercase;padding:0 
 body.contacts-shell .topnav a.active{text-decoration:none;border-bottom:2px solid #fff}
 body.contacts-shell .avatar{margin-left:auto;width:28px;height:28px;border-radius:50%;background:#ddd;color:#264A67;font-size:11px;display:flex;align-items:center;justify-content:center}
 body.contacts-shell .content{padding:0}
-body.contacts-shell main.recipients-page{margin:0;padding:var(--s2) 4px;background:#F0F0F0}
+body.contacts-shell main.recipients-page{margin:0;padding:var(--s2) 4px;background:var(--page-bg)}
 body.contacts-shell main.recipients-page h1{margin:0 0 var(--s3)}
 body.contacts-shell main.recipients-page .list-title,body.contacts-shell main.recipients-page form[aria-label=Filters],body.contacts-shell main.recipients-page table{background:#fff}
 body.contacts-shell main.recipients-page .list-title{margin:0;padding:var(--s2) var(--s2) var(--s1)}
