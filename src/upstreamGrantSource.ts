@@ -1,3 +1,5 @@
+import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import type { UpstreamGrant, UpstreamGrantAssignment, UpstreamGrantSource } from './mpaRouting';
 
 // AB#ST-028, criterion 1 (BR-GEN-06): the scope rule of grantDataScope.ts (isHeldInPam), kept in step with it here. It is
@@ -88,9 +90,9 @@ async function readBoundedBody(response: Response, maxBytes: number = MAX_UPSTRE
   return new TextDecoder('utf-8').decode(Buffer.concat(chunks));
 }
 
-// AB#ST-005, criterion 2 (NFR-SEC-05): the Upstream OAuth client secret is never stored in the repository. It is read from
-// PAM_UPSTREAM_CLIENT_SECRET at start-up, together with PAM_UPSTREAM_CLIENT_ID and the token endpoint PAM_UPSTREAM_TOKEN_URL.
-// The client credentials grant is used to obtain a bearer token, which is sent with each ingest request.
+// AB#ST-056, criterion 2 (TR-INT-02, NFR-SEC-05): the Upstream OAuth client secret is never stored in the repository. It is read
+// from PAM_UPSTREAM_CLIENT_SECRET, together with PAM_UPSTREAM_CLIENT_ID and the token endpoint PAM_UPSTREAM_TOKEN_URL. The client
+// credentials grant obtains a bearer token, which is sent with each table request of the live feed.
 // Assumption: standard OAuth 2.0 client credentials grant (RFC 6749, section 4.4); the token answer carries access_token and
 // optionally expires_in (seconds). These details must be checked against the real Upstream contract.
 const TOKEN_EXPIRY_MARGIN_SECONDS = 60;
@@ -174,8 +176,7 @@ function makeAccessTokenGetter(config: UpstreamTokenConfig): () => Promise<strin
 
 // Reads PAM_UPSTREAM_INGEST_URL and returns the Upstream source, or null when no endpoint is configured.
 // Throws when the configured value is not an absolute http(s) URL, so a misconfiguration is not skipped silently.
-// When an endpoint is configured, the OAuth settings and client secret are required too (fail closed): without them no
-// request is sent to Upstream.
+// The ingest request does not use the OAuth client of the table feed (AB#ST-056 covers the table reads only).
 export function createUpstreamGrantSource(
   env: Record<string, string | undefined> = process.env
 ): UpstreamGrantSource | null {
@@ -183,17 +184,14 @@ export function createUpstreamGrantSource(
   if (configured === '') return null;
   const endpoint = parseConfiguredUrl(configured, ['http:', 'https:']);
   if (!endpoint) throw new Error('Upstream ingest URL is not configured.');
-  const getAccessToken = makeAccessTokenGetter(readTokenConfig(env));
 
   return {
     async findGrantByDocumentNumber(documentNumber: string): Promise<UpstreamGrant | null> {
-      const accessToken = await getAccessToken();
       const response = await fetch(endpoint.toString(), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({ documentNumber }),
         redirect: 'error',
@@ -230,57 +228,122 @@ export function createUpstreamGrantSource(
 // PAM_UPSTREAM_TABLES_URL/{job code} (https), authorized with the same OAuth client as the grant source. The answer is JSON
 // {"rows": [{"<COLUMN>": value, ...}, ...]}; each row is read into the table's columns in order, and a missing column is null.
 // Values are strings, finite numbers or null. These details must be checked against the real Upstream contract.
+// AB#ST-056, criterion 1 (TR-INT-02): a table answer is one page. It may carry "nextPageToken"; the client sends that token back
+// as the "pageToken" query parameter and follows it until a page has no next-page token. Assumption: the token parameter name
+// is "pageToken"; the answer field is "nextPageToken" (null or absent on the last page).
+// AB#ST-056, criterion 3: when PAM_UPSTREAM_TABLES_DIR is set (the prototype), the rows are read from the file
+// {dir}/{job code}.json instead of the live API, in the same JSON shape. No request is sent and no OAuth client is needed.
 const UPSTREAM_TABLE_TIMEOUT_MS = 120_000;
 const MAX_UPSTREAM_TABLE_RESPONSE_BYTES = 50_000_000;
 const MAX_UPSTREAM_TABLE_ROWS = 500_000;
 const MAX_UPSTREAM_TABLE_TEXT = 4000;
+// Bounds for the page walk: a page token is short, and the number of pages is capped so a looping answer cannot run forever.
+const MAX_UPSTREAM_PAGE_TOKEN_LENGTH = 2048;
+const MAX_UPSTREAM_PAGES = 10_000;
 
 export type UpstreamTableRow = ReadonlyArray<string | number | null>;
 
-// Loads the complete current set of rows of one load job from Upstream, in the given column order. Throws (fail closed) when the
-// table source is not configured, the request fails, or the answer is not a valid row set.
-export async function loadUpstreamTableRows(
-  jobCode: string,
-  columns: readonly string[],
-  env: Record<string, string | undefined> = process.env
-): Promise<UpstreamTableRow[]> {
-  const base = parseConfiguredUrl(env.PAM_UPSTREAM_TABLES_URL, ['https:']);
-  if (!base) throw new Error('Upstream table URL is not configured.');
-  const getAccessToken = makeAccessTokenGetter(readTokenConfig(env));
-  const baseText = base.toString().endsWith('/') ? base.toString() : `${base.toString()}/`;
-  const url = new URL(jobCode, baseText);
-  const accessToken = await getAccessToken();
-  const response = await fetch(url.toString(), {
-    method: 'GET',
-    headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
-    redirect: 'error',
-    signal: AbortSignal.timeout(UPSTREAM_TABLE_TIMEOUT_MS),
-  });
-  // The error does not include the response or the table content.
-  if (!response.ok) throw new Error('Upstream table request failed.');
-  const body = await readBoundedBody(response, MAX_UPSTREAM_TABLE_RESPONSE_BYTES);
-  const invalid = () => new Error('Upstream table response is invalid.');
+const invalidTableResponse = () => new Error('Upstream table response is invalid.');
+
+// Reads one page of a table answer: its raw rows and the next-page token (null on the last page).
+function parseTablePage(body: string): { rawRows: unknown[]; nextPageToken: string | null } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
   } catch {
-    throw invalid();
+    throw invalidTableResponse();
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw invalid();
-  const rawRows = (parsed as Record<string, unknown>).rows;
-  if (!Array.isArray(rawRows) || rawRows.length > MAX_UPSTREAM_TABLE_ROWS) throw invalid();
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw invalidTableResponse();
+  const page = parsed as Record<string, unknown>;
+  if (!Array.isArray(page.rows)) throw invalidTableResponse();
+  const token = page.nextPageToken;
+  if (token === undefined || token === null || token === '') return { rawRows: page.rows, nextPageToken: null };
+  if (typeof token !== 'string' || token.length > MAX_UPSTREAM_PAGE_TOKEN_LENGTH) throw invalidTableResponse();
+  return { rawRows: page.rows, nextPageToken: token };
+}
+
+// Maps raw rows to the table's columns in order. A missing column is null; a value must be a string or a finite number.
+function mapTableRows(rawRows: unknown[], columns: readonly string[]): UpstreamTableRow[] {
   return rawRows.map((raw) => {
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw invalid();
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw invalidTableResponse();
     const record = raw as Record<string, unknown>;
     return columns.map((column): string | number | null => {
       const value = record[column];
       if (value === undefined || value === null) return null;
       if (typeof value === 'string') {
-        if (value.length > MAX_UPSTREAM_TABLE_TEXT) throw invalid();
+        if (value.length > MAX_UPSTREAM_TABLE_TEXT) throw invalidTableResponse();
         return value;
       }
       if (typeof value === 'number' && Number.isFinite(value)) return value;
-      throw invalid();
+      throw invalidTableResponse();
     });
   });
+}
+
+// AB#ST-056, criterion 3: reads the complete row set of one job from {dir}/{job code}.json (the prototype source). Throws when the
+// file is missing, too large or invalid, so a load never proceeds on a partial read.
+function readTableRowsFromFile(dir: string, jobCode: string, columns: readonly string[]): UpstreamTableRow[] {
+  // The job code only names the file, so it must be a plain name (no path separators or dots).
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(jobCode)) throw new Error('Upstream table file is not available.');
+  const file = join(dir, `${jobCode}.json`);
+  let body: string;
+  try {
+    if (statSync(file).size > MAX_UPSTREAM_TABLE_RESPONSE_BYTES) throw new Error('Upstream table file is too large.');
+    body = readFileSync(file, 'utf8');
+  } catch {
+    // The file name and the file content are not included in the message.
+    throw new Error('Upstream table file is not available.');
+  }
+  const { rawRows } = parseTablePage(body);
+  if (rawRows.length > MAX_UPSTREAM_TABLE_ROWS) throw invalidTableResponse();
+  return mapTableRows(rawRows, columns);
+}
+
+// Loads the complete current set of rows of one load job, in the given column order. The live source follows the next-page token
+// of each page until all pages are read (AB#ST-056, criterion 1). Throws (fail closed) when the table source is not configured, a
+// request fails, or the answer is not a valid row set.
+export async function loadUpstreamTableRows(
+  jobCode: string,
+  columns: readonly string[],
+  env: Record<string, string | undefined> = process.env
+): Promise<UpstreamTableRow[]> {
+  // AB#ST-056, criterion 3: the prototype reads the same objects from files instead of the live API.
+  const tablesDir = (env.PAM_UPSTREAM_TABLES_DIR ?? '').trim();
+  if (tablesDir !== '') return readTableRowsFromFile(tablesDir, jobCode, columns);
+
+  // AB#ST-056, criterion 2 (TR-INT-02): the base URL and the OAuth client come from configuration.
+  const base = parseConfiguredUrl(env.PAM_UPSTREAM_TABLES_URL, ['https:']);
+  if (!base) throw new Error('Upstream table URL is not configured.');
+  const getAccessToken = makeAccessTokenGetter(readTokenConfig(env));
+  const baseText = base.toString().endsWith('/') ? base.toString() : `${base.toString()}/`;
+
+  const rawRows: unknown[] = [];
+  const seenTokens = new Set<string>();
+  let pageToken: string | null = null;
+  // AB#ST-056, criterion 1 (TR-INT-02): follow the next-page token until a page has none.
+  for (let pageNumber = 0; pageNumber < MAX_UPSTREAM_PAGES; pageNumber++) {
+    const url = new URL(jobCode, baseText);
+    if (pageToken !== null) url.searchParams.set('pageToken', pageToken);
+    const accessToken = await getAccessToken();
+    const response = await fetch(url.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(UPSTREAM_TABLE_TIMEOUT_MS),
+    });
+    // The error does not include the response, the token or the table content.
+    if (!response.ok) throw new Error('Upstream table request failed.');
+    const body = await readBoundedBody(response, MAX_UPSTREAM_TABLE_RESPONSE_BYTES);
+    const page = parseTablePage(body);
+    for (const row of page.rawRows) {
+      rawRows.push(row);
+      if (rawRows.length > MAX_UPSTREAM_TABLE_ROWS) throw invalidTableResponse();
+    }
+    if (page.nextPageToken === null) return mapTableRows(rawRows, columns);
+    // A token that repeats would loop forever, so it is rejected.
+    if (seenTokens.has(page.nextPageToken)) throw invalidTableResponse();
+    seenTokens.add(page.nextPageToken);
+    pageToken = page.nextPageToken;
+  }
+  throw invalidTableResponse();
 }
