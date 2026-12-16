@@ -28,7 +28,7 @@ import { ReportsPage } from './ReportsPage';
 import { AlertMetricsPage } from './AlertMetricsPage';
 import { UserMetricsPage, UserMetricsSummary, UserMetricsView } from './UserMetricsPage';
 import { CombinedMetricsPage } from './CombinedMetricsPage';
-import { createUser, normalizeEmail, savedAccessFor, setUserGroups, setUserStatus, UserAdminError, userAdminPage } from './userAdmin';
+import { ADMIN_USER_GROUPS, createUser, normalizeEmail, provisionSignedInUser, savedAccessFor, setUserGroups, setUserStatus, UserAdminError, userAdminPage } from './userAdmin';
 import { SETTINGS, applySavedSettings, saveSettings, settingsPage } from './settings';
 import { emailTemplatesPage } from './emailTemplateAdmin';
 import { dataLoadMonitorPage } from './dataLoadMonitor';
@@ -117,7 +117,8 @@ import type { UpdateRoutingValues } from './mpaUpdateRouting';
 import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
 import { GrantProgramRoutingForm, PaymentReviewInboxes } from './PaymentReviewInboxes';
 import { MAX_INBOX_EMAIL_ROWS, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxGroups, saveGrantProgramInboxes } from './paymentReviewInbox';
-import { readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError } from './signIn';
+import { azurePrincipalOf, isAllowedEmailDomain, isAzureAuthOn, readAdminEmails, readAllowedEmailDomain, readDefaultGroups, readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError } from './signIn';
+import type { AzurePrincipal, SignInResult } from './signIn';
 
 // AB#ST-065, criterion 6 (AC6): the in-app answer when a decision is made on a request that is already decided. The page
 // shows "A Decision Has Already Been Submitted" to the user; no request detail beyond the Request ID is shown.
@@ -193,10 +194,26 @@ fetch('/recipient-contacts/search?q='+encodeURIComponent(q)).then(function(r){re
 i.addEventListener('input',function(){clearTimeout(t);t=setTimeout(go,200);});
 })();`;
 
+// AB#FIX-08, criterion 1: the Azure Container Apps sign-in headers of this request (see azurePrincipalOf in signIn.ts).
+function azurePrincipal(req: http.IncomingMessage): AzurePrincipal | undefined {
+  const hdr = (n: string) => {
+    const v = req.headers[n];
+    return Array.isArray(v) ? v[0] ?? '' : v ?? '';
+  };
+  return azurePrincipalOf(hdr('x-ms-client-principal-name'), hdr('x-ms-client-principal'));
+}
+
 // ST-009 AC1: the signed-in user. Identity headers set by the authenticating reverse proxy are
 // trusted only when PAM_TRUST_PROXY_AUTH=true (the proxy must strip client-supplied copies).
 // There is no static fallback identity: without a per-request principal the request is refused.
+// AB#FIX-08, criterion 1: with PAM_TRUST_AZURE_AUTH=true the user comes from the Azure headers instead, and the proxy headers are
+// not read (so a client cannot supply them on Azure). Criterion 2 is checked in resolveAccess, so another domain gets "No access".
 function currentUser(req: http.IncomingMessage): { name: string; email: string } | undefined {
+  if (isAzureAuthOn()) {
+    const principal = azurePrincipal(req);
+    if (!principal) return undefined;
+    return { name: principal.displayName !== '' ? principal.displayName : principal.email, email: principal.email };
+  }
   const trust = process.env.PAM_TRUST_PROXY_AUTH?.trim().toLowerCase() === 'true';
   if (!trust) return undefined;
   const hdr = (n: string) => {
@@ -235,6 +252,24 @@ function resolveAccess(req: http.IncomingMessage, dbPath: string): RequestAccess
   const user = currentUser(req);
   if (!user) return { active: false, groups: new Set() };
   try {
+    if (isAzureAuthOn()) {
+      // AB#FIX-08, criterion 2: only the allowed email domain gets access; any other email has no access (the "No access" page).
+      const principal = azurePrincipal(req);
+      if (!principal || !isAllowedEmailDomain(principal.email, readAllowedEmailDomain())) {
+        return { active: false, groups: new Set() };
+      }
+      // AB#FIX-08, criteria 3-4: the first time an allowed email signs in, its PAM user is created (an existing user, active or
+      // deactivated, is never changed here). Emails in PAM_ADMIN_EMAILS get every role, feature and admin group.
+      if (savedAccessFor(dbPath, principal.email) === undefined) {
+        const isAdmin = readAdminEmails().includes(principal.email.toLowerCase());
+        provisionSignedInUser(dbPath, {
+          email: principal.email,
+          displayName: principal.displayName,
+          groups: isAdmin ? [...ADMIN_USER_GROUPS] : readDefaultGroups(),
+          administrator: isAdmin,
+        });
+      }
+    }
     const pamUser = savedAccessFor(dbPath, user.email);
     if (pamUser === undefined) return { active: false, groups: new Set() };
     return { active: pamUser.active, groups: new Set(pamUser.groups) };
@@ -272,6 +307,18 @@ function sessionExpired(email: string, now: number = Date.now()): boolean {
 // AB#ST-003, criterion 1: a successful sign-in starts a new session.
 function startSession(email: string, now: number = Date.now()): void {
   sessionLastSeen.set(sessionKey(email), now);
+}
+
+// AB#FIX-08, criterion 3 (FR-MGT-06): with Azure sign-in on, a user's sign-in is recorded once. The first request of a sign-in may
+// be /sign-in or a protected page reached directly, so both record through here. The mark is cleared at sign-out (see /sign-out).
+const azureSignInsRecorded = new Set<string>();
+function recordSignInOutcome(dbPath: string, email: string, result: SignInResult): void {
+  if (isAzureAuthOn()) {
+    const key = sessionKey(email);
+    if (azureSignInsRecorded.has(key)) return;
+    azureSignInsRecorded.add(key);
+  }
+  recordSignInEvent(dbPath, 'sign_in', result, email);
 }
 
 // AB#ST-002, criteria 1-4: the top navigation needs the signed-in user, the groups and the request path of the request
@@ -991,10 +1038,10 @@ export function createServer(
         const active = hasActivePamAccount(req);
         recordUserAccount(store.path, user.email, [...currentGroups(req)], active);
         if (!active) {
-          recordSignInEvent(store.path, 'sign_in', 'no_access', user.email);
+          recordSignInOutcome(store.path, user.email, 'no_access');
           return send(403, noAccessPage(readSupportMailbox()));
         }
-        recordSignInEvent(store.path, 'sign_in', 'success', user.email);
+        recordSignInOutcome(store.path, user.email, 'success');
         // AB#ST-003, criterion 1: a new sign-in starts a new idle session.
         startSession(user.email);
         return send(303, '', { Location: next });
@@ -1003,6 +1050,10 @@ export function createServer(
       if (req.method === 'GET' && url.pathname === '/sign-out') {
         const user = currentUser(req);
         recordSignInEvent(store.path, 'sign_out', 'success', user?.email ?? '');
+        // AB#FIX-08, criterion 3: the next Azure sign-in of this user is recorded again.
+        if (user) azureSignInsRecorded.delete(sessionKey(user.email));
+        // AB#FIX-08, criterion 5: with Azure sign-in on, sign out through the Container Apps sign-out address.
+        if (isAzureAuthOn()) return send(303, '', { Location: '/.auth/logout?post_logout_redirect_uri=/' });
         const logoutUrl = readSsoLogoutUrl();
         if (logoutUrl !== '') return send(303, '', { Location: logoutUrl });
         return send(200, htmlPage('Signed out', '<main><h1>You have signed out.</h1></main>', ''));
@@ -1023,6 +1074,9 @@ export function createServer(
           return send(401, 'Sign in required.');
         }
         const groups = currentGroups(req);
+        // AB#FIX-08, criterion 3: an Azure user who reaches a protected page directly has signed in too, so the sign-in is recorded
+        // here (once per sign-in, see recordSignInOutcome).
+        if (isAzureAuthOn()) recordSignInOutcome(store.path, user.email, hasActivePamAccount(req) ? 'success' : 'no_access');
         // ST-001 AC2: a signed-in user without an active PAM account gets the "no access" page.
         if (!hasActivePamAccount(req)) return send(403, noAccessPage(readSupportMailbox()));
         // AB#ST-003, criteria 1-2 (NFR-SEC-03): a session idle for 15 minutes ends here. A page request goes to /sign-out (which

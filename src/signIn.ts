@@ -33,6 +33,78 @@ export function readSsoLogoutUrl(env: Record<string, string | undefined> = proce
   return (env.PAM_SSO_LOGOUT_URL ?? '').trim();
 }
 
+// AB#FIX-08, criterion 1: PAM_TRUST_AZURE_AUTH=true reads the signed-in user from the headers Azure Container Apps adds after
+// Microsoft sign-in. Only the value true turns it on; otherwise these headers are ignored.
+export function isAzureAuthOn(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.PAM_TRUST_AZURE_AUTH ?? '').trim().toLowerCase() === 'true';
+}
+
+// AB#FIX-08, criterion 2: the email domain that may sign in (PAM_ALLOWED_EMAIL_DOMAIN, default neevsys.com), in lower case.
+export function readAllowedEmailDomain(env: Record<string, string | undefined> = process.env): string {
+  const domain = (env.PAM_ALLOWED_EMAIL_DOMAIN ?? '').trim().replace(/^@/, '').toLowerCase();
+  return domain === '' ? 'neevsys.com' : domain;
+}
+
+// AB#FIX-08, criterion 2: the part of the email after "@" must equal the allowed domain (case-insensitive).
+export function isAllowedEmailDomain(email: string, domain: string): boolean {
+  const at = email.lastIndexOf('@');
+  if (at < 0 || domain.trim() === '') return false;
+  return email.slice(at + 1).trim().toLowerCase() === domain.trim().toLowerCase();
+}
+
+// Comma-separated list setting: each entry trimmed, blanks dropped.
+function listSetting(raw: string | undefined): string[] {
+  return (raw ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s !== '');
+}
+
+// AB#FIX-08, criterion 3: emails listed in PAM_ADMIN_EMAILS (comma-separated), in lower case.
+export function readAdminEmails(env: Record<string, string | undefined> = process.env): string[] {
+  return listSetting(env.PAM_ADMIN_EMAILS).map((e) => e.toLowerCase());
+}
+
+// AB#FIX-08, criterion 3: the groups a new allowed user gets from PAM_DEFAULT_GROUPS (comma-separated), default ALL_USERS.
+export function readDefaultGroups(env: Record<string, string | undefined> = process.env): string[] {
+  const groups = listSetting(env.PAM_DEFAULT_GROUPS);
+  return groups.length > 0 ? [...new Set(groups)] : ['ALL_USERS'];
+}
+
+const AZURE_EMAIL_SHAPE = /^[^\s@<>"'`,;]+@[^\s@<>"'`,;]+\.[^\s@<>"'`,;]+$/;
+
+// AB#FIX-08, criterion 1: the value of one claim (typ) in the base64 JSON of X-MS-CLIENT-PRINCIPAL. Returns '' when absent or unreadable.
+function azureClaim(encoded: string, typ: string): string {
+  if (encoded === '' || encoded.length > 20_000) return '';
+  try {
+    const json = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')) as { claims?: unknown };
+    if (json === null || typeof json !== 'object' || !Array.isArray(json.claims)) return '';
+    for (const claim of json.claims as unknown[]) {
+      if (claim === null || typeof claim !== 'object') continue;
+      const c = claim as { typ?: unknown; val?: unknown };
+      if (c.typ === typ && typeof c.val === 'string') return c.val.slice(0, 254).trim();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export interface AzurePrincipal {
+  email: string;
+  displayName: string; // the "name" claim, '' when absent
+}
+
+// AB#FIX-08, criterion 1: the signed-in user from the two Azure headers. The email comes from X-MS-CLIENT-PRINCIPAL-NAME and the
+// display name from the "name" claim of X-MS-CLIENT-PRINCIPAL. Returns undefined when the email is missing or not an email address.
+export function azurePrincipalOf(rawEmail: string, rawPrincipal: string): AzurePrincipal | undefined {
+  // Reject overlength values before any trimming or truncation, so a long header is never cut down to a valid-looking address.
+  if (rawEmail.length > 254) return undefined;
+  const email = rawEmail.trim();
+  if (email.length > 254 || !AZURE_EMAIL_SHAPE.test(email)) return undefined;
+  return { email, displayName: azureClaim(rawPrincipal, 'name') };
+}
+
 // AC1: the SSO login address is required, so every unauthenticated page request is sent to SSO. Checked at startup
 // (server.ts). Returns the problem to report, or undefined when the setting is usable.
 export function ssoLoginUrlError(loginUrl: string): string | undefined {

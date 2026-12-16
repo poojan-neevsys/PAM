@@ -6,7 +6,7 @@
 // through SSO (PIV).
 
 import { DatabaseSync } from 'node:sqlite';
-import { htmlPage } from './layout';
+import { FEATURE_MPA_ROUTING_GROUP, USER_MANAGEMENT_GROUP, htmlPage } from './layout';
 import { EMPTY_VALUE } from './emptyValue';
 import { NO_LICENSE_GROUP, ensureUserAccountSchema, membershipChanges } from './userMetrics';
 
@@ -24,6 +24,8 @@ export const FEATURE_GROUP_CHOICES: readonly string[] = ['FEATURE_MPA', 'FEATURE
 const ALL_USERS_GROUP = 'ALL_USERS';
 // AB#ST-013, criterion 1: the only sign-in method of a PAM user (no password).
 const PIV_SIGN_IN = 'piv';
+// AB#FIX-08: the sign-in method of a user provisioned at the first Microsoft sign-in (no password is stored).
+const AZURE_SIGN_IN_METHOD = 'azure';
 const USER_TYPE_LABELS: Record<string, string> = { basic: 'Basic', administrator: 'Administrator' };
 const NOTICE_TEXT: Record<string, string> = {
   created: 'User created.',
@@ -254,6 +256,41 @@ export function createUser(dbPath: string, values: NewUserValues, now: Date = ne
     recordChanges(db, v.email, new Map<string, string>(), membershipOf([ALL_USERS_GROUP], 'active'), now);
   });
   return v.email;
+}
+
+// AB#FIX-08, criterion 3: every role, feature and admin group the code defines, given to the emails in PAM_ADMIN_EMAILS.
+export const ADMIN_USER_GROUPS: readonly string[] = [
+  ALL_USERS_GROUP,
+  ...ROLE_GROUP_CHOICES,
+  ...FEATURE_GROUP_CHOICES,
+  FEATURE_MPA_ROUTING_GROUP,
+  USER_MANAGEMENT_GROUP,
+];
+
+// AB#FIX-08, criteria 3-4: the first sign-in of an allowed Microsoft account creates its PAM user (active, no password) with
+// the first and last name from the display name and the given groups; the same rows and events as createUser. An existing user
+// (active or deactivated) is left as it is, so a deactivated user stays blocked and keeps its groups.
+export function provisionSignedInUser(
+  dbPath: string,
+  values: { email: string; displayName: string; groups: string[]; administrator: boolean },
+  now: Date = new Date()
+): void {
+  const email = normalizeEmail(values.email);
+  if (email === '') throw new UserAdminError('Enter a valid email address. It becomes the username.', 400, 'email');
+  const groups = [...new Set(values.groups.map((g) => g.trim()).filter((g) => g !== ''))];
+  if (groups.length === 0) throw new UserAdminError('No default group is configured for new users.', 400, 'groups');
+  const parts = values.displayName.trim().replace(/\s+/g, ' ').split(' ').filter((p) => p !== '');
+  const firstName = properCase(parts[0] ?? '');
+  const lastName = properCase(parts.slice(1).join(' '));
+  withTransaction(dbPath, (db) => {
+    if (loadUser(db, email) !== undefined) return;
+    const at = now.toISOString();
+    db.prepare(
+      'INSERT INTO PAM_APP_USER (user_email, first_name, last_name, user_type, status, sign_in_method, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(email, firstName, lastName, values.administrator ? 'administrator' : 'basic', 'active', AZURE_SIGN_IN_METHOD, at, at);
+    writeGroups(db, email, groups);
+    recordChanges(db, email, new Map<string, string>(), membershipOf(groups, 'active'), now);
+  });
 }
 
 // AB#ST-013, criteria 2 and 5: deactivates or reactivates a user. The saved status decides its sign-in (savedAccessFor).
