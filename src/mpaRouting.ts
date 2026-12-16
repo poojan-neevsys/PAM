@@ -19,10 +19,17 @@ function isPrimaryAssignment(roles: string | null | undefined): boolean {
 }
 
 // Calendar day (YYYY-MM-DD) of a date value, or null when there is none.
+// AB#ST-044, criterion 2: a business rule compares calendar days on the US Eastern date, not the UTC date.
+// A yyyy-mm-dd value is used as written; a date-time (stored in UTC, or with no zone read as UTC) is converted to its Eastern date.
 function dayKey(d: string | Date | null | undefined): string | null {
   if (d === null || d === undefined || d === '') return null;
-  if (d instanceof Date) return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
-  return d.trim().slice(0, 10) || null;
+  if (d instanceof Date) return isNaN(d.getTime()) ? null : etDateString(d);
+  const t = d.trim();
+  if (t === '') return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  const withZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(t) ? `${t}Z` : t;
+  const parsed = new Date(withZone);
+  return isNaN(parsed.getTime()) ? t.slice(0, 10) || null : etDateString(parsed);
 }
 
 // ST-023 / BR-ASG-01: active when flagged active and (start <= today and (no end or end >= today)) or (no start and end >= today).
@@ -188,15 +195,20 @@ export interface AssignmentEmailDetails {
 
 // ST-008 (PF-02 / N-01): "A decision is due within three (3) business days." Business days are Monday to Friday;
 // no holiday calendar is defined in this repository, so holidays are not skipped.
+// AB#ST-044, criterion 2: the calendar days are the US Eastern dates of the start instant, so weekdays are evaluated on
+// the Eastern calendar. The returned instant keeps the Eastern wall-clock time of the start.
 export function addBusinessDays(start: Date, days: number): Date {
-  const d = new Date(start.getTime());
+  const w = etWallClock(start);
+  let day = Date.UTC(w.year, w.month - 1, w.day);
   let left = days;
   while (left > 0) {
-    d.setUTCDate(d.getUTCDate() + 1);
-    const weekday = d.getUTCDay();
+    day += DAY_MS;
+    const weekday = new Date(day).getUTCDay();
     if (weekday !== 0 && weekday !== 6) left -= 1;
   }
-  return d;
+  const target = new Date(day);
+  const atHour = etWallClockToInstant(target.getUTCFullYear(), target.getUTCMonth() + 1, target.getUTCDate(), w.hour);
+  return new Date(atHour.getTime() + (w.minute * 60 + w.second) * 1000);
 }
 
 // AB#ST-006, criteria 1-4 (FR-MPA-01, BR-MPA-01, BR-MPA-02): the due time of a request is 8:00 PM ET. Received before
@@ -871,7 +883,8 @@ export function routePaymentRequest(
   const details: AssignmentEmailDetails = {
     paymentRequestId,
     decisionKey: row.decisionKey,
-    receivedDate: row.receivedAt.slice(0, 10),
+    // AB#ST-044, criterion 2: the received date shown is the Eastern calendar date of the stored UTC instant.
+    receivedDate: dayKey(row.receivedAt) ?? row.receivedAt.slice(0, 10),
     // AB#ST-006: the due date shown is the Eastern calendar date of the 8:00 PM ET due time.
     dueDate: etDateString(new Date(dueAt)),
     grantNumber: input.grantNumber ?? '',
