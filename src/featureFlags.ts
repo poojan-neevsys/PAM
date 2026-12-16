@@ -31,6 +31,30 @@ export function isInactivityEmailsEnabled(
   return env.PAM_FEATURE_INACTIVITYEMAILS?.trim().toLowerCase() === 'true';
 }
 
+// AB#ST-035, criterion 1 (NFR-MNT-04.2): the MPA processing switch (PAM_MPA_PROCESSING) is off unless explicitly enabled.
+export function isMpaProcessingEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return env.PAM_MPA_PROCESSING?.trim().toLowerCase() === 'true';
+}
+
+// AB#ST-035, criterion 1 (NFR-MNT-04.2): the test mode switch (PAM_TEST_MODE) is off unless explicitly enabled. It only
+// adds test mode; the production check of the mail code still applies on top of it (see isTestModeOn).
+export function isTestModeEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return env.PAM_TEST_MODE?.trim().toLowerCase() === 'true';
+}
+
+// AB#ST-035, criterion 1: the mail code is in test mode when the test mode switch is on, or when the deployment is not
+// positively identified as production (PAM_DEPLOYMENT_ENVIRONMENT). Switching test mode off never sends to real recipients
+// outside production, so the safety rule of ST-008 (NFR-SEC-09) is kept.
+export function isTestModeOn(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return isTestModeEnabled(env) || (env.PAM_DEPLOYMENT_ENVIRONMENT ?? '').trim().toLowerCase() !== 'production';
+}
+
 // AB#ST-029, criterion 1 (NFR-MNT-01): no environment-name branching in code. The same build reads only the
 // PAM_FEATURE_CONTACTEDIT setting; each environment's configuration sets it to "true" or "false". Unset means off.
 export function isContactEditEnabled(

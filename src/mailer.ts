@@ -1,4 +1,5 @@
 import net from 'node:net';
+import { isTestModeOn } from './featureFlags';
 
 // ST-008 (N-01): file attached to an outgoing email (the original PMS email attachments).
 export interface OutgoingAttachment {
@@ -51,7 +52,8 @@ export const smtpMailer: Mailer = (mail) =>
     // goes only to the fixed test address list (PAM_EMAIL_ADMINS). NODE_ENV is deliberately not used for this decision.
     // Real recipients, Cc and the shared mailbox are dropped from the envelope and the headers. Refused when test mode is
     // on and no test address is configured.
-    const testMode = (process.env.PAM_DEPLOYMENT_ENVIRONMENT ?? '').trim().toLowerCase() !== 'production';
+    // AB#ST-035, criterion 1 (NFR-MNT-04.2): the runtime test mode switch (PAM_TEST_MODE) also turns test mode on; it is read per send.
+    const testMode = isTestModeOn(process.env);
     const testList = (process.env.PAM_EMAIL_ADMINS ?? '')
       .split(/[;,]/)
       .map((a) => clean(a))

@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { smtpMailer } from './mailer';
+import { isMpaProcessingEnabled } from './featureFlags';
 import type { Mailer, OutgoingEmail } from './mailer';
 import { ContactStore } from './contactStore';
 import type { PaymentRequestEmailLog } from './contactStore';
@@ -34,7 +35,8 @@ export function readMpaIntakeSettings(
   env: Record<string, string | undefined> = process.env
 ): MpaIntakeSettings {
   return {
-    processing: env.PAM_MPA_PROCESSING?.trim().toLowerCase() === 'true',
+    // AB#ST-035, criterion 1 (NFR-MNT-04.2): the same switch as the Settings screen, read from the live environment per call.
+    processing: isMpaProcessingEnabled(env),
     allowedSenderDomains: (env.PAM_MPA_ALLOWED_SENDER_DOMAINS ?? '')
       .split(',')
       .map((d) => d.trim().toLowerCase())
