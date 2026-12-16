@@ -376,7 +376,7 @@ tbody th[scope=row]{font-weight:600}
 .contacts-table td:first-child input[type=radio]{margin:0}
 input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:4px;background:#fff;color:var(--text)}
 /* AB#ST-023, criterion 1 (NFR-USE-01): a visible focus indicator on the common interactive controls (2px primary outline). */
-input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:4px solid #2491ff;outline-offset:0}
+input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:0}
 /* AB#ST-023, criterion 1 (NFR-USE-01): focus stays visible on the dark top bar and dark table headers. */
 .topbar :focus-visible,thead th :focus-visible{outline:2px solid #fff;outline-offset:2px}
 main.recipients-page thead th :focus-visible{outline-color:var(--primary)}

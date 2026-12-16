@@ -1,6 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { processMpaIntakeMessage } from './mpaIntake';
+import type { MpaIntakeResult } from './mpaIntake';
+import { processMpaDecisionEmail } from './mpaDecision';
+import type { DecisionEmailResult } from './mpaDecision';
 
 // AB#ST-019, criterion 1 (FR-JOB-06): the MPA mailbox listener runs continuously and polls the mailbox at least every
 // 2 minutes. The mailbox is a folder of intake messages (one JSON document per email, the MpaIntakeMessage format of
@@ -8,6 +11,9 @@ import { processMpaIntakeMessage } from './mpaIntake';
 // AB#ST-053, criterion 1 (TR-JOB-06, TR-INT-03): this polling job is the reader of the PMS payment request mailbox. The
 // PMS payment request emails arrive in that folder; each poll reads the new ones and hands them to the intake.
 // Assumption: the mail transport drops each email into that folder; no mail server is contacted by this listener.
+// AB#ST-057, criterion 2 (TR-INT-03, BR-MPA-33): the decision mailbox is a second folder (PAM_MPA_DECISION_MAILBOX_DIR) that
+// holds the decision replies sent by reviewers. Each poll hands them to processMpaDecisionEmail, which records the decision
+// with source "Email".
 
 // AB#ST-019, criterion 1: the longest allowed gap between two polls (2 minutes).
 export const MAX_MAILBOX_POLL_SECONDS = 120;
@@ -36,22 +42,25 @@ export function readMpaMailboxSettings(env: Record<string, string | undefined> =
   return { directory, pollSeconds };
 }
 
+// AB#ST-057, criterion 2: the decision mailbox folder (PAM_MPA_DECISION_MAILBOX_DIR). Empty when not configured, in which
+// case the decision mailbox is not polled. Assumption: the decision mailbox is optional so existing deployments are unchanged.
+export function readMpaDecisionMailboxDirectory(env: Record<string, string | undefined> = process.env): string {
+  return (env.PAM_MPA_DECISION_MAILBOX_DIR ?? '').trim();
+}
+
 export interface MpaMailboxPollResult {
   found: number;
   processed: number;
   failed: number;
 }
 
-// AB#ST-053, criterion 1 (TR-JOB-06): one poll of the mailbox folder reads the new PMS payment request emails. Each new
-// message file (*.json, in name order) is read and handed to processMpaIntakeMessage, which stores every email it is given
-// (PAM_EMAIL_RECEIVED). The message is then moved to "processed" or, when it could not be read or handled, to "failed".
+// Reads the new *.json messages of one mailbox folder (in name order) and hands each one to handle. A message is claimed by
+// an atomic rename into "processing"; it is then moved to "processed" or, when it could not be read or handled, to "failed".
 // Messages in "failed" are not retried. Files already claimed by another poll are skipped.
-export async function pollMpaMailboxOnce(
-  dbPath: string,
-  settings: MpaMailboxSettings,
-  env: Record<string, string | undefined> = process.env
+async function pollMailboxFolderOnce(
+  inbox: string,
+  handle: (raw: unknown) => Promise<unknown>
 ): Promise<MpaMailboxPollResult> {
-  const inbox = settings.directory;
   const processingDir = path.join(inbox, 'processing');
   const processedDir = path.join(inbox, 'processed');
   const failedDir = path.join(inbox, 'failed');
@@ -78,7 +87,7 @@ export async function pollMpaMailboxOnce(
     let ok = true;
     try {
       const raw: unknown = JSON.parse(fs.readFileSync(claimed, 'utf8'));
-      await processMpaIntakeMessage(dbPath, raw, env);
+      await handle(raw);
     } catch {
       // Details of the message are not kept in the job log; the file is moved aside for a person to look at.
       ok = false;
@@ -90,9 +99,53 @@ export async function pollMpaMailboxOnce(
   return { found: files.length, processed, failed };
 }
 
+// AB#ST-057, criterion 1: a PMS email is handled when it was stored (it has an email ID). An email that was processed must
+// also have its payment request. An email that was ignored by intake (intake off, not addressed to intake, sender domain not
+// allowed) is still stored and counts as handled. Anything else is a failure, so the message is moved to "failed".
+function assertIntakeHandled(result: MpaIntakeResult): void {
+  if (!Number.isInteger(result.emailId) || result.emailId < 1) throw new Error('MPA mailbox: the email was not stored.');
+  if (result.processed && (result.requestId === null || result.paymentRequestId === null)) {
+    throw new Error('MPA mailbox: the payment request was not created.');
+  }
+}
+
+// AB#ST-057, criterion 2 (BR-MPA-33): a decision reply is handled when it was decided, answered as already submitted, or
+// ignored by the rules (ignored replies change nothing). A decided reply must carry its action and Request ID.
+function assertDecisionHandled(result: DecisionEmailResult): void {
+  if (result.outcome === 'ignored') return;
+  if (result.paymentRequestId === null) throw new Error('MPA mailbox: the decision reply has no payment request.');
+  if (result.outcome === 'decided' && result.action === null) throw new Error('MPA mailbox: the decision was not recorded.');
+}
+
+// AB#ST-053, criterion 1 (TR-JOB-06): one poll of the mailbox folder reads the new PMS payment request emails. Each new
+// message file is handed to processMpaIntakeMessage, which stores every email it is given (PAM_EMAIL_RECEIVED) and creates
+// the payment request (FR-MPA-01). A message is marked processed only when the intake result shows it was handled.
+export async function pollMpaMailboxOnce(
+  dbPath: string,
+  settings: MpaMailboxSettings,
+  env: Record<string, string | undefined> = process.env
+): Promise<MpaMailboxPollResult> {
+  return pollMailboxFolderOnce(settings.directory, async (raw) => {
+    assertIntakeHandled(await processMpaIntakeMessage(dbPath, raw, env));
+  });
+}
+
+// AB#ST-057, criterion 2 (TR-INT-03, BR-MPA-33): one poll of the decision mailbox folder reads the new decision reply emails.
+// Each message is handed to processMpaDecisionEmail, which parses it and records the decision with source "Email". Ignored
+// replies (for example an unknown request or a Decision Key mismatch) are not failures: the message is moved to "processed".
+export async function pollMpaDecisionMailboxOnce(
+  dbPath: string,
+  directory: string,
+  env: Record<string, string | undefined> = process.env
+): Promise<MpaMailboxPollResult> {
+  return pollMailboxFolderOnce(directory, async (raw) => {
+    assertDecisionHandled(await processMpaDecisionEmail(dbPath, raw, env));
+  });
+}
+
 // AB#ST-019, criterion 1: runs the task immediately and then on a fixed cadence of intervalMs, so a new poll starts at
 // most intervalMs after the previous one started, even when a poll is slow. A tick does not wait for the previous poll
-// to finish; duplicate processing is prevented by the file claim in pollMpaMailboxOnce.
+// to finish; duplicate processing is prevented by the file claim in pollMailboxFolderOnce.
 export function runMpaMailboxListener(task: () => Promise<unknown>, intervalMs: number): void {
   const run = () => {
     void task().catch(() => undefined);
