@@ -3,8 +3,8 @@ import type { ReminderTime } from './mpaDailyNotifications';
 import { scheduledJobMailer } from './opsMonitoring';
 
 // ST-023 (FR-MPA-14, PF-04, BR-MPA-50): the daily job entry point, run as `npm run mpa-daily-notifications`.
-// AB#ST-023, criterion 1: by default the process stays running and runs the job every day at pam.mpa.reminderTime
-// (PAM_MPA_REMINDER_TIME, "HH:MM" Eastern time, default 08:00). With `--once` it runs the job a single time and exits,
+// AB#ST-052, criterion 1 (TR-JOB-05): by default the process stays running and runs the job every day at 8:00 AM ET.
+// PAM_MPA_REMINDER_TIME may only be unset or 08:00; any other value is refused at start-up. With `--once` it runs the job a single time and exits,
 // for an external scheduler that prefers to start the job itself.
 // Settings come from the environment (PAM_MPA_*), the database from PAM_DB_PATH.
 
