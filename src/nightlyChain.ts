@@ -342,6 +342,68 @@ export function isJobSwitchedOn(code: string, env: Record<string, string | undef
   return !off.includes(code);
 }
 
+// AB#ST-054, criterion 1 (TR-JOB-07): an administrator turns each job on or off from the Data load monitor. The choice is kept in
+// UPV2_JOB_SWITCH (one row per job code that was switched). A job with a stored choice follows that choice, whatever PAM_JOB_DISABLED
+// says, so every job can be turned on and off from the screen. A job with no stored choice follows the configuration (isJobSwitchedOn).
+// Assumption: PAM_JOB_DISABLED is the default state of a job until an administrator changes it.
+export function ensureJobSwitchSchema(db: DatabaseSync): void {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS UPV2_JOB_SWITCH (
+  JOB_CODE TEXT PRIMARY KEY,
+  SWITCHED_ON INTEGER NOT NULL CHECK (SWITCHED_ON IN (0, 1)),
+  UPDATED_BY TEXT NOT NULL,
+  UPDATED_AT TEXT NOT NULL
+);
+`);
+}
+
+// The administrator's stored choices: job code -> on (true) or off (false).
+function storedSwitches(dbPath: string): Map<string, boolean> {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureJobSwitchSchema(db);
+    const rows = db.prepare('SELECT JOB_CODE AS code, SWITCHED_ON AS on_state FROM UPV2_JOB_SWITCH').all() as unknown as {
+      code: string;
+      on_state: number;
+    }[];
+    return new Map(rows.map((r) => [String(r.code), Number(r.on_state) === 1] as [string, boolean]));
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-054, criterion 1: whether a job is on: the administrator's stored choice when there is one, otherwise the configuration.
+export function isJobOn(dbPath: string, code: string, env: Record<string, string | undefined> = process.env): boolean {
+  const stored = storedSwitches(dbPath).get(code);
+  return stored !== undefined ? stored : isJobSwitchedOn(code, env);
+}
+
+// AB#ST-054, criterion 1: the on/off state of every nightly job (true = on), for the Data load monitor.
+export function nightlyJobStates(dbPath: string, env: Record<string, string | undefined> = process.env): Map<string, boolean> {
+  const stored = storedSwitches(dbPath);
+  return new Map(
+    NIGHTLY_CHAIN_STEPS.map((step) => {
+      const choice = stored.get(step.code);
+      return [step.code, choice !== undefined ? choice : isJobSwitchedOn(step.code, env)] as [string, boolean];
+    })
+  );
+}
+
+// AB#ST-054, criterion 1: records an administrator's choice for one nightly job. Later runs and re-runs follow it at once.
+export function setJobSwitch(dbPath: string, code: string, on: boolean, actor: string, at: Date): void {
+  if (!isNightlyJobCode(code)) throw new Error('Unknown job.');
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureJobSwitchSchema(db);
+    db.prepare(
+      `INSERT INTO UPV2_JOB_SWITCH (JOB_CODE, SWITCHED_ON, UPDATED_BY, UPDATED_AT) VALUES (?, ?, ?, ?)
+       ON CONFLICT(JOB_CODE) DO UPDATE SET SWITCHED_ON = excluded.SWITCHED_ON, UPDATED_BY = excluded.UPDATED_BY, UPDATED_AT = excluded.UPDATED_AT`
+    ).run(code, on ? 1 : 0, actor, at.toISOString());
+  } finally {
+    db.close();
+  }
+}
+
 // AB#ST-020, criterion 4 (FR-JOB-07): a job never overlaps itself, also across processes and application instances. Each run
 // holds a row in UPV2_JOB_LOCK (one row per job code) while it runs. The row is taken with one atomic upsert that only succeeds
 // when no unexpired lock exists, so a second run waits (polls) until the first run releases the row. A lock left by a crashed
@@ -414,6 +476,7 @@ function releaseJobLock(dbPath: string, code: string, owner: string): void {
   }
 }
 
+// Runs the task while holding the job lock. The task runs only after the lock is taken, so it sees the job's current switch state.
 function runExclusive<T>(dbPath: string, code: string, task: () => Promise<T>): Promise<T> {
   const previous = runQueues.get(code) ?? Promise.resolve();
   const run = previous.then(async () => {
@@ -475,7 +538,8 @@ export async function runNightlyChain(
 ): Promise<NightlyChainResult> {
   const completed: string[] = [];
   let failedJob: string | null = null;
-  const switchedOn = options.switchedOn ?? ((code: string) => isJobSwitchedOn(code));
+  // AB#ST-054, criterion 1: a job switched off by an administrator does not run at its scheduled time.
+  const switchedOn = options.switchedOn ?? ((code: string) => isJobOn(dbPath, code));
   // AB#ST-031, criterion 2: the failure email goes through the alerting mailer, so a failed send alerts the support team.
   const notifyFailure =
     options.notifyFailure ?? ((failure: JobFailure) => sendJobFailureEmail(failure, process.env, scheduledJobMailer));
@@ -487,7 +551,12 @@ export async function runNightlyChain(
     if (failedJob !== null && !step.independent) continue;
     if (options.waitUntil && dueTimes) await options.waitUntil(dueTimes[index]);
     // AB#ST-020, criterion 4: the same job never overlaps itself (also with an admin re-run of it).
-    const outcome = await runExclusive(dbPath, step.code, () => runStepAndLog(dbPath, step, clock));
+    // AB#ST-054, criterion 1 / ST-054-AC1: the switch is read again after the wait and after the lock is taken, so a job switched off
+    // while it waited does not run. A skipped job is not logged as a run.
+    const outcome = await runExclusive(dbPath, step.code, async () =>
+      switchedOn(step.code) ? runStepAndLog(dbPath, step, clock) : null
+    );
+    if (outcome === null) continue;
     if (outcome.success) {
       completed.push(step.code);
     } else {
@@ -517,14 +586,22 @@ export function isNightlyJobCode(code: string): boolean {
 // (OVERDUE_NOTIFIED_AT). The load jobs replace their table content in full (see upstreamFullRefresh), so a re-run leaves
 // one copy of each row. Assumption: a pending-action MPA email is a notification, not stored data, so a repeated run of
 // that step sends its email again.
+// The message of the error a re-run throws when the job is switched off (the route answers with the "switched off" notice).
+export const JOB_SWITCHED_OFF = 'Job is switched off.';
+
 // AB#ST-016, criterion 2 (FR-ADM-04): re-runs one job of the nightly chain on its own, logs the run in UPV2_LOG_DATASYNC and
 // returns whether it succeeded. Throws when the code is not a job of the chain, or when the job is switched off (AB#ST-020,
 // criterion 1). A re-run that is requested while the job is running waits until that run has finished (AB#ST-020, criterion 4).
 export async function rerunNightlyJob(dbPath: string, code: string, clock: () => Date = () => new Date()): Promise<boolean> {
   const step = NIGHTLY_CHAIN_STEPS.find((s) => s.code === code);
   if (!step) throw new Error('Unknown job.');
-  if (!isJobSwitchedOn(code)) throw new Error('Job is switched off.');
-  const outcome = await runExclusive(dbPath, code, () => runStepAndLog(dbPath, step, clock));
+  // AB#ST-054, criterion 1: a job switched off (in the configuration or by an administrator) cannot be re-run. The switch is read
+  // again once the job lock is held, so a switch-off that lands while a re-run waits stops this re-run.
+  if (!isJobOn(dbPath, code)) throw new Error(JOB_SWITCHED_OFF);
+  const outcome = await runExclusive(dbPath, code, async () => {
+    if (!isJobOn(dbPath, code)) throw new Error(JOB_SWITCHED_OFF);
+    return runStepAndLog(dbPath, step, clock);
+  });
   return outcome.success;
 }
 
