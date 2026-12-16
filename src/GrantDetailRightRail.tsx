@@ -5,7 +5,7 @@ import { formatStoredDate } from './dataFreshness';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { AlertCards } from './PaymentRequestDetail';
 import { formatEtDateTime } from './PaymentRequestsQueue';
-import { ContactLink, ValueLink, recipientDetailHref } from './RecordLinks';
+import { ContactLink, UsaSpendingLink, ValueLink, recipientDetailHref } from './RecordLinks';
 
 // AB#ST-016, criterion 3 (FR-HIS-01): the Recent Activity panel shows this many of the latest history events.
 // Assumption: the story gives no count, so the latest 10 events are shown, newest first.
@@ -31,6 +31,8 @@ export interface GrantRailData {
   ueiExpirationDate: string;
   // The latest history events of the grant, newest first.
   activity: GrantActivityEntry[];
+  // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending address; empty when not recorded.
+  usaspendingUrl?: string;
 }
 
 // AB#ST-016, criterion 2: the grantor staff holding one primary role (each name once, alphabetical).
@@ -101,6 +103,10 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
           <dt>EIN</dt>
           <dd>{orEmptyDash(rail.ein)}</dd>
         </dl>
+        {/* AB#ST-061, criterion 1: the USASpending link of the grant opens in a new tab (shown only when recorded). */}
+        {rail.usaspendingUrl !== undefined && rail.usaspendingUrl.trim() !== '' && (
+          <p><UsaSpendingLink href={rail.usaspendingUrl} /></p>
+        )}
       </section>
 
       {/* AB#ST-016, criterion 2: the UEI, its registration status and its expiration date; an empty value shows an en dash. */}
