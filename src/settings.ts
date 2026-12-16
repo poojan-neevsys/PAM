@@ -5,7 +5,15 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import { htmlPage } from './layout';
-import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabled, isUsageCaptureEnabled } from './featureFlags';
+import {
+  isAssignmentEditEnabled,
+  isContactEditEnabled,
+  isInactivityEmailsEnabled,
+  isMpaProcessingEnabled,
+  isTestModeEnabled,
+  isUpstreamWritebackEnabled,
+  isUsageCaptureEnabled,
+} from './featureFlags';
 import { readSupportMailbox } from './signIn';
 import { readExportMaxRows } from './xlsxExport';
 
@@ -88,6 +96,34 @@ export const SETTINGS: readonly SettingDef[] = [
     required: true,
     current: (env) => String(readExportMaxRows(env)),
   },
+  // AB#ST-035, criterion 1 (NFR-MNT-04.2): the inactivity emails and MPA processing switches are runtime settings too.
+  // Appended after the existing rows so the row ids of the other settings stay the same.
+  {
+    key: 'pam.feature.inactivityEmails',
+    label: 'Inactivity emails',
+    envName: 'PAM_FEATURE_INACTIVITYEMAILS',
+    kind: 'switch',
+    required: true,
+    current: (env) => String(isInactivityEmailsEnabled(env)),
+  },
+  {
+    key: 'pam.mpa.processing',
+    label: 'MPA processing',
+    envName: 'PAM_MPA_PROCESSING',
+    kind: 'switch',
+    required: true,
+    current: (env) => String(isMpaProcessingEnabled(env)),
+  },
+  // AB#ST-035, criterion 1 (NFR-MNT-04.2): the test mode switch. On: every email goes only to the test list (PAM_EMAIL_ADMINS).
+  // Off does not send to real recipients outside production (see isTestModeOn). Read per send, so no deployment is needed.
+  {
+    key: 'pam.mode.test',
+    label: 'Test mode',
+    envName: 'PAM_TEST_MODE',
+    kind: 'switch',
+    required: true,
+    current: (env) => String(isTestModeEnabled(env)),
+  },
 ];
 
 const EMAIL_PATTERN = /^[^\s@<>"'`,;]+@[^\s@<>"'`,;]+\.[^\s@<>"'`,;]+$/;
@@ -154,13 +190,18 @@ export function saveSettings(
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   const values: Record<string, string> = {};
+  const before = new Map(SETTINGS.map((def) => [def.key, effectiveValue(def, env)] as const));
   for (const def of SETTINGS) {
+    // AB#ST-035, criterion 1: a switch missing from the submission (a form that predates it) keeps its value in effect now.
+    if (def.kind === 'switch' && !(def.key in submitted)) {
+      values[def.key] = before.get(def.key) ?? 'false';
+      continue;
+    }
     const result = validate(def, submitted[def.key] ?? '');
     if ('error' in result) errors[def.key] = result.error;
     else values[def.key] = result.value;
   }
   if (Object.keys(errors).length > 0) return errors;
-  const before = new Map(SETTINGS.map((def) => [def.key, effectiveValue(def, env)] as const));
   const at = now.toISOString();
   const db = new DatabaseSync(dbPath);
   try {
