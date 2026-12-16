@@ -32,21 +32,33 @@ export type Mailer = (mail: OutgoingEmail) => Promise<void>;
 // Header values never contain line breaks (prevents header injection).
 const clean = (v: string) => v.replace(/[\r\n]+/g, ' ').trim();
 
-// ST-009 AC2: minimal SMTP client; relay is configured with PAM_SMTP_HOST / PAM_SMTP_PORT (no credentials in code).
-export const smtpMailer: Mailer = (mail) =>
+// AB#ST-058, criterion 2: a configuration problem is reported as a send failure and is retried like any other failure.
+class MailConfigError extends Error {}
+const configError = (message: string) => new MailConfigError(message);
+
+// AB#ST-058, criterion 1: the PAM mailbox is the shared PAM mailbox (PAM_EMAIL_BCC). Every message is sent from it,
+// for both the MAIL FROM envelope and the From header; the sender address supplied by the caller is never used.
+const pamMailboxAddress = (): string => clean(process.env.PAM_EMAIL_BCC ?? '');
+
+// AB#ST-058, criterion 2: failed sends are retried up to SEND_ATTEMPTS times in total, RETRY_DELAY_MS apart.
+const SEND_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 2000;
+
+// AB#ST-058, criterion 1: a single SMTP conversation. Callers use smtpMailer, which logs and retries.
+const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
   new Promise<void>((resolve, reject) => {
     const host = process.env.PAM_SMTP_HOST;
-    if (!host) return reject(new Error('mail relay not configured'));
+    if (!host) return reject(configError('mail relay not configured'));
     // ST-029 AC1 (BR-EML-04): the PAM shared mailbox is always BCC'd (envelope only, no Bcc header).
     // Refuse to send when it is not configured, so no email goes out without the BCC.
-    const shared = clean(process.env.PAM_EMAIL_BCC ?? '');
-    if (!shared) return reject(new Error('shared mailbox not configured'));
+    const shared = pamMailboxAddress();
+    if (!shared) return reject(configError('shared mailbox not configured'));
     // AB#ST-005, criterion 2 (NFR-SEC-05): the mailbox credentials are read from the environment (PAM_SMTP_USER and
     // PAM_SMTP_PASSWORD), never from the repository. A relay that needs them is only used with both; a partial setting is
     // refused so that mail is never sent with a half-configured login.
     const smtpUser = clean(process.env.PAM_SMTP_USER ?? '');
     const smtpPassword = process.env.PAM_SMTP_PASSWORD ?? '';
-    if ((smtpUser === '') !== (smtpPassword === '')) return reject(new Error('mail relay credentials not configured'));
+    if ((smtpUser === '') !== (smtpPassword === '')) return reject(configError('mail relay credentials not configured'));
     // AB#ST-008, criterion 1 (NFR-SEC-09, TR-INT-06): real recipients are used only when the deployment is positively
     // identified as production (PAM_DEPLOYMENT_ENVIRONMENT=production). Any other value, or none, is test-only: every email
     // goes only to the fixed test address list (PAM_EMAIL_ADMINS). NODE_ENV is deliberately not used for this decision.
@@ -58,7 +70,7 @@ export const smtpMailer: Mailer = (mail) =>
       .split(/[;,]/)
       .map((a) => clean(a))
       .filter((a, i, all) => a !== '' && all.findIndex((b) => b.toLowerCase() === a.toLowerCase()) === i);
-    if (testMode && testList.length === 0) return reject(new Error('test mode is on but no test address is configured'));
+    if (testMode && testList.length === 0) return reject(configError('test mode is on but no test address is configured'));
     const port = Number(process.env.PAM_SMTP_PORT ?? 25);
     const sock = net.connect({ host, port });
     sock.setTimeout(15_000, () => sock.destroy(new Error('timeout')));
@@ -116,7 +128,7 @@ export const smtpMailer: Mailer = (mail) =>
             '--pam-mixed-boundary--',
           ];
     const data = [
-      `From: ${clean(mail.from.name).replace(/[<>"]/g, '')} <${clean(mail.from.email)}>`,
+      `From: ${clean(mail.from.name).replace(/[<>"]/g, '')} <${shared}>`,
       `To: ${toList.map(clean).join(', ')}`,
       ...(ccList.length ? [`Cc: ${ccList.map(clean).join(', ')}`] : []),
       `Subject: ${clean(mail.subject)}`,
@@ -130,7 +142,7 @@ export const smtpMailer: Mailer = (mail) =>
         ...(smtpUser !== ''
           ? [`AUTH PLAIN ${Buffer.from(`\0${smtpUser}\0${smtpPassword}`, 'utf8').toString('base64')}`]
           : []),
-        `MAIL FROM:<${clean(mail.from.email)}>`,
+        `MAIL FROM:<${shared}>`,
         ...rcpts.map((r) => `RCPT TO:<${clean(r)}>`),
         'DATA',
       ],
@@ -157,3 +169,32 @@ export const smtpMailer: Mailer = (mail) =>
     sock.on('error', reject);
     sock.on('close', () => reject(new Error('connection closed')));
   });
+
+// AB#ST-058, criterion 1: the message is logged before each send attempt (recipients counted, no addresses or content).
+function logBeforeSend(attempt: number, mail: OutgoingEmail): void {
+  const recipients = mail.to.length + mail.cc.length + mail.bcc.length;
+  console.info(
+    `[email] Sending from ${pamMailboxAddress() || '(PAM mailbox not configured)'} (attempt ${attempt} of ${SEND_ATTEMPTS}, ${recipients} recipient(s)).`
+  );
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// ST-009 AC2: minimal SMTP client; relay is configured with PAM_SMTP_HOST / PAM_SMTP_PORT (no credentials in code).
+// AB#ST-058, criterion 1: every message is logged before it is sent and is sent from the PAM mailbox (its From address).
+// AB#ST-058, criterion 2: a failed send is detected (SMTP error, timeout or dropped connection) and retried.
+export const smtpMailer: Mailer = async (mail) => {
+  let lastError: unknown = new Error('email not sent');
+  for (let attempt = 1; attempt <= SEND_ATTEMPTS; attempt++) {
+    logBeforeSend(attempt, mail);
+    try {
+      await smtpSendOnce(mail);
+      return;
+    } catch (error) {
+      lastError = error;
+      console.warn(`[email] Send attempt ${attempt} failed: ${error instanceof Error ? error.message : 'unknown error'}.`);
+      if (attempt < SEND_ATTEMPTS) await pause(RETRY_DELAY_MS);
+    }
+  }
+  throw lastError;
+};
