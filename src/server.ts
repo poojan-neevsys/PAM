@@ -31,6 +31,7 @@ import { UserMetricsPage, UserMetricsSummary, UserMetricsView } from './UserMetr
 import { CombinedMetricsPage } from './CombinedMetricsPage';
 import { ADMIN_USER_GROUPS, createUser, normalizeEmail, provisionSignedInUser, savedAccessFor, setUserGroups, setUserStatus, UserAdminError, userAdminPage } from './userAdmin';
 import { SETTINGS, applySavedSettings, saveSettings, settingsPage } from './settings';
+import { loadRepoEnvFile } from './envFile';
 import { emailTemplatesPage } from './emailTemplateAdmin';
 import { dataLoadMonitorPage } from './dataLoadMonitor';
 import { JOB_SWITCHED_OFF, auditJobRerun, isJobOn, isNightlyJobCode, rerunNightlyJob, setJobSwitch } from './nightlyChain';
@@ -4222,31 +4223,25 @@ export function createServer(
 }
 
 if (require.main === module) {
+  // AB#PAM-10, criterion 2: the settings of the .env file in the repository root are read first (variables already set win).
+  loadRepoEnvFile();
   // AB#ST-014, criterion 2: the settings saved by an administrator take effect again at start-up, before the checks below.
   applySavedSettings(process.env.PAM_DB_PATH ?? 'pam.db');
-  // AC1: PAM does not start without a valid HHS SSO login address, so an unauthenticated page request is always sent to SSO.
-  const ssoProblem = ssoLoginUrlError(readSsoLoginUrl());
-  if (ssoProblem) {
-    console.error(ssoProblem);
-    process.exit(1);
-  }
-  // AC2: the no access page always shows the PAM support mailbox (pam.support.mailbox), so PAM does not start without it.
-  const mailboxProblem = supportMailboxError(readSupportMailbox());
-  if (mailboxProblem) {
-    console.error(mailboxProblem);
-    process.exit(1);
-  }
-  // AB#ST-004, criteria 1 and 3: PAM serves HTTPS (TLS 1.2 or higher) or runs behind platform TLS, and FIPS mode is enabled
-  // when PAM_FIPS_MODE=true. PAM does not start otherwise.
-  const transportProblem = transportConfigError(process.env) ?? fipsModeError(process.env);
-  if (transportProblem) {
-    console.error(transportProblem);
-    process.exit(1);
-  }
-  // AB#ST-036, criteria 1-2 (NFR-MNT-05.2): outside Production PAM does not start unless MPA and email test mode are on.
-  const testModeProblem = testModeStartupError(process.env);
-  if (testModeProblem) {
-    console.error(testModeProblem);
+  // AB#PAM-10, criterion 3: every missing or invalid required setting is listed at once, then PAM stops. The checks are:
+  // AC1: a valid HHS SSO login address (every unauthenticated page request is sent to SSO);
+  // AC2: the PAM support mailbox (the no access page always shows it);
+  // AB#ST-004, criteria 1 and 3: HTTPS (TLS 1.2 or higher) or platform TLS, and FIPS mode when PAM_FIPS_MODE=true;
+  // AB#ST-036, criteria 1-2 (NFR-MNT-05.2): outside Production, MPA and email test mode must be on.
+  const startupProblems = [
+    ssoLoginUrlError(readSsoLoginUrl()),
+    supportMailboxError(readSupportMailbox()),
+    transportConfigError(process.env),
+    fipsModeError(process.env),
+    testModeStartupError(process.env),
+  ].filter((problem): problem is string => typeof problem === 'string' && problem !== '');
+  if (startupProblems.length > 0) {
+    console.error('PAM cannot start. Correct these settings in the .env file or the environment, then start PAM again:');
+    for (const problem of startupProblems) console.error(`- ${problem}`);
     process.exit(1);
   }
   const dbPath = process.env.PAM_DB_PATH ?? 'pam.db';
