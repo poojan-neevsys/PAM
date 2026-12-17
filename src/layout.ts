@@ -506,7 +506,7 @@ thead th a{color:inherit}
 /* AB#ST-001, criterion 5 (FR-UI-01): the design tokens of 00-shared.md, defined once here and used by the shell and cards below. */
 /* AB#ST-005, AC1 (00-shared.md Design tokens): each token of the table is defined exactly once here, under its spec name.
    Older names (--bg, --muted, --title, --rule, --danger) are aliases that point at the one definition, so no value is copied. */
-:root{--brand:#264A64;--page-bg:#F0F0F0;--card-bg:#FFFFFF;--text:#222222;--text-muted:#6B6B6B;--text-faint:#9B9C9B;--link:#336A90;--border:#D4D4D4;--row-line:#E5E5E5;--button-grey:#DDDDDD;--danger-text:#E41D3D;--test-banner:#008000;--primary:#005FAA;--success:#82C272;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--bg:var(--page-bg);--muted:var(--text-muted);--title:var(--text);--rule:var(--row-line);--danger:var(--danger-text)}
+:root{--brand:#264A64;--page-bg:#F0F0F0;--card-bg:#FFFFFF;--text:#222222;--muted:#6B6B6B;--text-muted:var(--muted);--text-faint:#9B9C9B;--link:#336A90;--border:#D4D4D4;--row-line:#E5E5E5;--button-grey:#DDDDDD;--danger-text:#E41D3D;--test-banner:#008000;--primary:#005FAA;--success:#82C272;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--bg:var(--page-bg);--title:var(--text);--rule:var(--row-line);--danger:var(--danger-text)}
 *{box-sizing:border-box}
 /* AB#ST-025, AC2 (NFR-USE-03): open design choices follow the U.S. Web Design System (USWDS). Its base font stack
    (Public Sans, then Helvetica Neue, Helvetica, Roboto, Arial) is used; no web font is loaded. Spacing uses the USWDS
