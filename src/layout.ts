@@ -234,6 +234,8 @@ export const REPORT_MENU_ITEMS: { label: string; href?: string }[] = [
   { label: 'Closeout Alerts', href: '/reports/closeout-alerts' },
   { label: 'Drawdown Alerts', href: '/reports/drawdown-alerts' },
   { label: 'NCC Alerts', href: '/reports/ncc-alerts' },
+  // AB#ST-028, criterion 1 (FR-UI-14): the Notes report (19-reports-notes.md).
+  { label: 'Notes', href: '/reports/notes' },
   { label: 'Payment Request Alerts', href: '/reports/payment-request-alerts' },
   { label: 'Recipient Alerts', href: '/reports/recipient-alerts' },
   { label: 'SF-425 Alerts', href: '/reports/sf425-alerts' },
@@ -456,6 +458,18 @@ export const PAM_CSS = `
 .report-main{flex:73 1 0;min-width:0}
 .report-side{flex:26 1 0;min-width:0}
 .report-side .card{margin-bottom:12px}
+/* AB#ST-028, criterion 1 (FR-UI-14, 19-reports-notes.md): the Notes report card is centred with wide side margins (about 150px each
+   side at 1900px); the margins give way on narrow screens. */
+.notes-report{margin-left:auto;margin-right:auto;width:calc(100% - 300px);max-width:100%}
+@media (max-width:1366px){.notes-report{width:calc(100% - 96px)}}
+@media (max-width:900px){.notes-report{width:100%}}
+/* AB#ST-028, criterion 1 (19-reports-notes.md, Notes cell): tag 9px italic #336A90, "Grant note" bold, the text, and the red
+   "Task Due" line in bold #E41D3D, indented. */
+.note-cell{font-size:11px}
+.note-tag{font-size:9px;font-style:italic;color:var(--link)}
+.note-type{font-weight:700}
+.note-text{margin-top:var(--s1)}
+.note-task-due{margin-left:var(--s4);margin-top:var(--s1);font-size:9px;font-weight:700;color:var(--danger-text)}
 @media (max-width:900px){
 .report-cols{flex-wrap:wrap}
 .report-main,.report-side{flex:1 1 100%;max-width:100%}

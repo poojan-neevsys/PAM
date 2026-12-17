@@ -25,6 +25,7 @@ import { parseRecipientGridTab, recipientGridRows } from './recipientGrid';
 import type { RecipientGridFilters, RecipientGridTab } from './recipientGrid';
 import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
+import { NotesReport } from './NotesReport';
 import { AlertMetricsPage } from './AlertMetricsPage';
 import { UserMetricsPage, UserMetricsSummary, UserMetricsView } from './UserMetricsPage';
 import { CombinedMetricsPage } from './CombinedMetricsPage';
@@ -407,6 +408,8 @@ const ALL_USERS_PAGES: RegExp[] = [
   // AB#ST-009, FR-RPT-08: the Payment Request Alerts report (read-only page, ALL_USERS). Its rows are payment request data,
   // which the handler shows to FEATURE_MPA members only (PERM-01).
   /^\/reports\/payment-request-alerts$/,
+  // AB#ST-028, criterion 1 (FR-UI-14): the Notes report (read-only page, ALL_USERS).
+  /^\/reports\/notes$/,
   // AB#ST-022 (FR-FLT-04): Manage My Filters lists the signed-in user's own saved filters (ALL_USERS).
   /^\/saved-filters$/,
 ];
@@ -3560,6 +3563,14 @@ export function createServer(
           })
         );
         return send(200, htmlPage('Payment Request Alerts', page, '/reports/payment-request-alerts'));
+      }
+
+      // AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report, read-only, ALL_USERS (see ALL_USERS_PAGES).
+      // Assumption: the repository has no note data source yet, so the report has no rows and shows "No items available" in its
+      // All Notes card. The card and note-cell layout are in place for when the rows are supplied.
+      if (req.method === 'GET' && url.pathname === '/reports/notes') {
+        const page = renderToStaticMarkup(createElement(NotesReport, { rows: [] }));
+        return send(200, htmlPage('Notes', page, '/reports/notes'));
       }
 
       // ST-005: read-only recipient Contact Detail.
