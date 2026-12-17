@@ -29,30 +29,21 @@ export interface NccAlertsReportProps {
   path: string;
 }
 
-// AB#ST-007, FR-RPT-06 (criteria 1-3): the NCC Alerts report. Read-only; the values are rendered as React text (escaped).
+// AB#ST-027, FR-UI-13 (criterion 1): the NCC report. Read-only; the values are rendered as React text (escaped).
 export function NccAlertsReport({
   rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path,
 }: NccAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
     <main>
-      <h1>NCC Alerts</h1>
-      {/* AB#ST-007, criterion 1: the section with the tile and the two charts. */}
-      <section aria-labelledby="ncc-metrics-h">
-        <h2 id="ncc-metrics-h">NCC Metrics</h2>
-        <ul className="report-tiles" aria-label="NCC alert totals">
-          {tiles.map((t) => (
-            <li key={t.label}>
-              <span className="tile-label">{t.label}</span>{' '}
-              <strong className="tile-count">{`${t.percent}%`}</strong>{' '}
-              <span className="tile-detail">{`(${t.count} of ${t.total} NCCs active)`}</span>
-            </li>
-          ))}
-        </ul>
-        <AlertCharts title="NCC Alert Breakdown" idPrefix="ncc-alert" items={alertChart} />
-        <AlertCharts title="NCC In-Progress Status Breakdown" idPrefix="ncc-status" items={substatusChart} />
-      </section>
-      <nav className="view-tabs" aria-label="NCC Alerts tabs">
+      <h1>Non-Competing Continuations (NCC)</h1>
+      {/* AB#ST-027, criterion 1 (00-shared.md Two-column page): the card "All NCCs" (about 73%) on the left; the metrics tile and
+          the two donuts stack on the right (about 26%). */}
+      <div className="report-cols">
+      <div className="report-main">
+      <section className="card" aria-labelledby="ncc-grid-h">
+      <h2 id="ncc-grid-h">All NCCs</h2>
+      <nav className="view-tabs" aria-label="NCC tabs">
         {TABS.map((t) => (
           <a
             key={t.tab}
@@ -64,16 +55,22 @@ export function NccAlertsReport({
           </a>
         ))}
       </nav>
-      {/* AB#ST-007, criterion 3: the Status filter is shown on the All tab only. */}
+      {/* AB#ST-027, criterion 1: three filter rows. The Status filter is shown on the All tab only (AB#ST-007, criterion 3). */}
       <form method="get" action={path} aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
-        <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
-        <MultiFilterSelect name="substatus" label="Substatus" selected={filters.substatus} options={options.substatus} />
-        {tab === 'all' && (
-          <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
-        )}
-        <button type="submit">Apply filters</button>{' '}
-        <a id="ncc-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
+        <div role="group" aria-label="Filter row 1" style={FILTER_ROW_STYLE}>
+          <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
+        </div>
+        <div role="group" aria-label="Filter row 2" style={FILTER_ROW_STYLE}>
+          <MultiFilterSelect name="substatus" label="Substatus" selected={filters.substatus} options={options.substatus} />
+        </div>
+        <div role="group" aria-label="Filter row 3" style={FILTER_ROW_STYLE}>
+          {tab === 'all' && (
+            <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
+          )}
+          <button type="submit">Apply filters</button>{' '}
+          <a id="ncc-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
+        </div>
       </form>
       {/* AB#ST-007, criteria 2-3: one row per NCC, with the listed columns; Status only on the All tab. */}
       <table>
@@ -117,6 +114,29 @@ export function NccAlertsReport({
       {shown.length === 0 && <NoItemsMessage />}
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the rows. */}
       <Pager idPrefix="ncc-alerts" label="NCC Alerts pages" total={rows.length} {...paging} />
+      </section>
+      </div>
+      {/* AB#ST-027, criterion 1: the summary stack on the right: the "NCCs Metrics" tile and the two donuts. */}
+      <div className="report-side">
+      <section className="card" aria-labelledby="ncc-metrics-h">
+        <h2 id="ncc-metrics-h">NCCs Metrics</h2>
+        <ul className="report-tiles" aria-label="NCC alert totals">
+          {tiles.map((t) => (
+            <li key={t.label}>
+              <span className="tile-label">{t.label}</span>{' '}
+              <strong className="tile-count">{`${t.percent}%`}</strong>{' '}
+              <span className="tile-detail">{`(${t.count} of ${t.total} NCCs active)`}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <AlertCharts title="NCC Alert Breakdown" idPrefix="ncc-alert" items={alertChart} />
+      <AlertCharts title="NCC In-Progress Status Breakdown" idPrefix="ncc-status" items={substatusChart} />
+      </div>
+      </div>
     </main>
   );
 }
+
+// AB#ST-027, criterion 1: each filter row sits on its own line of the filter form.
+const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap' as const, alignItems: 'flex-end', gap: 16, width: '100%' };
