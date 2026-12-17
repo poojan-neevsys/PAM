@@ -26,13 +26,21 @@ type GridFilterSelectProps = {
 // the label in 9px bold UPPERCASE #222222 with a thin divider, the value, "Any" in italic #9B9C9B when nothing is selected,
 // and a caret at the right edge. Styles are classes because the select's markup is fixed by the filter tests.
 const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position:relative;flex:1 1 180px;min-width:0;height:28px;box-sizing:border-box;border:1px solid #D4D4D4;background:#FFFFFF;padding:0 6px 0 8px;font-family:"Open Sans","Segoe UI",Arial,sans-serif;font-size:9px;font-weight:700;text-transform:uppercase;color:#222222;}
-.pam-filter-box>label{white-space:nowrap;line-height:26px;padding-right:6px;margin-right:6px;border-right:1px solid #D4D4D4;}
-.pam-filter-box .pam-filter-value{position:relative;flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;}
+.pam-filter-box>label{flex:none;white-space:nowrap;line-height:26px;padding-right:6px;margin-right:6px;border-right:1px solid #D4D4D4;}
+.pam-filter-box .pam-filter-value{position:relative;flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;}
 .pam-filter-box select{width:100%;min-width:0;height:100%;border:0;background:transparent;font-family:inherit;font-size:11px;font-weight:700;text-transform:none;color:#222222;padding:0;appearance:none;-webkit-appearance:none;text-overflow:ellipsis;}
-.pam-filter-box[data-empty="true"] select{color:transparent;}
-.pam-filter-box .pam-filter-any{position:absolute;left:0;top:50%;transform:translateY(-50%);font-size:11px;font-style:italic;font-weight:400;text-transform:none;color:#9B9C9B;pointer-events:none;}
+.pam-filter-box[data-empty="true"] select:not([multiple]){color:transparent;}
+.pam-filter-box .pam-filter-any{position:absolute;left:0;top:50%;transform:translateY(-50%);font-size:11px;font-style:italic;font-weight:400;text-transform:none;color:#9B9C9B;pointer-events:none;white-space:nowrap;}
 .pam-filter-box .pam-filter-clear{flex:none;width:14px;height:14px;margin-left:4px;padding:0;border:0;border-radius:50%;background:#6B6B6B;color:#FFFFFF;font-size:9px;line-height:14px;text-align:center;cursor:pointer;}
-.pam-filter-box .pam-filter-caret{flex:none;margin-left:4px;font-size:9px;color:#222222;pointer-events:none;}`;
+.pam-filter-box .pam-filter-caret{flex:none;margin-left:4px;font-size:9px;color:#222222;pointer-events:none;}
+.pam-filter-box[data-multiple="true"]{height:auto;min-height:28px;align-items:stretch;padding:0 6px 0 0;}
+.pam-filter-box[data-multiple="true"]>label{display:flex;align-items:center;line-height:14px;padding-left:8px;}
+.pam-filter-box[data-multiple="true"] .pam-filter-value{height:auto;display:block;padding:4px 0;}
+.pam-filter-box select[multiple]{display:block;height:64px;margin:0;padding:0;border:1px solid #D4D4D4;background:#FFFFFF;overflow-y:auto;font-size:11px;font-weight:400;line-height:14px;}
+.pam-filter-box select[multiple] option{padding:1px 4px;line-height:14px;font-size:11px;}
+.pam-filter-box select[multiple] option:checked{background:#264A64;color:#FFFFFF;}
+.pam-filter-box[data-multiple="true"] .pam-filter-clear{align-self:flex-start;margin-top:6px;}
+.pam-filter-box[data-multiple="true"] .pam-filter-caret{display:none;}`;
 
 // AB#ST-006, criterion 2: the clear icon on a selected value. It empties the filter and submits the form it belongs to (the
 // queue's own submit handler keeps the page in step). Installed once per page: the guard stops a second copy from adding a
@@ -60,11 +68,12 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
     </select>
   );
   return (
-    <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'}>
+    <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'} data-multiple={props.multiple ? 'true' : 'false'}>
       <style>{FILTER_BAR_CSS}</style>
       <label htmlFor={id}>{label}</label>
       <span className="pam-filter-value">
-        {empty && <span className="pam-filter-any" aria-hidden="true">Any</span>}
+        {/* AB#ST-026, criterion 1: a multi-select is a visible listbox (its options stay readable), so the "Any" hint is only for single selects. */}
+        {empty && !props.multiple && <span className="pam-filter-any" aria-hidden="true">Any</span>}
         {select}
       </span>
       {!empty && (
