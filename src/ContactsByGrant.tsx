@@ -532,9 +532,6 @@ export function GrantFilterForm({
           </svg>{' '}Filter menu
         </summary>
         <ul>
-          <li>
-            <a id="grant-clear" href={clearHref}>Clear Filters</a>
-          </li>
           {saveAsHref !== undefined && (
             <li>
               <a id="grid-save-as" href={saveAsHref}>Save Filters As…</a>
@@ -571,7 +568,10 @@ export function GrantFilterForm({
           refreshHref={refreshHref}
         />
       </div>
-      <button type="submit">Apply filters</button>
+      {/* AB#FIX-10, criterion 3: the button label is "Apply Filters" (00-shared.md Filter bar). Clear Filters sits beside it,
+          outside the collapsed filter menu, so both buttons are always visible. */}
+      <button type="submit">Apply Filters</button>{' '}
+      <a id="grant-clear" href={clearHref}>Clear Filters</a>
     </form>
   );
 }

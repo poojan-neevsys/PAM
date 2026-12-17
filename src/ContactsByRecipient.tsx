@@ -178,7 +178,8 @@ export function ContactsByRecipient({
             refreshHref={`${path}${queryFor(filters, expanded, selected, base)}`}
           />
         </div>
-        <button type="submit">Apply filters</button>{' '}
+        {/* AB#FIX-10, criterion 3: the button label is "Apply Filters" (00-shared.md Filter bar). */}
+        <button type="submit">Apply Filters</button>{' '}
         {/* AB#ST-012, criterion 4: Clear Filters returns to the page without filters. */}
         <a id="recipients-clear" href="/recipients">Clear Filters</a>
       </form>
