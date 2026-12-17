@@ -627,9 +627,11 @@ body.contacts-shell main.recipients-page form[aria-label=Filters] p{flex-directi
 body.contacts-shell main.recipients-page form[aria-label=Filters] p input{border:0;flex:1;min-width:0}
 body.contacts-shell main.recipients-page table{margin:0}
 .tracker{display:flex;flex-wrap:wrap;gap:var(--s1);list-style:none;padding:0;margin:0 0 var(--s2)}
-.tracker-step{flex:1;min-width:160px;padding:var(--s1) var(--s2);border-radius:8px;color:#fff;font-weight:600;background:var(--muted)}
+/* AB#ST-012, criterion 2 (UI fix, Status Tracker): four equal steps on one row, labels centred and kept on one line where the
+   width allows. Completed steps are green, the current step is blue with a dark ring, later steps are grey. */
+.tracker-step{flex:1 1 0;min-width:160px;margin:0;padding:var(--s1) var(--s2);border-radius:4px;color:#fff;font-size:14px;font-weight:600;line-height:1.3;text-align:center;background:var(--muted)}
 .tracker-completed{background:var(--success);color:var(--text)}
-.tracker-current{background:var(--primary);font-weight:700}
+.tracker-current{background:var(--primary);font-weight:700;box-shadow:inset 0 0 0 2px #fff,0 0 0 2px var(--primary)}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:var(--s1) var(--s2);margin:0 0 var(--s2)}
 dt{font-weight:600}
 dd{margin:0}
@@ -639,6 +641,11 @@ dd{margin:0}
 .shell,.content,main,.home-cols,.home-left,.home-right{min-width:0;max-width:100%}
 img,video,svg{max-width:100%;height:auto}
 td,th{overflow-wrap:anywhere}
+/* AB#ST-024, criterion 1 (UI fix, grids): words in grid headers and cells break only when they overflow, so headers such as
+   "Status" or "Alerts" and values such as "Unknown" are no longer split mid-word in narrow columns. Buttons and filter links
+   keep their label on one line (for example "Apply Filters" and "Clear Filters" do not wrap). */
+table th,table td{overflow-wrap:break-word}
+button,.btn,form[aria-label=Filters] a{white-space:nowrap}
 /* AB#ST-024, criterion 1: the top bar cannot grow wider than the screen. The brand keeps its size, the navigation may shrink,
    and a long signed-in user name is cut off with an ellipsis (its full text stays in the page for screen readers). */
 .topbar{min-width:0;max-width:100%}
