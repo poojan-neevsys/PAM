@@ -2934,7 +2934,8 @@ export function createServer(
       // AB#ST-003, criterion 1 (FR-GEN-03): a FAIN shown without its grant id opens Grant Detail; the grant is found by its FAIN.
       if (req.method === 'GET' && url.pathname === '/grant-detail') {
         const fain = (url.searchParams.get('fain') ?? '').slice(0, 100);
-        const grant = fain === '' ? undefined : store.listGrants({}).find((g) => g.fain === fain);
+        // AB#P-01, criterion 6 (FR-GEN-03): a closed grant is found too (no status default).
+        const grant = fain === '' ? undefined : store.listGrants({ status: [] }).find((g) => g.fain === fain);
         if (!grant) return send(404, 'Not found');
         return send(303, '', { Location: `/grants/${grant.id}` });
       }
@@ -3120,8 +3121,22 @@ export function createServer(
 
       // AB#ST-028, criterion 1 (PERM-25): Reports (read-only). Every SF-425 report of every grant is listed, with no
       // row-level restriction by portfolio or assignment. The group check is in ALL_USERS_PAGES (ALL_USERS).
+      // AB#P-01, criterion 3 (FR-GRID-03): the Reports page pages its rows in SQL (LIMIT and OFFSET) and shows the total count.
       if (req.method === 'GET' && url.pathname === '/reports') {
-        const page = renderToStaticMarkup(createElement(ReportsPage, { reports: store.listAllFfrReports() }));
+        const total = store.countAllFfrReports();
+        const paging = gridPaging(url.searchParams, url.pathname, total, defaultPageSize('other'));
+        const reports = store.listAllFfrReports({ limit: paging.pageSize, offset: paging.win.start });
+        const page = renderToStaticMarkup(
+          createElement(ReportsPage, {
+            reports,
+            pager: total > 0
+              ? createElement(Pager, {
+                  idPrefix: 'reports', label: 'SF-425 report pages', total, win: paging.win, pageSize: paging.pageSize,
+                  formAction: paging.formAction, hrefFor: paging.hrefFor, keep: paging.keep,
+                })
+              : undefined,
+          })
+        );
         return send(200, htmlPage('Reports', page, '/reports'));
       }
 

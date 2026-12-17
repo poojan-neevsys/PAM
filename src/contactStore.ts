@@ -1182,6 +1182,8 @@ export class ContactStore {
     // Indexes on the columns every per-grant, per-contact and history lookup filters on, so those reads do not scan whole
     // tables. Created with IF NOT EXISTS, so existing databases get them on the next start; no stored data is changed.
     this.installVolumeIndexes();
+    // AB#P-01, criterion 2: the grid and workflow lookup indexes (also created with IF NOT EXISTS).
+    this.installWorkflowIndexes();
     // AB#ST-012, criterion 1 (NFR-AUD-04): history and email log rows are write-once. Installed after the migrations above.
     this.installLogImmutability();
     // ST-028 / BR-EML-03, criterion 1: 'pending' rows are never audited here (send not confirmed);
@@ -1316,6 +1318,39 @@ export class ContactStore {
       'CREATE INDEX IF NOT EXISTS idx_contact_history_email ON contact_history (email)',
     ];
     for (const sql of indexes) this.db.exec(sql);
+  }
+
+  // AB#P-01, criterion 2: the columns the grids filter, sort and join on (grant status, assignee, assignment role, alert type,
+  // due dates, document number). Only indexes are added; no rows change. Kept apart from installVolumeIndexes (ST-015).
+  private installWorkflowIndexes(): void {
+    const indexes = [
+      'CREATE INDEX IF NOT EXISTS idx_grant_record_status ON grant_record (status)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_name ON grant_assignment (name)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_role ON grant_assignment (role)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_alert_type ON grant_alert (alert_type)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_alert_document ON grant_alert (document_number)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_ffr_report_document ON grant_ffr_report (document_number)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_ffr_report_due ON grant_ffr_report (due_date)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_document_budget_document ON grant_document_budget (document_number)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_pms_fco_line_document ON grant_pms_fco_line (document_number)',
+      'CREATE INDEX IF NOT EXISTS idx_payment_request_due ON payment_request (due_date)',
+    ];
+    for (const sql of indexes) this.db.exec(sql);
+    // Indexes on tables the alert refresh and the MPA intake create. Each is created only when the table and column exist
+    // (created on the next start when the table is created after this store).
+    const deployedIndexes: [string, string, string][] = [
+      ['GMPA_ALERT', 'GRANT_FAIN', 'idx_gmpa_alert_grant_fain'],
+      ['GMPA_ALERT', 'SUBJECT_KEY', 'idx_gmpa_alert_subject_key'],
+      ['GMPA_ALERT', 'ALERT_TYPE_CODE', 'idx_gmpa_alert_type_code'],
+      ['PAM_WF_PAYMENT_REQUEST', 'REQUEST_REF', 'idx_pam_wf_payment_request_ref'],
+      ['PAM_WF_PAYMENT_REQUEST', 'ROUTED_DOCUMENT_NUMBER', 'idx_pam_wf_payment_request_document'],
+      ['PAM_WF_PAYMENT_REQUEST', 'DUE_AT', 'idx_pam_wf_payment_request_due'],
+    ];
+    for (const [table, column, name] of deployedIndexes) {
+      if (this.hasTable(table) && this.hasColumn(table, column)) {
+        this.db.exec(`CREATE INDEX IF NOT EXISTS ${name} ON ${table} (${column})`);
+      }
+    }
   }
 
   // AB#ST-012, criterion 1 (NFR-AUD-04): the database refuses any UPDATE or DELETE of the history and email log tables, so a
@@ -3780,9 +3815,18 @@ export class ContactStore {
     return rows;
   }
 
+  // AB#P-01, criterion 1 and 3 (FR-GRID-03): the number of SF-425 reports the Reports page lists (every grant, no restriction).
+  countAllFfrReports(): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM grant_ffr_report r JOIN grant_record g ON g.id = r.grant_id')
+      .get() as unknown as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
   // AB#ST-028, criterion 1 (PERM-25): every SF-425 report of every grant, with no row-level restriction by portfolio or
-  // assignment. Read-only; the query has no parameters.
-  listAllFfrReports(): {
+  // assignment. Read-only; the query has no parameters. AB#P-01, criteria 1 and 3: with a page, only that page's rows are
+  // read (SQL LIMIT and OFFSET, same order as the full list).
+  listAllFfrReports(page?: GridPage): {
     fain: string;
     recipient: string;
     documentNumber: string;
@@ -3791,15 +3835,17 @@ export class ContactStore {
     dueDate: string;
     submitted: boolean;
   }[] {
+    const p = page === undefined ? undefined : normalizePage(page);
+    const limitSql = p === undefined ? '' : ' LIMIT ? OFFSET ?';
     const rows = this.db
       .prepare(
         `SELECT g.fain AS fain, g.recipient AS recipient, r.document_number AS documentNumber,
                 r.reporting_period AS reportingPeriod, r.reporting_frequency AS reportingFrequency,
                 r.due_date AS dueDate, r.submitted AS submitted
          FROM grant_ffr_report r JOIN grant_record g ON g.id = r.grant_id
-         ORDER BY r.due_date, g.fain, r.id`
+         ORDER BY r.due_date, g.fain, r.id${limitSql}`
       )
-      .all() as unknown as {
+      .all(...(p === undefined ? [] : [p.limit, p.offset])) as unknown as {
       fain: string;
       recipient: string;
       documentNumber: string;
@@ -3860,10 +3906,11 @@ export class ContactStore {
     return Object.fromEntries(rows.map((r) => [r.id, r.portfolio]));
   }
 
-  // AB#ST-015, criterion 1 (NFR-PRF-02): one grant, read by its id (the same status defaults as listGrants).
+  // AB#ST-015, criterion 1 (NFR-PRF-02): one grant, read by its id. AB#P-01, criterion 6 (FR-GEN-03): no status default is applied,
+  // so Grant Detail opens for closed grants too (an empty status selection applies no status restriction).
   // AB#ST-039, criterion 1: read in a read-only transaction.
   getGrant(id: number): GrantRow | undefined {
-    return this.readTransaction(() => this.grantRows({}, id)[0]);
+    return this.readTransaction(() => this.grantRows({ status: [] }, id)[0]);
   }
 
   listAssignments(grantId: number): Assignment[] {

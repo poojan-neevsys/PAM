@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import type { ReactNode } from 'react';
 import { EMPTY_VALUE } from './emptyValue';
 
 export interface FfrReportRow {
@@ -17,7 +18,8 @@ const shown = (value: string): string => (value.trim() === '' ? EMPTY_VALUE : va
 
 // AB#ST-028, criterion 1 (PERM-25): the Reports page lists every SF-425 report with no row-level restriction by portfolio.
 // Read-only; the values are rendered as text (React escapes them).
-export function ReportsPage({ reports }: { reports: FfrReportRow[] }) {
+// AB#P-01, criterion 3 (FR-GRID-03): `reports` is the current page only; `pager` is the paging control of the page (optional).
+export function ReportsPage({ reports, pager }: { reports: FfrReportRow[]; pager?: ReactNode }) {
   return createElement(
     'main',
     null,
@@ -54,6 +56,7 @@ export function ReportsPage({ reports }: { reports: FfrReportRow[] }) {
               )
             )
           )
-        )
+        ),
+    pager ?? null
   );
 }
