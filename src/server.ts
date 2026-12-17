@@ -3457,8 +3457,10 @@ export function createServer(
         const view = ueiAlertView(grants, filters, today, trendDaysFor('uei'));
         // AB#ST-010, FR-RPT-09: the UEI view is shown unless ?view=new asks for the New Recipient view.
         const reportView = parseRecipientAlertsView(url.searchParams.get('view'));
+        // AB#ST-030, AC1: the grid shows the rows of the selected tab (UEI or New Recipient).
+        const viewRows = reportView === 'new' ? view.newRecipientRows : view.rows;
         // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default.
-        const paging = gridPaging(url.searchParams, url.pathname, view.rows.length, defaultPageSize('other'));
+        const paging = gridPaging(url.searchParams, url.pathname, viewRows.length, defaultPageSize('other'));
         const page = renderToStaticMarkup(
           createElement(RecipientAlertsReport, {
             view: reportView,
@@ -3466,7 +3468,7 @@ export function createServer(
             newTiles: view.newRecipientTiles,
             trendDates: view.trendDates,
             trend: view.trend,
-            rows: view.rows,
+            rows: viewRows,
             filters,
             options: { ...recipientGridOptions(grants), alert: [...UEI_ALERT_TYPES] },
             paging,

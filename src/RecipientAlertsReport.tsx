@@ -3,9 +3,16 @@ import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, recipientDetailHref } from './RecordLinks';
-import { trendMonthLabel } from './recipientAlerts';
+import { NEW_RECIPIENT_ALERT, UEI_ALERT_TYPES, trendMonthLabel } from './recipientAlerts';
 import type { RecipientAlertsView, UeiAlertRow, UeiAlertTile, UeiTrendSeries } from './recipientAlerts';
 import type { RecipientGridFilters } from './recipientGrid';
+
+// AB#ST-030, AC1 (21-22 spec): two columns, the main card on the left and the alert summary on the right.
+const LAYOUT_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-start' } as const;
+const MAIN_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
+const RAIL_STYLE = { flex: '0 1 360px', minWidth: 0 } as const;
+// AB#ST-030, AC1: the tiles sit side by side (UEI: 2 by 3; New Recipient: 2 in a row).
+const TILE_GRID_STYLE = { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', listStyle: 'none', padding: 0 } as const;
 
 // The filters of the UEI view, in the order of the screen.
 const FILTERS: { name: keyof RecipientGridFilters; label: string }[] = [
@@ -42,7 +49,7 @@ export interface RecipientAlertsReportProps {
 // AB#ST-010, FR-RPT-09: the tiles of a view, as a list of labelled counts.
 function TileList({ label, tiles }: { label: string; tiles: UeiAlertTile[] }) {
   return (
-    <ul className="report-tiles" aria-label={label}>
+    <ul className="report-tiles" aria-label={label} style={TILE_GRID_STYLE}>
       {tiles.map((t) => (
         <li key={t.label}>
           <span className="tile-label">{t.label}</span>{' '}
@@ -69,8 +76,8 @@ function UeiAlertsTrendChart({ dates, series }: { dates: string[]; series: UeiTr
   const x = (i: number) => (dates.length <= 1 ? width / 2 : pad + (i * (width - 2 * pad)) / (dates.length - 1));
   const y = (v: number) => height - pad - (v / max) * (height - 2 * pad);
   return (
-    <div className="uei-alerts-trend">
-      <h3 id="uei-alerts-trend-h">UEI Alerts Trend</h3>
+    <section className="uei-alerts-trend" aria-labelledby="uei-alerts-trend-h">
+      <h2 id="uei-alerts-trend-h">UEI Alerts Trend</h2>
       <svg role="img" aria-labelledby="uei-alerts-trend-h" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
         {series.map((s, si) => (
           <polyline
@@ -116,7 +123,7 @@ function UeiAlertsTrendChart({ dates, series }: { dates: string[]; series: UeiTr
           ))}
         </tbody>
       </table>
-    </div>
+    </section>
   );
 }
 
@@ -142,66 +149,84 @@ export function RecipientAlertsReport({
           </li>
         </ul>
       </nav>
-      {/* AB#ST-010, criterion 1: the UEI view is the default view; its tiles and the trend chart. */}
-      {!isNew && (
-        <section aria-labelledby="rec-alerts-metrics-h">
-          <h2 id="rec-alerts-metrics-h">UEI Metrics</h2>
-          <TileList label="UEI alert totals" tiles={tiles} />
-          <UeiAlertsTrendChart dates={trendDates} series={trend} />
-        </section>
-      )}
-      {/* AB#ST-010, FR-RPT-09: the New Recipient view's tiles (Active UEIs; Total New Recipient Alerts). */}
-      {isNew && (
-        <section aria-labelledby="rec-alerts-new-metrics-h">
-          <h2 id="rec-alerts-new-metrics-h">New Recipient Metrics</h2>
-          <TileList label="New Recipient alert totals" tiles={newTiles} />
-        </section>
-      )}
-      {/* AB#ST-010, criterion 3: the filters of the view (the same seven filters in both views). */}
-      <form method="get" action={path} aria-label="Filters">
-        {isNew && <input type="hidden" name="view" value="new" />}
-        {FILTERS.map((f) => (
-          <MultiFilterSelect
-            key={f.name}
-            name={f.name}
-            label={f.label}
-            selected={filters[f.name] ?? []}
-            options={options[f.name] ?? []}
-          />
-        ))}
-        <button type="submit">Apply filters</button>{' '}
-        <a id="recipient-alerts-clear" href={viewHref(view)}>Clear Filters</a>
-      </form>
-      {/* AB#ST-010, criterion 2: one row per recipient UEI in an alert window, with the listed columns (both views). */}
-      <table>
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Recipient</th>
-            <th scope="col">Alert</th>
-            <th scope="col">Active Grants</th>
-            <th scope="col">UEI</th>
-            <th scope="col">Expiration Date</th>
-            <th scope="col">Days from Expiration</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((r, i) => (
-            <tr key={`${r.recipient}-${r.uei}-${paging.win.start + i}`}>
-              <td>{r.named ? <ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /> : orEmptyDash(r.recipient)}</td>
-              <td>{orEmptyDash(r.alert)}</td>
-              <td>{String(r.activeGrants)}</td>
-              <td>{orEmptyDash(r.uei)}</td>
-              <td>{orEmptyDash(r.expirationDate)}</td>
-              <td>{String(r.daysFromExpiration)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
-      {shown.length === 0 && <NoItemsMessage />}
-      {/* AB#ST-013, FR-GRID-03: paging controls and the count of the rows. */}
-      <Pager idPrefix="recipient-alerts" label="Recipient Alerts pages" total={rows.length} {...paging} />
+      <div style={LAYOUT_STYLE}>
+        <div style={MAIN_STYLE}>
+          {/* AB#ST-030, AC1 (21-22 spec): the card of the view: "All UEI's" or "All New Recipient's". */}
+          <section className="recipient-alerts-card" aria-labelledby="rec-alerts-card-h">
+            <h2 id="rec-alerts-card-h">{isNew ? "All New Recipient's" : "All UEI's"}</h2>
+            {/* AB#ST-010, criterion 3 / AB#ST-030, AC1: the filters of the view (the same seven filters in both views). The ALERT
+                filter defaults to the view's alert: the UEI alerts on the UEI tab, "New Recipient" on the New Recipient tab. */}
+            <form method="get" action={path} aria-label="Filters">
+              {isNew && <input type="hidden" name="view" value="new" />}
+              {FILTERS.map((f) => (
+                <MultiFilterSelect
+                  key={f.name}
+                  name={f.name}
+                  label={f.label}
+                  selected={f.name === 'alert' && (filters.alert ?? []).length === 0
+                    ? (isNew ? [NEW_RECIPIENT_ALERT] : [...UEI_ALERT_TYPES])
+                    : (filters[f.name] ?? [])}
+                  options={options[f.name] ?? []}
+                />
+              ))}
+              <button type="submit">Apply filters</button>{' '}
+              <a id="recipient-alerts-clear" href={viewHref(view)}>Clear Filters</a>
+            </form>
+            {/* AB#ST-010, criterion 2: one row per recipient UEI in an alert window, with the listed columns (both views). */}
+            <table>
+              <caption>{caption}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Recipient</th>
+                  <th scope="col">Alert</th>
+                  <th scope="col">Active Grants</th>
+                  <th scope="col">UEI</th>
+                  <th scope="col">Expiration Date</th>
+                  <th scope="col">Days from Expiration</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((r, i) => (
+                  <tr key={`${r.recipient}-${r.uei}-${paging.win.start + i}`}>
+                    <td>{r.named ? <ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /> : orEmptyDash(r.recipient)}</td>
+                    <td>{orEmptyDash(r.alert)}</td>
+                    <td>{String(r.activeGrants)}</td>
+                    <td>{orEmptyDash(r.uei)}</td>
+                    <td>{orEmptyDash(r.expirationDate)}</td>
+                    <td>{String(r.daysFromExpiration)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
+            {shown.length === 0 && <NoItemsMessage />}
+            {/* AB#ST-013, FR-GRID-03: paging controls and the count of the rows. */}
+            <Pager idPrefix="recipient-alerts" label="Recipient Alerts pages" total={rows.length} {...paging} />
+          </section>
+        </div>
+        {/* AB#ST-030, AC1 / AC2: the right-side column: the tiles of the view, then (UEI tab) the UEI Alerts Trend chart. */}
+        <aside style={RAIL_STYLE} aria-label="Alert summary">
+          {!isNew && (
+            <section className="recipient-alerts-card" aria-labelledby="rec-alerts-metrics-h">
+              <h2 id="rec-alerts-metrics-h">UEI Alerts</h2>
+              <TileList label="UEI alert totals" tiles={tiles} />
+            </section>
+          )}
+          {/* AB#ST-010, FR-RPT-09: the New Recipient view's tiles (Active UEIs; Total New Recipient Alerts). */}
+          {isNew && (
+            <section className="recipient-alerts-card" aria-labelledby="rec-alerts-new-metrics-h">
+              <h2 id="rec-alerts-new-metrics-h">New Recipient Alerts</h2>
+              <TileList label="New Recipient alert totals" tiles={newTiles} />
+            </section>
+          )}
+          {/* AB#ST-030, AC2: the UEI Alerts Trend line chart (UEI tab only). */}
+          {!isNew && (
+            <div className="recipient-alerts-card">
+              <UeiAlertsTrendChart dates={trendDates} series={trend} />
+            </div>
+          )}
+        </aside>
+      </div>
     </main>
   );
 }
