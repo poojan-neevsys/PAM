@@ -19,6 +19,9 @@ export const UEI_ALERT_TYPES: readonly string[] = [
   UEI_ALERT_EXPIRING_120,
 ];
 
+// AB#ST-030, AC1: the ALERT default of the New Recipient tab, and the alert name of its rows.
+export const NEW_RECIPIENT_ALERT = 'New Recipient';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // The alert of a UEI from its days from expiration (negative once passed); null when it is outside every window.
@@ -79,7 +82,10 @@ export interface UeiTrendSeries {
 }
 
 export interface UeiAlertView {
+  // The UEI tab rows (UEI expiration-window alerts), filtered by the report filters.
   rows: UeiAlertRow[];
+  // AB#ST-030, AC1 (New Recipient tab): its own rows, alert "New Recipient", filtered by the report filters.
+  newRecipientRows: UeiAlertRow[];
   tiles: UeiAlertTile[];
   // AB#ST-010, FR-RPT-09 (New Recipient view): the tiles of the second view of the page.
   newRecipientTiles: UeiAlertTile[];
@@ -109,9 +115,12 @@ const NO_FILTERS: RecipientGridFilters = {
 // A recipient group with a UEI and a recorded expiration date.
 const isDated = (g: RecipientGridRow): g is DatedGroup => g.uei !== '' && g.daysFromExpiration !== null;
 
-function toUeiRow(g: DatedGroup, today: string): UeiAlertRow | null {
-  const alert = ueiAlertFor(g.daysFromExpiration);
-  if (alert === null) return null;
+// AB#ST-030, AC1 (New Recipient tab): a New Recipient alert is a dated recipient group with exactly one active grant.
+// Assumption: the data holds no recipient start date, so a recipient new to PAM is taken as one with a single active grant.
+// Its alert is not limited to the UEI windows (see newRecipientRows).
+const isNewRecipient = (g: DatedGroup): boolean => g.activeGrants === 1;
+
+function rowOf(g: DatedGroup, today: string, alert: string): UeiAlertRow {
   return {
     recipient: g.name,
     named: g.named,
@@ -121,6 +130,11 @@ function toUeiRow(g: DatedGroup, today: string): UeiAlertRow | null {
     expirationDate: addDays(today, g.daysFromExpiration),
     daysFromExpiration: g.daysFromExpiration,
   };
+}
+
+function toUeiRow(g: DatedGroup, today: string): UeiAlertRow | null {
+  const alert = ueiAlertFor(g.daysFromExpiration);
+  return alert === null ? null : rowOf(g, today, alert);
 }
 
 // AB#ST-010, criteria 1-3 (FR-RPT-09): the UEI view. The grid rows follow the report filters (Portfolio, Region, Grant Program,
@@ -137,10 +151,16 @@ export function ueiAlertView(
   const alertRows = (groups: DatedGroup[]): UeiAlertRow[] =>
     groups.map((g) => toUeiRow(g, today)).filter((r): r is UeiAlertRow => r !== null);
 
+  // The grid rows of both tabs follow every report filter except Alert; the Alert filter is applied per tab below.
+  const gridFiltered = recipientGridRows(grants, { ...filters, alert: [] }, 'all', '', today).filter(isDated);
   const wanted = filters.alert.map((a) => a.trim().toLowerCase()).filter((a) => a !== '');
-  const rows = alertRows(
-    recipientGridRows(grants, { ...filters, alert: [] }, 'all', '', today).filter(isDated)
-  ).filter((r) => wanted.length === 0 || wanted.includes(r.alert.toLowerCase()));
+  const alertWanted = (alert: string) => wanted.length === 0 || wanted.includes(alert.trim().toLowerCase());
+
+  const rows = alertRows(gridFiltered).filter((r) => alertWanted(r.alert));
+  const newRecipientRows = gridFiltered
+    .filter(isNewRecipient)
+    .map((g) => rowOf(g, today, NEW_RECIPIENT_ALERT))
+    .filter((r) => alertWanted(r.alert));
 
   // Windows of the tiles, the same as the alert windows (0 to 30, 31 to 60, 61 to 120 days).
   const between = (lo: number, hi: number) => dated.filter((g) => g.daysFromExpiration >= lo && g.daysFromExpiration <= hi).length;
@@ -150,6 +170,7 @@ export function ueiAlertView(
 
   const activeUeis = dated.filter((g) => g.daysFromExpiration >= 0).length;
   const alertTotal = alertRows(dated).length;
+  const newRecipientTotal = dated.filter(isNewRecipient).length;
   const tiles: UeiAlertTile[] = [
     { label: 'Total UEI Alerts', count: alertTotal, trend: '' },
     { label: 'Active UEIs', count: activeUeis, trend: '' },
@@ -170,13 +191,12 @@ export function ueiAlertView(
     }),
   }));
 
-  // AB#ST-010, FR-RPT-09 (New Recipient view), criterion 1 of the story's New Recipient tiles.
-  // Assumption (BR-ALR-60 not supplied, no recipient start date in the data): a New Recipient alert is a recipient group with a
-  // UEI in an alert window (the same recipients as the UEI alerts), and its grid uses the same rows and columns.
+  // AB#ST-030, AC1 (New Recipient tab): the tiles are Active UEIs and Total New Recipient Alerts, the total counted over
+  // the New Recipient rows of the view (every recipient, as the other totals).
   const newRecipientTiles: UeiAlertTile[] = [
     { label: 'Active UEIs', count: activeUeis, trend: '' },
-    { label: 'Total New Recipient Alerts', count: alertTotal, trend: '' },
+    { label: 'Total New Recipient Alerts', count: newRecipientTotal, trend: '' },
   ];
 
-  return { rows, tiles, newRecipientTiles, trendDates, trend };
+  return { rows, newRecipientRows, tiles, newRecipientTiles, trendDates, trend };
 }
