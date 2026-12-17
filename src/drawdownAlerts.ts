@@ -82,7 +82,7 @@ export function filterDrawdownRows(rows: readonly DrawdownAlertRow[], filters: D
 
 // AB#ST-005, AC1 / AC3 (BR-MET-03): each tile says whether it counts grants or document numbers.
 export interface DrawdownTile {
-  key: 'activeGrants' | 'noDrawdown' | 'fullDrawdown';
+  key: 'activeGrants' | 'noDrawdown90' | 'noDrawdown120' | 'noDrawdown180' | 'fullDrawdown120';
   label: string;
   unit: 'grants' | 'document numbers';
   count: number;
@@ -93,8 +93,9 @@ export interface DrawdownTile {
   trend?: { today: number; earlier: number; days: number };
 }
 
-// AB#ST-005, criterion 1 / AC3: the tiles. The first counts active grants with a drawdown alert on an active document number,
-// as a percent of the active grants. The other two count the document numbers of the tab with the alert.
+// AB#ST-026, FR-UI-12 / AC1: the tiles, in the order shown on the page: the first (full width) counts active grants with a
+// drawdown alert on an active document number, as a percent of the active grants. The next four (shown 2 by 2) count the
+// document numbers of the tab with each alert.
 export function drawdownTiles(
   rows: readonly DrawdownAlertRow[],
   activeGrants: readonly GrantRow[],
@@ -104,6 +105,7 @@ export function drawdownTiles(
     filterFinancialLines(linesOf(g.id), 'active').some((l) => hasAlert(l.alerts, DRAWDOWN_ALERTS))
   ).length;
   const total = activeGrants.length;
+  const countOf = (name: string) => rows.filter((r) => hasAlert(r.alerts, [name])).length;
   return [
     {
       key: 'activeGrants',
@@ -113,16 +115,28 @@ export function drawdownTiles(
       percent: total > 0 ? Math.round((withDrawdown / total) * 100) : null,
     },
     {
-      key: 'noDrawdown',
-      label: 'No Drawdowns in First 90 / 120 / 180 Days',
+      key: 'noDrawdown90',
+      label: 'No Drawdowns in First 90 Days',
       unit: 'document numbers',
-      count: rows.filter((r) => hasAlert(r.alerts, NO_DRAWDOWN_ALERTS)).length,
+      count: countOf('No Drawdown 90 Days'),
     },
     {
-      key: 'fullDrawdown',
+      key: 'noDrawdown120',
+      label: 'No Drawdowns in First 120 Days',
+      unit: 'document numbers',
+      count: countOf('No Drawdown 120 Days'),
+    },
+    {
+      key: 'noDrawdown180',
+      label: 'No Drawdowns in First 180 Days',
+      unit: 'document numbers',
+      count: countOf('No Drawdown 180+ Days'),
+    },
+    {
+      key: 'fullDrawdown120',
       label: 'Full Drawdowns in First 120 Days',
       unit: 'document numbers',
-      count: rows.filter((r) => hasAlert(r.alerts, [FULL_DRAWDOWN_ALERT])).length,
+      count: countOf(FULL_DRAWDOWN_ALERT),
     },
   ];
 }
