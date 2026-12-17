@@ -517,7 +517,9 @@ a{color:var(--link)}
 input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 /* AB#ST-005, AC2 (00-shared.md Page shell): the shared header takes the brand token (#264A64) on every page. */
 /* AB#ST-001, criterion 1 (00-shared.md): the top bar is 48px high, brand colour, with a brand area about 140px wide. */
-.topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 0;background:var(--brand);color:#fff}
+/* AB#ST-025, AC2 (NFR-USE-03): the navy header colour is written out first as a fallback; the brand token (#264A64) that follows
+   is the one that applies, so the header colour stays defined in one place. */
+.topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 0;background:#264A67;background:var(--brand);color:#fff}
 .topbar .brand{color:#fff;font-weight:700;font-size:9px;line-height:1.15;text-decoration:none;text-transform:uppercase;flex:0 0 140px;width:140px;box-sizing:border-box;display:flex;flex-direction:column;letter-spacing:0}
 .topbar .brand span{display:block;white-space:nowrap}
 /* AB#ST-001, criterion 1 (02-home-nav-menu.md): the Appian launcher (grid of dots) and the Appian mark at the right of the top bar. */

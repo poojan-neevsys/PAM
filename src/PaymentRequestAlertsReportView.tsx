@@ -65,13 +65,15 @@ export function PaymentRequestAlertsReport({
   const archive = tab === 'all';
   return (
     <main>
-      <h1>Payment Request Alerts</h1>
+      {/* AB#ST-029, criterion 1: the page is titled "Payment Requests" (docs/ui-reference/20-reports-payment-requests.md). */}
+      <h1>Payment Requests</h1>
       {/* AB#ST-011, criterion 1 (00-shared.md Two-column page): the main card (about 73%) holds the grid; the summary stack (about 26%) holds the tiles and the two donuts. */}
       <div className="report-cols">
       <div className="report-main">
       <section className="card" aria-labelledby="pr-alerts-grid-h">
       <h2 id="pr-alerts-grid-h">All Payment Requests</h2>
-      <nav className="view-tabs" aria-label="Payment Request Alerts tabs">
+      {/* AB#ST-029, criterion 1: the tabs are shown as ACTIVE and ALL (uppercase display; the labels stay Active and All in the text). */}
+      <nav className="view-tabs" aria-label="Payment Request Alerts tabs" style={{ textTransform: 'uppercase' }}>
         {TABS.map((t) => (
           <a
             key={t.tab}
@@ -154,9 +156,10 @@ export function PaymentRequestAlertsReport({
       </section>
       </div>
       {/* AB#ST-011, criterion 1: the summary stack (about 26%): the tiles (2x2) and the two donuts. */}
+      {/* AB#ST-029, criterion 1: the right card is "Payment Requests Alerts"; the donuts follow it. */}
       <div className="report-side">
       <section className="card" aria-labelledby="pr-alerts-metrics-h">
-        <h2 id="pr-alerts-metrics-h">Payment Request Alerts Metrics</h2>
+        <h2 id="pr-alerts-metrics-h">Payment Requests Alerts</h2>
         <ul
           className="report-tiles"
           aria-label="Payment request alert totals"
@@ -171,7 +174,7 @@ export function PaymentRequestAlertsReport({
         </ul>
       </section>
       <AlertCharts title="Payment Requests Breakdown" idPrefix="pr-status" items={statusChart} />
-      <AlertCharts title="Archived – Decision Breakdown" idPrefix="pr-decision" items={decisionChart} />
+      <AlertCharts title="Archived - Decision Breakdown" idPrefix="pr-decision" items={decisionChart} />
       </div>
       </div>
     </main>
