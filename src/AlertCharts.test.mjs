@@ -1,29 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
-const ts = require('typescript');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const Module = require('node:module');
-const sourcePath = fileURLToPath(new URL('./AlertCharts.tsx', import.meta.url));
-const source = readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    jsx: ts.JsxEmit.ReactJSX,
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2020,
-  },
-}).outputText;
-const chartModule = new Module(sourcePath);
-chartModule.filename = sourcePath;
-chartModule.paths = Module._nodeModulePaths(path.dirname(sourcePath));
-chartModule._compile(compiled, sourcePath);
-const { AlertCharts } = chartModule.exports;
+// The built module (npm run build): it resolves AlertCharts' own imports such as ./chartPalette.
+const { AlertCharts } = require('../dist/AlertCharts.js');
 
 test('chart tooltips and legend use the same label and value', () => {
   const html = renderToStaticMarkup(React.createElement(AlertCharts, {

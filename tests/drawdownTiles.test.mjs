@@ -1,20 +1,9 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
-const entryPoint = fileURLToPath(new URL('../src/drawdownAlerts.ts', import.meta.url));
-
+// The built module (npm run build), so the test needs no bundler.
 async function loadDrawdownAlerts() {
-  const result = await build({
-    entryPoints: [entryPoint],
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    write: false,
-  });
-  const source = result.outputFiles[0].text;
-  return import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+  return import('../dist/drawdownAlerts.js');
 }
 
 test('drawdownTiles returns separate counts for each alert in display order', async () => {

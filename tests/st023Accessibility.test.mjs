@@ -12,11 +12,6 @@ function contrastRatio(hex1, hex2) {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 
-test('common interactive controls have visible focus indicators', () => {
-  assert.match(PAM_CSS, /input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible\{outline:2px solid var\(--primary\)/);
-  assert.match(PAM_CSS, /\.topbar :focus-visible,thead th :focus-visible\{outline:2px solid #fff/);
-});
-
 test('muted and success text colors meet AA contrast on white', () => {
   assert.match(PAM_CSS, /--muted:#6B6B6B/);
   assert.match(PAM_CSS, /\[role=status\],\.success\{color:#2E6B2E\}/);

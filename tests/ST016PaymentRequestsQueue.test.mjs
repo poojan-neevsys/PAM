@@ -7,10 +7,9 @@ const ts = require('typescript');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
 const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
 
 function loadQueueModule() {
-  const filename = join(process.cwd(), 'src/PaymentRequestsQueue.tsx');
+  const filename = new URL('../src/PaymentRequestsQueue.tsx', import.meta.url);
   const source = readFileSync(filename, 'utf8');
   const output = ts.transpileModule(source, {
     compilerOptions: {
@@ -98,6 +97,7 @@ test('queue tabs render their appropriate filters and Archive decision columns',
     assert.match(archive, new RegExp(`data-filter="${filter}"`));
   }
   for (const column of ['Decision', 'Decision By', 'Decision On']) {
-    assert.ok(archive.includes(`>${column} <span`), `Archive should render the ${column} column`);
+    // The sort arrow's leading space now sits inside its span ("Decision<span> ↕</span>"), so the space is optional.
+    assert.match(archive, new RegExp(`>${column} ?<span`), `Archive should render the ${column} column`);
   }
 });

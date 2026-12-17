@@ -1989,6 +1989,8 @@ export class ContactStore {
          JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
          JOIN (SELECT grant_id, document_number FROM grant_document_budget
                UNION SELECT grant_id, document_number FROM grant_ffr_report) d ON d.document_number = a.SUBJECT_KEY
+         -- A document number can repeat across grants: the alert belongs only to the grant with the alert's FAIN.
+         JOIN grant_record g ON g.id = d.grant_id AND g.fain = a.GRANT_FAIN
          WHERE a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')${scope('d.grant_id')}
          ORDER BY a.ID`
       )
@@ -3666,6 +3668,7 @@ export class ContactStore {
                     SELECT d.grant_id FROM (SELECT grant_id, document_number FROM grant_document_budget
                                             UNION SELECT grant_id, document_number FROM grant_ffr_report) d
                     JOIN GMPA_ALERT a ON a.SUBJECT_KEY = d.document_number AND a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')
+                    JOIN grant_record g3 ON g3.id = d.grant_id AND g3.fain = a.GRANT_FAIN
                     JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE WHERE LOWER(TRIM(t.NAME)) IN (${named}))`
         );
         params.push(...alertWanted, ...alertWanted);

@@ -1,27 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { HomePage } from '../dist/Home.js';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 test('Home renders the assigned request and grant cards with the specified controls and column order', async () => {
-  const tempDir = mkdtempSync(path.join(process.cwd(), '.st013-home-test-'));
-  try {
-    const outfile = path.join(tempDir, 'Home.mjs');
-    await build({
-      entryPoints: [path.join(process.cwd(), 'src/Home.tsx')],
-      outfile,
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      external: ['react'],
-      logLevel: 'silent',
-    });
-    const { HomePage } = await import(pathToFileURL(outfile).href);
+  {
     const filters = {
       q: '', portfolio: '', region: '', grantProgram: '', programOffice: '', recipient: '',
       gmo: '', budgetEnd: '', projectEnd: '', noteTag: '', alert: '',
@@ -64,7 +48,5 @@ test('Home renders the assigned request and grant cards with the specified contr
       assert.ok(position > previous, `column ${label} should appear after the prior column`);
       previous = position;
     }
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true });
   }
 });

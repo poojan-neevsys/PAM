@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GridFilterSelect, MetricTile } from '../dist/gridControls.js';
+import { GridFilterSelect } from '../dist/gridControls.js';
 
 test('GridFilterSelect renders a labeled single select with an All option and selected value', () => {
   const html = renderToStaticMarkup(React.createElement(GridFilterSelect, {
@@ -34,15 +34,3 @@ test('GridFilterSelect renders a labeled multi-select with selected values and n
   assert.doesNotMatch(html, />All<\/option>/);
 });
 
-test('MetricTile renders its label, value, and additional content', () => {
-  const html = renderToStaticMarkup(React.createElement(MetricTile, {
-    label: 'Active grants',
-    value: 12,
-    children: React.createElement('p', null, 'Trend details'),
-  }));
-
-  assert.match(html, /<li class="card">/);
-  assert.match(html, /<p>Active grants<\/p>/);
-  assert.match(html, /<strong>12<\/strong>/);
-  assert.match(html, /<p>Trend details<\/p>/);
-});

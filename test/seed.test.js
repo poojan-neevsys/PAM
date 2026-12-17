@@ -33,13 +33,15 @@ function loadSeedModule(insertedRows) {
   return module.exports;
 }
 
-// AB#ST-040, TR-DAT-02: the seed no longer writes templates to the older GMPA_ model (gmpa_email_template); the template
-// texts stay as constants. ST-034 / TPL-05: the Full Drawdown template has the required body and closing.
-test('defines the Full Drawdown template with the required body and closing, without seeding the GMPA_ table', () => {
+// AB#FIX-03, criterion 1: the alert templates (TPL-01 to TPL-05) are seeded into gmpa_email_template again, by
+// seedEmailTemplates, and only when it is called (loading the module writes nothing). ST-034 / TPL-05: the Full Drawdown
+// template is one of them and has the required body and closing.
+test('defines the Full Drawdown template with the required body and closing, and seeds it only on request', () => {
   const insertedRows = [];
   const seed = loadSeedModule(insertedRows);
-  assert.equal(seed.seedEmailTemplates, undefined);
+  assert.equal(typeof seed.seedEmailTemplates, 'function');
   assert.deepEqual(insertedRows, []);
+  assert.ok(seed.ALERT_EMAIL_TEMPLATES.includes(seed.FULL_DRAWDOWN_TEMPLATE));
 
   const { name, subject, body } = seed.FULL_DRAWDOWN_TEMPLATE;
   assert.equal(name, 'Full Drawdown');

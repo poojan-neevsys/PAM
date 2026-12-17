@@ -18,7 +18,7 @@ function loadQueueModule() {
       target: ts.ScriptTarget.ES2020,
     },
   }).outputText;
-  const loaded = new Module(sourcePath, module);
+  const loaded = new Module(sourcePath);
   loaded.filename = sourcePath;
   loaded.paths = Module._nodeModulePaths(dirname(sourcePath));
   loaded._compile(output, sourcePath);

@@ -15,7 +15,8 @@ function storeWith(assignments, grants) {
       if (sql.includes('SELECT DISTINCT name FROM grant_assignment')) {
         return { all: () => [] };
       }
-      if (sql.includes('FROM grant_alert')) return { all: () => [] };
+      // AB#FIX-02: alerts are read from GMPA_ALERT once the nightly refresh has created it; here it has not (no alerts).
+      if (sql.includes('FROM sqlite_master')) return { get: () => undefined };
       if (sql.includes('FROM grant_note')) return { all: () => [] };
       throw new Error(`Unexpected query: ${sql}`);
     },

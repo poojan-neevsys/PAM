@@ -44,14 +44,15 @@ test('Home filters grants by assignment and payment requests by owner email', (t
       OTHER_DETAIL TEXT NOT NULL DEFAULT '',
       SUBACCOUNT_NUMBER TEXT NOT NULL DEFAULT '',
       PAYEE_ACCOUNT_NUMBER TEXT NOT NULL DEFAULT '',
-      DUE_AT TEXT NOT NULL DEFAULT ''
+      DUE_AT TEXT NOT NULL DEFAULT '',
+      RECEIVED_AT TEXT NOT NULL
     )
   `);
   const insertWorkflow = store.db.prepare(
-    'INSERT INTO PAM_WF_PAYMENT_REQUEST (REQUEST_REF, ASSIGNED_EMAILS) VALUES (?, ?)'
+    'INSERT INTO PAM_WF_PAYMENT_REQUEST (REQUEST_REF, ASSIGNED_EMAILS, RECEIVED_AT) VALUES (?, ?, ?)'
   );
-  insertWorkflow.run('PA-00000001-20260101', 'other@example.com');
-  insertWorkflow.run('PA-00000002-20260102', ' User@Example.com ');
+  insertWorkflow.run('PA-00000001-20260101', 'other@example.com', '2026-01-01T12:00:00.000Z');
+  insertWorkflow.run('PA-00000002-20260102', ' User@Example.com ', '2026-01-02T12:00:00.000Z');
 
   assert.deepEqual(store.listAssignedGrants('user@example.com').map((row) => row.fain), ['ASSIGNED']);
   assert.deepEqual(
@@ -71,6 +72,23 @@ test('unscoped payment-request page reads retain requests and grant lines assign
   );
   insertRequest.run(firstGrantId, 'PA-00000003-20260103', '2026-01-03');
   insertRequest.run(secondGrantId, 'PA-00000003-20260103', '2026-01-03');
+  // AB#FIX-01: requests are read from the MPA workflow record (PAM_WF_PAYMENT_REQUEST); its grant lines are the grants of the
+  // document number the request was routed for.
+  store.db.exec(`
+    CREATE TABLE PAM_WF_PAYMENT_REQUEST (
+      ID INTEGER PRIMARY KEY,
+      REQUEST_REF TEXT NOT NULL,
+      STATUS TEXT NOT NULL DEFAULT '',
+      ASSIGNED_EMAILS TEXT NOT NULL DEFAULT '',
+      ROUTED_DOCUMENT_NUMBER TEXT NOT NULL DEFAULT '',
+      RECEIVED_AT TEXT NOT NULL
+    )
+  `);
+  store.db
+    .prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST (REQUEST_REF, ASSIGNED_EMAILS, ROUTED_DOCUMENT_NUMBER, RECEIVED_AT) VALUES (?, ?, ?, ?)')
+    .run('PA-00000003-20260103', 'someone-else@example.com', 'DOC-3', '2026-01-03T12:00:00.000Z');
+  store.addDocumentBudget(firstGrantId, 'DOC-3', '', '');
+  store.addDocumentBudget(secondGrantId, 'DOC-3', '', '');
 
   assert.deepEqual(
     store.listAllPaymentRequestQueue().map((row) => row.requestNumber),

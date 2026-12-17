@@ -32,6 +32,7 @@ const stubs = {
   './emptyValue': { EMPTY_VALUE: '—', orEmptyDash: (value) => value },
   './Pager': { Pager: () => null, pageParams: () => ({}) },
   './gridColumns': { GRANT_GRID_OPTIONAL_COLUMNS: [], defaultGridColumnKeys: () => [] },
+  './gridControls': { FilterIconButtons: () => null, FilterSearchBox: () => null, GridFilterSelect: () => null },
   'react/jsx-runtime': { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') },
 };
 

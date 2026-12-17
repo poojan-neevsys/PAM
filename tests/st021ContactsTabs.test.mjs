@@ -19,8 +19,12 @@ test('each Contacts page renders the Contacts views navigation', async () => {
     '../src/ContactsPage.tsx',
   ];
   const sources = await Promise.all(files.map(readSource));
-  for (const source of sources) {
-    assert.match(source, /aria-label="Contacts views"/);
+  // ST-021: a page may render the shared ContactsViewTabs (defined in ContactsByGrant.tsx) instead of writing the nav out.
+  const [grantSource] = sources;
+  assert.match(grantSource, /export function ContactsViewTabs[\s\S]*?aria-label="Contacts views"/);
+  for (const [index, raw] of sources.entries()) {
+    const source = /<ContactsViewTabs current=/.test(raw) ? `${raw}\n${grantSource}` : raw;
+    assert.match(source, /aria-label="Contacts views"/, files[index]);
     assert.match(source, /By Grant/);
     assert.match(source, /By Recipient/);
     assert.match(source, /By Contact/);

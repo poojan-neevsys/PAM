@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ContactStore } from '../src/contactStore.ts';
+import { ensureAlertSchema } from '../src/nightlyAlertRefresh.ts';
 
 test('listFfrReports defaults to unsubmitted reports and includeAll adds submitted reports', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pam-ffr-'));
@@ -29,7 +30,12 @@ test('listFfrReports defaults to unsubmitted reports and includeAll adds submitt
       agencyReviewDate: '2025-10-01',
       status: 'Accepted',
     });
-    store.setAlertDocument(grantId, 'SF-425 Delinquent', 'DOC-OPEN');
+    // AB#FIX-02: the SF-425 alert is the GMPA_ALERT row the nightly refresh writes on the report's document number.
+    ensureAlertSchema(store.db);
+    store.db.prepare("INSERT INTO GMPA_ALERT_TYPE (CODE, NAME, SUBJECT_KIND) VALUES ('SF425_DELINQUENT', 'SF-425 Delinquent', 'SF425')").run();
+    store.db
+      .prepare("INSERT INTO GMPA_ALERT (ALERT_TYPE_CODE, SUBJECT_KIND, SUBJECT_KEY, GRANT_FAIN, RAISED_AT) VALUES ('SF425_DELINQUENT', 'SF425', 'DOC-OPEN', 'FAIN-1', '2026-10-01')")
+      .run();
 
     const open = store.listFfrReports(grantId).map((r) => ({
       documentNumber: r.documentNumber,

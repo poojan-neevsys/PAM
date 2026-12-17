@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ContactStore } from '../src/contactStore.ts';
+import { ensureAlertSchema } from '../src/nightlyAlertRefresh.ts';
 
 function makeStore() {
   const store = new ContactStore(':memory:');
@@ -26,19 +27,24 @@ function makeStore() {
 test('offers active templates matching the record alerts and always offers Custom Email', (t) => {
   const store = makeStore();
   t.after(() => store.db.close());
+  // AB#FIX-02 / FIX-03: active alerts are the GMPA_ALERT rows on the grant's FAIN, named as GMPA_ALERT_TYPE (alertCatalogue.ts).
+  store.db.prepare('INSERT INTO grant_record (id, fain, status) VALUES (?, ?, ?)').run(42, 'FAIN-42', 'O');
+  ensureAlertSchema(store.db);
+  const insertType = store.db.prepare('INSERT INTO GMPA_ALERT_TYPE (CODE, NAME, SUBJECT_KIND) VALUES (?, ?, ?)');
   const insertAlert = store.db.prepare(
-    'INSERT INTO grant_alert (grant_id, alert_type, active) VALUES (?, ?, 1)'
+    "INSERT INTO GMPA_ALERT (ALERT_TYPE_CODE, SUBJECT_KIND, SUBJECT_KEY, GRANT_FAIN, RAISED_AT) VALUES (?, 'GRANT', 'FAIN-42', 'FAIN-42', '2026-01-02')"
   );
-  for (const alert of [
-    'UEI Exp 30 Days',
-    'UEI Exp 60 Days',
-    'UEI Expired',
-    'SF-425 Delinquent',
-    'Delinquent 14+ Days',
-    'No Drawdown - 30 Days',
-    'Full Drawdown 120 Days',
+  for (const [code, alert] of [
+    ['UEI30', 'UEI Exp 30 Days'],
+    ['UEI60', 'UEI Exp 60 Days'],
+    ['UEIX', 'UEI Expired'],
+    ['SF425', 'SF-425 Delinquent'],
+    ['SF425_14', 'SF-425 Delinquent 14+ Days'],
+    ['ND90', 'No Draw 90 Days'],
+    ['FD120', 'Full Draw 120 Days'],
   ]) {
-    insertAlert.run(42, alert);
+    insertType.run(code, alert, 'GRANT');
+    insertAlert.run(code);
   }
 
   const ids = store.listEmailTemplates(42).map((template) => template.id).sort((a, b) => a - b);

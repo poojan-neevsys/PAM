@@ -38,5 +38,6 @@ test('shows the count, requested columns, oldest requests first, and a See All q
     assert.ok(html.includes(column), `missing column ${column}`);
   }
   assert.ok(html.indexOf('PA-00000001-20240101') < html.indexOf('PA-00000002-20240102'));
-  assert.match(html, /href="\/payment-requests">See All</);
+  // AB#ST-013: the link is styled inline (centred, underlined), so attributes may follow the href.
+  assert.match(html, /href="\/payment-requests"[^>]*>See All</);
 });

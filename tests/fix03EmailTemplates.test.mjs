@@ -31,6 +31,8 @@ else delete require.extensions['.ts'];
 test('seedEmailTemplates inserts only missing alert templates and preserves existing rows', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'fix03-templates-'));
   const dbPath = path.join(dir, 'test.db');
+  // Used after the first database handle is closed, so declared here.
+  let names = [];
   try {
     seed.seedEmailTemplates(dbPath);
     seed.seedEmailTemplates(dbPath);
@@ -39,7 +41,7 @@ test('seedEmailTemplates inserts only missing alert templates and preserves exis
     const db = new DatabaseSync(dbPath);
     try {
       const rows = db.prepare('SELECT name, alert_type, subject, body, active FROM gmpa_email_template ORDER BY name').all();
-      const names = rows.map((row) => row.name);
+      names = rows.map((row) => row.name);
       assert.deepEqual(names, seed.ALERT_EMAIL_TEMPLATES.map((template) => template.name).sort());
       assert.equal(rows.length, 5);
 

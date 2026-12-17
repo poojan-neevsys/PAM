@@ -44,13 +44,15 @@ test('assigned payment requests are scoped to the user and ordered newest first'
       ID INTEGER PRIMARY KEY,
       REQUEST_REF TEXT NOT NULL,
       STATUS TEXT NOT NULL DEFAULT '',
-      ASSIGNED_EMAILS TEXT NOT NULL DEFAULT ''
+      ASSIGNED_EMAILS TEXT NOT NULL DEFAULT '',
+      RECEIVED_AT TEXT NOT NULL
     )
   `);
-  const owners = store.db.prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST (REQUEST_REF, ASSIGNED_EMAILS) VALUES (?, ?)');
-  owners.run('OLD', ' Alice@Example.com ');
-  owners.run('NEW', 'someone@example.com; alice@example.com');
-  owners.run('NOT-OWN', 'bob@example.com');
+  // AB#FIX-01: the workflow record is the only source of requests; its RECEIVED_AT gives the newest-first order.
+  const owners = store.db.prepare('INSERT INTO PAM_WF_PAYMENT_REQUEST (REQUEST_REF, ASSIGNED_EMAILS, RECEIVED_AT) VALUES (?, ?, ?)');
+  owners.run('OLD', ' Alice@Example.com ', '2026-01-01T12:00:00.000Z');
+  owners.run('NEW', 'someone@example.com; alice@example.com', '2026-02-01T12:00:00.000Z');
+  owners.run('NOT-OWN', 'bob@example.com', '2026-03-01T12:00:00.000Z');
 
   const requests = store.listAssignedPaymentRequests('alice@example.com');
   assert.deepEqual(requests.map((r) => r.requestNumber), ['NEW', 'OLD']);
