@@ -129,6 +129,8 @@ export interface ContactsByGrantProps {
 // AB#ST-016: the Grant Detail page is two columns (the content, then the right rail); the rail wraps below on narrow screens.
 const RAIL_LAYOUT_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-start' } as const;
 const RAIL_MAIN_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
+// AB#ST-022, AC1 (10-13 spec): the item count of a side panel sits at the bottom right.
+export const ITEM_COUNT_STYLE = { textAlign: 'right' } as const;
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Status is the grant's status field).
 // AB#ST-018, AC2 (FR-UI-06, 07-grants.md): the Filters in the spec's order. Row 1: PORTFOLIO, REGION, GRANT PROGRAM,
@@ -318,7 +320,8 @@ export function GrantsGrid({
       </thead>
       <tbody>
         {grants.map((g) => (
-          <tr key={g.id} aria-selected={selectedId === g.id} data-open-panel="true">
+          // AB#ST-022, criterion 1 (FR-UI-08): a click on the row (outside its own links) opens the Assignments panel of the grant.
+          <tr key={g.id} aria-selected={selectedId === g.id} data-open-panel="true" data-open-href={rowHref(g.id)}>
             <td><input type="checkbox" aria-label={`Select grant ${g.fain}`} /></td>
             {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
             <th scope="row">
@@ -635,7 +638,8 @@ export function AssignmentsPanel({
   return (
     <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
       <CloseIconLink href={closeHref} />
-      <h2 id="assignments-title">Assignments - {selected.fain}</h2>
+      {/* AB#ST-022, AC1 (FR-UI-08, 10-13 spec): the panel is titled "Assignments". */}
+      <h2 id="assignments-title">Assignments</h2>
       {/* AB#ST-007, criterion 2: the Last Updated date of the grant record (yyyy-mm-dd). */}
       <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
       {showActions && <GrantActionLinks grant={selected} />}
@@ -646,32 +650,31 @@ export function AssignmentsPanel({
       >
         <span aria-hidden="true">&#x2B07;</span> Export
       </a>
+      {/* AB#ST-022, AC1 (10-13 spec, From BY GRANT): the columns are Name, Phone, Email, Role. */}
       <table>
         <thead>
           <tr>
-            <th scope="col">Role</th>
             <th scope="col">Name</th>
             <th scope="col">Phone</th>
             <th scope="col">Email</th>
-            <th scope="col">Start Date</th>
-            <th scope="col">End Date</th>
+            <th scope="col">Role</th>
           </tr>
         </thead>
         <tbody>
           {assignments.map((a, i) => (
             <tr key={i}>
-              <td>{orEmptyDash(a.role)}</td>
               <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
               <td>{orEmptyDash(a.phone)}</td>
               <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
-              <td>{orEmptyDash(a.startDate)}</td>
-              <td>{orEmptyDash(a.endDate)}</td>
+              <td>{orEmptyDash(a.role)}</td>
             </tr>
           ))}
         </tbody>
       </table>
       {/* MSG-07 / ST-009, criterion 1: an assignments grid with no rows shows "No items available". */}
       {assignments.length === 0 && <NoItemsMessage />}
+      {/* 10-13 spec: the item count sits bottom right. */}
+      {assignments.length > 0 && <p style={ITEM_COUNT_STYLE}><strong>{assignments.length}</strong> items</p>}
     </aside>
   );
 }

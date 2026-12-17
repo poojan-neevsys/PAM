@@ -360,11 +360,11 @@ function selectRow(tr){var was=tr.getAttribute('aria-selected')==='true';var row
 for(var i=0;i<rows.length;i++)rows[i].removeAttribute('aria-selected');if(!was)tr.setAttribute('aria-selected','true');}
 document.addEventListener('click',function(e){var t=e.target;if(!t||!t.closest||e.defaultPrevented)return;
 if(t.closest('a,button,input,select,textarea,label,summary'))return;var tr=t.closest(SEL);if(!tr)return;
-if(tr.hasAttribute('data-open-panel')){var a=tr.querySelector('td a');if(a){a.click();return;}}
+if(tr.hasAttribute('data-open-panel')){var h=tr.getAttribute('data-open-href');if(h){window.location.href=h;return;}var a=tr.querySelector('td a');if(a){a.click();return;}}
 selectRow(tr);});
 document.addEventListener('keydown',function(e){if(e.key!=='Enter'&&e.key!==' ')return;var t=e.target;
 if(!t||!t.matches||!t.matches(SEL))return;e.preventDefault();
-if(t.hasAttribute('data-open-panel')){var a=t.querySelector('td a');if(a){a.click();return;}}
+if(t.hasAttribute('data-open-panel')){var h=t.getAttribute('data-open-href');if(h){window.location.href=h;return;}var a=t.querySelector('td a');if(a){a.click();return;}}
 selectRow(t);});
 function enhance(){
 var tables=document.querySelectorAll('table');

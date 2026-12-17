@@ -2,7 +2,7 @@ import { GRANT_ROLES, filterValues } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
-import { CloseIconLink, ContactsViewTabs, MultiFilterSelect } from './ContactsByGrant';
+import { CloseIconLink, ContactsViewTabs, ITEM_COUNT_STYLE, MultiFilterSelect } from './ContactsByGrant';
 import { FilterIconButtons } from './gridControls';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
@@ -203,7 +203,7 @@ export function ContactsByRecipient({
           return (
             <tbody key={r.name}>
               {/* AB#ST-012, criterion 1 (00-shared.md Side panel): the row carries the panel link, so Enter or Space opens the panel. */}
-              <tr aria-selected={selected === r.name} data-open-panel={openHref === undefined ? undefined : 'true'}>
+              <tr aria-selected={selected === r.name} data-open-panel={openHref === undefined ? undefined : 'true'} data-open-href={openHref}>
                 <th scope="row">
                   <a
                     href={`${path}${queryFor(filters, nextExpanded, selected, base)}`}
@@ -268,42 +268,44 @@ export function ContactsByRecipient({
   const assignmentsPanel = selected !== undefined ? (
     <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
       <CloseIconLink href={`${path}${queryFor(filters, expanded, undefined, base)}`} />
-      <h2 id="assignments-title">Assignments - {selected}</h2>
+      {/* AB#ST-022, AC1 (10-13 spec): the panel is titled "Assignments". */}
+      <h2 id="assignments-title">Assignments</h2>
       {isContactEditEnabled() && (
         <a href={`/recipient-contacts/new?recipient=${encodeURIComponent(selected)}`}>Add Recipient Contact</a>
       )}{' '}
       <a href={`/send-email?recipient=${encodeURIComponent(selected)}`}>Send Email</a>
-      {assignmentsByFain.map((grp) => (
-        <section key={grp.fain} aria-label={`FAIN ${grp.fain}`}>
-          <h3>
-            {grantIdByFain.has(grp.fain) ? <a href={grantDetailHref(grantIdByFain.get(grp.fain) ?? 0)}>{grp.fain}</a> : grp.fain}
-          </h3>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Role</th>
-                <th scope="col">Name</th>
-                <th scope="col">Phone</th>
-                <th scope="col">Email</th>
-                <th scope="col">Start Date</th>
-                <th scope="col">End Date</th>
+      {/* AB#ST-022, AC1 (10-13 spec, From BY RECIPIENT): the columns are FAIN, Name, Phone, Email, Role; default sort FAIN ascending. */}
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">FAIN</th>
+            <th scope="col">Name</th>
+            <th scope="col">Phone</th>
+            <th scope="col">Email</th>
+            <th scope="col">Role</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...assignmentsByFain]
+            .sort((x, y) => x.fain.localeCompare(y.fain))
+            .flatMap((grp) => grp.assignments.map((a, i) => (
+              <tr key={`${grp.fain}-${i}`}>
+                <td>{grantIdByFain.has(grp.fain) ? <a href={grantDetailHref(grantIdByFain.get(grp.fain) ?? 0)}>{grp.fain}</a> : orEmptyDash(grp.fain)}</td>
+                <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+                <td>{orEmptyDash(a.phone)}</td>
+                <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
+                <td>{orEmptyDash(a.role)}</td>
               </tr>
-            </thead>
-            <tbody>
-              {grp.assignments.map((a, i) => (
-                <tr key={i}>
-                  <td>{orEmptyDash(a.role)}</td>
-                  <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
-                  <td>{orEmptyDash(a.phone)}</td>
-                  <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
-                  <td>{orEmptyDash(a.startDate)}</td>
-                  <td>{orEmptyDash(a.endDate)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      ))}
+            )))}
+        </tbody>
+      </table>
+      {assignmentsByFain.every((grp) => grp.assignments.length === 0) && <NoItemsMessage />}
+      {/* 10-13 spec: the item count sits bottom right. */}
+      {assignmentsByFain.some((grp) => grp.assignments.length > 0) && (
+        <p style={ITEM_COUNT_STYLE}>
+          <strong>{assignmentsByFain.reduce((n, grp) => n + grp.assignments.length, 0)}</strong> items
+        </p>
+      )}
     </aside>
   ) : null;
 
