@@ -111,7 +111,8 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
             ))}
             <FilterIconButtons idPrefix="recipients" savedFiltersHref="/saved-filters" refreshHref={`${path}?${refreshQuery}`} />
           </div>
-          <button type="submit">Apply filters</button>{' '}
+          {/* AB#FIX-10, criterion 3: the button label is "Apply Filters" (00-shared.md Filter bar). */}
+          <button type="submit">Apply Filters</button>{' '}
           <a id="recipient-grid-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
         </form>
         <table>

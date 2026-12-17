@@ -281,6 +281,20 @@ const CUSTOM_EMAIL_TEMPLATE_ID = 9;
 export const GRANT_ROLES =['GMS', 'GMO', 'PO', 'PAO', 'AO', 'PI/PD'] as const;
 export type GrantRole = (typeof GRANT_ROLES)[number];
 
+// AB#FIX-10, criterion 5 (FR-CON-02): the grant role code of a stored role. An assignment may hold the long role name shown on the
+// Assignments panel ("GMS Assignment", "Grant PI/PD"); it counts toward the same code as the short role, so its name is listed
+// under that role of the grant and of the recipient.
+const LONG_ROLE_CODES: Record<string, string> = {
+  'GMS Assignment': 'GMS',
+  'GMO Assignment': 'GMO',
+  'PO Assignment': 'PO',
+  'PAO Assignment': 'PAO',
+  'Grant PI/PD': 'PI/PD',
+};
+export function grantRoleCode(role: string): string {
+  return LONG_ROLE_CODES[role.trim()] ?? role;
+}
+
 export interface Assignment {
   role: string;
   name: string;
@@ -3741,7 +3755,9 @@ export class ContactStore {
     const rows: GrantRow[] = grants.map((g) => {
       const people = { GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>;
       for (const a of expandedByGrant.get(g.id) ?? []) {
-        if (a.role in people) people[a.role as GrantRole].push(a.name);
+        // AB#FIX-10, criterion 5: a long role name (e.g. "GMS Assignment") lists the name under its role code.
+        const code = grantRoleCode(a.role);
+        if (code in people) people[code as GrantRole].push(a.name);
       }
       for (const r of GRANT_ROLES) people[r].sort((x, y) => x.localeCompare(y));
       return {
