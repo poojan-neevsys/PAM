@@ -42,6 +42,8 @@ export interface RecipientGridProps {
   path?: string;
   // AB#ST-023, FR-REC-01: the Recipients metrics (tiles and donuts) shown above the grid. Without it no metrics are shown.
   metrics?: RecipientMetricsData;
+  // AB#PAM-10, round 4 (NFR-PRF): when given, rows is only the page shown and total is the number of rows that match.
+  total?: number;
 }
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
@@ -59,8 +61,10 @@ const RECIPIENTS_CARD_CSS = `.recipients-all{padding:0 10px 10px;}
 .recipients-all .view-tabs a{text-transform:uppercase;}`;
 
 // AB#ST-024, FR-REC-02 (criteria 1-3): the Recipients grid with the Active and All tabs, the filters and the search.
-export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, paging, path = '/recipients', metrics }: RecipientGridProps) {
-  const shown = paging ? rows.slice(paging.win.start, paging.win.end) : rows;
+export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, paging, path = '/recipients', metrics, total }: RecipientGridProps) {
+  // With a total, the rows are already the page (read paged in SQL); otherwise the page is cut here.
+  const shown = paging && total === undefined ? rows.slice(paging.win.start, paging.win.end) : rows;
+  const matchCount = total ?? rows.length;
   // AB#ST-016, criterion 1: Refresh reloads this grid with its tab, search and applied filters.
   const refreshParams = new URLSearchParams({ tab });
   if (keyword !== '') refreshParams.set('q', keyword);
@@ -109,7 +113,15 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
                 options={[...new Set([...(options[f.name] ?? []), ...(filters[f.name] ?? [])])].map((v) => ({ value: v, label: v }))}
               />
             ))}
-            <FilterIconButtons idPrefix="recipients" savedFiltersHref="/saved-filters" refreshHref={`${path}?${refreshQuery}`} />
+            {/* AB#PAM-10, criterion 6 (08-09-recipients.md): the Export icon downloads the rows of the selected tab (Active or All) with the
+                same filters and search; the export link carries the tab, so the file matches the screen. */}
+            <FilterIconButtons
+              idPrefix="recipients"
+              exportHref={`/recipients/export?${refreshQuery}`}
+              exportLabel="Export recipients to Excel"
+              savedFiltersHref="/saved-filters"
+              refreshHref={`${path}?${refreshQuery}`}
+            />
           </div>
           {/* AB#FIX-10, criterion 3: the button label is "Apply Filters" (00-shared.md Filter bar). */}
           <button type="submit">Apply Filters</button>{' '}
@@ -132,7 +144,8 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
           <tbody>
             {shown.map((r, i) => (
               <tr key={`${i}-${r.uei}-${r.name}`}>
-                <th scope="row">{r.named ? <a href={recipientDetailHref(r.name)}>{r.name}</a> : r.name}</th>
+                {/* AB#PAM-10, criterion 5: the link carries the row's UEI, so two recipients with one name open their own pages. */}
+                <th scope="row">{r.named ? <a href={recipientDetailHref(r.name, r.uei)}>{r.name}</a> : r.name}</th>
                 <td>{orEmptyDash(r.recipientState)}</td>
                 <td>{orEmptyDash(r.businessType)}</td>
                 <td>{r.activeGrants}</td>
@@ -147,7 +160,7 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
         {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
         {shown.length === 0 && <NoItemsMessage />}
         {/* AB#ST-013, FR-GRID-03: paging controls and the count of the rows. */}
-        {paging && <Pager idPrefix="recipient-grid" label="Recipients pages" total={rows.length} {...paging} />}
+        {paging && <Pager idPrefix="recipient-grid" label="Recipients pages" total={matchCount} {...paging} />}
       </details>
     </main>
   );

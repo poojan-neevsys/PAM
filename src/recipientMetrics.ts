@@ -42,6 +42,37 @@ export interface RecipientMetricsData {
   ueiStatuses: MetricCount[];
 }
 
+// AB#PAM-10, round 4 (FR-REC-01, NFR-PRF): the counts the database reads for the metrics (ContactStore.recipientMetricAggregates).
+export interface RecipientMetricAggregates {
+  // Recipients with at least one grant that is not CLOSED, and those grants in total.
+  recipients: number;
+  grants: number;
+  // Recipients per business type; an empty label means no business type is recorded.
+  businessTypes: { label: string; count: number }[];
+  // Recipients per most urgent UEI alert: 1 = Expiring 120 Days, 2 = Expiring 60 Days, 3 = Expiring 30 Days, 4 = Expired.
+  ueiUrgency: { urgency: number; count: number }[];
+}
+
+// AB#PAM-10, round 4 (FR-REC-01): the metric values from the database counts, in the same shape and order as recipientMetrics.
+export function recipientMetricsFromAggregates(a: RecipientMetricAggregates): RecipientMetricsData {
+  const averageGrants = a.recipients === 0 ? 0 : Math.round((a.grants / a.recipients) * 100) / 100;
+  const typeCounts = new Map<string, number>();
+  for (const t of a.businessTypes) {
+    const label = t.label.trim() === '' ? BUSINESS_TYPE_NOT_RECORDED : t.label.trim();
+    typeCounts.set(label, (typeCounts.get(label) ?? 0) + t.count);
+  }
+  const businessTypes = [...typeCounts.entries()]
+    .map(([label, count]) => ({ label, count }))
+    .sort((x, y) => y.count - x.count || x.label.localeCompare(y.label));
+  const ueiCounts = new Map<number, number>(a.ueiUrgency.map((u) => [u.urgency, u.count] as [number, number]));
+  return {
+    total: a.recipients,
+    averageGrants,
+    businessTypes,
+    ueiStatuses: UEI_EXPIRATION_STATUSES.map((label, i) => ({ label, count: ueiCounts.get(i + 1) ?? 0 })),
+  };
+}
+
 // AB#ST-023, criterion 1 (FR-REC-01): the tile values and chart counts of the Recipients page.
 // Business type: the first non-blank business type of the recipient's grants (in grant order), else "Not recorded".
 // UEI: the most urgent UEI alert among the recipient's grants; recipients with no UEI alert are not counted.

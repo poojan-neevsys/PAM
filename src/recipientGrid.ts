@@ -128,7 +128,8 @@ export function recipientGridRows(
     const uei = g.uei.trim();
     // A grant with neither a recipient name nor a UEI has no recipient to show.
     if (name === '' && uei === '') continue;
-    const key = name !== '' ? `n\u0000${name}` : `u\u0000${uei}`;
+    // AB#PAM-10, criterion 5: recipients with the same name but different UEIs stay separate rows (the key holds the UEI too).
+    const key = name !== '' ? `n\u0000${name}\u0000${uei}` : `u\u0000${uei}`;
     let group = groups.get(key);
     if (group === undefined) {
       group = { name, uei: '', recipientState: '', businessType: '', expiration: '', activeGrants: 0, closedGrants: 0, alerts: new Set<string>() };
