@@ -7,6 +7,9 @@ import { ASSIGNMENT_ALERT_FILTERS } from './assignmentAlerts';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab, AssignmentAlertTile } from './assignmentAlerts';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
+import { ReportFilterForm } from './ReportGridControls';
+import type { ReportControls } from './ReportGridControls';
+import { REPORT_GRIDS } from './reportGrid';
 
 // AB#ST-025, AC1 (NFR-USE-03): the donut on this report charts the four per-type tiles (the Total and the combined tile would
 // count the same grants twice).
@@ -41,10 +44,12 @@ export interface AssignmentAlertsReportProps {
   // AB#FIX-07, criterion 1 (FR-ASG-00): pam.feature.assignmentEdit. The Edit Assignment action is shown only when the switch is on;
   // the server answers 404 to Edit Assignment while it is off, so no row may link there.
   editAssignmentEnabled?: boolean;
+  // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
+  controls: ReportControls;
 }
 
 // AB#ST-001, FR-RPT-01 / FR-GRID / FR-FLT: the Assignment Alerts report. Read-only, apart from the Edit Assignment link.
-export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, editAssignmentEnabled = false }: AssignmentAlertsReportProps) {
+export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, editAssignmentEnabled = false, controls }: AssignmentAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   const chartItems: ChartItem[] = tiles
     .filter((t) => CHART_TILE_LABELS.includes(t.label))
@@ -74,8 +79,15 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
           </a>
         ))}
       </nav>
-      <form method="get" action={path} aria-label="Filters">
-        <input type="hidden" name="tab" value={tab} />
+      {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+      <ReportFilterForm
+        gridKey={REPORT_GRIDS.assignment.key}
+        gridName={REPORT_GRIDS.assignment.name}
+        path={path}
+        hidden={{ tab }}
+        clearHref={`${path}?tab=${tab}`}
+        controls={controls}
+      >
         {ASSIGNMENT_ALERT_FILTERS.map((f) => (
           <MultiFilterSelect
             key={f.name}
@@ -85,9 +97,7 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
             options={options[f.name] ?? []}
           />
         ))}
-        <button type="submit">Apply filters</button>{' '}
-        <a id="assignment-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
-      </form>
+      </ReportFilterForm>
       <table>
         <caption>{tab === 'all' ? 'All grants with assignment alerts' : 'Active grants with assignment alerts'}</caption>
         <thead>

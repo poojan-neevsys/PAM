@@ -1,6 +1,8 @@
 import { AlertCharts } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
-import { FilterSearchBox } from './gridControls';
+import { ReportFilterForm } from './ReportGridControls';
+import type { ReportControls } from './ReportGridControls';
+import { REPORT_GRIDS } from './reportGrid';
 import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
@@ -63,6 +65,8 @@ export interface Sf425AlertsReportProps {
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
+  controls: ReportControls;
 }
 
 // AB#FIX-06, criterion 1 (SF-425 Delinquency Alert Trend): one line per SF-425 alert, labelled by month. The values are also listed
@@ -132,7 +136,7 @@ function Sf425TrendChart({ days, series }: { days: string[]; series: Sf425TrendS
 // and the grid) is on the left; the alert tiles, the status donut and the delinquency trend are on the right. Read-only; the values
 // are rendered as React text (escaped).
 export function Sf425AlertsReport({
-  rows, tiles, statusChart, trendDays, trend, tab, tabHref, filters, options, paging, path,
+  rows, tiles, statusChart, trendDays, trend, tab, tabHref, filters, options, paging, path, controls,
 }: Sf425AlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
@@ -157,10 +161,16 @@ export function Sf425AlertsReport({
               ))}
             </nav>
             {/* AB#FIX-06, criterion 3 / AB#ST-032, AC1: the Search box and the filters of the grid, in three rows. */}
-            <form method="get" action={path} aria-label="Filters">
-              <input type="hidden" name="tab" value={tab} />
-              <div className="filter-row">
-                <FilterSearchBox id="sf425-alerts-q" name="q" value={filters.q} />
+            {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls; the three filter rows are its boxes. */}
+            <ReportFilterForm
+              gridKey={REPORT_GRIDS.sf425.key}
+              gridName={REPORT_GRIDS.sf425.name}
+              path={path}
+              hidden={{ tab }}
+              clearHref={`${path}?tab=${tab}`}
+              controls={controls}
+            >
+              <div className="filter-row" style={{ width: '100%' }}>
                 {FILTER_ROWS[0].map((f) => (
                   <MultiFilterSelect
                     key={f.name}
@@ -171,7 +181,7 @@ export function Sf425AlertsReport({
                   />
                 ))}
               </div>
-              <div className="filter-row">
+              <div className="filter-row" style={{ width: '100%' }}>
                 {FILTER_ROWS[1].map((f) => (
                   <MultiFilterSelect
                     key={f.name}
@@ -182,7 +192,7 @@ export function Sf425AlertsReport({
                   />
                 ))}
               </div>
-              <div className="filter-row">
+              <div className="filter-row" style={{ width: '100%' }}>
                 {FILTER_ROWS[2].map((f) => (
                   <MultiFilterSelect
                     key={f.name}
@@ -193,9 +203,7 @@ export function Sf425AlertsReport({
                   />
                 ))}
               </div>
-              <button type="submit">Apply filters</button>{' '}
-              <a id="sf425-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
-            </form>
+            </ReportFilterForm>
             {/* AB#FIX-06, criterion 2: one row per SF-425 report with an SF-425 alert, with the listed columns. */}
             <table>
               <caption>{tab === 'all' ? 'All SF-425 reports with SF-425 alerts' : 'Active SF-425 reports with SF-425 alerts'}</caption>

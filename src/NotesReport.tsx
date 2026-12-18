@@ -1,4 +1,10 @@
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { Pager } from './Pager';
+import type { GridPaging } from './Pager';
+import { FainLink } from './RecordLinks';
+import { ReportFilterForm } from './ReportGridControls';
+import type { ReportControls } from './ReportGridControls';
+import { REPORT_GRIDS } from './reportGrid';
 
 // AB#ST-028, criterion 1 (spec 19-reports-notes.md): one note as shown in the Notes cell.
 export interface NoteRow {
@@ -19,7 +25,13 @@ export interface NoteRow {
 }
 
 export interface NotesReportProps {
+  // The rows of the page (already matched and paged in SQL).
   rows: NoteRow[];
+  // AB#ST-013, FR-GRID-03: the count of all matching notes and the paging of the page (the Pager is shown when given).
+  total?: number;
+  paging?: GridPaging;
+  // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
+  controls?: ReportControls;
 }
 
 const GRID_HEADERS = [
@@ -43,12 +55,20 @@ export function NoteCell({ note }: { note: NoteRow }) {
 
 // AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report. The page title "Notes" and one centred
 // "All Notes" card. Read-only; the values are rendered as React text (escaped).
-export function NotesReport({ rows }: NotesReportProps) {
+export function NotesReport({ rows, total, paging, controls }: NotesReportProps) {
   return (
     <main>
       <h1>Notes</h1>
       <section className="card notes-report" aria-labelledby="notes-grid-h">
         <h2 id="notes-grid-h">All Notes</h2>
+        {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+        <ReportFilterForm
+          gridKey={REPORT_GRIDS.notes.key}
+          gridName={REPORT_GRIDS.notes.name}
+          path={REPORT_GRIDS.notes.path}
+          clearHref={REPORT_GRIDS.notes.path}
+          controls={controls}
+        />
         {rows.length === 0 ? (
           <p className="grid-empty" role="status">No items available</p>
         ) : (
@@ -64,7 +84,8 @@ export function NotesReport({ rows }: NotesReportProps) {
             <tbody>
               {rows.map((r, i) => (
                 <tr key={i}>
-                  <td>{orEmptyDash(r.fain)}</td>
+                  {/* AB#ST-003, criterion 1: a FAIN opens Grant Detail. */}
+                  <td><FainLink fain={r.fain} /></td>
                   <td>{orEmptyDash(r.recipient)}</td>
                   <td><NoteCell note={r} /></td>
                   <td>{orEmptyDash(r.createdBy)}</td>
@@ -79,6 +100,8 @@ export function NotesReport({ rows }: NotesReportProps) {
             </tbody>
           </table>
         )}
+        {/* AB#ST-013, FR-GRID-03: paging controls and the count of the matching notes. */}
+        {paging && <Pager idPrefix="notes" label="Notes pages" total={total ?? rows.length} {...paging} />}
       </section>
     </main>
   );

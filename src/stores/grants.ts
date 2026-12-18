@@ -4,6 +4,9 @@ import { EmailStore } from './emails';
 import { grantRecordId } from './eventModel';
 import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_STORE_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, normalizePage, peopleFilterName } from './grantModel';
 
+// AB#PAM-10, FR-RPT-01: the Type shown for a grant note on the Notes report (the keyword search matches it too).
+export const GRANT_NOTE_TYPE = 'Grant note';
+
 // Grant grid, grant record, grid columns and grant financials.
 export class GrantStore extends EmailStore {
   // AB#ST-017, FR-GDP-06 (criteria 1, 3): the PMS document number lines of a grant, in stored order. Each line lists the grants
@@ -551,4 +554,86 @@ export class GrantStore extends EmailStore {
   getGrant(id: number): GrantRow | undefined {
     return this.readTransaction(() => this.grantRows({ status: [] }, id)[0]);
   }
+
+  // AB#PAM-10, FR-GRID-01 / FR-RPT-01 (Notes report): the keyword condition on the grant notes, in SQL. A note matches when one of
+  // its shown values contains the keyword (case-insensitive): the FAIN, recipient, tag, text, author, day, or a name of the grant's
+  // assignments. The keyword is bound as a parameter ('!' is the LIKE escape character). An empty keyword matches every note.
+  protected grantNoteWhere(keyword: string): { where: string; params: unknown[] } {
+    const term = keyword.trim().toLowerCase();
+    if (term === '') return { where: '1 = 1', params: [] };
+    const like = `%${term.replace(/[!%_]/g, (m) => `!${m}`)}%`;
+    // AB#PAM-10, FR-GRID-01 (AC1): the Notes grid shows the type (GRANT_NOTE_TYPE) and the day as M/D/YYYY, so the keyword matches both.
+    // The day expression mirrors noteRowFrom in routes/reports.ts (blank when created_at does not start with a yyyy-mm-dd day).
+    const day = `(CASE WHEN TRIM(n.created_at) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
+        THEN CAST(SUBSTR(TRIM(n.created_at), 6, 2) AS INTEGER) || '/' || CAST(SUBSTR(TRIM(n.created_at), 9, 2) AS INTEGER) || '/' || SUBSTR(TRIM(n.created_at), 1, 4)
+        ELSE '' END)`;
+    return {
+      where: `(LOWER(g.fain) LIKE ? ESCAPE '!' OR LOWER(g.recipient) LIKE ? ESCAPE '!' OR LOWER(n.tag) LIKE ? ESCAPE '!'
+        OR LOWER(n.note) LIKE ? ESCAPE '!' OR LOWER(n.created_by) LIKE ? ESCAPE '!' OR LOWER(n.created_at) LIKE ? ESCAPE '!'
+        OR LOWER(?) LIKE ? ESCAPE '!' OR LOWER(${day}) LIKE ? ESCAPE '!'
+        OR EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(a.name) LIKE ? ESCAPE '!'))`,
+      params: [like, like, like, like, like, like, GRANT_NOTE_TYPE, like, like, like],
+    };
+  }
+
+  // AB#PAM-10, FR-GRID-03 / FR-FLT-01 (Notes report): the number of grant notes that match the keyword (one count query in SQL).
+  countGrantNoteRows(keyword: string): number {
+    const { where, params } = this.grantNoteWhere(keyword);
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM grant_note n JOIN grant_record g ON g.id = n.grant_id WHERE ${where}`)
+      .get(...params) as unknown as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  // AB#PAM-10, FR-RPT-01 / FR-EXP-01 (Notes report): one page of the grant notes that match the keyword, in FAIN order (SQL LIMIT and
+  // OFFSET). Each note carries its grant's people by role code, read for the grants of the page only (roles expanded as in grantRows).
+  listGrantNoteRows(keyword: string, page: { limit: number; offset: number }): GrantNoteRow[] {
+    const { where, params } = this.grantNoteWhere(keyword);
+    const notes = this.db
+      .prepare(
+        `SELECT n.grant_id AS grantId, g.fain AS fain, g.recipient AS recipient, n.tag AS tag, n.note AS text,
+                n.created_by AS createdBy, n.created_at AS createdAt
+           FROM grant_note n JOIN grant_record g ON g.id = n.grant_id
+          WHERE ${where} ORDER BY g.fain, n.id LIMIT ? OFFSET ?`
+      )
+      .all(...params, page.limit, page.offset) as unknown as Omit<GrantNoteRow, 'people'>[];
+    const grantIds = [...new Set(notes.map((n) => Number(n.grantId)))];
+    const assignments: { grantId: number; role: string; name: string }[] = [];
+    // Chunks keep the number of bound values under the SQLite limit.
+    for (let i = 0; i < grantIds.length; i += 500) {
+      const chunk = grantIds.slice(i, i + 500);
+      assignments.push(...(this.db
+        .prepare(
+          `SELECT grant_id AS grantId, role, name FROM grant_assignment WHERE grant_id IN (${chunk.map(() => '?').join(', ')}) ORDER BY name`
+        )
+        .all(...chunk) as unknown as { grantId: number; role: string; name: string }[]));
+    }
+    const emptyPeople = (): Record<GrantRole, string[]> => ({ GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>);
+    const peopleByGrant = new Map<number, Record<GrantRole, string[]>>();
+    for (const a of expandRoles(assignments)) {
+      const people = peopleByGrant.get(a.grantId) ?? emptyPeople();
+      const code = grantRoleCode(a.role);
+      if (code in people) people[code as GrantRole].push(a.name);
+      peopleByGrant.set(a.grantId, people);
+    }
+    return notes.map((n) => {
+      const grantId = Number(n.grantId);
+      const people = peopleByGrant.get(grantId) ?? emptyPeople();
+      for (const r of GRANT_ROLES) people[r].sort((x, y) => x.localeCompare(y));
+      return { ...n, grantId, people };
+    });
+  }
+}
+
+// AB#PAM-10, FR-RPT-01 (Notes report): one grant note with its grant's FAIN, recipient and people (the Notes grid's columns).
+export interface GrantNoteRow {
+  grantId: number;
+  fain: string;
+  recipient: string;
+  tag: string;
+  text: string;
+  createdBy: string;
+  // The note's creation time (ISO text, as stored).
+  createdAt: string;
+  people: Record<GrantRole, string[]>;
 }

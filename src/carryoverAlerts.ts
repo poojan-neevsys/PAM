@@ -50,16 +50,23 @@ export interface CarryoverAlertRow {
   remaining: number;
   status: string;
   gsModule: string;
+  // AB#PAM-10, FR-FLT-01: the grant's Portfolio, Region, Grant Program and Program Office (the filter boxes of the grid).
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
   people: GrantRow['people'];
   alerts: string[];
 }
 
 // AB#ST-003, criterion 2: the rows are the grants with the Carryover Available alert, in the order of the grants given.
+// AB#PAM-10, FR-FLT-01: portfolios are the grant's Portfolio by grant id (grantPortfolios), blank when not given.
 export function carryoverAlertRows(
   grants: readonly GrantRow[],
   alertsByGrant: ReadonlyMap<number, string[]>,
   linesOf: (grantId: number) => readonly PmsFinancialLine[],
-  today: string
+  today: string,
+  portfolios: Readonly<Record<number, string>> = {}
 ): CarryoverAlertRow[] {
   return grants
     .filter((g) => (alertsByGrant.get(g.id) ?? []).some(isCarryoverAlert))
@@ -77,10 +84,75 @@ export function carryoverAlertRows(
         remaining: toCents(lines.reduce((sum, l) => sum + remainingAmount(l.authorized, l.disbursed, l.expired), 0)),
         status: g.status ?? '',
         gsModule: g.gsModule,
+        portfolio: portfolios[g.id] ?? '',
+        region: g.region ?? '',
+        grantProgram: g.grantProgram ?? '',
+        programOffice: g.programOffice ?? '',
         people: g.people,
         alerts: [...(alertsByGrant.get(g.id) ?? [])],
       };
     });
+}
+
+// AB#ST-024, criterion 1 / AB#PAM-10, FR-FLT-01: the filter boxes of the Carryover grid, in the order of the spec. The key is the
+// row field the box filters; the label is the box's text; the request name is carryover-filter-<label slug> (see carryoverFilterName).
+export const CARRYOVER_FILTER_FIELDS = [
+  { key: 'portfolio', label: 'Portfolio' },
+  { key: 'region', label: 'Region' },
+  { key: 'grantProgram', label: 'Grant Program' },
+  { key: 'programOffice', label: 'Program Office' },
+  { key: 'recipient', label: 'Recipient' },
+  { key: 'gsModule', label: 'GMM/MGM' },
+  { key: 'gms', label: 'GMS' },
+  { key: 'gmo', label: 'GMO' },
+  { key: 'po', label: 'PO' },
+  { key: 'pao', label: 'PAO' },
+  { key: 'alert', label: 'Alert' },
+] as const;
+
+export type CarryoverFilterKey = (typeof CARRYOVER_FILTER_FIELDS)[number]['key'];
+
+// The selected value of each filter box (a blank or missing value is Any).
+export type CarryoverFilters = Partial<Record<CarryoverFilterKey, string>>;
+
+// The request name of a filter box (the form's select name, also used by the screen).
+export const carryoverFilterName = (label: string): string => `carryover-filter-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+
+// AB#PAM-10, FR-FLT-02: the selected filter values of a Carryover request (trimmed, capped at 100 characters, blanks dropped).
+export function carryoverFiltersFrom(p: URLSearchParams): CarryoverFilters {
+  const out: CarryoverFilters = {};
+  for (const f of CARRYOVER_FILTER_FIELDS) {
+    const v = (p.get(carryoverFilterName(f.label)) ?? '').slice(0, 100).trim();
+    if (v !== '') out[f.key] = v;
+  }
+  return out;
+}
+
+// AB#ST-024, criterion 1 / AB#PAM-10, FR-FLT-01 (AC2, AC3): the rows that match every selected filter box. A box matches when one of
+// the row's values for it equals the selected value (case-insensitive); the people boxes match the names of that role.
+export function filterCarryoverRows(rows: readonly CarryoverAlertRow[], filters: CarryoverFilters): CarryoverAlertRow[] {
+  const wanted = (Object.entries(filters) as [CarryoverFilterKey, string | undefined][])
+    .map(([key, value]): [CarryoverFilterKey, string] => [key, (value ?? '').trim().toLowerCase()])
+    .filter(([, value]) => value !== '');
+  if (wanted.length === 0) return [...rows];
+  const valuesOf = (r: CarryoverAlertRow, key: CarryoverFilterKey): string[] => {
+    switch (key) {
+      case 'portfolio': return [r.portfolio];
+      case 'region': return [r.region];
+      case 'grantProgram': return [r.grantProgram];
+      case 'programOffice': return [r.programOffice];
+      case 'recipient': return [r.recipient];
+      case 'gsModule': return [r.gsModule];
+      case 'gms': return r.people.GMS;
+      case 'gmo': return r.people.GMO;
+      case 'po': return r.people.PO;
+      case 'pao': return r.people.PAO;
+      case 'alert': return r.alerts;
+    }
+  };
+  return rows.filter((r) =>
+    wanted.every(([key, value]) => valuesOf(r, key).some((v) => v.trim().toLowerCase() === value))
+  );
 }
 
 // AB#ST-003, criterion 1: the Remaining Amount total in US dollars and as a percentage of the authorized total (whole number).

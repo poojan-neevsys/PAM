@@ -6,6 +6,9 @@ import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import type { NccAlertFilters, NccAlertRow, NccAlertTab, NccAlertTile } from './nccAlerts';
+import { ReportFilterForm } from './ReportGridControls';
+import type { ReportControls } from './ReportGridControls';
+import { REPORT_GRIDS } from './reportGrid';
 
 // AB#ST-007, criterion 1: the two tabs, in order.
 const TABS: { tab: NccAlertTab; label: string }[] = [
@@ -27,11 +30,13 @@ export interface NccAlertsReportProps {
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
+  controls: ReportControls;
 }
 
 // AB#ST-027, FR-UI-13 (criterion 1): the NCC report. Read-only; the values are rendered as React text (escaped).
 export function NccAlertsReport({
-  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path,
+  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path, controls,
 }: NccAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
@@ -56,8 +61,15 @@ export function NccAlertsReport({
         ))}
       </nav>
       {/* AB#ST-027, criterion 1: three filter rows. The Status filter is shown on the All tab only (AB#ST-007, criterion 3). */}
-      <form method="get" action={path} aria-label="Filters">
-        <input type="hidden" name="tab" value={tab} />
+      {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls; the three filter rows are its boxes. */}
+      <ReportFilterForm
+        gridKey={REPORT_GRIDS.ncc.key}
+        gridName={REPORT_GRIDS.ncc.name}
+        path={path}
+        hidden={{ tab }}
+        clearHref={`${path}?tab=${tab}`}
+        controls={controls}
+      >
         <div role="group" aria-label="Filter row 1" style={FILTER_ROW_STYLE}>
           <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
         </div>
@@ -68,10 +80,8 @@ export function NccAlertsReport({
           {tab === 'all' && (
             <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
           )}
-          <button type="submit">Apply filters</button>{' '}
-          <a id="ncc-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
         </div>
-      </form>
+      </ReportFilterForm>
       {/* AB#ST-007, criteria 2-3: one row per NCC, with the listed columns; Status only on the All tab. */}
       <table>
         <caption>{tab === 'all' ? 'All NCCs with NCC alerts' : 'Active NCCs with NCC alerts'}</caption>
