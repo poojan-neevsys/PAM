@@ -1,7 +1,16 @@
-import { ASSIGNMENT_STATUS_COLORS, Assignment, assignmentStatus, expandRoles, isPrimaryAssignment, parseRoles, sortAssignments } from './assignmentModel';
+import { ASSIGNMENT_STATUS_COLORS, Assignment, GRANTOR_ASSIGNMENT_ROLES, assignmentStatus, expandRoles, isPrimaryAssignment, parseRoles, sortAssignments } from './assignmentModel';
 import { EVENT_TYPE_EDIT_GMO, EVENT_TYPE_EDIT_GMS, grantRecordId } from './eventModel';
 import { GrantContactRow, grantStatusValue } from './grantModel';
 import { UeiStore } from './uei';
+
+// Empty string or a real calendar date in yyyy-mm-dd.
+function isIsoDate(s: string): boolean {
+  if (s === '') return true;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
 
 // Grantor and recipient assignments of grants.
 export class AssignmentStore extends UeiStore {
@@ -15,7 +24,7 @@ export class AssignmentStore extends UeiStore {
       .all(grantId) as unknown as (Assignment & { id: number })[];
     // ST-025 criterion 2: roles may be comma-separated. Keep rows holding a grantor role;
     // `role` is the first grantor role and `roles` lists every stored role.
-    const grantorRoles = ['GMS', 'GMO', 'PO', 'PAO'];
+    const grantorRoles = GRANTOR_ASSIGNMENT_ROLES;
     return rows.flatMap((r) => {
       const roles = parseRoles(r.role);
       const role = roles.find((x) => grantorRoles.includes(x));
@@ -36,14 +45,7 @@ export class AssignmentStore extends UeiStore {
   ): Record<string, string> | null {
     const valid = new Set(this.listGrantorAssignments(grantId).map((a) => a.id));
     const errors: Record<string, string> = {};
-    // Empty string or a real calendar date in yyyy-mm-dd.
-    const date = { test: (s: string) => {
-      if (s === '') return true;
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-      if (!m) return false;
-      const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-      return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
-    } };
+    const date = { test: isIsoDate };
     if (edits.length === 0) return { form: 'Nothing to save.' };
     for (const e of edits) {
       const name = e.name.trim();
@@ -104,6 +106,60 @@ export class AssignmentStore extends UeiStore {
         }
       }
       this.writeGrantHistory(grantId, 'Grantor Assignment Edited', now, actor, 'Assignment', changedOld.join(' | '), changedNew.join(' | '));
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return null;
+  }
+
+  // AB#PAM-11, criteria 2-3 (N-03, AC3, FR-GDP-09, FR-CON-05): adds one grantor assignment with a start date to each selected grant.
+  // The new row goes into grant_assignment. The change is recorded in the grant history and, for GMS / GMO roles, in the event log
+  // (as updateGrantorAssignments does). Returns errors keyed "<grantId>.<field>" (field: role, name, phone, email, start), or null.
+  addGrantorAssignments(
+    adds: { grantId: number; role: string; name: string; phone: string; email: string; startDate: string }[],
+    actor: string = ''
+  ): Record<string, string> | null {
+    if (adds.length === 0) return { form: 'Nothing to save.' };
+    const errors: Record<string, string> = {};
+    for (const a of adds) {
+      const name = a.name.trim();
+      const email = a.email.trim();
+      const phone = a.phone.trim();
+      const start = a.startDate.trim();
+      const fail = (field: string, msg: string) => {
+        errors[`${a.grantId}.${field}`] = msg;
+      };
+      if (!GRANTOR_ASSIGNMENT_ROLES.includes(a.role)) fail('role', 'Choose a role.');
+      else if (name === '' || name.length > 200) fail('name', 'Enter a name of up to 200 characters.');
+      else if (email !== '' && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) fail('email', 'Enter a valid email address.');
+      else if (phone.length > 30 || !/^[0-9+()\-.\sx]*$/.test(phone)) fail('phone', 'Enter a valid phone number.');
+      else if (start === '' || !isIsoDate(start)) fail('start', 'Enter the start date as yyyy-mm-dd.');
+    }
+    if (Object.keys(errors).length > 0) return errors;
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      const ins = this.db.prepare(
+        "INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, '', ?)"
+      );
+      for (const a of adds) {
+        const name = a.name.trim();
+        const email = a.email.trim();
+        const phone = a.phone.trim();
+        const start = a.startDate.trim();
+        ins.run(a.grantId, a.role, name, phone, email, start, now);
+        const text = `${name}; ${phone}; ${email}; ${start} - `;
+        this.writeGrantHistory(a.grantId, 'Grantor Assignment Edited', now, actor, 'Assignment', '', `${a.role}: ${text}`);
+        if (a.role === 'GMS' || a.role === 'GMO') {
+          this.recordEvent({
+            recordType: 'grant', recordId: grantRecordId(a.grantId),
+            eventTypeId: a.role === 'GMS' ? EVENT_TYPE_EDIT_GMS : EVENT_TYPE_EDIT_GMO,
+            eventType: `Edit ${a.role} Assignment`, oldValue: '', newValue: text, user: actor,
+          });
+        }
+      }
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');

@@ -8,7 +8,7 @@ import { dateOrText, readExportMaxRows } from '../xlsxExport';
 import type { XlsxCell } from '../xlsxExport';
 import { recordUserActivity } from '../userActivity';
 import { matchesAssignmentKeyword } from '../ContactsByRecipient';
-import type { GroupRecordKind } from '../contactStore';
+import type { GrantRow, GroupRecordKind } from '../contactStore';
 import { GroupRecordPage } from '../GroupRecordPage';
 import { grantHistoryView } from '../GrantHistory';
 import { paaRowsFor } from '../postAwardAmendments';
@@ -17,12 +17,24 @@ import { financialSummaryRows, parseFinancialFilter } from '../financialSummary'
 import { grantProgramHref, portfolioHref, programOfficeHref } from '../RecordLinks';
 import { isAssignmentEditEnabled, isUpstreamWritebackEnabled } from '../featureFlags';
 import { writebackWithRetry } from '../upstreamWriteback';
-import { ASSIGNMENT_SELECTION_SCRIPT, CONFIRM_ASSIGNMENT_SCRIPT, EditGrantorAssignment, validateAssignmentChoices } from '../EditGrantorAssignment';
+import { ASSIGNMENT_SELECTION_SCRIPT, BulkEditGrantorAssignment, CLEAR_GRANT_SELECTION_SCRIPT, CONFIRM_ASSIGNMENT_SCRIPT, EditGrantorAssignment, GRANT_SELECTION_SCRIPT, REASSIGNABLE_GS_MODULE, validateAssignmentChoices } from '../EditGrantorAssignment';
+import type { BulkGrantorAssignmentValues } from '../EditGrantorAssignment';
 import { htmlPage } from '../layout';
 import { Pager, defaultPageSize, gridPaging } from '../Pager';
 import { currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook } from './context';
 import { FINANCIAL_SUMMARY_GRID_ID, GRANT_VIEW_RENDERERS, RECORD_KINDS, assignmentsOfGrants, defaultSavedFilterLocation, grantAlertsByGrant, grantContactsViewFor, grantFilterOptions, grantFiltersFrom, grantRailData, gridColumnProps, obligationBucketLookup, paymentRequestAlertCardsFor, savedFiltersFor, savedFinancialFilterFor, grantFilterChoices } from './grantHelpers';
+
+// AB#PAM-11, criteria 1-3 (N-03): the grant ids of a selection (from the query string or the form): whole numbers above zero,
+// each once, in the order given. Anything else is ignored.
+function selectedGrantIds(values: string[]): number[] {
+  const ids = new Set<number>();
+  for (const part of values.join(',').split(',')) {
+    const n = Number(part.trim());
+    if (Number.isInteger(n) && n > 0) ids.add(n);
+  }
+  return [...ids];
+}
 
 export async function grantRoutes({ req, res, url, send, store, upstream }: RouteContext): Promise<unknown> {
   // ST-002: read-only By Grant view and Assignments panel.
@@ -92,7 +104,9 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         assignmentKeyword: (url.searchParams.get('aq') ?? '').slice(0, 100),
       })
     );
-    return send(200, htmlPage('Contacts By Grant', page, url.pathname));
+    // AB#PAM-11, criteria 1-2 (N-03, AC1): the ticks of the grid (kept in the browser while paging) and the "View N selected" count.
+    const selectionScript = isAssignmentEditEnabled() ? `<script>${GRANT_SELECTION_SCRIPT}</script>` : '';
+    return send(200, htmlPage('Contacts By Grant', page, url.pathname, selectionScript));
   }
 
   // AB#ST-015, AC2-AC4 (FR-GRID-05): saves the user's grid columns (PAM_USER_GRID_PREFERENCE) for the grid of the page
@@ -461,6 +475,54 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
       }
     }
     return show(undefined, true);
+  }
+
+  // AB#PAM-11, criteria 1-3 (N-03, AC1-AC3, FR-GDP-09, FR-CON-05): Edit Grantor Assignment for the grants ticked on the Grants grid.
+  // Only MGM grants are shown and saved (others are managed elsewhere). Each selected grant gets one new assignment with a start
+  // date, written to the grant history. Refused while pam.feature.assignmentEdit is off.
+  if (url.pathname === '/grants/edit-assignments' && (req.method === 'GET' || req.method === 'POST')) {
+    if (!isAssignmentEditEnabled()) return send(404, 'Not found');
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    // Only grants that exist and are MGM grants are kept; any other id is dropped.
+    const reassignable = (ids: number[]): GrantRow[] =>
+      ids.flatMap((id) => {
+        const g = store.getGrant(id);
+        return g !== undefined && g.gsModule === REASSIGNABLE_GS_MODULE ? [g] : [];
+      });
+    const show = (grants: GrantRow[], errors: Record<string, string> = {}, saved = false, status = 200, values?: Record<string, BulkGrantorAssignmentValues>) =>
+      send(status, htmlPage('Edit Grantor Assignment',
+        renderToStaticMarkup(createElement(BulkEditGrantorAssignment, { grants, errors, saved, values })),
+        '/grants', saved ? `<script>${CLEAR_GRANT_SELECTION_SCRIPT}</script>` : ''));
+    if (req.method === 'GET') return show(reassignable(selectedGrantIds(url.searchParams.getAll('grants'))));
+    if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+    const body = await readBody(req, 100_000);
+    const grants = reassignable(selectedGrantIds(body.getAll('grant')));
+    const fieldsOf = (id: number): BulkGrantorAssignmentValues => ({
+      role: body.get(`role-${id}`) ?? '',
+      name: body.get(`name-${id}`) ?? '',
+      phone: body.get(`phone-${id}`) ?? '',
+      email: body.get(`email-${id}`) ?? '',
+      startDate: body.get(`start-${id}`) ?? '',
+    });
+    const redisplay = Object.fromEntries(grants.map((g) => [String(g.id), fieldsOf(g.id)]));
+    // Server-side checks of every row (role, name, phone, email, start date); errors are keyed "<grantId>.<field>".
+    const errors = store.addGrantorAssignments(grants.map((g) => ({ grantId: g.id, ...fieldsOf(g.id) })), user.name);
+    if (errors) return show(grants, errors, false, 400, redisplay);
+    // AB#ST-059 / ST-016 AC1: the same upstream write-back as the single-grant edit, for each grant (see that route).
+    if (isUpstreamWritebackEnabled()) {
+      for (const g of grants) {
+        const ok = await writebackWithRetry(
+          upstream,
+          { grantId: g.id, fain: g.fain, assignments: store.listGrantorAssignments(g.id) },
+          (attempt, message) => store.logWritebackError(g.id, attempt, message)
+        );
+        if (!ok) {
+          return show(grants, { form: 'The assignment could not be sent to the upstream system. The failure has been logged.' }, false, 502, redisplay);
+        }
+      }
+    }
+    return show([], {}, true);
   }
 
   const exportMatch =/^\/grants\/(\d+)\/export$/.exec(url.pathname);

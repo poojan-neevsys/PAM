@@ -6,6 +6,7 @@ import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
 import { NoItemsMessage } from '../Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from '../gridColumns';
 import { GridFilterSelect } from '../gridControls';
+import { GRANT_NOT_REASSIGNABLE_TEXT, REASSIGNABLE_GS_MODULE } from '../EditGrantorAssignment';
 
 export interface GrantsGridProps {
   caption: string;
@@ -93,7 +94,7 @@ export function GrantsGrid({
       <thead>
         <tr>
           {/* AB#ST-018, AC1-AC2 (07-grants.md): the grid starts with a selection checkbox column, then FAIN. */}
-          <th scope="col"><input type="checkbox" aria-label="Select all grants" /></th>
+          <th scope="col"><input type="checkbox" id="select-all-grants" aria-label="Select all grants" /></th>
           <th scope="col">FAIN</th>
           {shown.map((c) => (
             <th scope="col" key={c.key}>{c.label}</th>
@@ -104,7 +105,25 @@ export function GrantsGrid({
         {grants.map((g) => (
           // AB#ST-022, criterion 1 (FR-UI-08): a click on the row (outside its own links) opens the Assignments panel of the grant.
           <tr key={g.id} aria-selected={selectedId === g.id} data-open-panel="true" data-open-href={rowHref(g.id)}>
-            <td><input type="checkbox" aria-label={`Select grant ${g.fain}`} /></td>
+            {/* AB#PAM-11, criterion 2 (N-03, AC2): only MGM grants can be ticked; the others show a disabled box with the reason. */}
+            <td>
+              {g.gsModule === REASSIGNABLE_GS_MODULE ? (
+                <input type="checkbox" data-grant-select value={g.id} aria-label={`Select grant ${g.fain}`} />
+              ) : (
+                <>
+                  <input
+                    type="checkbox"
+                    data-grant-select
+                    value={g.id}
+                    aria-label={`Select grant ${g.fain}`}
+                    aria-describedby={`grant-select-why-${g.id}`}
+                    disabled
+                    title={GRANT_NOT_REASSIGNABLE_TEXT}
+                  />
+                  <span id={`grant-select-why-${g.id}`} className="visually-hidden">{GRANT_NOT_REASSIGNABLE_TEXT}</span>
+                </>
+              )}
+            </td>
             {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
             <th scope="row">
               <a href={grantDetailHref(g.id)}>{g.fain}</a>
