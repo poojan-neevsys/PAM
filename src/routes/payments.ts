@@ -11,6 +11,7 @@ import { DECISION_ALREADY_SUBMITTED_SUBJECT, isAlreadySubmittedError, readReques
 import { readPaymentRequestAttachments } from '../mpaIntake';
 import { currentGroups, currentUser } from './access';
 import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook } from './context';
+import { queueFilterOptions } from './grantHelpers';
 
 // AB#ST-065, criterion 6 (AC6): the in-app answer when a decision is made on a request that is already decided. The page
 // shows "A Decision Has Already Been Submitted" to the user; no request detail beyond the Request ID is shown.
@@ -87,6 +88,9 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
         tab,
         filters,
         nowMs,
+        // AB#PAM-11, criteria 2-4 (N-02): the filter choices come from the reference lists (Region narrows Program Office and
+        // Grant Program; the Alert choices are the payment request alerts).
+        filterChoices: queueFilterOptions(store, { region: filters.region, programOffice: filters.programOffice }),
         page: parsePage(url.searchParams.get('page')),
         pageSize: parsePageSize(url.searchParams.get('size'), defaultPageSize('paymentRequests')),
         sort,

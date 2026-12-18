@@ -1,8 +1,22 @@
 import { GRANT_STATUS_DEFAULTS, filterValues } from '../contactStore';
 import type { GrantFilters } from '../contactStore';
 import { FilterIconButtons, FilterSearchBox } from '../gridControls';
-import { FILTER_FIELDS, SavedFilter, savedFilterApplied, savedFilterToggled } from './filters';
+import { FILTER_FIELDS, PROJECT_END_FIELD, SavedFilter, savedFilterApplied, savedFilterToggled } from './filters';
+import type { FilterField } from './filters';
 import { MultiFilterSelect } from './grid';
+
+// AB#PAM-11, criterion 7 (AC7): the Project End Date range (two date inputs, each with its own label).
+function ProjectEndRange({ from, to }: { from: string; to: string }) {
+  return (
+    <fieldset className="pam-filter-range" style={{ display: 'flex', alignItems: 'center', gap: 6, border: '1px solid #D4D4D4', padding: '2px 6px', margin: 0 }}>
+      <legend style={{ fontSize: 9, fontWeight: 700, textTransform: 'uppercase', color: '#222222' }}>Project End Date</legend>
+      <label htmlFor="filter-projectEndFrom" style={{ fontSize: 11 }}>From</label>
+      <input id="filter-projectEndFrom" type="date" name="projectEndFrom" defaultValue={from} />
+      <label htmlFor="filter-projectEndTo" style={{ fontSize: 11 }}>To</label>
+      <input id="filter-projectEndTo" type="date" name="projectEndTo" defaultValue={to} />
+    </fieldset>
+  );
+}
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
 const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
@@ -18,6 +32,8 @@ export function GrantFilterForm({
   hiddenFields = {},
   keyword = '',
   options = {},
+  labels = {},
+  fields = FILTER_FIELDS,
   clearHref,
   refreshHref,
   savedFilters = [],
@@ -31,6 +47,10 @@ export function GrantFilterForm({
   hiddenFields?: Record<string, string>;
   keyword?: string;
   options?: Record<string, string[]>;
+  // AB#PAM-11, criterion 6 (AC6): the shown text of a value by filter (for the people filters, "Name (email)").
+  labels?: Record<string, Record<string, string>>;
+  // AB#PAM-11, criterion 6 (AC6): the filters of the page, in the page's order (default: the Grants filters).
+  fields?: FilterField[];
   clearHref: string;
   refreshHref?: string;
   // AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon's link (the grants that match the filters); omitted when not given.
@@ -97,17 +117,24 @@ export function GrantFilterForm({
           the keyword travels as "q". */}
       <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
         <FilterSearchBox id="filter-q" name="q" value={keyword} />
-        {FILTER_FIELDS.map((f) => (
-          <MultiFilterSelect
-            key={f.name}
-            name={f.name}
-            label={f.label}
-            // AB#ST-018, AC1 (07-grants.md): with no Status chosen (status not in the query) the grid applies the default
-            // statuses, so the STATUS control shows them too. An explicitly empty Status (an empty list) shows nothing.
-            selected={f.name === 'status' && filters.status === undefined ? [...GRANT_STATUS_DEFAULTS] : filterValues(filters[f.name])}
-            options={options[f.name] ?? []}
-          />
-        ))}
+        {fields.map((f) =>
+          f.name === PROJECT_END_FIELD ? (
+            // AB#PAM-11, criterion 7 (AC7): Project End Date is a date range, not a list of values.
+            <ProjectEndRange key={f.name} from={filters.projectEndFrom ?? ''} to={filters.projectEndTo ?? ''} />
+          ) : (
+            <MultiFilterSelect
+              key={f.name}
+              name={f.name}
+              label={f.label}
+              // AB#ST-018, AC1 (07-grants.md): with no Status chosen (status not in the query) the grid applies the default
+              // statuses, so the STATUS control shows them too. An explicitly empty Status (an empty list) shows nothing.
+              selected={f.name === 'status' && filters.status === undefined ? [...GRANT_STATUS_DEFAULTS] : filterValues(filters[f.name])}
+              options={options[f.name] ?? []}
+              labels={labels[f.name]}
+              search={f.search}
+            />
+          )
+        )}
         <FilterIconButtons
           idPrefix="grid"
           exportHref={exportHref}

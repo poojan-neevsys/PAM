@@ -7,7 +7,7 @@ import { orEmptyDash } from '../emptyValue';
 import { Pager, pageParams } from '../Pager';
 import { GrantContactsSection, grantSummaryOf } from './contactsSection';
 import { GrantFilterForm, SaveFilterDialog } from './filterForm';
-import { CONTACTS_BY_GRANT_PATH, queryFor, savedFilterQuery } from './filters';
+import { CONTACTS_BY_GRANT_FILTER_FIELDS, CONTACTS_BY_GRANT_PATH, FILTER_FIELDS, queryFor, savedFilterQuery } from './filters';
 import { GrantsGrid, GridColumnsPicker } from './grid';
 import { AssignmentsPanel, ContactsViewTabs, DETAIL_ACTIONS_STYLE, DETAIL_HEADER_STYLE, GrantActionLinks } from './panels';
 import { FfrReportsSection, NccSection, PamNotesSection, PostAwardAmendmentsSection } from './sections';
@@ -23,6 +23,7 @@ export function ContactsByGrant({
   selectedUpdatedAt = '',
   keyword = '',
   options = {},
+  labels = {},
   paging,
   columns,
   portfolios = {},
@@ -133,6 +134,9 @@ export function ContactsByGrant({
               hiddenFields={hiddenFields}
               keyword={keyword}
               options={options}
+              labels={labels}
+              // AB#PAM-11, criterion 6 (AC6): the Contacts By Grant page has its own filters, in its order.
+              fields={contactsView ? CONTACTS_BY_GRANT_FILTER_FIELDS : FILTER_FIELDS}
               clearHref={`${basePath}?clear=1`}
               refreshHref={`${basePath}${queryFor(filters, gridGrantId, { ...pagingBase, ...obligationBase }, keyword)}`}
               savedFilters={savedFilters}

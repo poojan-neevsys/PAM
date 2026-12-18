@@ -22,7 +22,17 @@ export function assignmentRoleLabel(role: string): string {
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Status is the grant's status field).
 // AB#ST-018, AC2 (FR-UI-06, 07-grants.md): the Filters in the spec's order. Row 1: PORTFOLIO, REGION, GRANT PROGRAM,
 // PROGRAM OFFICE, RECIPIENT, GMM/MGM, STATUS. Row 2: PROJECT END DATE, GMS, GMO, PO, PAO, NOTE TAG, TASK STATUS, ALERT.
-export const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
+// AB#PAM-11, criteria 5-6 (AC6): one filter of a page. search: the list has a search box (the people filters).
+export interface FilterField {
+  name: keyof GrantFilters;
+  label: string;
+  search?: boolean;
+}
+
+// AB#PAM-11, criterion 7 (AC7): the Project End Date entry is drawn as a from/to date range (projectEndFrom, projectEndTo).
+export const PROJECT_END_FIELD = 'projectEnd';
+
+export const FILTER_FIELDS: FilterField[] = [
   { name: 'portfolio', label: 'Portfolio' },
   { name: 'region', label: 'Region' },
   { name: 'grantProgram', label: 'Grant Program' },
@@ -31,15 +41,34 @@ export const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
   { name: 'recipient', label: 'Recipient' },
   { name: 'gsModule', label: 'GMM/MGM' },
   { name: 'status', label: 'Status' },
-  // AB#ST-010, AC5 (FR-GRT-03): Project End Date and Alert filters.
-  { name: 'projectEnd', label: 'Project End Date' },
-  { name: 'gms', label: 'GMS' },
-  { name: 'gmo', label: 'GMO' },
-  { name: 'po', label: 'PO' },
-  { name: 'pao', label: 'PAO' },
+  // AB#PAM-11, criterion 7 (AC7): Project End Date is a date range.
+  { name: PROJECT_END_FIELD, label: 'Project End Date' },
+  { name: 'gms', label: 'GMS', search: true },
+  { name: 'gmo', label: 'GMO', search: true },
+  { name: 'po', label: 'PO', search: true },
+  { name: 'pao', label: 'PAO', search: true },
   { name: 'noteTag', label: 'Note Tag' },
   { name: 'taskStatus', label: 'Task Status' },
   { name: 'alert', label: 'Alert' },
+];
+
+// AB#PAM-11, criterion 6 (AC6): the Contacts By Grant filters in the story's order (the keyword search comes first, on the page).
+export const CONTACTS_BY_GRANT_FILTER_FIELDS: FilterField[] = [
+  { name: 'region', label: 'Region' },
+  { name: 'grantProgram', label: 'Grant Program' },
+  { name: 'programOffice', label: 'Program Office' },
+  { name: 'gms', label: 'GMS', search: true },
+  { name: 'gmo', label: 'GMO', search: true },
+  { name: 'po', label: 'PO', search: true },
+  { name: 'pao', label: 'PAO', search: true },
+  { name: 'ao', label: 'AO', search: true },
+  { name: 'pipd', label: 'PI/PD', search: true },
+];
+
+// Every filter a grants page can carry in its query (the query keeps the people filters of both lists).
+const ALL_FILTER_FIELDS: FilterField[] = [
+  ...FILTER_FIELDS,
+  ...CONTACTS_BY_GRANT_FILTER_FIELDS.filter((f) => !FILTER_FIELDS.some((g) => g.name === f.name)),
 ];
 
 // AB#ST-011, FR-GRID-01: placeholder of the keyword search box on the grids.
@@ -57,13 +86,18 @@ export function matchesGrantKeyword(g: GrantRow, keyword: string): boolean {
 // Query string of a grants page: the filter values, the keyword, the grant selected (when given) and any base parameters first.
 export function queryFor(filters: GrantFilters, id?: number, base: Record<string, string> = {}, keyword = ''): string {
   const p = new URLSearchParams(base);
-  for (const f of FILTER_FIELDS) {
+  for (const f of ALL_FILTER_FIELDS) {
+    // AB#PAM-11, criterion 7 (AC7): the Project End Date range is written below.
+    if (f.name === PROJECT_END_FIELD) continue;
     const v = filters[f.name];
     // AB#ST-012, criterion 1: an explicitly empty Grants Status is kept empty (a missing status brings the defaults back).
     if (f.name === 'status' && v !== undefined && filterValues(v).length === 0) p.set('status', '');
     // AB#ST-012, FR-GRID-02: one parameter per selected value.
     for (const x of filterValues(v)) p.append(f.name, x);
   }
+  // AB#PAM-11, criterion 7 (AC7): the two bounds of the Project End Date range.
+  if (filters.projectEndFrom) p.set('projectEndFrom', filters.projectEndFrom);
+  if (filters.projectEndTo) p.set('projectEndTo', filters.projectEndTo);
   if (keyword) p.set('q', keyword);
   if (id !== undefined) p.set('grant', String(id));
   const s = p.toString();

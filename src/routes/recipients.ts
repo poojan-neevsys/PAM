@@ -19,17 +19,19 @@ import { contactsShell } from '../layout';
 import { defaultPageSize, gridPaging, parsePage } from '../Pager';
 import { currentUser } from './access';
 import { NEXT, RouteContext, distinctSorted, exportTooLargePage, multiParam, sendWorkbook, textOrDash } from './context';
-import { assignmentsOfGrants } from './grantHelpers';
+import { assignmentsOfGrants, grantFilterChoices, reportFilterLists } from './grantHelpers';
 
 // AB#ST-012, FR-GRID-02: the choices of each Recipients filter.
-function recipientFilterOptions(store: ContactStore): Record<string, string[]> {
-  const grants = store.listGrants();
+// AB#PAM-11, criteria 2-3 (AC2, AC3): Region, Grant Program and Program Office come from the reference lists, narrowed by the
+// picked Region and Program Office (grantFilterChoices), so they show even when no grant matches.
+function recipientFilterOptions(store: ContactStore, filters: RecipientFilters): Record<string, string[]> {
+  const choices = grantFilterChoices(store, { region: filters.region, programOffice: filters.programOffice }).options;
   return {
     recipient: distinctSorted(store.listRecipients().map((r) => r.name)),
     portfolio: distinctSorted(store.listGrantPortfolios()),
-    region: distinctSorted(grants.map((g) => g.region)),
-    grantProgram: distinctSorted(grants.map((g) => g.grantProgram)),
-    programOffice: distinctSorted(grants.map((g) => g.programOffice)),
+    region: choices.region ?? [],
+    grantProgram: choices.grantProgram ?? [],
+    programOffice: choices.programOffice ?? [],
     // AB#ST-012, FR-GRID-02: State/Territory and Business Type choices of the not-closed grants.
     recipientState: distinctSorted(store.listGrantFilterValues('recipientState')),
     businessType: distinctSorted(store.listGrantFilterValues('businessType')),
@@ -68,8 +70,18 @@ function recipientGridRowOf(g: RecipientGridGroup, today: string): RecipientGrid
 }
 
 // AB#PAM-10, round 4 (FR-REC-02): the choices of each Recipients grid filter, read in SQL (distinct values, sorted here).
+// AB#PAM-11, criteria 2, 4 (AC2, AC4): Portfolio, Region, Grant Program, Program Office and Alert come from the reference lists.
 function recipientGridChoices(store: ContactStore): Record<string, string[]> {
-  return Object.fromEntries(Object.entries(store.listRecipientGridChoices()).map(([k, list]) => [k, distinctSorted(list)]));
+  const fromGrid = Object.fromEntries(Object.entries(store.listRecipientGridChoices()).map(([k, list]) => [k, distinctSorted(list)]));
+  const lists = reportFilterLists(store);
+  return {
+    ...fromGrid,
+    portfolio: lists.portfolio,
+    region: lists.region,
+    grantProgram: lists.grantProgram,
+    programOffice: lists.programOffice,
+    alert: lists.alert,
+  };
 }
 
 // AB#ST-012, FR-GRID-02: the Recipients filters of a request (repeated parameters, see multiParam).
@@ -339,7 +351,7 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
       createElement(ContactsByRecipient, {
         recipients,
         filters,
-        options: recipientFilterOptions(store),
+        options: recipientFilterOptions(store, filters),
         expanded: url.searchParams.getAll('expand'),
         selected: open ? recipientSelectionKey(open) : undefined,
         assignmentsByFain: open ? recipientPanelGroups(store, open) : [],

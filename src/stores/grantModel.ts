@@ -70,6 +70,14 @@ export function filterValues(v: FilterValue | undefined): string[] {
   return list.map((x) => x.trim()).filter((x) => x !== '');
 }
 
+// AB#PAM-11, criterion 6 (AC6, FR-FLT-04): a people filter value is "Name (email)" (one entry per staff member), or a plain name.
+// The people are matched by name, so the name is the part before the email. A value without a trailing "(email)" is the name.
+export function peopleFilterName(value: string): string {
+  const v = value.trim();
+  const m = /^(.*\S)\s+\([^()\s]+@[^()\s]+\)$/.exec(v);
+  return m ? m[1] : v;
+}
+
 // AB#ST-012, criteria 1-2: a multi-select filter matches a field equal to any selected value (OR within the filter; the
 // callers combine the filters with AND). A single text value keeps the contains match of the text filters.
 export function filterMatches(field: string, v: FilterValue | undefined): boolean {
@@ -83,8 +91,12 @@ export function filterMatches(field: string, v: FilterValue | undefined): boolea
 // AB#ST-012, criterion 1 (Grants Status): the status values of the Grants filter. A missing (blank) status is Unknown.
 export const GRANT_STATUS_OPTIONS: readonly string[] = ['Open', 'Pending', 'Reopened', 'Unknown', 'Closed'];
 
-// AB#ST-012, criterion 1: the Grants Status values a Grants page starts with (Closed is not among them).
-export const GRANT_STATUS_DEFAULTS: readonly string[] = ['Open', 'Pending', 'Reopened', 'Unknown'];
+// AB#ST-012, criterion 1 / AB#PAM-11, criterion 7 (AC7): the Grants Status values a Grants page starts with (Closed is not among them).
+export const GRANT_STATUS_DEFAULTS: readonly string[] = ['Open', 'Pending', 'Reopened'];
+
+// AB#ST-012, criterion 1: the store's default when a query gives no status filter at all: every status except Closed (so grants
+// with an unrecognised stored status, read as Unknown, are still listed). The Grants page starts from GRANT_STATUS_DEFAULTS instead.
+export const GRANT_STATUS_STORE_DEFAULTS: readonly string[] = GRANT_STATUS_OPTIONS.filter((s) => s !== 'Closed');
 
 // AB#ST-015, criterion 1 (NFR-PRF-02): the stored values (lower-case, trimmed) that grantStatusValue reads as each readable
 // status, for the status filter in SQL. Unknown is every stored value not listed here (see grantWhere).
@@ -144,9 +156,13 @@ export interface GrantFilters {
   // AB#ST-010, AC5 (FR-GRT-03): Recipient and GMM/MGM (GrantSolutions module) multi-selects.
   recipient?: FilterValue;
   gsModule?: FilterValue;
-  // AB#ST-010, AC5 (FR-GRT-03): Project End Date (yyyy-mm-dd values) and Alert (active alert types) multi-selects.
-  projectEnd?: FilterValue;
+  // AB#ST-010, AC5 (FR-GRT-03): Alert (active alert types) multi-select.
   alert?: FilterValue;
+  // AB#PAM-11, criterion 7 (AC7, FR-GRT-03): Project End Date is a date range (yyyy-mm-dd, both ends inclusive, either may be blank).
+  projectEndFrom?: string;
+  projectEndTo?: string;
+  // Legacy exact-value Project End Date filter (no longer set by the Grants page).
+  projectEnd?: FilterValue;
   // AB#ST-012, criterion 1: Grants Status values. Not given (undefined): the page defaults, so Closed grants are left out.
   // An empty selection (e.g. the user deselected every status) applies no status restriction.
   status?: FilterValue;

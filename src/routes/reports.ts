@@ -27,16 +27,17 @@ import { UEI_ALERT_TYPES, parseRecipientAlertsView, ueiAlertView } from '../reci
 import type { RecipientAlertsView } from '../recipientAlerts';
 import { trendDaysFor } from '../metricTrends';
 import { PaymentRequestAlertsReport } from '../PaymentRequestAlertsReportView';
-import { PR_ALERT_DECISIONS, PR_ALERT_STATUSES, dateFilterValue, filterPaymentRequestAlertRows, parsePaymentRequestAlertsTab, paymentRequestAlertRows, paymentRequestAlertTabRows, paymentRequestAlertTiles, paymentRequestDecisionBreakdown, paymentRequestStatusBreakdown } from '../paymentRequestAlertsReport';
+import { PR_ALERT_DECISIONS, dateFilterValue, filterPaymentRequestAlertRows, parsePaymentRequestAlertsTab, paymentRequestAlertRows, paymentRequestAlertTabRows, paymentRequestAlertTiles, paymentRequestDecisionBreakdown, paymentRequestStatusBreakdown } from '../paymentRequestAlertsReport';
 import type { PaymentRequestAlertFilters, PaymentRequestAlertsTab } from '../paymentRequestAlertsReport';
 import type { ChartItem } from '../AlertCharts';
-import type { RecipientGridGrant } from '../contactStore';
+import type { ContactStore, RecipientGridGrant } from '../contactStore';
 import { isAssignmentEditEnabled } from '../featureFlags';
 import { htmlPage } from '../layout';
 import { Pager, defaultPageSize, gridPaging } from '../Pager';
 import { currentGroups } from './access';
 import { NEXT, RouteContext, distinctSorted, multiParam } from './context';
-import { grantAlertsByGrant } from './grantHelpers';
+import { grantAlertsByGrant, reportFilterLists } from './grantHelpers';
+import { REFERENCE_LIST, readReferenceList } from '../configTables';
 import { recipientGridFiltersFrom } from './recipients';
 
 // AB#ST-001, FR-RPT-01: the Assignment Alerts filters of a request (repeated parameters, see multiParam). The Alert filter is
@@ -58,19 +59,20 @@ function assignmentAlertFiltersFrom(p: URLSearchParams): AssignmentAlertFilters 
 }
 
 // AB#ST-001, FR-RPT-01: the choices of each Assignment Alerts filter, from the grants of the tab.
-function assignmentAlertOptions(grants: AssignmentAlertGrant[]): Record<string, string[]> {
+// AB#PAM-11, criteria 2, 4 (AC2, AC4): Region, Grant Program, Program Office, GMM/MGM and Alert come from the reference lists.
+function assignmentAlertOptions(grants: AssignmentAlertGrant[], lists: ReturnType<typeof reportFilterLists>): Record<string, string[]> {
   const values = (pick: (g: AssignmentAlertGrant) => string[]) => distinctSorted(grants.flatMap(pick));
   return {
-    region: values((g) => [g.region]),
-    grantProgram: values((g) => [g.grantProgram]),
-    programOffice: values((g) => [g.programOffice]),
+    region: lists.region,
+    grantProgram: lists.grantProgram,
+    programOffice: lists.programOffice,
     recipient: values((g) => [g.recipient]),
-    gsModule: values((g) => [g.gsModule]),
+    gsModule: lists.gsModule,
     gms: values((g) => g.people.GMS),
     gmo: values((g) => g.people.GMO),
     po: values((g) => g.people.PO),
     pao: values((g) => g.people.PAO),
-    alert: [...ASSIGNMENT_ALERT_TYPES],
+    alert: lists.alert,
   };
 }
 
@@ -85,6 +87,19 @@ function recipientGridOptions(grants: RecipientGridGrant[]): Record<string, stri
     recipientState: values((g) => [g.recipientState]),
     businessType: values((g) => [g.businessType]),
     alert: values((g) => g.alerts),
+  };
+}
+
+// AB#PAM-11, criteria 2, 4 (AC2, AC4): the SF-425 report's choices that come from the reference lists (the other choices are the rows').
+function sf425ReferenceOptions(store: ContactStore): Record<string, string[]> {
+  const lists = reportFilterLists(store);
+  return {
+    portfolio: lists.portfolio,
+    region: lists.region,
+    grantProgram: lists.grantProgram,
+    programOffice: lists.programOffice,
+    gsModule: lists.gsModule,
+    alert: lists.alert,
   };
 }
 
@@ -140,7 +155,7 @@ export async function reportRoutes({ req, url, send, store }: RouteContext): Pro
         tab,
         tabHref,
         filters,
-        options: assignmentAlertOptions(scope),
+        options: assignmentAlertOptions(scope, reportFilterLists(store)),
         paging,
         path: url.pathname,
         // AB#FIX-07, criterion 1: the Edit Assignment action is shown only while pam.feature.assignmentEdit is on.
@@ -298,7 +313,8 @@ export async function reportRoutes({ req, url, send, store }: RouteContext): Pro
           paaType: distinctSorted(allRows.map((r) => r.paaType)),
           substatus: [...PAA_SUBSTATUSES],
           status: distinctSorted(allRows.map((r) => r.status)),
-          alert: [...PAA_ALERT_TYPES],
+          // AB#PAM-11, criterion 4 (AC4): every alert type, from the reference list.
+          alert: reportFilterLists(store).alert,
         },
         paging,
         path: url.pathname,
@@ -363,7 +379,8 @@ export async function reportRoutes({ req, url, send, store }: RouteContext): Pro
         tabHref,
         filters,
         options: {
-          alert: [...NCC_ALERT_TYPES],
+          // AB#PAM-11, criterion 4 (AC4): every alert type, from the reference list.
+          alert: reportFilterLists(store).alert,
           substatus: [...NCC_SUBSTATUSES],
           status: distinctSorted(allRows.map((r) => r.status)),
         },
@@ -425,7 +442,8 @@ export async function reportRoutes({ req, url, send, store }: RouteContext): Pro
         tab,
         tabHref,
         filters,
-        options: sf425FilterOptions(allRows),
+        // AB#PAM-11, criteria 2, 4 (AC2, AC4): the choices that come from the reference lists (every alert type).
+        options: { ...sf425FilterOptions(allRows), ...sf425ReferenceOptions(store) },
         paging,
         path: url.pathname,
       })
@@ -455,7 +473,8 @@ export async function reportRoutes({ req, url, send, store }: RouteContext): Pro
         trend: view.trend,
         rows: viewRows,
         filters,
-        options: { ...recipientGridOptions(grants), alert: [...UEI_ALERT_TYPES] },
+        // AB#PAM-11, criterion 4 (AC4): every alert type, from the reference list.
+        options: { ...recipientGridOptions(grants), alert: reportFilterLists(store).alert },
         paging,
         path: url.pathname,
         viewHref: (v: RecipientAlertsView) => (v === 'new' ? `${url.pathname}?view=new` : url.pathname),
@@ -533,15 +552,12 @@ export async function reportRoutes({ req, url, send, store }: RouteContext): Pro
         tabHref,
         filters,
         options: {
-          portfolio: distinctSorted(allRows.map((r) => r.portfolio)),
-          region: distinctSorted(allRows.map((r) => r.region)),
-          grantProgram: distinctSorted(allRows.map((r) => r.grantProgram)),
-          programOffice: distinctSorted(allRows.map((r) => r.programOffice)),
-          gsModule: distinctSorted(allRows.map((r) => r.gsModule)),
-          status: [...PR_ALERT_STATUSES],
+          // AB#PAM-11, criteria 2, 4 (AC2, AC4): the reference lists, so the choices show even when the report has no rows.
+          ...reportFilterLists(store),
+          // AB#PAM-11, criterion 2 (AC2): the Status choices are the payment request status reference list (payment-request-status).
+          status: readReferenceList(store.path, REFERENCE_LIST.paymentRequestStatus),
           gms: distinctSorted(allRows.flatMap((r) => r.gms)),
           gmo: distinctSorted(allRows.flatMap((r) => r.gmo)),
-          alert: distinctSorted(allRows.flatMap((r) => r.alerts)),
           decision: [...PR_ALERT_DECISIONS],
           decisionBy: distinctSorted(allRows.map((r) => r.decisionBy)),
         },

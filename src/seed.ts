@@ -1,9 +1,16 @@
 import { DatabaseSync } from 'node:sqlite';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { GrantRole } from './contactStore';
 
 // contactStore is loaded lazily so the template constants below can be imported on their own.
 function loadStore(): typeof import('./contactStore') {
   return require('./contactStore');
+}
+
+// AB#PAM-11, criterion 1 (N-02): the reference list reader and writer are loaded lazily, as contactStore is above.
+function loadConfigTables(): typeof import('./configTables') {
+  return require('./configTables');
 }
 
 interface SeedGrant {
@@ -675,6 +682,87 @@ export function seedEmailTemplates(path: string): void {
 }
 
 
+// AB#PAM-11, criterion 1 (N-02): the four payment request alerts (BR-MPA-70). They are not in alert-types.csv, so the seed adds them
+// under the alert area "Payment Request"; the Payment Requests Queue alert filter lists only this area.
+const PAYMENT_REQUEST_ALERT_TYPES: string[] = ['PmtReq Needs Routing', 'PmtReq Overdue', 'PmtReq Due Soon', 'PmtReq Pending'];
+
+// AB#PAM-11, criterion 1 (N-02): one CSV line split into its fields (a quoted field may hold commas and doubled quotes).
+function parseCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          quoted = false;
+        }
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === ',') {
+      out.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+// AB#PAM-11, criterion 1 (N-02): the rows of a list file in docs/reference/lov (header row first), keyed by the header names.
+// The repository's docs folder is found from this module's folder, or from the working folder when the build is elsewhere.
+function readLovCsv(file: string): Record<string, string>[] {
+  const dirs = [resolve(__dirname, '..', 'docs', 'reference', 'lov'), resolve(process.cwd(), 'docs', 'reference', 'lov')];
+  const dir = dirs.find((d) => existsSync(join(d, file)));
+  if (dir === undefined) throw new Error(`Reference list file not found: ${file}`);
+  const lines = readFileSync(join(dir, file), 'utf8').split(/\r?\n/).filter((l) => l.trim() !== '');
+  if (lines.length === 0) return [];
+  const header = parseCsvLine(lines[0]).map((h) => h.trim());
+  return lines.slice(1).map((l) => {
+    const fields = parseCsvLine(l);
+    return Object.fromEntries(header.map((h, i) => [h, (fields[i] ?? '').trim()]));
+  });
+}
+
+// AB#PAM-11, criterion 1 (N-02, AC1): loads every list the filters read into the reference table (pam_config_item, category
+// reference_list) from docs/reference: region, program office, grant program (with its program office), portfolio, GMM/MGM,
+// grant status, budget period, alert type (with its alert area), payment request status and payment request type. Idempotent:
+// a row that exists (including an edited one) is kept.
+export function seedReferenceLists(path: string): void {
+  const { PAYMENT_REQUEST_ALERT_AREA, REFERENCE_LIST, addReferenceRows } = loadConfigTables();
+  const named = (file: string) =>
+    readLovCsv(file)
+      .filter((r) => (r.name ?? '') !== '')
+      .map((r, i) => ({ key: r.name, value: r.name, sortOrder: i + 1 }));
+  const programs = readLovCsv('grant-programs.csv').filter((r) => (r.name ?? '') !== '');
+  addReferenceRows(path, REFERENCE_LIST.region, named('regions.csv'));
+  addReferenceRows(path, REFERENCE_LIST.programOffice, named('program-offices.csv'));
+  addReferenceRows(path, REFERENCE_LIST.grantProgram, named('grant-programs.csv'));
+  addReferenceRows(path, REFERENCE_LIST.grantProgramOffice, programs.map((r, i) => ({ key: r.name, value: r.program_office ?? '', sortOrder: i + 1 })));
+  addReferenceRows(path, REFERENCE_LIST.portfolio, named('portfolios.csv'));
+  addReferenceRows(path, REFERENCE_LIST.gsModule, named('gs-modules.csv'));
+  // AB#PAM-11, criterion 1 (AC1): the grant status list is the PMS status names in docs/reference (pms-statuses.csv).
+  addReferenceRows(path, REFERENCE_LIST.grantStatus, named('pms-statuses.csv'));
+  addReferenceRows(path, REFERENCE_LIST.budgetPeriod, named('obligation-period-buckets.csv'));
+  const alertRows = readLovCsv('alert-types.csv').filter((r) => (r.name ?? '') !== '');
+  const alerts = [
+    ...alertRows.map((r, i) => ({ key: r.name, area: r.type ?? '', sortOrder: i + 1 })),
+    ...PAYMENT_REQUEST_ALERT_TYPES.map((name, i) => ({ key: name, area: PAYMENT_REQUEST_ALERT_AREA, sortOrder: alertRows.length + i + 1 })),
+  ];
+  addReferenceRows(path, REFERENCE_LIST.alertType, alerts.map((a) => ({ key: a.key, value: a.key, sortOrder: a.sortOrder })));
+  addReferenceRows(path, REFERENCE_LIST.alertTypeArea, alerts.map((a) => ({ key: a.key, value: a.area, sortOrder: a.sortOrder })));
+  addReferenceRows(path, REFERENCE_LIST.paymentRequestStatus, named('payment-request-statuses.csv'));
+  addReferenceRows(path, REFERENCE_LIST.paymentRequestType, named('payment-request-reasons.csv'));
+}
+
 // True when grant_record and grant_assignment both have no rows.
 export function demoTablesEmpty(path: string): boolean {
   const db = new DatabaseSync(path);
@@ -702,6 +790,7 @@ if (typeof require !== 'undefined' && require.main === module) {
     addendumDb.close();
   }
   seedEmailTemplates(path); // AB#FIX-03, criterion 1: TPL-01 to TPL-05 when missing
+  seedReferenceLists(path); // AB#PAM-11, criterion 1 (N-02): the filter reference lists from docs/reference
   seedDemoData(path); // seed
   seedDemoGrantDetails(path);
   seedDemoDataset(path); // AB#ST-043, criterion 1: the demo dataset (recipients, grants, payment requests, users, test mode)

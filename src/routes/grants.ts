@@ -22,7 +22,7 @@ import { htmlPage } from '../layout';
 import { Pager, defaultPageSize, gridPaging } from '../Pager';
 import { currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook } from './context';
-import { FINANCIAL_SUMMARY_GRID_ID, GRANT_VIEW_RENDERERS, RECORD_KINDS, assignmentsOfGrants, defaultSavedFilterLocation, grantAlertsByGrant, grantContactsViewFor, grantFilterOptions, grantFiltersFrom, grantRailData, gridColumnProps, obligationBucketLookup, paymentRequestAlertCardsFor, savedFiltersFor, savedFinancialFilterFor } from './grantHelpers';
+import { FINANCIAL_SUMMARY_GRID_ID, GRANT_VIEW_RENDERERS, RECORD_KINDS, assignmentsOfGrants, defaultSavedFilterLocation, grantAlertsByGrant, grantContactsViewFor, grantFilterOptions, grantFiltersFrom, grantRailData, gridColumnProps, obligationBucketLookup, paymentRequestAlertCardsFor, savedFiltersFor, savedFinancialFilterFor, grantFilterChoices } from './grantHelpers';
 
 export async function grantRoutes({ req, res, url, send, store, upstream }: RouteContext): Promise<unknown> {
   // ST-002: read-only By Grant view and Assignments panel.
@@ -50,6 +50,8 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
     const grantRows = store
       .listGrants(filters)
       .filter((g) => matchesGrantKeyword(g, keyword) && (obligation === undefined || bucketOf(g.id) === obligation));
+    // AB#PAM-11, criteria 1-6 (N-02, AC2-AC6): the filter choices (reference lists and grantor staff), shown even with no grants.
+    const grantChoices = grantFilterChoices(store, filters);
     // AB#ST-013, FR-GRID-03: the grants grid pages 20 rows at a time by default.
     const paging = gridPaging(url.searchParams, url.pathname, grantRows.length, defaultPageSize('other'));
     // AB#PAM-10, round 4 (performance): the role cells of the rows shown read their grants' assignments only.
@@ -60,7 +62,10 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         paging,
         filters,
         keyword,
-        options: grantFilterOptions(store),
+        // AB#PAM-11, criteria 1-3 (N-02): the choices come from the reference lists; Program Office and Grant Program follow Region.
+        options: grantChoices.options,
+        // AB#PAM-11, criterion 6 (AC6): the people filters show "Name (email)".
+        labels: grantChoices.labels,
         selected,
         assignments: selected ? store.listAssignments(selected.id) : [],
         // AB#ST-009, criteria 1-4: the obligation period chart and the bucket the grid is filtered to.
@@ -332,7 +337,7 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
           grants,
           filters,
           keyword,
-          filterOptions: grantFilterOptions(store),
+          filterOptions: grantFilterOptions(store, filters),
           paging,
           selected,
           assignments: selected ? store.listAssignments(selected.id) : [],

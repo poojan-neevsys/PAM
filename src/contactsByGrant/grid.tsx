@@ -206,11 +206,17 @@ export function MultiFilterSelect({
   label,
   selected,
   options,
+  labels = {},
+  search = false,
 }: {
   name: string;
   label: string;
   selected: string[];
   options: string[];
+  // AB#PAM-11, criterion 6 (AC6): the shown text of a value (for example "Name (email)" for a person); the value itself is sent.
+  labels?: Record<string, string>;
+  // AB#PAM-11, criterion 6 (AC6): a search box above the list (the people filters).
+  search?: boolean;
 }) {
   // AB#ST-006, criterion 1 (00-shared.md, Filter bar): drawn as the shared bordered filter box ("Any" when nothing is selected).
   const items = [...new Set([...options, ...selected])];
@@ -221,7 +227,8 @@ export function MultiFilterSelect({
       name={name}
       label={label}
       selected={selected}
-      options={items.map((v) => ({ value: v, label: v }))}
+      search={search}
+      options={items.map((v) => ({ value: v, label: labels[v] ?? v }))}
     />
   );
 }

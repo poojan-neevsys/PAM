@@ -142,3 +142,85 @@ export function readReferenceList(dbPath: string, listName: string): string[] {
   if (name === '') return [];
   return readValues(dbPath, CONFIG_CATEGORY_REFERENCE_LIST, name);
 }
+
+// AB#PAM-11, criterion 1 (N-02): the names of the reference lists the filters read (one table, pam_config_item, category
+// reference_list). The seed loads each list from docs/reference (see seedReferenceLists in seed.ts).
+// AB#PAM-11, criterion 4 (N-02): the alert area of the payment request alerts (BR-MPA-70); the queue's Alert filter lists this area.
+export const PAYMENT_REQUEST_ALERT_AREA = 'Payment Request';
+
+export const REFERENCE_LIST = {
+  region: 'region',
+  programOffice: 'program-office',
+  grantProgram: 'grant-program',
+  portfolio: 'portfolio',
+  gsModule: 'gs-module',
+  grantStatus: 'grant-status',
+  budgetPeriod: 'budget-period',
+  alertType: 'alert-type',
+  // Links an alert type to its alert area (item_key = alert type, item_value = area), and a grant program to its program office.
+  alertTypeArea: 'alert-type-area',
+  grantProgramOffice: 'grant-program-office',
+  paymentRequestStatus: 'payment-request-status',
+  paymentRequestType: 'payment-request-type',
+} as const;
+
+// AB#PAM-11, criterion 1 (N-02): the values of several reference lists in one read (in the configured order, by list name).
+export function readReferenceLists(dbPath: string, listNames: readonly string[]): Record<string, string[]> {
+  return inTransaction(dbPath, (db) => {
+    const stmt = db.prepare(
+      'SELECT item_value AS value FROM pam_config_item WHERE category = ? AND list_name = ? AND active = 1 ORDER BY sort_order, item_key'
+    );
+    return Object.fromEntries(
+      listNames.map((name) => [
+        name,
+        (stmt.all(CONFIG_CATEGORY_REFERENCE_LIST, name) as unknown as { value: string }[]).map((r) => String(r.value)),
+      ])
+    );
+  });
+}
+
+// AB#PAM-11, criterion 1 (N-02): the active key and value pairs of one reference list (for example alert type and its area).
+export function readReferencePairs(dbPath: string, listName: string): { key: string; value: string }[] {
+  return inTransaction(dbPath, (db) =>
+    (db
+      .prepare(
+        'SELECT item_key AS key, item_value AS value FROM pam_config_item WHERE category = ? AND list_name = ? AND active = 1 ORDER BY sort_order, item_key'
+      )
+      .all(CONFIG_CATEGORY_REFERENCE_LIST, listName) as unknown as { key: string; value: string }[]).map((r) => ({
+      key: String(r.key),
+      value: String(r.value),
+    }))
+  );
+}
+
+// AB#PAM-11, criterion 1 and criterion 5 (N-02, Administration): adds the rows of one reference list that are not stored yet
+// (INSERT OR IGNORE, so a stored row, including an edited one, is kept). Parameterized.
+export function addReferenceRows(dbPath: string, listName: string, rows: { key: string; value: string; sortOrder: number }[]): void {
+  ensureConfigItemSchema(dbPath);
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const stmt = db.prepare(
+        'INSERT OR IGNORE INTO pam_config_item (category, list_name, item_key, item_value, sort_order, active) VALUES (?, ?, ?, ?, ?, 1)'
+      );
+      for (const r of rows) stmt.run(CONFIG_CATEGORY_REFERENCE_LIST, listName, r.key, r.value, r.sortOrder);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  } finally {
+    db.close();
+  }
+}
+
+// AB#PAM-11, criterion 1 and criterion 5 (N-02): the next sort order of a reference list (after its last row).
+export function nextReferenceSortOrder(dbPath: string, listName: string): number {
+  return inTransaction(dbPath, (db) => {
+    const row = db
+      .prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM pam_config_item WHERE category = ? AND list_name = ?')
+      .get(CONFIG_CATEGORY_REFERENCE_LIST, listName) as unknown as { m: number } | undefined;
+    return Number(row?.m ?? 0) + 1;
+  });
+}

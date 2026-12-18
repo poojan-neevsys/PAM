@@ -13,10 +13,80 @@ import { SIMULATE_FAILED_MESSAGE, SIMULATE_SCRIPT, SimulatePmsEmailPage, decisio
 import type { SimulatePmsEmailPageProps, SimulationResult } from '../SimulatePmsEmail';
 import { readSignInEvents } from '../signIn';
 import { userLoginsPage } from '../signInPages';
+import { REFERENCE_LIST, addReferenceRows, nextReferenceSortOrder, readReferenceList } from '../configTables';
 import { currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, readBody } from './context';
 
+// AB#PAM-11, criterion 5 (N-02, FR-ADM): the maximum length of a grant program name added on Administration.
+const GRANT_PROGRAM_NAME_MAX = 200;
+
+// AB#PAM-11, criterion 5 (N-02): the Grant Programs screen on Administration. It lists the count of grant programs in the reference
+// list and adds one; a name added here is in every grant program filter (the reference list grant-program is read by those filters).
+function grantProgramAdminPage(dbPath: string, options: { notice?: 'added'; error?: string; value?: string } = {}): string {
+  const count = readReferenceList(dbPath, REFERENCE_LIST.grantProgram).length;
+  return htmlPage(
+    'Grant Programs',
+    renderToStaticMarkup(
+      createElement(
+        'main',
+        null,
+        createElement('h1', null, 'Grant Programs'),
+        options.notice === 'added' && createElement('p', { role: 'status' }, 'The grant program was added.'),
+        options.error !== undefined &&
+          createElement('p', { role: 'alert', id: 'grant-program-error' }, options.error),
+        createElement('p', null, `${count} grant programs are in the filter lists.`),
+        createElement(
+          'form',
+          { method: 'post', action: '/admin/grant-programs', 'aria-label': 'Add grant program' },
+          createElement(
+            'p',
+            null,
+            createElement('label', { htmlFor: 'grant-program-name' }, 'Grant program name'),
+            ' ',
+            createElement('input', {
+              id: 'grant-program-name',
+              name: 'name',
+              type: 'text',
+              maxLength: GRANT_PROGRAM_NAME_MAX,
+              required: true,
+              defaultValue: options.value ?? '',
+              'aria-invalid': options.error !== undefined ? 'true' : undefined,
+              'aria-describedby': options.error !== undefined ? 'grant-program-error' : undefined,
+            })
+          ),
+          createElement('button', { type: 'submit' }, 'Add grant program')
+        )
+      )
+    ),
+    '/admin/grant-programs'
+  );
+}
+
 export async function adminRoutes({ req, url, send, store }: RouteContext): Promise<unknown> {
+  // AB#PAM-11, criterion 5 (N-02, FR-ADM): the Grant Programs screen on Administration (read-only page here; the add is below).
+  if (req.method === 'GET' && url.pathname === '/admin/grant-programs') {
+    return send(200, grantProgramAdminPage(store.path, { notice: url.searchParams.get('notice') === 'added' ? 'added' : undefined }));
+  }
+
+  // AB#PAM-11, criterion 5 (N-02): adds a grant program to the reference list (parameterized; a name already in the list is refused).
+  if (req.method === 'POST' && url.pathname === '/admin/grant-programs') {
+    const actor = currentUser(req);
+    if (!actor) return send(401, 'Sign in required.');
+    if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+    const form = await readBody(req, 2_000);
+    const name = (form.get('name') ?? '').trim();
+    if (name === '' || name.length > GRANT_PROGRAM_NAME_MAX) {
+      return send(400, grantProgramAdminPage(store.path, { error: `Enter a grant program name of up to ${GRANT_PROGRAM_NAME_MAX} characters.`, value: name.slice(0, GRANT_PROGRAM_NAME_MAX) }));
+    }
+    if (readReferenceList(store.path, REFERENCE_LIST.grantProgram).includes(name)) {
+      return send(400, grantProgramAdminPage(store.path, { error: 'This grant program is already in the list.', value: name }));
+    }
+    addReferenceRows(store.path, REFERENCE_LIST.grantProgram, [
+      { key: name, value: name, sortOrder: nextReferenceSortOrder(store.path, REFERENCE_LIST.grantProgram) },
+    ]);
+    return send(303, '', { Location: '/admin/grant-programs?notice=added' });
+  }
+
   // AB#ST-013 (FR-ADM-01): User Administration (ADMINISTRATORS, see allowedGroups and ACTION_POLICY). Every change is recorded
   // in pam_user_management_event by userAdmin.ts (criterion 5). Each POST checks the same-site rule (CSRF) first.
   if (req.method === 'GET' && url.pathname === '/admin/users') {

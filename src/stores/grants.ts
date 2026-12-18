@@ -2,7 +2,7 @@ import type { PmsFinancialLine } from '../financialSummary';
 import { GRANT_ROLES, GrantRole, expandRoles, grantRoleCode, parseRoles } from './assignmentModel';
 import { EmailStore } from './emails';
 import { grantRecordId } from './eventModel';
-import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, normalizePage } from './grantModel';
+import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_STORE_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, normalizePage, peopleFilterName } from './grantModel';
 
 // Grant grid, grant record, grid columns and grant financials.
 export class GrantStore extends EmailStore {
@@ -285,7 +285,7 @@ export class GrantStore extends EmailStore {
     // AB#ST-012, criterion 1: when no status filter is given, the page defaults apply (closed grants are left out). A
     // given status filter shows the grants of the selected statuses; an empty selection applies no status restriction.
     // Readable statuses map to the stored PMS codes or names (grantStatusValue); Unknown is every other stored value.
-    const statusValues: string[] = filters.status === undefined ? [...GRANT_STATUS_DEFAULTS] : filterValues(filters.status);
+    const statusValues: string[] = filters.status === undefined ? [...GRANT_STATUS_STORE_DEFAULTS] : filterValues(filters.status);
     const statuses = statusValues.map((s) => s.toLowerCase());
     if (statuses.length > 0) {
       const raw: string[] = [];
@@ -326,6 +326,18 @@ export class GrantStore extends EmailStore {
     textFilter('g.recipient', filters.recipient);
     textFilter('g.gs_module', filters.gsModule);
     textFilter('g.project_period_end', filters.projectEnd);
+    // AB#PAM-11, criterion 7 (AC7): Project End Date range, inclusive at both ends (bound yyyy-mm-dd values; a blank end is open).
+    const isoDay = (v: string | undefined): string => (v !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : '');
+    const endFrom = isoDay(filters.projectEndFrom);
+    const endTo = isoDay(filters.projectEndTo);
+    if (endFrom !== '') {
+      clauses.push('SUBSTR(TRIM(g.project_period_end), 1, 10) >= ?');
+      params.push(endFrom);
+    }
+    if (endTo !== '') {
+      clauses.push('SUBSTR(TRIM(g.project_period_end), 1, 10) <= ?');
+      params.push(endTo);
+    }
     textFilter('g.recipient_state', filters.recipientState);
     textFilter('g.business_type', filters.businessType);
     // AB#PAM-10, criterion 2-3: the exact recipient name and UEI of Recipient Detail (bound parameters; trimmed like the grid).
@@ -376,11 +388,12 @@ export class GrantStore extends EmailStore {
       params.push(`,${role},`);
       let nameTest: string;
       if (Array.isArray(f)) {
-        const wanted = filterValues(f).map((x) => x.toLowerCase());
+        // AB#PAM-11, criterion 6 (AC6): a "Name (email)" value matches by its name.
+        const wanted = filterValues(f).map((x) => peopleFilterName(x).toLowerCase());
         nameTest = `LOWER(TRIM(a.name)) IN (${wanted.map(() => '?').join(', ')})`;
         params.push(...wanted);
       } else {
-        const term = (f ?? '').trim().toLowerCase().replace(/[!%_]/g, (m) => `!${m}`);
+        const term = peopleFilterName(f ?? '').toLowerCase().replace(/[!%_]/g, (m) => `!${m}`);
         nameTest = "LOWER(a.name) LIKE ? ESCAPE '!'";
         params.push(`%${term}%`);
       }
@@ -456,6 +469,18 @@ export class GrantStore extends EmailStore {
       .all() as unknown as { p: string }[]).map((r) => r.p);
   }
 
+  // AB#PAM-11, criterion 3 (N-02, FR-FLT-04): the distinct region, program office and grant program combinations of the grants.
+  // They are the links that narrow the related filters (a picked region or program office). Read in SQL; no grant rows are loaded.
+  listGrantFilterLinks(): { region: string; programOffice: string; grantProgram: string }[] {
+    return (this.db
+      .prepare('SELECT DISTINCT region AS region, program_office AS programOffice, grant_program AS grantProgram FROM grant_record')
+      .all() as unknown as { region: string; programOffice: string; grantProgram: string }[]).map((r) => ({
+      region: String(r.region ?? '').trim(),
+      programOffice: String(r.programOffice ?? '').trim(),
+      grantProgram: String(r.grantProgram ?? '').trim(),
+    }));
+  }
+
   // AB#ST-012, FR-GRID-02: distinct State/Territory or Business Type values of the not-closed grants (the choices of the
   // Recipients filters). The column is picked from a fixed map, never from input.
   listGrantFilterValues(field: 'recipientState' | 'businessType'): string[] {
@@ -463,6 +488,28 @@ export class GrantStore extends EmailStore {
     return (this.db
       .prepare(`SELECT DISTINCT ${column} AS v FROM grant_record WHERE UPPER(TRIM(status)) NOT IN ('CLOSED', 'C')`)
       .all() as unknown as { v: string }[]).map((r) => r.v);
+  }
+
+  // AB#PAM-11, criterion 2: the distinct recipient names of the grants (the Recipient filter's choices), read in SQL.
+  listGrantRecipients(): string[] {
+    return (this.db
+      .prepare("SELECT DISTINCT TRIM(recipient) AS r FROM grant_record WHERE TRIM(recipient) <> '' ORDER BY TRIM(recipient)")
+      .all() as unknown as { r: string }[]).map((r) => String(r.r));
+  }
+
+  // AB#PAM-11, criterion 6 (AC6, FR-FLT-04): the grantor staff who hold a role (GMS, GMO, PO, PAO, AO, PI/PD), one entry per name and
+  // email, read in SQL (distinct) so the people filters do not depend on the grid rows. The role match is the one grantWhere uses.
+  listGrantPeople(role: string): { name: string; email: string }[] {
+    return (this.db
+      .prepare(
+        `SELECT DISTINCT TRIM(name) AS name, LOWER(TRIM(email)) AS email FROM grant_assignment
+          WHERE TRIM(name) <> '' AND INSTR(',' || REPLACE(role, ' ', '') || ',', ?) > 0
+          ORDER BY TRIM(name), LOWER(TRIM(email))`
+      )
+      .all(`,${role},`) as unknown as { name: string; email: string }[]).map((r) => ({
+      name: String(r.name),
+      email: String(r.email ?? ''),
+    }));
   }
 
   // AB#ST-023, FR-REC-01: the Business Type of each grant's recipient, by grant id (blank when not recorded). No input is read here.
