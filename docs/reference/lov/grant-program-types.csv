@@ -1,0 +1,7 @@
+code,name,sub_type
+1,Mandatory,Block
+2,Discretionary,Discretionary
+3,Mandatory,Entitlement
+4,Mandatory,Formula
+5,Discretionary,Cooperative Agreements
+6,Discretionary,Competitive

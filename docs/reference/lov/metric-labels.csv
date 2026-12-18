@@ -1,0 +1,47 @@
+code,name,parent_code,sort_order
+31,UEI (Recipients) Expired,34,1
+37,SF-425 (DocNumbers) Delinquent,36,1
+57,SF-425 (Grants) Delinquent 14+ Days,54,1
+65,UEI (Grants) Expired,55,1
+32,UEI (Recipients) Expiring in 30 Days,34,2
+38,SF-425 (DocNumbers) Review,36,2
+58,SF-425 (Grants) Review,54,2
+64,UEI (Grants) Expiring in 30 Days,55,2
+33,UEI (Recipients) Expiring in 60 Days,34,3
+50,SF-425 (DocNumbers) No Flag,36,3
+59,SF-425 (Grants) Review 14+ Days,54,3
+63,UEI (Grants) Expiring in 60 Days,55,3
+35,UEI (Recipients) No Flag,34,4
+51,SF-425 (DocNumbers) Review 14+ Days,36,4
+60,SF-425 (Grants) No Flag,54,4
+72,UEI (Recipients) Expiring in 120 Days,34,4
+73,UEI (Grants) Expiring in 120 Days,55,4
+52,SF-425 (DocNumbers) Delinquent 14+ Days,36,5
+62,UEI (Grants) No Flag,55,5
+34,UEI (Recipient Level),,
+36,SF-425 (DocNumber Level),,
+39,Drawdown (DocNumber Level),,
+40,Drawdown (DocNumbers) with No Draw in 120 Days,39,
+41,Drawdown (DocNumbers) with No Draw in 90 Days,39,
+42,Drawdown (DocNumbers) No Flag,39,
+43,Drawdown (DocNumbers) with Full Draw in 120 Days,39,
+44,Drawdown (DocNumbers) with No Draw in 180 Days,39,
+45,Assignment (Grant Level),,
+46,Assignment (Grants) without GMO,45,
+47,Assignment (Grants) without GMS,45,
+48,Assignment (Grants) without GMS and GMO,45,
+49,Assignment (Grants) No Flag,45,
+53,Drawdown (Grant Level),,
+54,SF-425 (Grant Level),,
+55,UEI (Grant Level),,
+56,SF-425 (Grants) Delinquent,54,
+66,Drawdown (Grants) with No Draw in 180 Days,53,
+67,Drawdown (Grants) with Full Draw in 120 Days,53,
+68,Drawdown (Grants) No Flag,53,
+69,Drawdown (Grants) with No Draw in 90 Days,53,
+70,Drawdown (Grants) with No Draw in 120 Days,53,
+74,Carryover (Grant Level),,
+75,Closeouts (Grant Level),,
+76,Closeouts (Grants) in Closeout Ready,75,
+77,Closeouts (Grants) in Closeout Period,75,
+78,Closeouts (Grants) in Past Due,75,

@@ -1,0 +1,31 @@
+code,name,value
+pam.mpa.processing,Process incoming MPA emails,true
+pam.mpa.acceptingEmails,Accept intake emails,true
+pam.mpa.testMode,Send all MPA email to the test list only (must be true outside Production),true
+pam.mpa.testRecipients,MPA test list,test.mpa.owner@example.gov
+pam.mpa.intakeAddress,MPA intake mailbox,mpa.intake@example.gov
+pam.mpa.decisionAddress,Email decision mailbox,mpa.decision@example.gov
+pam.mpa.deadLetterMailbox,Needs-routing mailbox,mpa.deadletter@example.gov
+pam.mpa.allowedSenderDomains,Sender domains accepted,example.gov;example.org
+pam.mpa.inbox.allowedDomain,Required domain for inbox emails (Production: agency domain),example.gov
+pam.mpa.dueHourET,Due hour,20
+pam.mpa.businessDaysToDue,Business days to due,3
+pam.mpa.excludeHolidays,Exclude federal holidays,false
+pam.mpa.reminderTime,Daily notification time ET,08:00
+pam.mpa.queueRefreshSeconds,Queue auto-refresh,30
+pam.email.testMode,User email goes to admins only,true
+pam.email.bcc,BCC on user-sent email,pam.support@example.gov
+pam.email.noReply,System sender,no-reply@example.gov
+pam.support.mailbox,Support mailbox,pam.support@example.gov
+pam.feature.contactEdit,Show Add/Edit Recipient Contact,false
+pam.feature.assignmentEdit,Show Edit Grantor Assignment,false
+pam.feature.upstreamWriteback,Send edits to Upstream,false
+pam.feature.inactivityEmails,Account inactivity emails,false
+pam.accounts.warningDays,Inactivity warning,30
+pam.accounts.disableDays,Inactivity deactivation,45
+pam.metrics.trendDays,Trend comparison days,30
+pam.metrics.trendDays.uei,UEI trend days,80
+pam.grid.maxLoadMore,Load More cap,500
+pam.export.maxRows,Export cap,10000
+pam.history.excludedGrantEvents,Hidden grant history events,"1,2,3,13"
+pam.history.excludedRecipientEvents,Hidden recipient history events,"1,2,3,6,7,9"

@@ -1,0 +1,29 @@
+code,name,type,ordinal,icon,icon_color,tag_text_color,tag_color,card_color
+1,No GMO,Assignment,5,info-circle,#336A90,#2E6276,#E7F6F8,#EAF6F8
+2,No GMS,Assignment,6,info-circle,#336A90,#2E6276,#E7F6F8,#EAF6F8
+3,SF-425 Delinquent,SF-425,18,exclamation-triangle,#FFA800,#7A591A,#FAF3D1,#FFFBF4
+4,SF-425 Delinquent 14+ Days,SF-425,17,exclamation-circle,#DE0037,#B50909,#F4E3DB,#FFF5F5
+5,SF-425 Review,SF-425,20,exclamation-triangle,#FFA800,#7A591A,#FAF3D1,#FFFBF4
+6,SF-425 Review 14+ Days,SF-425,19,exclamation-circle,#DE0037,#B50909,#F4E3DB,#FFF5F5
+7,UEI Exp 60 Days,UEI,27,info-circle,#336A90,#2E6276,#E7F6F8,#EAF6F8
+8,UEI Exp 30 Days,UEI,26,exclamation-triangle,#FFA800,#7A591A,#FAF3D1,#FFFBF4
+9,UEI Expired,UEI,25,exclamation-circle,#DE0037,#B50909,#F4E3DB,#FFF5F5
+10,PAA Active 45+ Days,Application,16,,,#7A591A,#FAF3D1,
+11,PAA Active 1+ Year,Application,15,,,#2E6276,#E7F6F8,
+12,PAA Past End Date,Application,14,,,#434343,#E9E9E9,
+13,Post-Award Amendment (PAA) Open,Application,13,info-circle,#336A90,,,#EAF6F8
+14,NCC 90 Days Until Close,Application,12,,,#2E6276,#E7F6F8,
+15,NCC 30 Days Until Close,Application,11,,,#7A591A,#FAF3D1,
+16,NCC Past End Date,Application,10,,,#434343,#E9E9E9,
+17,Non-Competing Continuation (NCC) Open,Application,9,info-circle,#336A90,,,#EAF6F8
+18,No Draw 120 Days,Drawdown,23,info-circle,#336A90,#2E6276,#E7F6F8,#EAF6F8
+19,No Draw 90 Days,Drawdown,24,info-circle,#555555,#434343,#E9E9E9,#E9E9E9
+20,No Draw 180+ Days,Drawdown,22,exclamation-triangle,#FFA800,#7A591A,#FAF3D1,#FFFBF4
+21,Full Draw 120 Days,Drawdown,21,info-circle,#336A90,#2E6276,#E7F6F8,#EAF6F8
+22,No PO,Assignment,7,info-circle,#336A90,#2E6276,#E7F6F8,#EAF6F8
+23,No PAO,Assignment,8,info-circle,#336A90,#2E6276,#E7F6F8,#EAF6F8
+24,Carryover Available,Carryover,2,info-circle,#336A90,#2E6276,#E7F6F8,#EAF6F8
+25,Closeout Ready,Closeouts,1,info-circle,#005C0F,#005C0F,#ECF3EC,#ECF3EC
+26,Closeout Period,Closeouts,4,info-circle,#555555,#434343,#E9E9E9,#E9E9E9
+27,Closeout Past Due,Closeouts,3,exclamation-triangle,#DE0037,#B50909,#F4E3DB,#FFF5F5
+28,UEI Exp 120 Days,UEI,28,info-circle,#555555,#434343,#E9E9E9,#E9E9E9

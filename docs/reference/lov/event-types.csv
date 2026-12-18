@@ -1,0 +1,36 @@
+code,name
+1,Add Note
+2,Edit Note
+3,Delete Note
+4,Sent Email
+5,UEI Expiration Date Change
+6,Edit GMS Assignment
+7,Edit GMO Assignment
+8,UEI Expired
+9,Zero Drawdown After 90 Days
+10,Zero Drawdown After 120 Days
+11,Zero Drawdown After 180 Days
+12,Full Drawdown Within First 120 Days
+13,Recipient Data Pulled Into PAM
+14,Budget Period Started
+15,Budget Period Ended
+16,PMS Status Changed
+17,Grant Start Date
+18,Grant Data Pulled Into PAM From Upstream
+19,SF-425 Submitted
+20,SF-425 Approved
+21,SF-425 Rejected
+22,PAA Created
+23,PAA In Progress
+24,PAA Complete
+25,PAA Active 45 Days
+26,PAA Active 1 Year
+27,PAA Past POP End Date
+28,NCC Created
+29,NCC In Progress
+30,NCC Complete
+31,NCC 90 Days Until End
+32,NCC 30 Days Until End
+33,NCC Past BP End Date
+34,Grant Closed
+35,Document Number Closed

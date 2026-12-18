@@ -1,0 +1,5 @@
+code,name,parent_code,sort_order
+18,To-Do,,1
+19,In-Progress,,2
+20,Complete,,3
+21,Canceled,,4

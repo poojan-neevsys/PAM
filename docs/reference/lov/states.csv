@@ -1,0 +1,60 @@
+code,name,type,fips_code,region
+AK,Alaska,State,02,10
+AL,Alabama,State,01,4
+AR,Arkansas,State,05,6
+AS,American Samoa,Territory,60,9
+AZ,Arizona,State,04,9
+CA,California,State,06,9
+CO,Colorado,State,08,8
+CT,Connecticut,State,09,1
+DC,District of Columbia,District,11,3
+DE,Delaware,State,10,3
+FL,Florida,State,12,4
+FM,Federated States of Micronesia,Freely Associated State,,9
+GA,Georgia,State,13,4
+GU,Guam,Territory,66,9
+HI,Hawaii,State,15,9
+IA,Iowa,State,19,7
+ID,Idaho,State,16,10
+IL,Illinois,State,17,5
+IN,Indiana,State,18,5
+KS,Kansas,State,20,7
+KY,Kentucky,State,21,4
+LA,Louisiana,State,22,6
+MA,Massachusetts,State,25,1
+MD,Maryland,State,24,3
+ME,Maine,State,23,1
+MH,Marshall Islands,Freely Associated State,,9
+MI,Michigan,State,26,5
+MN,Minnesota,State,27,5
+MO,Missouri,State,29,7
+MP,Northern Mariana Islands,Territory,69,9
+MS,Mississippi,State,28,4
+MT,Montana,State,30,8
+NC,North Carolina,State,37,4
+ND,North Dakota,State,38,8
+NE,Nebraska,State,31,7
+NH,New Hampshire,State,33,1
+NJ,New Jersey,State,34,2
+NM,New Mexico,State,35,6
+NV,Nevada,State,32,9
+NY,New York,State,36,2
+OH,Ohio,State,39,5
+OK,Oklahoma,State,40,6
+OR,Oregon,State,41,10
+PA,Pennsylvania,State,42,3
+PR,Puerto Rico,Territory,72,2
+PW,Palau,Freely Associated State,,9
+RI,Rhode Island,State,44,1
+SC,South Carolina,State,45,4
+SD,South Dakota,State,46,8
+TN,Tennessee,State,47,4
+TX,Texas,State,48,6
+UT,Utah,State,49,8
+VA,Virginia,State,51,3
+VI,U.S. Virgin Islands,Territory,78,2
+VT,Vermont,State,50,1
+WA,Washington,State,53,10
+WI,Wisconsin,State,55,5
+WV,West Virginia,State,54,3
+WY,Wyoming,State,56,8

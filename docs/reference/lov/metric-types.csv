@@ -1,0 +1,15 @@
+code,name
+1,Number of Expired UEIs
+2,Number of UEIs expiring in 30 days
+3,Number of UEIs expiring in 60 days
+4,Count of Renewed UEIs today
+5,Number of Renewed Before Expired
+6,Average number of days for recipients to renew UEIs
+7,Total Count of Awards
+8,Total Count of Program Offices
+9,Total Count of Grant Programs
+10,Total Count of Log Ins Per Day
+11,Distinct User Log Ins Per Day
+12,Count of Page Visits
+13,Count of Record Page Visits
+14,Number of UEIs expiring in 120 days
