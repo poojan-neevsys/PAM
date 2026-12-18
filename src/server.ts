@@ -6,7 +6,7 @@ import { TLS_MIN_VERSION, fipsModeError, isForwardedHttps, platformTerminatesTls
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage, contactGridRows } from './ContactsPage';
-import { ContactsByGrant, gridCellText, matchesGrantKeyword, parseGrantDetailTab, queryFor, savedFilterQuery } from './ContactsByGrant';
+import { CONTACTS_BY_GRANT_PATH, ContactsByGrant, assignmentRoleLabel, gridCellText, matchesGrantKeyword, parseGrantDetailTab, queryFor, savedFilterQuery } from './ContactsByGrant';
 import type { GrantContactsView, GrantViewRenderers } from './ContactsByGrant';
 import { GrantMetricTiles } from './GrantMetricTilesView';
 import { grantMetricTiles } from './grantMetricTiles';
@@ -19,11 +19,11 @@ import type { XlsxCell } from './xlsxExport';
 import { EMPTY_VALUE } from './emptyValue';
 import { MY_PAM_ACTIVITY_LIMIT, isRecordPagePath, recordUserActivity } from './userActivity';
 import { readMyPamActivity } from './myPamActivity';
-import { CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient } from './ContactsByRecipient';
+import { CONTACTS_BY_RECIPIENT_EXPORT_PATH, CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient, NAMELESS_RECIPIENT_KEY_PREFIX, matchesAssignmentKeyword, recipientMatchesKeyword, recipientSelectionKey, recipientUei } from './ContactsByRecipient';
 import { RecipientGrid } from './RecipientGridView';
 import { daysFromExpiration, parseRecipientGridTab, recipientGridName } from './recipientGrid';
 import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from './recipientGrid';
-import { ContactsByContact } from './ContactsByContact';
+import { ContactsByContact, contactMatchesKeyword } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
 import { NotesReport } from './NotesReport';
 import { AlertMetricsPage } from './AlertMetricsPage';
@@ -76,7 +76,7 @@ import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
-import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters, RecipientGridGrant, RecipientGridGroup } from './contactStore';
+import type { Assignment, ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters, RecipientGridGrant, RecipientGridGroup, RecipientRow } from './contactStore';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_FILTER_GRID } from './contactStore';
 import { GroupRecordPage } from './GroupRecordPage';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from './GrantDetailRightRail';
@@ -362,10 +362,14 @@ const ALL_USERS_PAGES: RegExp[] = [
   // AB#ST-025 (FR-EXP-01): the Excel exports of the Recipients and By Contact grids (ALL_USERS, the same grids as their pages).
   /^\/recipients\/export$/,
   /^\/contacts-by-contact\/export$/,
+  // AB#PAM-10, criterion 7 (FR-EXP-01): the Assignments panel of Contacts By Recipient exported to .xlsx (ALL_USERS).
+  /^\/contacts-by-recipient\/export$/,
   // AB#ST-003 (FR-GEN-03): Recipient Detail and the FAIN-to-Grant Detail lookup (read-only, PERM-01).
   /^\/recipient-detail$/,
   /^\/grant-detail$/,
   /^\/contacts-by-contact$/,
+  // AB#PAM-10, criterion 1 (FR-CON-01): the Contacts By Grant page, the Contacts menu's destination (read-only, ALL_USERS).
+  /^\/contacts-by-grant$/,
   // AB#FIX-05, criterion 3 (FR-CON-02): the Contacts By Recipient page (read-only, ALL_USERS).
   /^\/contacts-by-recipient$/,
   /^\/contact-detail$/,
@@ -912,6 +916,40 @@ function recipientFiltersFrom(p: URLSearchParams): RecipientFilters {
     recipientState: multiParam(p, 'recipientState'),
     businessType: multiParam(p, 'businessType'),
   };
+}
+
+// AB#PAM-10, round 4 (criteria 5, 11; performance): a recipient with the UEI of its label (read from its first grant, for a nameless
+// recipient only). The rows of a page get it here, not the whole recipient list.
+type RecipientWithUei = RecipientRow & { uei?: string };
+function withRecipientUei(store: ContactStore, recipients: RecipientRow[]): RecipientWithUei[] {
+  return recipients.map((r): RecipientWithUei => {
+    if (r.name.trim() !== '') return r;
+    const firstGrant = r.grants[0];
+    return { ...r, uei: firstGrant ? store.grantRecipientDetails(firstGrant.id).uei : '' };
+  });
+}
+
+// AB#PAM-10, round 4 (criteria 5, 11, correctness): the recipient selected by its row key (recipient_open=, see recipientSelectionKey).
+// A named recipient is read by its exact name; a nameless one by its UEI (the key's prefix), so its panel can open.
+function recipientOfSelection(store: ContactStore, key: string): RecipientWithUei | undefined {
+  if (key === '') return undefined;
+  if (!key.startsWith(NAMELESS_RECIPIENT_KEY_PREFIX)) {
+    return store.listRecipients({ recipient: key }).find((r) => r.name === key);
+  }
+  const uei = key.slice(NAMELESS_RECIPIENT_KEY_PREFIX.length);
+  return withRecipientUei(store, store.listRecipients({})).find((r) => r.name.trim() === '' && recipientUei(r) === uei);
+}
+
+// AB#PAM-10, round 4 (criterion 7): the Assignments panel groups of a selected recipient, by FAIN. A named recipient reads its
+// assignments by name; a nameless one reads them grant by grant.
+function recipientPanelGroups(store: ContactStore, recipient: RecipientWithUei): { fain: string; assignments: Assignment[] }[] {
+  if (recipient.name.trim() !== '') return store.listRecipientAssignments(recipient.name);
+  return recipient.grants.map((g) => ({ fain: g.fain, assignments: store.listAssignments(g.id) }));
+}
+
+// AB#PAM-10, round 4 (performance): the assignments of the grants on the page shown, by grant id (not the whole assignment table).
+function assignmentsOfGrants(store: ContactStore, grantIds: number[]): Map<number, Assignment[]> {
+  return new Map(grantIds.map((id) => [id, store.listAssignments(id)] as [number, Assignment[]]));
 }
 
 // The By Contact filters and scope of a request (the same rules as the grid).
@@ -2551,25 +2589,16 @@ export function createServer(
         return send(303, '', { Location: `/home?noted=${n}` });
       }
 
+      // AB#PAM-10, criterion 1: the leftover first/last/email Contacts page is gone; the Contacts menu opens Contacts By Grant.
       if (req.method === 'GET' && url.pathname === '/') {
-        const mode = url.searchParams.get('mode');
-        const id = Number(url.searchParams.get('id'));
-        return send(
-          200,
-          render(store, {
-            mode: mode === 'add' || mode === 'edit' ? mode : undefined,
-            selectedId: Number.isInteger(id) && id > 0 ? id : undefined,
-            query: (url.searchParams.get('q') ?? '').slice(0, 100),
-            ...parseOrder(url.searchParams),
-            search: url.searchParams,
-          })
-        );
+        return send(303, '', { Location: CONTACTS_BY_GRANT_PATH });
       }
 
       // ST-002: read-only By Grant view and Assignments panel.
-      if (req.method === 'GET' && url.pathname === '/grants') {
-        // AB#ST-021, criterion 1: a fresh open applies the default saved filter.
-        const defaulted = defaultSavedFilterLocation(store, req, url);
+      // AB#PAM-10, criteria 1-2: /contacts-by-grant is the Contacts By Grant grid (the same grid, with the Contacts tabs).
+      if (req.method === 'GET' && (url.pathname === '/grants' || url.pathname === CONTACTS_BY_GRANT_PATH)) {
+        // AB#ST-021, criterion 1: a fresh open applies the default saved filter (the Grants page).
+        const defaulted = url.pathname === '/grants' ? defaultSavedFilterLocation(store, req, url) : undefined;
         if (defaulted !== undefined) return send(303, '', { Location: defaulted });
         // AB#ST-012, FR-GRID-02: multi-select filters (see grantFiltersFrom).
         const { filters, keyword } = grantFiltersFrom(url.searchParams);
@@ -2584,12 +2613,16 @@ export function createServer(
         const now = new Date();
         const bucketOf = obligationBucketLookup(store, now);
         const obligation = parseObligationKey(url.searchParams.get('obligation'));
-        const obligationCounts = countObligationBuckets(store.listGrants({}).map((g) => bucketOf(g.id)));
+        // AB#PAM-10, round 4 (criterion 2): the Contacts By Grant page is its own grid, so it reads no Grants dashboard counts.
+        const contactsOnly = url.pathname === CONTACTS_BY_GRANT_PATH;
+        const obligationCounts = contactsOnly ? undefined : countObligationBuckets(store.listGrants({}).map((g) => bucketOf(g.id)));
         const grantRows = store
           .listGrants(filters)
           .filter((g) => matchesGrantKeyword(g, keyword) && (obligation === undefined || bucketOf(g.id) === obligation));
         // AB#ST-013, FR-GRID-03: the grants grid pages 20 rows at a time by default.
         const paging = gridPaging(url.searchParams, url.pathname, grantRows.length, defaultPageSize('other'));
+        // AB#PAM-10, round 4 (performance): the role cells of the rows shown read their grants' assignments only.
+        const assignmentsOfShown = assignmentsOfGrants(store, grantRows.slice(paging.win.start, paging.win.end).map((g) => g.id));
         const page = renderToStaticMarkup(
           createElement(ContactsByGrant, {
             grants: grantRows,
@@ -2610,16 +2643,20 @@ export function createServer(
             // AB#ST-019, FR-FLT-01: the Save Filters As… dialog (?saveFilter=1, or reopened after a refused save) and its notice.
             saveOpen: url.searchParams.get('saveFilter') === '1' || filterNotice !== undefined,
             filterNotice,
-            // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
-            assignmentsByGrant: store.listAssignmentsByGrant(),
+            // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells (the rows shown).
+            assignmentsByGrant: assignmentsOfShown,
             // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles count every not-closed grant (not the grid filters).
-            metricTiles: grantMetricTiles(store.listGrants({}).map((g) => g.id), store.listActiveGrantAlerts()),
+            // Not drawn on the Contacts By Grant page, so not read there.
+            metricTiles: contactsOnly ? undefined : grantMetricTiles(store.listGrants({}).map((g) => g.id), store.listActiveGrantAlerts()),
             // AB#ST-010, AC1: the Alerts column of each grant.
             alertsByGrant: grantAlertsByGrant(store),
             renderers: GRANT_VIEW_RENDERERS,
+            // AB#PAM-10, criteria 1-2 / criterion 7: the Contacts view (tabs, Add Recipient Contact) and the panel's keyword search.
+            contactsView: url.pathname === CONTACTS_BY_GRANT_PATH,
+            assignmentKeyword: (url.searchParams.get('aq') ?? '').slice(0, 100),
           })
         );
-        return send(200, htmlPage('Contacts By Grant', page, '/grants'));
+        return send(200, htmlPage('Contacts By Grant', page, url.pathname));
       }
 
       // AB#ST-015, AC2-AC4 (FR-GRID-05): saves the user's grid columns (PAM_USER_GRID_PREFERENCE) for the grid of the page
@@ -3205,37 +3242,84 @@ export function createServer(
       // ST-004: read-only By Contact view with statistics.
       if (req.method === 'GET' && url.pathname === '/contacts-by-contact') {
         const { filters, scope } = contactFiltersFrom(url.searchParams);
-        const result = store.listContacts(filters, scope);
+        const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
+        const all = store.listContacts(filters, scope);
+        // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search narrows the rows; the stats keep every contact.
+        const result = keyword.trim() === '' ? all : { ...all, rows: all.rows.filter((c) => contactMatchesKeyword(c, keyword)) };
         // AB#ST-013, FR-GRID-03: the contacts grid pages 20 rows at a time by default.
         const paging = gridPaging(url.searchParams, url.pathname, result.rows.length, defaultPageSize('other'));
         const page = renderToStaticMarkup(
-          createElement(ContactsByContact, { result, filters, scope, paging })
+          createElement(ContactsByContact, { result, filters, scope, paging, keyword })
         );
         return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
       }
 
       // AB#FIX-05, criterion 3 (FR-CON-02): Contacts By Recipient (read-only). The recipients with their active grants and contacts by
       // role; ?recipient_open= opens the Assignments panel of that recipient, grouped by FAIN (not the plain Recipients list).
+      // AB#PAM-10, criterion 7 (FR-EXP-01): the Assignments panel of the open recipient exported to .xlsx, with the panel's keyword
+      // search (aq). Only that recipient's assignments are read.
+      if (req.method === 'GET' && url.pathname === CONTACTS_BY_RECIPIENT_EXPORT_PATH) {
+        const user = currentUser(req);
+        if (!user) return send(401, 'Sign in required.');
+        const openKey = (url.searchParams.get('recipient_open') ?? '').slice(0, 200);
+        const open = recipientOfSelection(store, openKey);
+        if (!open) return send(404, 'Not found');
+        const needle = (url.searchParams.get('aq') ?? '').slice(0, 100).trim().toLowerCase();
+        const groups = recipientPanelGroups(store, open);
+        const matchingRows = groups.flatMap((grp) =>
+          grp.assignments.filter((a) => needle === '' || matchesAssignmentKeyword(a, needle)).map((a) => ({ fain: grp.fain, a }))
+        );
+        // AB#ST-025, criterion 4 (pam.export.maxRows): a larger result is not exported.
+        const maxRows = readExportMaxRows();
+        if (matchingRows.length > maxRows) return send(422, exportTooLargePage(maxRows, `${CONTACTS_BY_RECIPIENT_PATH}?recipient_open=${encodeURIComponent(recipientSelectionKey(open))}`));
+        // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
+        recordUserActivity(store.path, 'export', `Contacts By Recipient assignments: ${matchingRows.length} rows (Excel)`, user.email);
+        const table: XlsxCell[][] = [
+          ['FAIN', 'Name', 'Phone', 'Email', 'Role', 'Start Date', 'End Date'],
+          ...matchingRows.map(({ fain, a }): XlsxCell[] => [
+            textOrDash(fain),
+            textOrDash(a.name),
+            textOrDash(a.phone),
+            textOrDash(a.email),
+            textOrDash(assignmentRoleLabel(a.role)),
+            dateOrText(a.startDate),
+            dateOrText(a.endDate),
+          ]),
+        ];
+        sendWorkbook(res, 'Assignments', table);
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === CONTACTS_BY_RECIPIENT_PATH) {
         const filters = recipientFiltersFrom(url.searchParams);
-        const recipients = store.listRecipients(filters);
+        // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search narrows the recipients (name, FAIN and contact names).
+        const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
+        // AB#PAM-10, criterion 11: a nameless recipient's label needs its UEI, read from one of its grants (the grant record holds it).
+        const recipients = withRecipientUei(
+          store,
+          store.listRecipients(filters).filter((r) => recipientMatchesKeyword(r, keyword))
+        );
         // AB#ST-013, FR-GRID-03: the recipients grid pages 20 rows at a time by default.
         const paging = gridPaging(url.searchParams, url.pathname, recipients.length, defaultPageSize('other'));
-        // The open recipient is read by its exact name; a name that is not on record opens no panel.
-        const openName = (url.searchParams.get('recipient_open') ?? '').slice(0, 200);
-        const open = openName === '' ? undefined : store.listRecipients({ recipient: openName }).find((r) => r.name === openName);
+        // AB#PAM-10, round 4 (criteria 5, 11): the open recipient is read by its row key (name, or UEI when nameless); a key that is
+        // not on record opens no panel.
+        const open = recipientOfSelection(store, (url.searchParams.get('recipient_open') ?? '').slice(0, 200));
+        const shownRecipients = recipients.slice(paging.win.start, paging.win.end);
         const page = renderToStaticMarkup(
           createElement(ContactsByRecipient, {
             recipients,
             filters,
             options: recipientFilterOptions(store),
             expanded: url.searchParams.getAll('expand'),
-            selected: open?.name,
-            assignmentsByFain: open ? store.listRecipientAssignments(open.name) : [],
-            // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
-            assignmentsByGrant: store.listAssignmentsByGrant(),
+            selected: open ? recipientSelectionKey(open) : undefined,
+            assignmentsByFain: open ? recipientPanelGroups(store, open) : [],
+            // AB#ST-030, criterion 1 / AB#PAM-10, round 4 (performance): the email and phone of the staff names of the rows shown only.
+            assignmentsByGrant: assignmentsOfGrants(store, shownRecipients.flatMap((r) => r.grants.map((g) => g.id))),
             paging,
             path: CONTACTS_BY_RECIPIENT_PATH,
+            keyword,
+            // AB#PAM-10, criterion 7: the Assignments panel's keyword search (aq) is applied to the open recipient's assignments.
+            assignmentKeyword: (url.searchParams.get('aq') ?? '').slice(0, 100),
           })
         );
         return send(200, contactsShell('Contacts', page));
@@ -3844,6 +3928,9 @@ export function createServer(
           q: s('q').slice(0, 100),
           existing: body.get('existing') === '1',
           name: s('name'),
+          // AB#PAM-10, criterion 8: the first and last name come in their own fields (step 2).
+          firstName: s('firstName'),
+          lastName: s('lastName'),
           organization: s('organization'),
           jobTitle: s('jobTitle'),
           department: s('department'),
@@ -3889,7 +3976,17 @@ export function createServer(
           return wrap({ step: 1, state, results: store.searchContacts(state.q), searched: true });
         }
         if (step === '2') {
-          const errors = validateRecipientContact(input());
+          // AB#PAM-10, criterion 8: the contact name is the first and last name joined; each missing part is an error on its field.
+          const firstName = (state.firstName ?? '').trim();
+          const lastName = (state.lastName ?? '').trim();
+          state.name = [firstName, lastName].filter((p) => p !== '').join(' ');
+          const errors: Record<string, string> = { ...validateRecipientContact(input()) };
+          if (errors.name !== undefined) {
+            errors.lastName = errors.lastName ?? errors.name;
+            delete errors.name;
+          }
+          if (firstName === '') errors.firstName = 'Enter a first name.';
+          if (lastName === '') errors.lastName = 'Enter a last name.';
           if (!errors.organization && store.resolveRecipient(state.organization) === undefined) {
             errors.organization = 'Enter a recipient name or UEI that exists.';
           }
@@ -4319,10 +4416,13 @@ export function createServer(
         const exporter = currentUser(req);
         if (exporter) recordUserActivity(store.path, 'export', `Assignments panel: grant ${grant.id} (Excel)`, exporter.email);
         // AB#ST-025, criteria 1-2: the Assignments panel's columns; the start and end dates are written as dates.
+        // AB#PAM-10, criterion 7 (round 4, correctness): the panel's search (aq) narrows the export to the rows the panel shows.
+        const aqNeedle = (url.searchParams.get('aq') ?? '').slice(0, 100).trim().toLowerCase();
         const table: XlsxCell[][] = [
           ['Role', 'Name', 'Phone', 'Email', 'Start Date', 'End Date'],
           ...store
             .listAssignments(grant.id)
+            .filter((a) => aqNeedle === '' || matchesAssignmentKeyword(a, aqNeedle))
             .map((a) => [a.role, a.name, a.phone, a.email, dateOrText(a.startDate), dateOrText(a.endDate)]),
         ];
         sendWorkbook(res, 'Assignments', table);

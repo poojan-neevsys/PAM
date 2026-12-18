@@ -6,7 +6,7 @@ const readSource = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
 test('Contacts view tabs link to all three views', async () => {
   const source = await readSource('../src/ContactsByGrant.tsx');
-  assert.match(source, /label: 'By Grant', href: '\/grants'/);
+  assert.match(source, /label: 'By Grant', href: '\/contacts-by-grant'/);
   assert.match(source, /label: 'By Recipient', href: '\/contacts-by-recipient'/);
   assert.match(source, /label: 'By Contact', href: '\/contacts-by-contact'/);
 });

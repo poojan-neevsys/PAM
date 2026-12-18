@@ -142,6 +142,11 @@ export interface ContactsByGrantProps {
   notesPaging?: GridPaging;
   // The render functions of the parts drawn by other modules.
   renderers?: GrantViewRenderers;
+  // AB#PAM-10, criteria 1-2 / criterion 8: the Contacts By Grant page (its own route, with the Contacts tabs and the
+  // Add Recipient Contact action). The Grants page (/grants) is not a Contacts page.
+  contactsView?: boolean;
+  // AB#PAM-10, criterion 7: the keyword of the Assignments panel search (aq).
+  assignmentKeyword?: string;
 }
 
 // AB#ST-016: the Grant Detail page is two columns (the content, then the right rail); the rail wraps below on narrow screens.
@@ -149,6 +154,24 @@ const RAIL_LAYOUT_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '1rem', alig
 const RAIL_MAIN_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
 // AB#ST-022, AC1 (10-13 spec): the item count of a side panel sits at the bottom right.
 export const ITEM_COUNT_STYLE = { textAlign: 'right' } as const;
+
+// AB#PAM-10, criterion 2 / criterion 7: the Contacts By Grant route (its own grid; the Grants page keeps /grants).
+export const CONTACTS_BY_GRANT_PATH = '/contacts-by-grant';
+
+// AB#PAM-10, criterion 7: the role names the Assignments panels show. A role with no name here keeps its stored code.
+const ASSIGNMENT_ROLE_LABELS: Record<string, string> = {
+  GMS: 'GMS Assignment',
+  GMO: 'GMO Assignment',
+  PO: 'PO Assignment',
+  PAO: 'PAO Assignment',
+  AO: 'AO',
+  'PI/PD': 'Grant PI/PD',
+};
+
+// AB#PAM-10, criterion 7: the panel text of a stored role ("" when no role is recorded; the caller shows an en dash).
+export function assignmentRoleLabel(role: string): string {
+  return parseRoles(role).map((r) => ASSIGNMENT_ROLE_LABELS[r] ?? r).join(', ');
+}
 
 // AB#ST-012, FR-GRID-02: each Grants filter is a multi-select (Status is the grant's status field).
 // AB#ST-018, AC2 (FR-UI-06, 07-grants.md): the Filters in the spec's order. Row 1: PORTFOLIO, REGION, GRANT PROGRAM,
@@ -357,25 +380,13 @@ export function GrantsGrid({
                   </td>
                 );
               }
-              // AB#ST-017, criterion 3: a long list of names gets a "show more" link (the row's panel lists every name).
-              const hasMore = (GRANT_ROLES as readonly string[]).includes(c.key) && roleNames(g, c.key).length > ROLE_CELL_NAME_LIMIT;
+              // AB#PAM-10, criterion 6: role cells are plain text (only FAIN is a link here); the row click opens the panel, which
+              // lists every name of the role. AB#ST-017, criterion 3: a long list shows its first names, the panel shows the rest.
               return (
                 <td key={c.key}>
-                  <a
-                    href={rowHref(g.id)}
-                    tabIndex={-1}
-                    style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
-                  >
-                    {(GRANT_ROLES as readonly string[]).includes(c.key)
-                      ? roleContactCellText(g, c.key, assignmentsByGrant.get(g.id) ?? [])
-                      : gridCellText(g, c.key, portfolios, alertsByGrant.get(g.id) ?? [])}
-                  </a>
-                  {hasMore && (
-                    <>
-                      {' '}
-                      <a href={rowHref(g.id)}>show more</a>
-                    </>
-                  )}
+                  {(GRANT_ROLES as readonly string[]).includes(c.key)
+                    ? roleContactCellText(g, c.key, assignmentsByGrant.get(g.id) ?? [])
+                    : gridCellText(g, c.key, portfolios, alertsByGrant.get(g.id) ?? [])}
                 </td>
               );
             })}
@@ -645,6 +656,8 @@ export function AssignmentsPanel({
   selectedUpdatedAt,
   closeHref,
   showActions = true,
+  panelHref,
+  keyword = '',
 }: {
   selected: GrantRow;
   assignments: Assignment[];
@@ -652,7 +665,19 @@ export function AssignmentsPanel({
   closeHref: string;
   // AB#ST-012: Grant Detail shows these actions in its header instead, so the panel leaves them out there.
   showActions?: boolean;
+  // AB#PAM-10, criterion 7: the grid's URL with this grant selected (the panel's search form and Refresh keep it).
+  panelHref?: string;
+  // AB#PAM-10, criterion 7: the panel's own keyword search (name, role, phone or email).
+  keyword?: string;
 }) {
+  const needle = keyword.trim().toLowerCase();
+  const shownAssignments = needle === ''
+    ? assignments
+    : assignments.filter((a) =>
+        [a.name, assignmentRoleLabel(a.role), a.phone, a.email].some((v) => (v ?? '').toLowerCase().includes(needle)));
+  // The search form keeps the grid's own parameters (filters, grant, page) as hidden fields.
+  const panelPath = (panelHref ?? '').split('?')[0];
+  const panelParams = Array.from(new URLSearchParams((panelHref ?? '').split('?')[1] ?? '').entries());
   return (
     <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
       <CloseIconLink href={closeHref} />
@@ -661,13 +686,24 @@ export function AssignmentsPanel({
       {/* AB#ST-007, criterion 2: the Last Updated date of the grant record (yyyy-mm-dd). */}
       <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
       {showActions && <GrantActionLinks grant={selected} />}
+      {/* AB#PAM-10, criterion 7: the export holds the rows the panel shows for its search (aq), not every assignment. */}
       <a
-        href={`/grants/${selected.id}/export`}
+        href={`/grants/${selected.id}/export${keyword.trim() === '' ? '' : `?${new URLSearchParams({ aq: keyword }).toString()}`}`}
         aria-label="Export assignments"
         title="Export"
       >
         <span aria-hidden="true">&#x2B07;</span> Export
       </a>
+      {/* AB#PAM-10, criterion 7: the panel's keyword search and Refresh (the grid's own URL with this grant selected). */}
+      {panelHref !== undefined && (
+        <form method="get" action={panelPath} aria-label="Search assignments">
+          {panelParams.map(([k, v], i) => (
+            <input key={`${i}-${k}`} type="hidden" name={k} value={v} />
+          ))}
+          <FilterSearchBox id="assignments-q" name="aq" value={keyword} />
+          <FilterIconButtons idPrefix="assignments" refreshHref={panelHref} />
+        </form>
+      )}
       {/* AB#ST-022, AC1 (10-13 spec, From BY GRANT): the columns are Name, Phone, Email, Role. */}
       <table>
         <thead>
@@ -676,23 +712,29 @@ export function AssignmentsPanel({
             <th scope="col">Phone</th>
             <th scope="col">Email</th>
             <th scope="col">Role</th>
+            {/* AB#PAM-10, criterion 7: the start and end dates of each assignment. */}
+            <th scope="col">Start Date</th>
+            <th scope="col">End Date</th>
           </tr>
         </thead>
         <tbody>
-          {assignments.map((a, i) => (
+          {shownAssignments.map((a, i) => (
             <tr key={i}>
-              <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+              {/* AB#PAM-10, criterion 6: the panel's names and emails are plain text (only FAIN and recipient name are links). */}
+              <td>{a.name.trim() === '' ? EMPTY_VALUE : a.name}</td>
               <td>{orEmptyDash(a.phone)}</td>
-              <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
-              <td>{orEmptyDash(a.role)}</td>
+              <td>{orEmptyDash(a.email)}</td>
+              <td>{orEmptyDash(assignmentRoleLabel(a.role))}</td>
+              <td>{formatStoredDate(a.startDate) || EMPTY_VALUE}</td>
+              <td>{formatStoredDate(a.endDate) || EMPTY_VALUE}</td>
             </tr>
           ))}
         </tbody>
       </table>
       {/* MSG-07 / ST-009, criterion 1: an assignments grid with no rows shows "No items available". */}
-      {assignments.length === 0 && <NoItemsMessage />}
+      {shownAssignments.length === 0 && <NoItemsMessage />}
       {/* 10-13 spec: the item count sits bottom right. */}
-      {assignments.length > 0 && <p style={ITEM_COUNT_STYLE}><strong>{assignments.length}</strong> items</p>}
+      {shownAssignments.length > 0 && <p style={ITEM_COUNT_STYLE}><strong>{shownAssignments.length}</strong> items</p>}
     </aside>
   );
 }
@@ -701,7 +743,7 @@ export function AssignmentsPanel({
 // links on every Contacts page. The tab of the current page is marked with aria-current.
 export function ContactsViewTabs({ current }: { current: 'grant' | 'recipient' | 'contact' }) {
   const tabs: { key: 'grant' | 'recipient' | 'contact'; label: string; href: string }[] = [
-    { key: 'grant', label: 'By Grant', href: '/grants' },
+    { key: 'grant', label: 'By Grant', href: '/contacts-by-grant' },
     { key: 'recipient', label: 'By Recipient', href: '/contacts-by-recipient' },
     { key: 'contact', label: 'By Contact', href: '/contacts-by-contact' },
   ];
@@ -1171,10 +1213,14 @@ export function ContactsByGrant({
   notesTotal,
   notesPaging,
   renderers = {},
+  contactsView = false,
+  assignmentKeyword = '',
 }: ContactsByGrantProps) {
   const pagingBase = pageParams(paging);
+  // The grid's own page: /contacts-by-grant for the Contacts view, /grants for the Grants page.
+  const gridPath = contactsView ? CONTACTS_BY_GRANT_PATH : '/grants';
   // Grant Detail keeps its grant in the path; the By Grant view keeps the selected grant in the grant parameter.
-  const basePath = detail && selected ? `/grants/${selected.id}` : '/grants';
+  const basePath = detail && selected ? `/grants/${selected.id}` : gridPath;
   const gridGrantId = detail ? undefined : selected?.id;
   const tabBase: Record<string, string> = detail ? { tab } : {};
   // AB#ST-009, criterion 4: the obligation bucket of the grid is kept by every link and form of the By Grant view.
@@ -1183,7 +1229,7 @@ export function ContactsByGrant({
     ? { tab }
     : { ...obligationBase, ...(selected ? { grant: String(selected.id) } : {}) };
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
-  const rowHref = (id: number): string => (detail ? grantDetailHref(id) : `/grants${queryFor(filters, id, { ...pagingBase, ...obligationBase }, keyword)}`);
+  const rowHref = (id: number): string => (detail ? grantDetailHref(id) : `${gridPath}${queryFor(filters, id, { ...pagingBase, ...obligationBase }, keyword)}`);
   const saveBack = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase }, keyword)}`;
   const saveAsHref = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase, saveFilter: '1' }, keyword)}`;
   const paymentAlertsNode = detail && selected && paymentRequestAlerts.length > 0 && renderers.paymentAlerts
@@ -1201,28 +1247,37 @@ export function ContactsByGrant({
             <GrantActionLinks grant={selected} />
           </div>
         </div>
+      ) : contactsView ? (
+        // AB#PAM-10, criterion 8: the page title on the left, the action buttons at the top right.
+        <div style={DETAIL_HEADER_STYLE}>
+          <h1 style={{ margin: 0 }}>Contacts</h1>
+          <div style={DETAIL_ACTIONS_STYLE}>
+            {isContactEditEnabled() && <a href="/recipient-contacts/new">Add Recipient Contact</a>}
+          </div>
+        </div>
       ) : (
         <h1>Grants</h1>
       )}
       {/* AB#ST-021, criterion 1 (FR-UI-08): on the Contacts By Grant page the BY GRANT, BY RECIPIENT and BY CONTACT tabs replace
-          the sidebar links. Grant Detail (detail) has no tabs. */}
-      {!detail && (
+          the sidebar links. The Grants page and Grant Detail (detail) have no tabs. */}
+      {!detail && contactsView && (
         <ContactsViewTabs current="grant" />
       )}
       {/* AB#ST-017, criterion 1 (FR-UI-06): order of the Grants page is the five metric tiles, the Grant Obligation Period Breakdown
           card, then the All Grants card. */}
-      {!detail && metricTiles !== undefined && renderers.metricTiles ? (
+      {/* AB#PAM-10, round 4 (criterion 2): the Contacts By Grant grid is its own page, so the Grants dashboard sections stay off it. */}
+      {!detail && !contactsView && metricTiles !== undefined && renderers.metricTiles ? (
         <>
           <p>The metrics below are based on active grants. Hover over the data visualizations to view tooltips containing labels and their associated values.</p>
           {renderers.metricTiles(metricTiles)}
         </>
       ) : null}
       {/* AB#ST-009, criteria 1-4 (FR-GRT-02): the stacked bar of active grants by obligation period; a segment filters the grid. */}
-      {!detail && obligationCounts !== undefined && renderers.obligationChart
+      {!detail && !contactsView && obligationCounts !== undefined && renderers.obligationChart
         ? renderers.obligationChart({
             counts: obligationCounts,
             selected: obligation,
-            hrefFor: (key) => `/grants${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`,
+            hrefFor: (key) => `${gridPath}${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`,
           })
         : null}
       {/* AB#ST-017, criterion 1 (FR-UI-06): the All Grants card follows the obligation period card. */}
@@ -1269,7 +1324,8 @@ export function ContactsByGrant({
           </>
         );
         // AB#ST-017, criterion 1: on the Grants page the list is the "All Grants" card (not on Grant Detail).
-        const allGrantsCard = (body: ReactNode) => detail ? body : (
+        // AB#PAM-10, criterion 2: the Contacts By Grant page draws the grid without the "All Grants" card.
+        const allGrantsCard = (body: ReactNode) => detail || contactsView ? body : (
           <section aria-labelledby="all-grants-title" id="all-grants">
             <h2 id="all-grants-title">All Grants</h2>
             {body}
@@ -1285,7 +1341,9 @@ export function ContactsByGrant({
               selected={selected}
               assignments={assignments}
               selectedUpdatedAt={selectedUpdatedAt}
-              closeHref={`/grants${queryFor(filters, undefined, { ...pagingBase, ...obligationBase }, keyword)}`}
+              closeHref={`${gridPath}${queryFor(filters, undefined, { ...pagingBase, ...obligationBase }, keyword)}`}
+              panelHref={`${gridPath}${queryFor(filters, selected.id, { ...pagingBase, ...obligationBase }, keyword)}`}
+              keyword={assignmentKeyword}
             />
           </div>
         );
