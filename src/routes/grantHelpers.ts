@@ -6,7 +6,8 @@ import { GrantMetricTiles } from '../GrantMetricTilesView';
 import { obligationBucket } from '../grantObligationPeriod';
 import type { ObligationKey } from '../grantObligationPeriod';
 import { GRANT_GRID_ID, gridColumnKeysFor, pickerChecked } from '../gridColumns';
-import { ContactStore, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS } from '../contactStore';
+import { ContactStore, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, filterValues } from '../contactStore';
+import { PAYMENT_REQUEST_ALERT_AREA, REFERENCE_LIST, readReferenceLists, readReferencePairs } from '../configTables';
 import type { Assignment, GrantFilters, GrantRow, GroupRecordKind } from '../contactStore';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from '../GrantDetailRightRail';
 import type { GrantRailData } from '../GrantDetailRightRail';
@@ -21,7 +22,16 @@ import { defaultPageSize, gridPaging, parsePage, parsePageSize } from '../Pager'
 import { PaymentRequestAlertCards } from '../PaymentRequestDetail';
 import type { PaymentRequestAlertCardItem } from '../PaymentRequestDetail';
 import { currentUser } from './access';
-import { distinctSorted, multiParam } from './context';
+import { multiParam } from './context';
+
+// AB#PAM-11, criterion 7 (AC7): a date-range bound as yyyy-mm-dd, or '' when the parameter is missing or not a real calendar date
+// (the shape alone is not enough: 2026-02-30 is refused).
+export function isoDateParam(v: string | null): string {
+  const s = (v ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s ? s : '';
+}
 
 // AB#ST-012, criteria 1-4: the Filters of the Grants pages. Values inside one filter combine with OR, different filters
 // with AND (applied in the store). Grants Status starts with the page defaults until a status parameter is sent (the
@@ -43,11 +53,13 @@ export function grantFiltersFrom(p: URLSearchParams): { filters: GrantFilters; k
       region: multiParam(p, 'region'),
       grantProgram: multiParam(p, 'grantProgram'),
       programOffice: multiParam(p, 'programOffice'),
-      // AB#ST-010, AC5 (FR-GRT-03): Recipient, GMM/MGM, Project End Date and Alert filters.
+      // AB#ST-010, AC5 (FR-GRT-03): Recipient, GMM/MGM and Alert filters.
       recipient: multiParam(p, 'recipient'),
       gsModule: multiParam(p, 'gsModule'),
-      projectEnd: multiParam(p, 'projectEnd'),
       alert: multiParam(p, 'alert'),
+      // AB#PAM-11, criterion 7 (AC7): Project End Date is a date range (yyyy-mm-dd; a value that is not a date is left out).
+      projectEndFrom: isoDateParam(p.get('projectEndFrom')),
+      projectEndTo: isoDateParam(p.get('projectEndTo')),
       status,
       gms: multiParam(p, 'gms'),
       gmo: multiParam(p, 'gmo'),
@@ -70,28 +82,164 @@ export function grantAlertsByGrant(store: ContactStore): Map<number, string[]> {
   return byGrant;
 }
 
-// AB#ST-012, FR-GRID-02: the choices of each Grants filter, from the not-closed grants.
-export function grantFilterOptions(store: ContactStore): Record<string, string[]> {
-  const grants = store.listGrants();
-  const values = (pick: (g: GrantRow) => string[]) => distinctSorted(grants.flatMap(pick));
-  // AB#ST-010, AC5: the Alert choices are the active alert types of the listed grants.
-  const listed = new Set(grants.map((g) => g.id));
+// AB#PAM-11, criterion 3 (N-02, FR-FLT-04): the choices of Program Office and Grant Program left by the picked Region and Program
+// Office. A picked Region limits Program Office and Grant Program to the values linked to that region (by the grants, see
+// store.listGrantFilterLinks); a picked Program Office limits Grant Program to the programs linked to it (by the grant-program-office
+// reference pairs, and by the grants). Nothing picked offers every reference value. A value with no link at all is never narrowed
+// out, so a program an admin added (no office recorded) stays in every grant program filter (AB#PAM-11, criterion 5, AC5).
+export function linkedGrantOptions(
+  lists: { programOffice: string[]; grantProgram: string[] },
+  links: { region: string; programOffice: string; grantProgram: string }[],
+  picked: { region: string[]; programOffice: string[] },
+  programOfficePairs: { key: string; value: string }[] = []
+): { programOffice: string[]; grantProgram: string[] } {
+  const addTo = (m: Map<string, Set<string>>, key: string, value: string) => {
+    if (key === '') return;
+    const set = m.get(key) ?? new Set<string>();
+    set.add(value);
+    m.set(key, set);
+  };
+  const officeRegions = new Map<string, Set<string>>();
+  const programRegions = new Map<string, Set<string>>();
+  const programOffices = new Map<string, Set<string>>();
+  for (const l of links) {
+    addTo(officeRegions, l.programOffice, l.region);
+    addTo(programRegions, l.grantProgram, l.region);
+    addTo(programOffices, l.grantProgram, l.programOffice);
+  }
+  for (const p of programOfficePairs) addTo(programOffices, p.key.trim(), p.value.trim());
+  // True when the value is kept: nothing is picked, or one of its links is picked. A value with no link at all is kept only
+  // when the caller says so (a grant program with no link is one an admin added, AB#PAM-11 criterion 5).
+  const fits = (known: Map<string, Set<string>>, name: string, wanted: string[]): boolean => {
+    if (wanted.length === 0) return true;
+    const linkedTo = known.get(name);
+    return linkedTo !== undefined && [...linkedTo].some((v) => wanted.includes(v));
+  };
+  const unlinkedProgram = (p: string) => !programRegions.has(p) && !programOffices.has(p);
   return {
-    portfolio: distinctSorted(store.listGrantPortfolios()),
-    region: values((g) => [g.region]),
-    grantProgram: values((g) => [g.grantProgram]),
-    programOffice: values((g) => [g.programOffice]),
-    recipient: values((g) => [g.recipient]),
-    gsModule: values((g) => [g.gsModule]),
-    projectEnd: values((g) => [g.projectPeriodEnd ?? '']),
-    alert: distinctSorted(store.listActiveGrantAlerts().filter((a) => listed.has(a.grantId)).map((a) => a.alert)),
-    status: [...GRANT_STATUS_OPTIONS],
-    gms: values((g) => g.people.GMS),
-    gmo: values((g) => g.people.GMO),
-    po: values((g) => g.people.PO),
-    pao: values((g) => g.people.PAO),
-    ao: values((g) => g.people.AO),
-    pipd: values((g) => g.people['PI/PD']),
+    programOffice: lists.programOffice.filter((o) => fits(officeRegions, o, picked.region)),
+    grantProgram: lists.grantProgram.filter(
+      (p) =>
+        unlinkedProgram(p) ||
+        (fits(programRegions, p, picked.region) && fits(programOffices, p, picked.programOffice))
+    ),
+  };
+}
+
+// AB#PAM-11, criteria 1-2, 4 (N-02, AC1, AC2, AC4): the choices of each Grants filter. Portfolio, Region, Grant Program, Program
+// Office, GMM/MGM and Alert come from the reference lists (pam_config_item), so they show even when the grid is empty; the Alert
+// list is every alert type (AC4). Program Office and Grant Program are narrowed by the picked Region and Program Office (AC3).
+export function grantFilterOptions(store: ContactStore, filters: GrantFilters = {}): Record<string, string[]> {
+  return grantFilterChoices(store, filters).options;
+}
+
+// AB#PAM-11, criterion 6 (AC6, FR-FLT-04): the grantor staff of each people role, as the filter's values (the name) and labels
+// ("Name (email)"). Read in SQL (store.listGrantPeople), so the list does not depend on the grid rows.
+export const PEOPLE_FILTER_ROLES: Record<string, string> = { gms: 'GMS', gmo: 'GMO', po: 'PO', pao: 'PAO', ao: 'AO', pipd: 'PI/PD' };
+
+export function peopleChoices(store: ContactStore): { options: Record<string, string[]>; labels: Record<string, Record<string, string>> } {
+  const options: Record<string, string[]> = {};
+  const labels: Record<string, Record<string, string>> = {};
+  for (const [filter, role] of Object.entries(PEOPLE_FILTER_ROLES)) {
+    // One entry per name and email (same-name staff stay apart). The value is the "Name (email)" label; the grant and queue
+    // filters match the name in it (peopleFilterName). A person with no email is listed by name.
+    const seen = new Map<string, string>();
+    for (const p of store.listGrantPeople(role)) {
+      const label = p.email !== '' ? `${p.name} (${p.email})` : p.name;
+      seen.set(label, label);
+    }
+    options[filter] = [...seen.keys()];
+    labels[filter] = Object.fromEntries(seen);
+  }
+  return { options, labels };
+}
+
+// The choices and labels of the Grants filter form (see grantFilterOptions and peopleChoices).
+export function grantFilterChoices(
+  store: ContactStore,
+  filters: GrantFilters = {}
+): { options: Record<string, string[]>; labels: Record<string, Record<string, string>> } {
+  const lists = readReferenceLists(store.path, [
+    REFERENCE_LIST.region, REFERENCE_LIST.programOffice, REFERENCE_LIST.grantProgram, REFERENCE_LIST.portfolio,
+    REFERENCE_LIST.gsModule, REFERENCE_LIST.alertType, REFERENCE_LIST.grantStatus,
+  ]);
+  const linked = linkedGrantOptions(
+    { programOffice: lists[REFERENCE_LIST.programOffice], grantProgram: lists[REFERENCE_LIST.grantProgram] },
+    store.listGrantFilterLinks(),
+    { region: filterValues(filters.region), programOffice: filterValues(filters.programOffice) },
+    readReferencePairs(store.path, REFERENCE_LIST.grantProgramOffice)
+  );
+  const people = peopleChoices(store);
+  return {
+    options: {
+      portfolio: lists[REFERENCE_LIST.portfolio],
+      region: lists[REFERENCE_LIST.region],
+      grantProgram: linked.grantProgram,
+      programOffice: linked.programOffice,
+      recipient: store.listGrantRecipients(),
+      gsModule: lists[REFERENCE_LIST.gsModule],
+      alert: lists[REFERENCE_LIST.alertType],
+      // AB#PAM-11, criterion 2 (AC2): the Grants Status choices from the reference list (grant-status).
+      status: lists[REFERENCE_LIST.grantStatus],
+      ...people.options,
+    },
+    // AB#PAM-11, criterion 7 (AC7): the stored status value "Reopened" is shown as "Re-opened" (the value sent is unchanged).
+    labels: { ...people.labels, status: { Reopened: 'Re-opened' } },
+  };
+}
+
+// AB#PAM-11, criteria 2-4 (N-02, AC2-AC4): the choices of the Payment Requests Queue filters that come from the reference lists.
+// The Alert choices are the payment request alerts only (alert area "Payment Request"); Region and Program Office narrow the
+// Program Office and Grant Program choices as on the Grants pages.
+// AB#PAM-11, criteria 2, 4 (AC2, AC4): the choices of the report and grid filters that come from the reference lists (one read).
+// Every alert type is listed (not one report's own alerts), so Grants and the reports share the same Alert choices.
+export function reportFilterLists(store: ContactStore): Record<'region' | 'grantProgram' | 'programOffice' | 'portfolio' | 'gsModule' | 'alert', string[]> {
+  const lists = readReferenceLists(store.path, [
+    REFERENCE_LIST.region, REFERENCE_LIST.grantProgram, REFERENCE_LIST.programOffice, REFERENCE_LIST.portfolio,
+    REFERENCE_LIST.gsModule, REFERENCE_LIST.alertType,
+  ]);
+  return {
+    region: lists[REFERENCE_LIST.region],
+    grantProgram: lists[REFERENCE_LIST.grantProgram],
+    programOffice: lists[REFERENCE_LIST.programOffice],
+    portfolio: lists[REFERENCE_LIST.portfolio],
+    gsModule: lists[REFERENCE_LIST.gsModule],
+    alert: lists[REFERENCE_LIST.alertType],
+  };
+}
+
+export function queueFilterOptions(
+  store: ContactStore,
+  picked: { region: string[]; programOffice: string[] }
+): {
+  portfolio: string[]; region: string[]; grantProgram: string[]; programOffice: string[]; gsModule: string[]; alert: string[];
+  // AB#PAM-11, criterion 6 (AC6): the GMS and GMO choices (names) and their "Name (email)" labels.
+  gms: string[]; gmo: string[]; peopleLabels: Record<string, Record<string, string>>;
+} {
+  const people = peopleChoices(store);
+  const lists = readReferenceLists(store.path, [
+    REFERENCE_LIST.portfolio, REFERENCE_LIST.region, REFERENCE_LIST.programOffice, REFERENCE_LIST.grantProgram,
+    REFERENCE_LIST.gsModule, REFERENCE_LIST.alertType,
+  ]);
+  const paymentAlerts = new Set(
+    readReferencePairs(store.path, REFERENCE_LIST.alertTypeArea).filter((a) => a.value === PAYMENT_REQUEST_ALERT_AREA).map((a) => a.key)
+  );
+  const linked = linkedGrantOptions(
+    { programOffice: lists[REFERENCE_LIST.programOffice], grantProgram: lists[REFERENCE_LIST.grantProgram] },
+    store.listGrantFilterLinks(),
+    picked,
+    readReferencePairs(store.path, REFERENCE_LIST.grantProgramOffice)
+  );
+  return {
+    portfolio: lists[REFERENCE_LIST.portfolio],
+    region: lists[REFERENCE_LIST.region],
+    grantProgram: linked.grantProgram,
+    programOffice: linked.programOffice,
+    gsModule: lists[REFERENCE_LIST.gsModule],
+    alert: lists[REFERENCE_LIST.alertType].filter((a) => paymentAlerts.has(a)),
+    gms: people.options.gms,
+    gmo: people.options.gmo,
+    peopleLabels: people.labels,
   };
 }
 

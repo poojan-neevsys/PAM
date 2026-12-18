@@ -280,6 +280,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // AB#ST-014 (FR-ADM-02): saving the Settings screen is for administrators.
   // AB#ST-027, criterion 1 (PERM-24): changing settings is allowed for ADMINISTRATORS only (ACTION_ADMIN_GROUPS).
   { method: 'POST', path: /^\/admin\/settings$/, groups: ACTION_ADMIN_GROUPS },
+  // AB#PAM-11, criterion 5 (N-02, FR-ADM): adding a grant program is for administrators (USER_ADMIN_GROUPS).
+  { method: 'POST', path: /^\/admin\/grant-programs$/, groups: USER_ADMIN_GROUPS },
   // AB#ST-015, criterion 2 (FR-ADM-03): turning an email template on or off is for administrators.
   { method: 'POST', path: /^\/admin\/email-templates$/, groups: USER_ADMIN_GROUPS },
   // AB#ST-016, criterion 2 (FR-ADM-04): re-running a nightly job from the Data load monitor is for administrators.
@@ -313,6 +315,8 @@ export function allowedGroups(method: string, pathname: string, search = ''): st
   if (isRead && pathname === '/admin/users') return USER_ADMIN_GROUPS;
   // AB#ST-014, criterion 1 (FR-ADM-02): Settings is for administrators (read-only page here; changes are in ACTION_POLICY).
   if (isRead && pathname === '/admin/settings') return USER_ADMIN_GROUPS;
+  // AB#PAM-11, criterion 5 (N-02, FR-ADM): the Grant Programs screen on Administration is for administrators (the add is in ACTION_POLICY).
+  if (isRead && pathname === '/admin/grant-programs') return USER_ADMIN_GROUPS;
   // AB#ST-015, criterion 1 (FR-ADM-03): Email templates is for administrators (read-only page here; the on/off change is in ACTION_POLICY).
   if (isRead && pathname === '/admin/email-templates') return USER_ADMIN_GROUPS;
   // AB#ST-016, criterion 1 (FR-ADM-04): the Data load monitor is for administrators (read-only page here; the re-run is in ACTION_POLICY).

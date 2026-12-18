@@ -172,6 +172,29 @@ export const QUEUE_DEFAULT_FILTERS: QueueFilters = {
 
 const ARCHIVE_FILTER_KEYS: (keyof QueueFilters)[] = ['decision', 'decisionBy', 'decisionOn'];
 
+// AB#PAM-11, criteria 2-4 (N-02): the choices of the filters that come from the reference lists (queueFilterOptions in
+// routes/grantHelpers.ts). A filter without its list here draws its choices from the rows on screen.
+export interface QueueFilterChoices {
+  portfolio: string[];
+  region: string[];
+  grantProgram: string[];
+  programOffice: string[];
+  gsModule: string[];
+  alert: string[];
+  // AB#PAM-11, criterion 6 (AC6): the grantor staff choices of GMS and GMO (names), with their "Name (email)" labels by filter.
+  gms?: string[];
+  gmo?: string[];
+  peopleLabels?: Record<string, Record<string, string>>;
+}
+
+// AB#PAM-11, criterion 6 (AC6): the name of a people filter value ("Name (email)" or a plain name). Kept in step with
+// peopleFilterName in stores/grantModel.ts (this module cannot import a .ts file when it is loaded by the test harness).
+export function personFilterName(value: string): string {
+  const v = value.trim();
+  const m = /^(.*\S)\s+\([^()\s]+@[^()\s]+\)$/.exec(v);
+  return m ? m[1] : v;
+}
+
 // AB#ST-012: the selected values of one filter, without blank entries. A single string is read as one value.
 function selectedValues(v: string[] | string | undefined): string[] {
   const list = Array.isArray(v) ? v : v === undefined ? [] : [v];
@@ -239,8 +262,9 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
   const programOffice = want('programOffice');
   const recipient = want('recipient');
   const gsModule = want('gsModule');
-  const gms = want('gms');
-  const gmo = want('gmo');
+  // AB#PAM-11, criterion 6 (AC6): a "Name (email)" value matches the grantor by name (see peopleFilterName in stores/grantModel.ts).
+  const gms = want('gms').map(personFilterName);
+  const gmo = want('gmo').map(personFilterName);
   const alert = want('alert');
   const decision = want('decision');
   const decisionBy = want('decisionBy');
@@ -425,12 +449,14 @@ const FILTER_ROW_STYLE: CSSProperties = { display: 'flex', flexWrap: 'wrap', ali
 const FILTER_ICON_GROUP_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none' };
 
 export function PaymentRequestsQueue({
-  rows, tab, filters, nowMs, page = 1, pageSize, sort, dir = 'asc', requestId,
+  rows, tab, filters, nowMs, page = 1, pageSize, sort, dir = 'asc', requestId, filterChoices,
 }: {
   rows: PaymentQueueRow[];
   tab: QueueTab;
   filters: QueueFilters;
   nowMs: number;
+  // AB#PAM-11, criteria 2-4 (N-02): the reference-list choices of the filters (shown even when the grid is empty).
+  filterChoices?: QueueFilterChoices;
   // AB#ST-013: the page shown and its size (default 10 on this grid).
   page?: number;
   pageSize?: number;
@@ -443,6 +469,16 @@ export function PaymentRequestsQueue({
   const { Pager, NoItemsMessage, defaultPageSize, pageWindow, formatCount } = pagerModule();
   // AB#ST-026, criterion 1: every filter of the queue is the shared multi-select.
   const { GridFilterSelect, FilterSearchBox, FilterIconButtons } = gridControlsModule();
+  // AB#PAM-11, criteria 2-4 (N-02): a reference-list filter lists its reference values and the values already picked; without
+  // reference values the rows on screen are the choices.
+  const choice = (key: 'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'gsModule' | 'alert', fromRows: string[]) =>
+    options(filterChoices ? [...(filterChoices[key] as string[]), ...filters[key]] : fromRows);
+  // AB#PAM-11, criterion 6 (AC6): GMS and GMO list the grantor staff as "Name (email)", one entry per person; the value sent is that label.
+  const personOptions = (key: 'gms' | 'gmo') => {
+    const labels = filterChoices?.peopleLabels?.[key] ?? {};
+    const names = filterChoices ? [...(filterChoices[key] ?? []), ...filters[key]] : rows.flatMap((r) => r[key].split(', '));
+    return options(names, (v) => labels[v] ?? v);
+  };
   const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
   const matching = sortQueueRows(queueRowsFor(rows, tab, filters, nowMs), sort, dir);
   const size = pageSize ?? defaultPageSize('paymentRequests');
@@ -479,16 +515,16 @@ export function PaymentRequestsQueue({
             at its end, the Export, Saved filters and Refresh icon buttons. */}
         <div className="pr-filter-row" style={FILTER_ROW_STYLE}>
           <FilterSearchBox id="pq-keyword" value={filters.keyword?.[0] ?? ''} />
-          <GridFilterSelect multiple id="pq-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={options(rows.map((r) => r.portfolio))} />
-          <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={options(rows.map((r) => r.region))} />
-          <GridFilterSelect multiple id="pq-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options(rows.map((r) => r.grantProgram))} />
-          <GridFilterSelect multiple id="pq-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={options(rows.map((r) => r.programOffice))} />
+          <GridFilterSelect multiple id="pq-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={choice('portfolio', rows.map((r) => r.portfolio))} />
+          <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={choice('region', rows.map((r) => r.region))} />
+          <GridFilterSelect multiple id="pq-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={choice('grantProgram', rows.map((r) => r.grantProgram))} />
+          <GridFilterSelect multiple id="pq-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={choice('programOffice', rows.map((r) => r.programOffice))} />
           {/* AB#ST-016, criterion 2 (docs/ui-reference/03-06-payment-requests-queue.md, Archive): the Archive tab's first row also holds
               RECIPIENT and GMM/MGM, before the icon buttons. */}
           {archive && (
             <>
               <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
-              <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options(rows.map((r) => r.gsModule))} />
+              <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={choice('gsModule', rows.map((r) => r.gsModule))} />
             </>
           )}
           {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the rows that match the tab, filters and sort.
@@ -507,12 +543,12 @@ export function PaymentRequestsQueue({
           {!archive && (
             <>
               <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
-              <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options(rows.map((r) => r.gsModule))} />
+              <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={choice('gsModule', rows.map((r) => r.gsModule))} />
             </>
           )}
-          <GridFilterSelect multiple id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={options(rows.flatMap((r) => r.gms.split(', ')))} />
-          <GridFilterSelect multiple id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={options(rows.flatMap((r) => r.gmo.split(', ')))} />
-          <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={options(rows.flatMap((r) => paymentRequestAlertList(r)))} />
+          <GridFilterSelect multiple search id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={personOptions('gms')} />
+          <GridFilterSelect multiple search id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={personOptions('gmo')} />
+          <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={choice('alert', rows.flatMap((r) => paymentRequestAlertList(r)))} />
           {archive && (
             <>
               <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={options(rows.map((r) => r.decision))} />

@@ -15,6 +15,8 @@ type GridFilterSelectProps = {
   name: string;
   label: string;
   options: GridFilterOption[];
+  // AB#PAM-11, criterion 6 (AC6): a search box above the list that narrows the options as the user types (people filters).
+  search?: boolean;
 } & (
   // Multi-select: a list of selected values, no "All" choice (nothing selected means the filter is not applied).
   | { multiple: true; selected: string[] }
@@ -50,9 +52,23 @@ const FILTER_CLEAR_SCRIPT = `(function(){if(window.pamFilterClear)return;window.
 // AB#ST-026, criterion 1: the one filter select of the pages. Single-valued filters (Home) show an "All" choice first;
 // multi-valued filters (the queue and the Recipients grid) list their values.
 // AB#ST-006, criteria 1-2: the select is drawn as a bordered filter box with its label, an "Any" placeholder and a clear icon.
+// AB#PAM-11, criterion 6 (AC6): narrows the options of a filter list with a search box (hides the options that do not contain the text).
+// Installed once per page, like FILTER_CLEAR_SCRIPT. The search box has no name, so it is not sent with the form.
+const FILTER_SEARCH_SCRIPT = `(function(){if(window.pamFilterSearch)return;window.pamFilterSearch=true;document.addEventListener('input',function(e){var t=e.target;var sid=t&&t.getAttribute?t.getAttribute('data-filter-search'):null;if(!sid)return;var s=document.getElementById(sid);if(!s)return;var q=(t.value||'').trim().toLowerCase();for(var i=0;i<s.options.length;i++){var o=s.options[i];o.hidden=q!==''&&o.text.toLowerCase().indexOf(q)<0;}});})();`;
+
 export function GridFilterSelect(props: GridFilterSelectProps) {
   const { id, name, label, options } = props;
   const empty = props.multiple ? props.selected.length === 0 : props.selected === '';
+  const searchBox = props.search ? (
+    <input
+      type="search"
+      id={`${id}-search`}
+      data-filter-search={id}
+      aria-label={`Search ${label}`}
+      placeholder={`Search ${label}`}
+      style={{ width: '100%', boxSizing: 'border-box', marginBottom: 2, fontSize: 11, fontFamily: 'inherit' }}
+    />
+  ) : null;
   const select = props.multiple ? (
     <select id={id} name={name} multiple defaultValue={props.selected}>
       {options.map((o) => (
@@ -74,6 +90,7 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
       <span className="pam-filter-value">
         {/* AB#ST-026, criterion 1: a multi-select is a visible listbox (its options stay readable), so the "Any" hint is only for single selects. */}
         {empty && !props.multiple && <span className="pam-filter-any" aria-hidden="true">Any</span>}
+        {searchBox}
         {select}
       </span>
       {!empty && (
@@ -83,6 +100,7 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
       )}
       <span className="pam-filter-caret" aria-hidden="true">&#x25BE;</span>
       <script dangerouslySetInnerHTML={{ __html: FILTER_CLEAR_SCRIPT }} />
+      {props.search && <script dangerouslySetInnerHTML={{ __html: FILTER_SEARCH_SCRIPT }} />}
     </div>
   );
 }

@@ -75,6 +75,8 @@ export interface ContactsByGrantProps {
   keyword?: string;
   // AB#ST-012, FR-GRID-02: the choices of each filter (by filter name), from all the grants.
   options?: Record<string, string[]>;
+  // AB#PAM-11, criterion 6 (AC6): the "Name (email)" labels of the people filters, by filter name and value.
+  labels?: Record<string, Record<string, string>>;
   // AB#ST-013, FR-GRID-03: the page of `grants` shown, with its paging controls. Without it every row is shown.
   paging?: GridPaging;
   // AB#ST-015, FR-GRID-05: the optional columns shown (keys of GRANT_GRID_OPTIONAL_COLUMNS); the default columns when not given.

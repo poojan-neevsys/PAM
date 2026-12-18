@@ -81,6 +81,14 @@ const FILTER_FIELDS: { name: keyof RecipientFilters; label: string }[] = [
   { name: 'businessType', label: 'Business Type' },
 ];
 
+// AB#PAM-11, criterion 6 (AC6): the Contacts By Recipient filters, in the story's order (the keyword search comes first, on the page).
+const CONTACTS_BY_RECIPIENT_FILTER_FIELDS: { name: keyof RecipientFilters; label: string }[] = [
+  { name: 'recipient', label: 'Recipient' },
+  { name: 'region', label: 'Region' },
+  { name: 'grantProgram', label: 'Grant Program' },
+  { name: 'programOffice', label: 'Program Office' },
+];
+
 function queryFor(filters: RecipientFilters, expanded: string[], selected?: string, base: Record<string, string> = {}): string {
   const p = new URLSearchParams(base);
   for (const f of FILTER_FIELDS) {
@@ -207,7 +215,7 @@ export function ContactsByRecipient({
         <div style={FILTER_ROW_STYLE}>
           {/* AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search of the grid. */}
           <FilterSearchBox id="recipients-q" name="q" value={keyword} />
-          {FILTER_FIELDS.map((f) => (
+          {(path === CONTACTS_BY_RECIPIENT_PATH ? CONTACTS_BY_RECIPIENT_FILTER_FIELDS : FILTER_FIELDS).map((f) => (
             <MultiFilterSelect
               key={f.name}
               name={f.name}
