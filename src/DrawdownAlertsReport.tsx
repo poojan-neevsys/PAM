@@ -5,6 +5,9 @@ import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import type { DrawdownAlertFilters, DrawdownAlertRow, DrawdownTab, DrawdownTile } from './drawdownAlerts';
+import { ReportFilterForm } from './ReportGridControls';
+import type { ReportControls } from './ReportGridControls';
+import { REPORT_GRIDS } from './reportGrid';
 
 // AB#ST-005, criterion 1 / AB#ST-026, AC1: the two tabs, in order (ACTIVE, ALL).
 const TABS: { tab: DrawdownTab; label: string }[] = [
@@ -30,11 +33,13 @@ export interface DrawdownAlertsReportProps {
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
+  controls: ReportControls;
 }
 
 // AB#ST-005, FR-RPT-04 (criteria 1-3) / AB#ST-026, FR-UI-12 (AC1): the Drawdown report. Two cards: "All Drawdowns" (tabs, filters,
 // grid) and "Drawdown Alerts" (the first tile full width, then the others 2 by 2). Read-only; the values are rendered as React text (escaped).
-export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path }: DrawdownAlertsReportProps) {
+export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, controls }: DrawdownAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
     <main>
@@ -55,13 +60,18 @@ export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, optio
             ))}
           </nav>
           {/* AB#ST-005, criterion 2: the filters include PO and PAO. */}
-          <form method="get" action={path} aria-label="Filters">
-            <input type="hidden" name="tab" value={tab} />
+          {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+          <ReportFilterForm
+            gridKey={REPORT_GRIDS.drawdown.key}
+            gridName={REPORT_GRIDS.drawdown.name}
+            path={path}
+            hidden={{ tab }}
+            clearHref={`${path}?tab=${tab}`}
+            controls={controls}
+          >
             <MultiFilterSelect name="po" label="PO" selected={filters.po} options={options.po} />
             <MultiFilterSelect name="pao" label="PAO" selected={filters.pao} options={options.pao} />
-            <button type="submit">Apply filters</button>{' '}
-            <a id="drawdown-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
-          </form>
+          </ReportFilterForm>
           {/* AB#ST-005, criterion 2: one row per document number, with the listed columns. */}
           <table>
             <caption>{tab === 'all' ? 'All document numbers with drawdown alerts' : 'Active document numbers with drawdown alerts'}</caption>

@@ -1,4 +1,7 @@
 import { MultiFilterSelect } from './ContactsByGrant';
+import { ReportFilterForm } from './ReportGridControls';
+import type { ReportControls } from './ReportGridControls';
+import { REPORT_GRIDS } from './reportGrid';
 import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
@@ -44,6 +47,8 @@ export interface RecipientAlertsReportProps {
   path: string;
   // The link of each view (keeps the page's path and view parameter).
   viewHref: (view: RecipientAlertsView) => string;
+  // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
+  controls?: ReportControls;
 }
 
 // AB#ST-010, FR-RPT-09: the tiles of a view, as a list of labelled counts.
@@ -130,7 +135,7 @@ function UeiAlertsTrendChart({ dates, series }: { dates: string[]; series: UeiTr
 // AB#ST-010, FR-RPT-09 (criteria 1-3): the Recipient Alerts report, two views (UEI by default, New Recipient). Read-only; values
 // are rendered as React text (escaped).
 export function RecipientAlertsReport({
-  view, tiles, newTiles, trendDates, trend, rows, filters, options, paging, path, viewHref,
+  view, tiles, newTiles, trendDates, trend, rows, filters, options, paging, path, viewHref, controls,
 }: RecipientAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   const isNew = view === 'new';
@@ -156,8 +161,15 @@ export function RecipientAlertsReport({
             <h2 id="rec-alerts-card-h">{isNew ? "All New Recipient's" : "All UEI's"}</h2>
             {/* AB#ST-010, criterion 3 / AB#ST-030, AC1: the filters of the view (the same seven filters in both views). The ALERT
                 filter defaults to the view's alert: the UEI alerts on the UEI tab, "New Recipient" on the New Recipient tab. */}
-            <form method="get" action={path} aria-label="Filters">
-              {isNew && <input type="hidden" name="view" value="new" />}
+            {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+            <ReportFilterForm
+              gridKey={REPORT_GRIDS.uei.key}
+              gridName={REPORT_GRIDS.uei.name}
+              path={path}
+              hidden={isNew ? { view: 'new' } : {}}
+              clearHref={viewHref(view)}
+              controls={controls}
+            >
               {FILTERS.map((f) => (
                 <MultiFilterSelect
                   key={f.name}
@@ -169,9 +181,7 @@ export function RecipientAlertsReport({
                   options={options[f.name] ?? []}
                 />
               ))}
-              <button type="submit">Apply filters</button>{' '}
-              <a id="recipient-alerts-clear" href={viewHref(view)}>Clear Filters</a>
-            </form>
+            </ReportFilterForm>
             {/* AB#ST-010, criterion 2: one row per recipient UEI in an alert window, with the listed columns (both views). */}
             <table>
               <caption>{caption}</caption>

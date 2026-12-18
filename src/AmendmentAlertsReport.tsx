@@ -6,6 +6,9 @@ import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import type { AmendmentAlertFilters, AmendmentAlertRow, AmendmentTab, AmendmentTile } from './amendmentAlerts';
+import { ReportFilterForm } from './ReportGridControls';
+import type { ReportControls } from './ReportGridControls';
+import { REPORT_GRIDS } from './reportGrid';
 
 // AB#ST-006, criterion 3: the two tabs, in order.
 const TABS: { tab: AmendmentTab; label: string }[] = [
@@ -27,11 +30,13 @@ export interface AmendmentAlertsReportProps {
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
+  controls: ReportControls;
 }
 
 // AB#ST-006, FR-RPT-05 (criteria 1-4): the Amendments (PAA) Alerts report. Read-only; the values are rendered as React text (escaped).
 export function AmendmentAlertsReport({
-  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path,
+  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path, controls,
 }: AmendmentAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
@@ -65,18 +70,22 @@ export function AmendmentAlertsReport({
       </nav>
       {/* AB#ST-006, criterion 3: the Status filter is shown on the All tab only. An empty hidden Substatus value lets an
           empty selection clear the default substatus. */}
-      <form method="get" action={path} aria-label="Filters">
-        <input type="hidden" name="tab" value={tab} />
-        <input type="hidden" name="substatus" value="" />
+      {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+      <ReportFilterForm
+        gridKey={REPORT_GRIDS.amendment.key}
+        gridName={REPORT_GRIDS.amendment.name}
+        path={path}
+        hidden={{ tab, substatus: '' }}
+        clearHref={`${path}?tab=${tab}`}
+        controls={controls}
+      >
         <MultiFilterSelect name="paaType" label="PAA Type" selected={filters.paaType} options={options.paaType} />
         <MultiFilterSelect name="substatus" label="Substatus" selected={filters.substatus} options={options.substatus} />
         {tab === 'all' && (
           <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
         )}
         <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
-        <button type="submit">Apply filters</button>{' '}
-        <a id="amendment-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
-      </form>
+      </ReportFilterForm>
       {/* AB#ST-006, criterion 2: one row per amendment, with the listed columns. */}
       <table>
         <caption>{tab === 'all' ? 'All amendments with PAA alerts' : 'Active amendments with PAA alerts'}</caption>

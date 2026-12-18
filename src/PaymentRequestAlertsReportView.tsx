@@ -1,11 +1,14 @@
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
+import { ReportFilterForm } from './ReportGridControls';
+import type { ReportControls } from './ReportGridControls';
+import { REPORT_GRIDS } from './reportGrid';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { AlertBadges, formatEtDateTime } from './PaymentRequestsQueue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
-import { paymentRequestDetailHref } from './RecordLinks';
+import { grantDetailByFainHref, paymentRequestDetailHref } from './RecordLinks';
 import type { PaymentRequestAlertFilters, PaymentRequestAlertRow, PaymentRequestAlertTile, PaymentRequestAlertsTab } from './paymentRequestAlertsReport';
 
 // AB#ST-009, criterion 1: the two tabs, in order.
@@ -40,6 +43,8 @@ export interface PaymentRequestAlertsReportProps {
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
+  controls?: ReportControls;
 }
 
 // AB#ST-009, criterion 2: a list of values, each linked on its own (FAIN to Grant Detail, recipient to Recipient Detail).
@@ -59,7 +64,7 @@ function ValueLinks({ values, hrefFor }: { values: string[]; hrefFor: (v: string
 
 // AB#ST-009, FR-RPT-08 (criteria 1-4): the Payment Request Alerts report. Read-only; the values are rendered as React text (escaped).
 export function PaymentRequestAlertsReport({
-  rows, tiles, statusChart, decisionChart, tab, tabHref, filters, options, paging, path,
+  rows, tiles, statusChart, decisionChart, tab, tabHref, filters, options, paging, path, controls,
 }: PaymentRequestAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   const archive = tab === 'all';
@@ -86,8 +91,15 @@ export function PaymentRequestAlertsReport({
         ))}
       </nav>
       {/* AB#ST-009, criterion 3: the Decision, Decision By and Decision On filters are shown on the All tab only. */}
-      <form method="get" action={path} aria-label="Filters">
-        <input type="hidden" name="tab" value={tab} />
+      {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+      <ReportFilterForm
+        gridKey={REPORT_GRIDS.paymentRequests.key}
+        gridName={REPORT_GRIDS.paymentRequests.name}
+        path={path}
+        hidden={{ tab }}
+        clearHref={`${path}?tab=${tab}`}
+        controls={controls}
+      >
         <MultiFilterSelect name="portfolio" label="Portfolio" selected={filters.portfolio} options={options.portfolio} />
         <MultiFilterSelect name="region" label="Region" selected={filters.region} options={options.region} />
         <MultiFilterSelect name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options.grantProgram} />
@@ -111,9 +123,7 @@ export function PaymentRequestAlertsReport({
             </p>
           </>
         )}
-        <button type="submit">Apply filters</button>{' '}
-        <a id="payment-request-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
-      </form>
+      </ReportFilterForm>
       {/* AB#ST-009, criteria 2-3: one row per payment request, with the columns of the tab. */}
       <table>
         <caption>{archive ? 'All payment requests with alerts' : 'Active payment requests with alerts'}</caption>
@@ -137,7 +147,7 @@ export function PaymentRequestAlertsReport({
               <td><a href={paymentRequestDetailHref(r.id)}>{r.requestId}</a></td>
               {/* AB#ST-009, criterion 4: the alert tags use the short names (PmtReq Needs Routing, Overdue, Due Soon, Pending). */}
               <td><AlertBadges alerts={r.alerts} /></td>
-              <td><ValueLinks values={r.fains} hrefFor={(v) => `/grant-detail?fain=${encodeURIComponent(v)}`} /></td>
+              <td><ValueLinks values={r.fains} hrefFor={grantDetailByFainHref} /></td>
               <td><ValueLinks values={r.recipients} hrefFor={(v) => `/recipient-detail?name=${encodeURIComponent(v)}`} /></td>
               <td>{formatEtDateTime(r.receivedDate)}</td>
               <td>{formatEtDateTime(r.dueDate)}</td>
