@@ -144,7 +144,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
     if (q.has('recipient')) return 'recipients';
     return 'contacts';
   }
-  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/user-metrics', '/combined-metrics', '/admin/users', '/admin/settings', '/admin/email-templates', '/admin/data-load', '/admin/simulate-email'].includes(path)) return 'management';
+  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/dashboard-metrics', '/user-metrics', '/combined-metrics', '/admin/users', '/admin/settings', '/admin/email-templates', '/admin/data-load', '/admin/simulate-email'].includes(path)) return 'management';
   return undefined;
 }
 
@@ -293,6 +293,8 @@ export function topNav(fallbackPath: string): string {
   }
   // AB#ST-001, criterion 1 (FR-MGT-01): Alert Metrics has its own OGM Tech check, independent of the general Management items.
   if (groups.has(OGM_TECH_GROUP)) {
+    // AB#PAM-11, criteria 1-2 (FR-MGT-01): Dashboard Metrics is listed in Management only for the super users (OGM Tech, the route policy).
+    managementItems.push({ href: '/dashboard-metrics', label: 'Dashboard Metrics', on: p === '/dashboard-metrics' });
     managementItems.push({ href: '/alert-metrics', label: 'Alert Metrics', on: p === '/alert-metrics' });
   }
   // AB#ST-007, criterion 1 (PERM-08) / AB#FIX-04, criterion 3: Combined Metrics for the metrics feature groups.
@@ -606,6 +608,8 @@ main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1p
 .report-tiles{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s2)}
 .report-tiles li{flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:var(--card-bg)}
 .report-tiles .tile-count{display:block;font-size:24px;color:var(--brand)}
+/* AB#PAM-11, criteria 1-2 (FR-MGT-01): the bar of a Dashboard Metrics list, drawn beside its count (the width is set inline). */
+.dm-bar{display:block;height:10px;min-width:2px;background:var(--link);border-radius:2px}
 main.recipients-page form[aria-label=Filters] label{font-size:10px;font-weight:700;text-transform:uppercase}
 /* AB#ST-023, criterion 3 (NFR-USE-01): input borders are --muted (#6B6B6B, 5.3:1 on white), above the 3:1 non-text contrast. */
 main.recipients-page form[aria-label=Filters] input{border-radius:2px;border-color:var(--muted);padding:4px 6px;font-size:12px}

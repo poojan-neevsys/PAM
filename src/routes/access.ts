@@ -1,13 +1,40 @@
 import http from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { ADMIN_USER_GROUPS, provisionSignedInUser, savedAccessFor } from '../userAdmin';
-import { isValidAddress } from '../SendEmail';
-import { ADMINISTRATOR_GROUP, COMBINED_METRICS_GROUPS, FEATURE_MPA_ROUTING_GROUP, OGM_TECH_GROUP, PAYMENT_REVIEW_INBOX_VIEW_GROUPS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS } from '../layout';
 import type { NavContext } from '../layout';
-import { azurePrincipalOf, isAllowedEmailDomain, isAzureAuthOn, readAdminEmails, readAllowedEmailDomain, readDefaultGroups, recordSignInEvent } from '../signIn';
+import type * as UserAdmin from '../userAdmin';
+import type * as SendEmail from '../SendEmail';
+import type * as SignIn from '../signIn';
+import type * as Context from './context';
 import type { AzurePrincipal, SignInResult } from '../signIn';
-import { BODY_READ_LIMIT, readBody } from './context';
+
+// AB#PAM-11 (Dashboard Metrics tests load allowedGroups from this file): the server modules below are required on first use, the same
+// rule as userMetrics.ts, so this file has no relative value import at load time (a .ts file loaded as ESM cannot resolve an import
+// without its extension). The route policy can then be loaded and tested on its own. The group names below are the values of the same
+// constants in layout.ts (MANAGEMENT_GROUPS, OGM_TECH_GROUP, ADMINISTRATOR_GROUP, USER_MANAGEMENT_GROUP, FEATURE_MPA_ROUTING_GROUP and
+// the metrics feature groups); change both places together.
+const OGM_TECH_GROUP = 'OGM_TECH_USERS';
+const ADMINISTRATOR_GROUP = 'ADMINISTRATORS';
+const USER_MANAGEMENT_GROUP = 'USER_MANAGEMENT';
+const FEATURE_MPA_ROUTING_GROUP = 'FEATURE_MPA_ROUTING';
+const COMBINED_METRICS_ALERTS_GROUP = 'FEATURE_METRICS_ALERTS';
+const COMBINED_METRICS_USERS_GROUP = 'FEATURE_METRICS_USERS';
+const USER_ADMIN_GROUPS: string[] = [ADMINISTRATOR_GROUP, USER_MANAGEMENT_GROUP];
+const USER_METRICS_GROUPS: string[] = [ADMINISTRATOR_GROUP];
+const PAYMENT_REVIEW_INBOX_VIEW_GROUPS: string[] = [OGM_TECH_GROUP, FEATURE_MPA_ROUTING_GROUP];
+const COMBINED_METRICS_GROUPS: string[] = [OGM_TECH_GROUP, COMBINED_METRICS_ALERTS_GROUP, COMBINED_METRICS_USERS_GROUP];
+function userAdminModule(): typeof UserAdmin {
+  return require('../userAdmin');
+}
+function sendEmailModule(): typeof SendEmail {
+  return require('../SendEmail');
+}
+function signInModule(): typeof SignIn {
+  return require('../signIn');
+}
+function contextModule(): typeof Context {
+  return require('./context');
+}
 
 // AB#FIX-08, criterion 1: the Azure Container Apps sign-in headers of this request (see azurePrincipalOf in signIn.ts).
 function azurePrincipal(req: http.IncomingMessage): AzurePrincipal | undefined {
@@ -15,7 +42,7 @@ function azurePrincipal(req: http.IncomingMessage): AzurePrincipal | undefined {
     const v = req.headers[n];
     return Array.isArray(v) ? v[0] ?? '' : v ?? '';
   };
-  return azurePrincipalOf(hdr('x-ms-client-principal-name'), hdr('x-ms-client-principal'));
+  return signInModule().azurePrincipalOf(hdr('x-ms-client-principal-name'), hdr('x-ms-client-principal'));
 }
 
 // ST-009 AC1: the signed-in user. Identity headers set by the authenticating reverse proxy are
@@ -24,7 +51,7 @@ function azurePrincipal(req: http.IncomingMessage): AzurePrincipal | undefined {
 // AB#FIX-08, criterion 1: with PAM_TRUST_AZURE_AUTH=true the user comes from the Azure headers instead, and the proxy headers are
 // not read (so a client cannot supply them on Azure). Criterion 2 is checked in resolveAccess, so another domain gets "No access".
 export function currentUser(req: http.IncomingMessage): { name: string; email: string } | undefined {
-  if (isAzureAuthOn()) {
+  if (signInModule().isAzureAuthOn()) {
     const principal = azurePrincipal(req);
     if (!principal) return undefined;
     return { name: principal.displayName !== '' ? principal.displayName : principal.email, email: principal.email };
@@ -37,7 +64,7 @@ export function currentUser(req: http.IncomingMessage): { name: string; email: s
   };
   const email = hdr('x-pam-user-email');
   const name = hdr('x-pam-user-name');
-  if (!isValidAddress(email) || name === '') return undefined;
+  if (!sendEmailModule().isValidAddress(email) || name === '') return undefined;
   return { name, email };
 }
 
@@ -68,25 +95,27 @@ export function resolveAccess(req: http.IncomingMessage, dbPath: string): Reques
   const user = currentUser(req);
   if (!user) return { active: false, groups: new Set() };
   try {
-    if (isAzureAuthOn()) {
+    const signIn = signInModule();
+    const userAdmin = userAdminModule();
+    if (signIn.isAzureAuthOn()) {
       // AB#FIX-08, criterion 2: only the allowed email domain gets access; any other email has no access (the "No access" page).
       const principal = azurePrincipal(req);
-      if (!principal || !isAllowedEmailDomain(principal.email, readAllowedEmailDomain())) {
+      if (!principal || !signIn.isAllowedEmailDomain(principal.email, signIn.readAllowedEmailDomain())) {
         return { active: false, groups: new Set() };
       }
       // AB#FIX-08, criteria 3-4: the first time an allowed email signs in, its PAM user is created (an existing user, active or
       // deactivated, is never changed here). Emails in PAM_ADMIN_EMAILS get every role, feature and admin group.
-      if (savedAccessFor(dbPath, principal.email) === undefined) {
-        const isAdmin = readAdminEmails().includes(principal.email.toLowerCase());
-        provisionSignedInUser(dbPath, {
+      if (userAdmin.savedAccessFor(dbPath, principal.email) === undefined) {
+        const isAdmin = signIn.readAdminEmails().includes(principal.email.toLowerCase());
+        userAdmin.provisionSignedInUser(dbPath, {
           email: principal.email,
           displayName: principal.displayName,
-          groups: isAdmin ? [...ADMIN_USER_GROUPS] : readDefaultGroups(),
+          groups: isAdmin ? [...userAdmin.ADMIN_USER_GROUPS] : signIn.readDefaultGroups(),
           administrator: isAdmin,
         });
       }
     }
-    const pamUser = savedAccessFor(dbPath, user.email);
+    const pamUser = userAdmin.savedAccessFor(dbPath, user.email);
     if (pamUser === undefined) return { active: false, groups: new Set() };
     return { active: pamUser.active, groups: new Set(pamUser.groups) };
   } catch {
@@ -108,8 +137,8 @@ export const sessionKey = (email: string) => email.trim().toLowerCase();
 // session creates its row (touchSession returns undefined), and that request records the sign-in. Sign-out ends the session, so
 // the next sign-in is recorded again. Without Azure sign-in every sign-in is recorded (as before).
 export function recordSignInOutcome(dbPath: string, email: string, result: SignInResult, newSession: boolean): void {
-  if (isAzureAuthOn() && !newSession) return;
-  recordSignInEvent(dbPath, 'sign_in', result, email);
+  if (signInModule().isAzureAuthOn() && !newSession) return;
+  signInModule().recordSignInEvent(dbPath, 'sign_in', result, email);
 }
 
 // AB#ST-002, criteria 1-4: the top navigation needs the signed-in user, the groups and the request path of the request
@@ -308,6 +337,8 @@ export function allowedGroups(method: string, pathname: string, search = ''): st
   if (isRead && (pathname === '/payment-requests/export' || pathname === '/payment-requests')) return ['FEATURE_MPA'];
   // AB#ST-001 (FR-MGT-01, criterion 1): Alert Metrics is shown only to OGM Tech users (not ALL_USERS).
   if (isRead && pathname === '/alert-metrics') return [OGM_TECH_GROUP];
+  // AB#PAM-11, criteria 1-2 (FR-MGT-01): Dashboard Metrics is shown only to the super users (OGM Tech users, the Management group).
+  if (isRead && pathname === '/dashboard-metrics') return [OGM_TECH_GROUP];
   // AB#ST-021, criteria 1-2 (PERM-05): the Management pages (Grant Programs, Program Offices, Portfolios, User Logins) are
   // OGM_TECH_USERS only; the server refuses other users (403 from the check in onRequest) even when requested directly.
   if (isRead && (pathname === '/grant-programs' || pathname === '/program-offices' || pathname === '/portfolios' || pathname === '/user-logins')) {
@@ -379,7 +410,8 @@ export async function hasValidCsrfToken(req: http.IncomingMessage): Promise<bool
   let given: string | undefined = typeof fromHeader === 'string' && fromHeader !== '' ? fromHeader : undefined;
   if (given === undefined) {
     try {
-      given = (await readBody(req, BODY_READ_LIMIT)).get(CSRF_FIELD) ?? undefined;
+      const context = contextModule();
+      given = (await context.readBody(req, context.BODY_READ_LIMIT)).get(CSRF_FIELD) ?? undefined;
     } catch {
       return false;
     }

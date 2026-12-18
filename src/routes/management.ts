@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AlertMetricsPage } from '../AlertMetricsPage';
 import { UserMetricsPage, UserMetricsView } from '../UserMetricsPage';
 import { CombinedMetricsPage } from '../CombinedMetricsPage';
+import { DashboardMetricsPage } from '../DashboardMetricsPage';
+import { readDashboardMetrics } from '../dashboardMetrics';
 import { parseUserMetricsTab, readUserMetrics, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from '../userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from '../alertMetrics';
 import { ContactStore } from '../contactStore';
@@ -57,6 +59,14 @@ export async function managementRoutes({ req, url, send, store }: RouteContext):
   if (req.method === 'GET' && url.pathname === '/alert-metrics') {
     const page = renderToStaticMarkup(createElement(AlertMetricsPage, alertMetricsProps(store, url)));
     return send(200, htmlPage('Alert Metrics', page, '/alert-metrics'));
+  }
+
+  // AB#PAM-11, criteria 1-2 (FR-MGT-01): Dashboard Metrics (read-only; the group check is in allowedGroups, OGM Tech users only, and
+  // onRequest answers 403 to every other user even when the page is requested directly). The totals and the grouped lists are
+  // aggregated in SQL (dashboardMetrics.ts).
+  if (req.method === 'GET' && url.pathname === '/dashboard-metrics') {
+    const page = renderToStaticMarkup(createElement(DashboardMetricsPage, { metrics: readDashboardMetrics(store.path) }));
+    return send(200, htmlPage('Dashboard Metrics', page, '/dashboard-metrics'));
   }
 
   // AB#ST-007, criteria 1-3 (FR-MGT-07, PERM-08): Combined Metrics (the group check is in allowedGroups: the metrics feature
