@@ -1,4 +1,5 @@
 import { MultiFilterSelect } from './ContactsByGrant';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
@@ -44,6 +45,10 @@ export interface RecipientAlertsReportProps {
   path: string;
   // The link of each view (keeps the page's path and view parameter).
   viewHref: (view: RecipientAlertsView) => string;
+  // AB#P-10, criterion 2 (FR-GRID-01): the keyword search in use.
+  keyword?: string;
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the view, search and filters).
+  exportHref?: string;
 }
 
 // AB#ST-010, FR-RPT-09: the tiles of a view, as a list of labelled counts.
@@ -130,7 +135,7 @@ function UeiAlertsTrendChart({ dates, series }: { dates: string[]; series: UeiTr
 // AB#ST-010, FR-RPT-09 (criteria 1-3): the Recipient Alerts report, two views (UEI by default, New Recipient). Read-only; values
 // are rendered as React text (escaped).
 export function RecipientAlertsReport({
-  view, tiles, newTiles, trendDates, trend, rows, filters, options, paging, path, viewHref,
+  view, tiles, newTiles, trendDates, trend, rows, filters, options, paging, path, viewHref, keyword = '', exportHref,
 }: RecipientAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   const isNew = view === 'new';
@@ -158,6 +163,8 @@ export function RecipientAlertsReport({
                 filter defaults to the view's alert: the UEI alerts on the UEI tab, "New Recipient" on the New Recipient tab. */}
             <form method="get" action={path} aria-label="Filters">
               {isNew && <input type="hidden" name="view" value="new" />}
+              {/* AB#P-10, criterion 2 (FR-GRID-01): the keyword search, then the export icon after the filter boxes. */}
+              <FilterSearchBox id="recipient-alerts-q" name="q" value={keyword} />
               {FILTERS.map((f) => (
                 <MultiFilterSelect
                   key={f.name}
@@ -171,6 +178,8 @@ export function RecipientAlertsReport({
               ))}
               <button type="submit">Apply filters</button>{' '}
               <a id="recipient-alerts-clear" href={viewHref(view)}>Clear Filters</a>
+              {/* AB#P-10, criterion 1 (FR-EXP-01): the Excel export of the rows the grid matches. */}
+              <FilterIconButtons idPrefix="recipient-alerts" exportHref={exportHref} exportLabel="Export recipient alerts to Excel" />
             </form>
             {/* AB#ST-010, criterion 2: one row per recipient UEI in an alert window, with the listed columns (both views). */}
             <table>

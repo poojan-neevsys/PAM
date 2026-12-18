@@ -1,6 +1,7 @@
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { AlertBadges, formatEtDateTime } from './PaymentRequestsQueue';
 import { NoItemsMessage, Pager } from './Pager';
@@ -29,6 +30,7 @@ export interface PaymentRequestAlertsReportProps {
     region: string[];
     grantProgram: string[];
     programOffice: string[];
+    recipient: string[];
     gsModule: string[];
     status: string[];
     gms: string[];
@@ -40,6 +42,8 @@ export interface PaymentRequestAlertsReportProps {
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the tab, search and filters).
+  exportHref?: string;
 }
 
 // AB#ST-009, criterion 2: a list of values, each linked on its own (FAIN to Grant Detail, recipient to Recipient Detail).
@@ -59,7 +63,7 @@ function ValueLinks({ values, hrefFor }: { values: string[]; hrefFor: (v: string
 
 // AB#ST-009, FR-RPT-08 (criteria 1-4): the Payment Request Alerts report. Read-only; the values are rendered as React text (escaped).
 export function PaymentRequestAlertsReport({
-  rows, tiles, statusChart, decisionChart, tab, tabHref, filters, options, paging, path,
+  rows, tiles, statusChart, decisionChart, tab, tabHref, filters, options, paging, path, exportHref,
 }: PaymentRequestAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   const archive = tab === 'all';
@@ -88,10 +92,15 @@ export function PaymentRequestAlertsReport({
       {/* AB#ST-009, criterion 3: the Decision, Decision By and Decision On filters are shown on the All tab only. */}
       <form method="get" action={path} aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
+        {/* AB#P-10, criteria 1-3 (screen 20): the Search box, PORTFOLIO, REGION, GRANT PROGRAM, PROGRAM OFFICE and the icons (row 1),
+            then RECIPIENT, GMM/MGM, GMS, GMO and ALERT (row 2). */}
+        <FilterSearchBox id="pr-alerts-q" name="q" value={filters.q ?? ''} />
         <MultiFilterSelect name="portfolio" label="Portfolio" selected={filters.portfolio} options={options.portfolio} />
         <MultiFilterSelect name="region" label="Region" selected={filters.region} options={options.region} />
         <MultiFilterSelect name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options.grantProgram} />
         <MultiFilterSelect name="programOffice" label="Program Office" selected={filters.programOffice} options={options.programOffice} />
+        <FilterIconButtons idPrefix="payment-request-alerts" exportHref={exportHref} exportLabel="Export payment request alerts to Excel" />
+        <MultiFilterSelect name="recipient" label="Recipient" selected={filters.recipient ?? []} options={options.recipient} />
         <MultiFilterSelect name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options.gsModule} />
         <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
         <MultiFilterSelect name="gms" label="GMS" selected={filters.gms} options={options.gms} />

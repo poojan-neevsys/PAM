@@ -1,4 +1,5 @@
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
 
 // AB#ST-028, criterion 1 (spec 19-reports-notes.md): one note as shown in the Notes cell.
 export interface NoteRow {
@@ -20,6 +21,10 @@ export interface NoteRow {
 
 export interface NotesReportProps {
   rows: NoteRow[];
+  // AB#P-10, criteria 1-2 (FR-EXP-01, FR-GRID-01): the keyword search shown in the form, and the Excel export link.
+  keyword?: string;
+  path?: string;
+  exportHref?: string;
 }
 
 const GRID_HEADERS = [
@@ -43,12 +48,17 @@ export function NoteCell({ note }: { note: NoteRow }) {
 
 // AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report. The page title "Notes" and one centred
 // "All Notes" card. Read-only; the values are rendered as React text (escaped).
-export function NotesReport({ rows }: NotesReportProps) {
+export function NotesReport({ rows, keyword = '', path = '/reports/notes', exportHref }: NotesReportProps) {
   return (
     <main>
       <h1>Notes</h1>
       <section className="card notes-report" aria-labelledby="notes-grid-h">
         <h2 id="notes-grid-h">All Notes</h2>
+        <form method="get" action={path} aria-label="Filters">
+          <FilterSearchBox id="notes-q" name="q" value={keyword} />
+          <button type="submit">Apply filters</button>{' '}
+          <FilterIconButtons idPrefix="notes" exportHref={exportHref} exportLabel="Export notes to Excel" />
+        </form>
         {rows.length === 0 ? (
           <p className="grid-empty" role="status">No items available</p>
         ) : (

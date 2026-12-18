@@ -42,6 +42,11 @@ export interface CarryoverAlertRow {
   grantId: number;
   fain: string;
   recipient: string;
+  // The filter values of the grant (AB#P-10, criterion 3): portfolio, region, grant program and program office.
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
   projectPeriodStart: string;
   projectPeriodEnd: string;
   daysUntilEnd: number | null;
@@ -55,11 +60,13 @@ export interface CarryoverAlertRow {
 }
 
 // AB#ST-003, criterion 2: the rows are the grants with the Carryover Available alert, in the order of the grants given.
+// The Financial Summary lines are read only for those grants.
 export function carryoverAlertRows(
   grants: readonly GrantRow[],
   alertsByGrant: ReadonlyMap<number, string[]>,
   linesOf: (grantId: number) => readonly PmsFinancialLine[],
-  today: string
+  today: string,
+  portfolioOf: Readonly<Record<number, string>> = {}
 ): CarryoverAlertRow[] {
   return grants
     .filter((g) => (alertsByGrant.get(g.id) ?? []).some(isCarryoverAlert))
@@ -70,6 +77,10 @@ export function carryoverAlertRows(
         grantId: g.id,
         fain: g.fain,
         recipient: g.recipient,
+        portfolio: portfolioOf[g.id] ?? '',
+        region: g.region ?? '',
+        grantProgram: g.grantProgram ?? '',
+        programOffice: g.programOffice ?? '',
         projectPeriodStart: g.projectPeriodStart ?? '',
         projectPeriodEnd: g.projectPeriodEnd ?? '',
         daysUntilEnd: daysUntil(g.projectPeriodEnd, today),
@@ -120,3 +131,115 @@ export function carryoverTile(
   );
   return { today: rows.length, earlier: earlier.size };
 }
+
+// AB#P-10, criteria 2-3 (FR-GRID-01, FR-FLT-01): the Carryover filters, as shown on screen 15. Each filter box holds one value
+// ('' is Any). The keyword search matches FAIN, Recipient and Status. The ALERT box holds the alert the rows must carry.
+export interface CarryoverFilters {
+  q: string;
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  recipient: string;
+  gsModule: string;
+  gms: string;
+  gmo: string;
+  po: string;
+  pao: string;
+  alert: string;
+}
+
+// The filter boxes of the report, with the query-string name of each.
+export const CARRYOVER_FILTER_NAMES: readonly (keyof Omit<CarryoverFilters, 'q'>)[] = [
+  'portfolio', 'region', 'grantProgram', 'programOffice', 'recipient', 'gsModule', 'gms', 'gmo', 'po', 'pao', 'alert',
+];
+
+// AB#P-10, criterion 3: the filter values from the query string. The ALERT box starts at Carryover Available when the
+// query string has no alert value (the default of screen 15); the other boxes start at Any.
+export function carryoverFiltersFrom(params: URLSearchParams): CarryoverFilters {
+  const read = (name: string) => (params.get(name) ?? '').trim().slice(0, 200);
+  const filters: CarryoverFilters = {
+    q: (params.get('q') ?? '').trim().slice(0, 100),
+    portfolio: read('portfolio'),
+    region: read('region'),
+    grantProgram: read('grantProgram'),
+    programOffice: read('programOffice'),
+    recipient: read('recipient'),
+    gsModule: read('gsModule'),
+    gms: read('gms'),
+    gmo: read('gmo'),
+    po: read('po'),
+    pao: read('pao'),
+    alert: params.has('alert') ? read('alert') : CARRYOVER_ALERT,
+  };
+  return filters;
+}
+
+const sameText = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// AB#P-10, criterion 3: the rows that match every filter (filters combine with AND; '' matches every row).
+export function filterCarryoverRows(rows: readonly CarryoverAlertRow[], f: CarryoverFilters): CarryoverAlertRow[] {
+  const q = f.q.trim().toLowerCase();
+  const pick = (value: string, actual: string) => value === '' || sameText(actual, value);
+  const pickAny = (value: string, actual: readonly string[]) => value === '' || actual.some((a) => sameText(a, value));
+  return rows.filter(
+    (r) =>
+      (q === '' ||
+        r.fain.toLowerCase().includes(q) ||
+        r.recipient.toLowerCase().includes(q) ||
+        r.status.toLowerCase().includes(q)) &&
+      pick(f.portfolio, r.portfolio) &&
+      pick(f.region, r.region) &&
+      pick(f.grantProgram, r.grantProgram) &&
+      pick(f.programOffice, r.programOffice) &&
+      pick(f.recipient, r.recipient) &&
+      pick(f.gsModule, r.gsModule) &&
+      pickAny(f.gms, r.people.GMS) &&
+      pickAny(f.gmo, r.people.GMO) &&
+      pickAny(f.po, r.people.PO) &&
+      pickAny(f.pao, r.people.PAO) &&
+      pickAny(f.alert, r.alerts)
+  );
+}
+
+// AB#P-10, criterion 3: the fixed value lists of the filter boxes (fixedValueLists.ts, the N-02 lists). A box given its list
+// offers exactly those values, whether or not a Carryover row holds them.
+export interface CarryoverFixedLists {
+  portfolio?: readonly string[];
+  region?: readonly string[];
+  grantProgram?: readonly string[];
+  programOffice?: readonly string[];
+  gsModule?: readonly string[];
+}
+
+// AB#P-10, criterion 3: the choices of each filter box. The boxes with a fixed list (portfolio, region, grant program, program
+// office, GMM/MGM) take that list. Recipient and the people boxes have no fixed list, so they take the distinct values of the
+// rows (sorted). The ALERT box offers the Carryover alert only.
+export function carryoverFilterOptions(
+  rows: readonly CarryoverAlertRow[],
+  fixed: CarryoverFixedLists = {}
+): Record<string, string[]> {
+  const values = (pick: (r: CarryoverAlertRow) => readonly string[]) => {
+    const set = new Set<string>();
+    for (const r of rows) for (const v of pick(r)) if (v.trim() !== '') set.add(v.trim());
+    return [...set].sort((a, b) => a.localeCompare(b));
+  };
+  return {
+    portfolio: fixed.portfolio ? [...fixed.portfolio] : values((r) => [r.portfolio]),
+    region: fixed.region ? [...fixed.region] : values((r) => [r.region]),
+    grantProgram: fixed.grantProgram ? [...fixed.grantProgram] : values((r) => [r.grantProgram]),
+    programOffice: fixed.programOffice ? [...fixed.programOffice] : values((r) => [r.programOffice]),
+    recipient: values((r) => [r.recipient]),
+    gsModule: fixed.gsModule ? [...fixed.gsModule] : values((r) => [r.gsModule]),
+    gms: values((r) => r.people.GMS),
+    gmo: values((r) => r.people.GMO),
+    po: values((r) => r.people.PO),
+    pao: values((r) => r.people.PAO),
+    alert: [CARRYOVER_ALERT],
+  };
+}
+
+// AB#P-10, criterion 2 (FR-EXP-01): the Excel grid of the Carryover rows, in the order of the screen. Row 0 is the header.
+export const CARRYOVER_EXPORT_HEADERS: readonly string[] = [
+  'FAIN', 'Recipient', 'Project Period', 'Days Until Project Period End Date', 'Remaining Amount', 'Status', 'GMS', 'GMO', 'PO', 'PAO',
+];

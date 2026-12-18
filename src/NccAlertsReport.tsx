@@ -1,6 +1,7 @@
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
@@ -22,16 +23,39 @@ export interface NccAlertsReportProps {
   // The link of each tab (keeps the filters).
   tabHref: (tab: NccAlertTab) => string;
   filters: NccAlertFilters;
-  // The choices of each filter.
-  options: { alert: string[]; substatus: string[]; status: string[] };
+  // The choices of each filter box (by filter name).
+  options: Record<string, string[]>;
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the tab, search and filters).
+  exportHref?: string;
 }
+
+// AB#P-10, criterion 3 (screen 18): the filter boxes of rows 1 to 3, in the order of the screen.
+type NccFilterName = 'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'recipient' | 'gsModule' | 'gms' | 'gmo' | 'po' | 'pao' | 'alert' | 'substatus';
+const NCC_FILTER_ROW_1: { name: NccFilterName; label: string }[] = [
+  { name: 'portfolio', label: 'Portfolio' },
+  { name: 'region', label: 'Region' },
+  { name: 'grantProgram', label: 'Grant Program' },
+  { name: 'programOffice', label: 'Program Office' },
+];
+const NCC_FILTER_ROW_2: { name: NccFilterName; label: string }[] = [
+  { name: 'recipient', label: 'Recipient' },
+  { name: 'gsModule', label: 'GMM/MGM' },
+  { name: 'substatus', label: 'Substatus' },
+  { name: 'gms', label: 'GMS' },
+  { name: 'gmo', label: 'GMO' },
+];
+const NCC_FILTER_ROW_3: { name: NccFilterName; label: string }[] = [
+  { name: 'po', label: 'PO' },
+  { name: 'pao', label: 'PAO' },
+  { name: 'alert', label: 'Alert' },
+];
 
 // AB#ST-027, FR-UI-13 (criterion 1): the NCC report. Read-only; the values are rendered as React text (escaped).
 export function NccAlertsReport({
-  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path,
+  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path, exportHref,
 }: NccAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
@@ -55,16 +79,27 @@ export function NccAlertsReport({
           </a>
         ))}
       </nav>
-      {/* AB#ST-027, criterion 1: three filter rows. The Status filter is shown on the All tab only (AB#ST-007, criterion 3). */}
+      {/* AB#P-10, criteria 1-3 (screen 18): three filter rows. Row 1: the Search box, PORTFOLIO, REGION, GRANT PROGRAM, PROGRAM OFFICE and
+          the icons. Row 2: RECIPIENT, GMM/MGM, SUBSTATUS, GMS, GMO. Row 3: PO, PAO, ALERT and, on the All tab, STATUS. The Status filter
+          is shown on the All tab only (AB#ST-007, criterion 3). */}
       <form method="get" action={path} aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
         <div role="group" aria-label="Filter row 1" style={FILTER_ROW_STYLE}>
-          <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
+          <FilterSearchBox id="ncc-alerts-q" name="q" value={filters.q ?? ''} />
+          {NCC_FILTER_ROW_1.map((f) => (
+            <MultiFilterSelect key={f.name} name={f.name} label={f.label} selected={filters[f.name] ?? []} options={options[f.name] ?? []} />
+          ))}
+          <FilterIconButtons idPrefix="ncc-alerts" exportHref={exportHref} exportLabel="Export NCC alerts to Excel" />
         </div>
         <div role="group" aria-label="Filter row 2" style={FILTER_ROW_STYLE}>
-          <MultiFilterSelect name="substatus" label="Substatus" selected={filters.substatus} options={options.substatus} />
+          {NCC_FILTER_ROW_2.map((f) => (
+            <MultiFilterSelect key={f.name} name={f.name} label={f.label} selected={filters[f.name] ?? []} options={options[f.name] ?? []} />
+          ))}
         </div>
         <div role="group" aria-label="Filter row 3" style={FILTER_ROW_STYLE}>
+          {NCC_FILTER_ROW_3.map((f) => (
+            <MultiFilterSelect key={f.name} name={f.name} label={f.label} selected={filters[f.name] ?? []} options={options[f.name] ?? []} />
+          ))}
           {tab === 'all' && (
             <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
           )}

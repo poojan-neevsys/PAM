@@ -1,6 +1,7 @@
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
@@ -27,11 +28,13 @@ export interface AmendmentAlertsReportProps {
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the tab, search and filters).
+  exportHref?: string;
 }
 
 // AB#ST-006, FR-RPT-05 (criteria 1-4): the Amendments (PAA) Alerts report. Read-only; the values are rendered as React text (escaped).
 export function AmendmentAlertsReport({
-  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path,
+  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path, exportHref,
 }: AmendmentAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
@@ -68,6 +71,8 @@ export function AmendmentAlertsReport({
       <form method="get" action={path} aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
         <input type="hidden" name="substatus" value="" />
+        {/* AB#P-10, criterion 2 (FR-GRID-01): the keyword search. */}
+        <FilterSearchBox id="amendment-alerts-q" name="q" value={filters.q ?? ''} />
         <MultiFilterSelect name="paaType" label="PAA Type" selected={filters.paaType} options={options.paaType} />
         <MultiFilterSelect name="substatus" label="Substatus" selected={filters.substatus} options={options.substatus} />
         {tab === 'all' && (
@@ -76,6 +81,8 @@ export function AmendmentAlertsReport({
         <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
         <button type="submit">Apply filters</button>{' '}
         <a id="amendment-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
+        {/* AB#P-10, criterion 1 (FR-EXP-01): the Excel export of the rows the grid matches. */}
+        <FilterIconButtons idPrefix="amendment-alerts" exportHref={exportHref} exportLabel="Export amendment alerts to Excel" />
       </form>
       {/* AB#ST-006, criterion 2: one row per amendment, with the listed columns. */}
       <table>

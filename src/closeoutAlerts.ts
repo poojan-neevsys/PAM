@@ -26,6 +26,12 @@ export interface CloseoutAlertRow {
   grantId: number;
   fain: string;
   recipient: string;
+  // The filter values of the grant (AB#P-10, criterion 3): portfolio, region, grant program, program office and GMM/MGM.
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  gsModule: string;
   budgetPeriodStart: string;
   budgetPeriodEnd: string;
   projectPeriodStart: string;
@@ -41,7 +47,8 @@ export interface CloseoutAlertRow {
 export function closeoutAlertRows(
   grants: readonly GrantRow[],
   alertsByGrant: ReadonlyMap<number, string[]>,
-  today: string
+  today: string,
+  portfolioOf: Readonly<Record<number, string>> = {}
 ): CloseoutAlertRow[] {
   const rows: CloseoutAlertRow[] = [];
   for (const g of grants) {
@@ -51,6 +58,11 @@ export function closeoutAlertRows(
       grantId: g.id,
       fain: g.fain,
       recipient: g.recipient,
+      portfolio: portfolioOf[g.id] ?? '',
+      region: g.region ?? '',
+      grantProgram: g.grantProgram ?? '',
+      programOffice: g.programOffice ?? '',
+      gsModule: g.gsModule ?? '',
       budgetPeriodStart: g.currentBudgetStart ?? '',
       budgetPeriodEnd: g.currentBudgetEnd ?? '',
       projectPeriodStart: g.projectPeriodStart ?? '',
@@ -63,6 +75,106 @@ export function closeoutAlertRows(
   }
   return rows;
 }
+
+// AB#P-10, criteria 2-3 (FR-GRID-01, FR-FLT-01, screen 16): the Closeout filters. Each single box holds one value ('' is Any); the
+// ALERT box holds the closeout alerts the rows must carry (it opens on all three).
+export interface CloseoutFilters {
+  q: string;
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  recipient: string;
+  gsModule: string;
+  gms: string;
+  gmo: string;
+  po: string;
+  pao: string;
+  alert: string[];
+}
+
+// The filter values from the query string. The ALERT box starts on all three closeout alerts when the query has no alert value.
+export function closeoutFiltersFrom(params: URLSearchParams): CloseoutFilters {
+  const one = (name: string) => (params.get(name) ?? '').trim().slice(0, 200);
+  return {
+    q: (params.get('q') ?? '').trim().slice(0, 100),
+    portfolio: one('portfolio'),
+    region: one('region'),
+    grantProgram: one('grantProgram'),
+    programOffice: one('programOffice'),
+    recipient: one('recipient'),
+    gsModule: one('gsModule'),
+    gms: one('gms'),
+    gmo: one('gmo'),
+    po: one('po'),
+    pao: one('pao'),
+    alert: params.has('alert')
+      ? params.getAll('alert').map((v) => v.trim().slice(0, 200)).filter((v) => v !== '').slice(0, 20)
+      : CLOSEOUT_TILES.map((t) => t.alert),
+  };
+}
+
+// AB#P-10, criterion 2 (FR-GRID-01): the keyword matches the FAIN, Alerts, Recipient, Grant Program, GMM/MGM and the GMS, GMO, PO and PAO names.
+export function closeoutKeywordMatch(r: CloseoutAlertRow, keyword: string): boolean {
+  const kw = keyword.trim().toLowerCase();
+  if (kw === '') return true;
+  const values = [r.fain, r.alerts.join(', '), r.recipient, r.grantProgram, r.gsModule, ...r.people.GMS, ...r.people.GMO, ...r.people.PO, ...r.people.PAO];
+  return values.some((v) => (v ?? '').toLowerCase().includes(kw));
+}
+
+// AB#P-10, criterion 3: the rows that match every filter (filters combine with AND; '' matches every row; the ALERT box matches a row
+// that carries one of the selected alerts).
+export function filterCloseoutRows(rows: readonly CloseoutAlertRow[], f: CloseoutFilters): CloseoutAlertRow[] {
+  const pick = (value: string, actual: string) => value === '' || same(actual, value);
+  const pickAny = (value: string, actual: readonly string[]) => value === '' || actual.some((a) => same(a, value));
+  const alerts = f.alert.map((a) => a.trim().toLowerCase());
+  return rows.filter(
+    (r) =>
+      closeoutKeywordMatch(r, f.q) &&
+      pick(f.portfolio, r.portfolio) &&
+      pick(f.region, r.region) &&
+      pick(f.grantProgram, r.grantProgram) &&
+      pick(f.programOffice, r.programOffice) &&
+      pick(f.recipient, r.recipient) &&
+      pick(f.gsModule, r.gsModule) &&
+      pickAny(f.gms, r.people.GMS) &&
+      pickAny(f.gmo, r.people.GMO) &&
+      pickAny(f.po, r.people.PO) &&
+      pickAny(f.pao, r.people.PAO) &&
+      r.alerts.some((a) => alerts.includes(a.trim().toLowerCase()))
+  );
+}
+
+// AB#P-10, criterion 3: the choices of each Closeout filter box. Portfolio, Region, Grant Program, Program Office and GMM/MGM take the
+// N-02 fixed list when one is given; the others take the distinct values of the rows (sorted). The ALERT box offers the closeout alerts.
+export function closeoutFilterOptions(
+  rows: readonly CloseoutAlertRow[],
+  fixed: { portfolio?: readonly string[]; region?: readonly string[]; grantProgram?: readonly string[]; programOffice?: readonly string[]; gsModule?: readonly string[] } = {}
+): Record<string, string[]> {
+  const values = (pick: (r: CloseoutAlertRow) => readonly string[]) => {
+    const set = new Set<string>();
+    for (const r of rows) for (const v of pick(r)) if (v.trim() !== '') set.add(v.trim());
+    return [...set].sort((a, b) => a.localeCompare(b));
+  };
+  return {
+    portfolio: fixed.portfolio ? [...fixed.portfolio] : values((r) => [r.portfolio]),
+    region: fixed.region ? [...fixed.region] : values((r) => [r.region]),
+    grantProgram: fixed.grantProgram ? [...fixed.grantProgram] : values((r) => [r.grantProgram]),
+    programOffice: fixed.programOffice ? [...fixed.programOffice] : values((r) => [r.programOffice]),
+    recipient: values((r) => [r.recipient]),
+    gsModule: fixed.gsModule ? [...fixed.gsModule] : values((r) => [r.gsModule]),
+    gms: values((r) => r.people.GMS),
+    gmo: values((r) => r.people.GMO),
+    po: values((r) => r.people.PO),
+    pao: values((r) => r.people.PAO),
+    alert: CLOSEOUT_TILES.map((t) => t.alert),
+  };
+}
+
+// AB#P-10, criterion 1 (FR-EXP-01): the Excel grid of the Closeout rows, in the order of the screen. Row 0 is the header.
+export const CLOSEOUT_EXPORT_HEADERS: readonly string[] = [
+  'FAIN', 'Alerts', 'Recipient', 'Budget Period', 'Project Period', 'Days Until Project Period End Date', 'Status', 'GMS', 'GMO', 'PO', 'PAO',
+];
 
 // AB#ST-020, criterion 1-2 (BR-ALR-20, closeout): the facts of one grant that decide closeout eligibility.
 export interface CloseoutGrantFacts {

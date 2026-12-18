@@ -37,6 +37,20 @@ export interface AmendmentAlertFilters {
   substatus: string[];
   status: string[];
   alert: string[];
+  // AB#P-10, criterion 2 (FR-GRID-01): the keyword search over the row's displayed fields ('' or absent: no search).
+  q?: string;
+}
+
+// AB#P-10, criterion 2 (FR-GRID-01): the keyword matches the FAIN, Recipient, Application Number, PAA Type, Alerts, Substatus, Status
+// and the GMS, GMO, PO and PAO names of the row (case-insensitive, partial).
+export function amendmentKeywordMatch(r: AmendmentAlertRow, keyword: string | undefined): boolean {
+  const kw = (keyword ?? '').trim().toLowerCase();
+  if (kw === '') return true;
+  const values = [
+    r.fain, r.recipient, r.applicationNumber, r.paaType, r.alerts.join(', '), r.substatus, r.status,
+    ...r.people.GMS, ...r.people.GMO, ...r.people.PO, ...r.people.PAO,
+  ];
+  return values.some((v) => (v ?? '').toLowerCase().includes(kw));
 }
 
 // One row of the grid.
@@ -106,7 +120,8 @@ export function filterAmendmentRows(
       (paaType.length === 0 || paaType.includes(norm(r.paaType))) &&
       (substatus.length === 0 || substatus.includes(norm(r.substatus))) &&
       (status.length === 0 || status.includes(norm(r.status))) &&
-      (alert.length === 0 || r.alerts.some((a) => alert.includes(norm(a))))
+      (alert.length === 0 || r.alerts.some((a) => alert.includes(norm(a)))) &&
+      amendmentKeywordMatch(r, filters.q)
   );
 }
 

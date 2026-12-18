@@ -1,10 +1,30 @@
 import { MultiFilterSelect } from './ContactsByGrant';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import { MetricTrendLine } from './MetricTrend';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
+import { DRAWDOWN_ALERTS } from './drawdownAlerts';
 import type { DrawdownAlertFilters, DrawdownAlertRow, DrawdownTab, DrawdownTile } from './drawdownAlerts';
+
+// AB#P-10, criterion 3 (screen 17): the filter boxes in the order of the screen. Row 1 holds the Search box and the first five boxes,
+// row 2 the rest; the ALERT box is last (its choices are the drawdown alerts).
+type DrawdownFilterName = 'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'recipient' | 'gsModule' | 'gms' | 'gmo' | 'po' | 'pao';
+const FILTER_ROW_1: { name: DrawdownFilterName; label: string }[] = [
+  { name: 'portfolio', label: 'Portfolio' },
+  { name: 'region', label: 'Region' },
+  { name: 'grantProgram', label: 'Grant Program' },
+  { name: 'programOffice', label: 'Program Office' },
+  { name: 'recipient', label: 'Recipient' },
+];
+const FILTER_ROW_2: { name: DrawdownFilterName; label: string }[] = [
+  { name: 'gsModule', label: 'GMM/MGM' },
+  { name: 'gms', label: 'GMS' },
+  { name: 'gmo', label: 'GMO' },
+  { name: 'po', label: 'PO' },
+  { name: 'pao', label: 'PAO' },
+];
 
 // AB#ST-005, criterion 1 / AB#ST-026, AC1: the two tabs, in order (ACTIVE, ALL).
 const TABS: { tab: DrawdownTab; label: string }[] = [
@@ -25,16 +45,21 @@ export interface DrawdownAlertsReportProps {
   // The link of each tab (keeps the filters).
   tabHref: (tab: DrawdownTab) => string;
   filters: DrawdownAlertFilters;
-  // The choices of each filter (PO and PAO).
-  options: { po: string[]; pao: string[] };
+  // The choices of each filter box (by filter name).
+  options: Record<string, string[]>;
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the tab, search and filters).
+  exportHref?: string;
 }
 
 // AB#ST-005, FR-RPT-04 (criteria 1-3) / AB#ST-026, FR-UI-12 (AC1): the Drawdown report. Two cards: "All Drawdowns" (tabs, filters,
 // grid) and "Drawdown Alerts" (the first tile full width, then the others 2 by 2). Read-only; the values are rendered as React text (escaped).
-export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path }: DrawdownAlertsReportProps) {
+export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, exportHref }: DrawdownAlertsReportProps) {
+  const renderFilter = (f: { name: DrawdownFilterName; label: string }) => (
+    <MultiFilterSelect key={f.name} name={f.name} label={f.label} selected={filters[f.name] ?? []} options={options[f.name] ?? []} />
+  );
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
     <main>
@@ -55,10 +80,29 @@ export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, optio
             ))}
           </nav>
           {/* AB#ST-005, criterion 2: the filters include PO and PAO. */}
+          {/* AB#P-10, criteria 2-3 (FR-GRID-01, FR-FLT-01): the Search box, the filter boxes in two rows and the ALERT box, then the icons. */}
           <form method="get" action={path} aria-label="Filters">
             <input type="hidden" name="tab" value={tab} />
-            <MultiFilterSelect name="po" label="PO" selected={filters.po} options={options.po} />
-            <MultiFilterSelect name="pao" label="PAO" selected={filters.pao} options={options.pao} />
+            <div className="filter-row">
+              <FilterSearchBox id="drawdown-alerts-q" name="q" value={filters.q ?? ''} />
+              {FILTER_ROW_1.map((f) => renderFilter(f))}
+              <FilterIconButtons
+                idPrefix="drawdown-alerts"
+                exportHref={exportHref}
+                exportLabel="Export drawdown alerts to Excel"
+                savedFiltersHref="/saved-filters"
+                refreshHref={`${path}?tab=${tab}`}
+              />
+            </div>
+            <div className="filter-row">
+              {FILTER_ROW_2.map((f) => renderFilter(f))}
+              <MultiFilterSelect
+                name="alert"
+                label="Alert"
+                selected={filters.alert ?? []}
+                options={options.alert ?? [...DRAWDOWN_ALERTS]}
+              />
+            </div>
             <button type="submit">Apply filters</button>{' '}
             <a id="drawdown-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
           </form>

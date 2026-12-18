@@ -26,6 +26,7 @@ import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from '.
 import { ContactsByContact, contactMatchesKeyword } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
 import { NotesReport } from './NotesReport';
+import type { NoteRow } from './NotesReport';
 import { AlertMetricsPage } from './AlertMetricsPage';
 import { UserMetricsPage, UserMetricsSummary, UserMetricsView } from './UserMetricsPage';
 import { CombinedMetricsPage } from './CombinedMetricsPage';
@@ -42,17 +43,18 @@ import { AssignmentAlertsReport } from './AssignmentAlertsReport';
 import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from './assignmentAlerts';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab } from './assignmentAlerts';
 import { CarryoverAlertsReport } from './CarryoverAlertsReport';
-import { carryoverAlertRows, carryoverTile, carryoverTotals } from './carryoverAlerts';
+import { CARRYOVER_ALERT, CARRYOVER_EXPORT_HEADERS, carryoverAlertRows, carryoverFilterOptions, carryoverFiltersFrom, carryoverTile, carryoverTotals, filterCarryoverRows } from './carryoverAlerts';
+import { FIXED_LIST_GRANT_PROGRAMS, FIXED_LIST_GS_MODULES, FIXED_LIST_PORTFOLIOS, FIXED_LIST_PROGRAM_OFFICES, FIXED_LIST_REGIONS, fixedListValues } from './fixedValueLists';
 import { CloseoutAlertsReport } from './CloseoutAlertsReport';
-import { closeoutAlertRows, closeoutTiles } from './closeoutAlerts';
+import { CLOSEOUT_EXPORT_HEADERS, closeoutAlertRows, closeoutFilterOptions, closeoutFiltersFrom, closeoutTiles, filterCloseoutRows } from './closeoutAlerts';
 import { DrawdownAlertsReport } from './DrawdownAlertsReport';
-import { drawdownAlertRows, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from './drawdownAlerts';
+import { DRAWDOWN_EXPORT_HEADERS, drawdownAlertRows, drawdownFilterOptions, drawdownFiltersFrom, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from './drawdownAlerts';
 import type { DrawdownAlertFilters, DrawdownTab } from './drawdownAlerts';
 import { AmendmentAlertsReport } from './AmendmentAlertsReport';
 import { PAA_ALERT_TYPES, PAA_DEFAULT_SUBSTATUS, PAA_SUBSTATUSES, amendmentAlertRows, amendmentTiles, filterAmendmentRows, paaAlertBreakdown, paaSubstatusBreakdown, parseAmendmentTab } from './amendmentAlerts';
 import type { AmendmentAlertFilters, AmendmentTab } from './amendmentAlerts';
 import { NccAlertsReport } from './NccAlertsReport';
-import { NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from './nccAlerts';
+import { NCC_EXPORT_HEADERS, NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccFilterOptions, nccSubstatusBreakdown, parseNccAlertTab } from './nccAlerts';
 import type { NccAlertFilters, NccAlertTab } from './nccAlerts';
 import { Sf425AlertsReport } from './Sf425AlertsReport';
 import { SF425_ALERT_NAMES, filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425FilterOptions, sf425StatusBreakdown } from './sf425Alerts';
@@ -150,6 +152,20 @@ function alreadySubmittedPage(requestRef: string): string {
 }
 import { noAccessPage, signInFailedPage, userLoginsPage } from './signInPages';
 import { errorText, healthReport, logEvent, recordRepeatedError, withEmailFailureAlerts } from './opsMonitoring';
+
+// AB#P-10, criterion 8: every report, in the order of the Reports menu (the landing page links to each one).
+const REPORT_LINKS: { label: string; href: string }[] = [
+  { label: 'Assignment Alerts', href: '/reports/assignment-alerts' },
+  { label: 'Carryover', href: '/reports/carryover-alerts' },
+  { label: 'Closeout Alerts', href: '/reports/closeout-alerts' },
+  { label: 'Drawdown Alerts', href: '/reports/drawdown-alerts' },
+  { label: 'Amendment (PAA) Alerts', href: '/reports/amendment-alerts' },
+  { label: 'NCC Alerts', href: '/reports/ncc-alerts' },
+  { label: 'SF-425s', href: '/reports/sf425-alerts' },
+  { label: 'Recipient Alerts', href: '/reports/recipient-alerts' },
+  { label: 'Payment Request Alerts', href: '/reports/payment-request-alerts' },
+  { label: 'Notes', href: '/reports/notes' },
+];
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -379,6 +395,10 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports\/assignment-alerts$/,
   // AB#ST-003, FR-RPT-02: the Carryover Alerts report (read-only page, ALL_USERS).
   /^\/reports\/carryover-alerts$/,
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel export of the Carryover grid (ALL_USERS, the same rows as its screen).
+  /^\/reports\/carryover-alerts\/export$/,
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel exports of the other reports (ALL_USERS, the same rows as their grids).
+  /^\/reports\/(assignment-alerts|closeout-alerts|drawdown-alerts|amendment-alerts|ncc-alerts|sf425-alerts|recipient-alerts|payment-request-alerts)\/export$/,
   // AB#ST-004, FR-RPT-03: the Closeout Alerts report (read-only page, ALL_USERS).
   /^\/reports\/closeout-alerts$/,
   // AB#ST-005, FR-RPT-04: the Drawdown Alerts report (read-only page, ALL_USERS).
@@ -740,6 +760,8 @@ function recipientFilterOptions(store: ContactStore): Record<string, string[]> {
 function assignmentAlertFiltersFrom(p: URLSearchParams): AssignmentAlertFilters {
   const alert = multiParam(p, 'alert');
   return {
+    // AB#P-10, criterion 2 (FR-GRID-01): the keyword search.
+    q: (p.get('q') ?? '').slice(0, 100),
     region: multiParam(p, 'region'),
     grantProgram: multiParam(p, 'grantProgram'),
     programOffice: multiParam(p, 'programOffice'),
@@ -890,6 +912,33 @@ function exportTooLargePage(maxRows: number, backHref: string): string {
       `<p><a href="${escHtml(backHref)}">Back</a></p></main>`,
     backHref.split('?')[0]
   );
+}
+
+// AB#P-10, criterion 1 (FR-EXP-01): the Excel export link of a report. It keeps the tab, search and filters of the page, but not the
+// page number and size (the export holds every row that matches).
+function reportExportHref(url: URL): string {
+  const p = new URLSearchParams(url.searchParams);
+  p.delete('page');
+  p.delete('size');
+  const qs = p.toString();
+  return `${url.pathname}/export${qs === '' ? '' : `?${qs}`}`;
+}
+
+// AB#P-10, criterion 1 (FR-EXP-01): the report page an export was requested from (for the "too many rows" message's Back link).
+function reportPageHref(url: URL): string {
+  return `${url.pathname.replace(/\/export$/, '')}${url.search}`;
+}
+
+// AB#P-10, criterion 1 (FR-EXP-01): the Excel file of a report export. The table holds the header row and every row that matches the
+// report's search, filters and tab. A result above pam.export.maxRows is refused (as on the other grids), never cut short.
+function sendReportExport(res: http.ServerResponse, gridName: string, table: XlsxCell[][], backHref: string): void {
+  const maxRows = readExportMaxRows();
+  if (table.length - 1 > maxRows) {
+    res.writeHead(422, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(exportTooLargePage(maxRows, backHref));
+    return;
+  }
+  sendWorkbook(res, gridName, table);
 }
 
 // AB#ST-025, criterion 1: an empty value of a grid export shows the en dash, as on the screen.
@@ -3371,6 +3420,7 @@ export function createServer(
         const page = renderToStaticMarkup(
           createElement(ReportsPage, {
             reports,
+            reportLinks: REPORT_LINKS,
             pager: total > 0
               ? createElement(Pager, {
                   idPrefix: 'reports', label: 'SF-425 report pages', total, win: paging.win, pageSize: paging.pageSize,
@@ -3385,7 +3435,7 @@ export function createServer(
       // AB#ST-001, FR-RPT-01 (criteria 1-5): the Assignment Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
       // Active tab = grants not CLOSED (the grid's default statuses); All tab = every grant. Rows are the grants with an
       // assignment alert; the tiles count the grants of the tab. Edit Assignment is a link to the FR-ASG-01 page.
-      if (req.method === 'GET' && url.pathname === '/reports/assignment-alerts') {
+      if (req.method === 'GET' && (url.pathname === '/reports/assignment-alerts' || url.pathname === '/reports/assignment-alerts/export')) {
         const tab: AssignmentAlertTab = parseAssignmentAlertTab(url.searchParams.get('tab'));
         const alertsByGrant = grantAlertsByGrant(store);
         // An explicit empty status (status: []) keeps every status, closed grants included (the All tab).
@@ -3394,6 +3444,27 @@ export function createServer(
           .map((g) => ({ ...g, alerts: alertsByGrant.get(g.id) ?? [] }));
         const filters = assignmentAlertFiltersFrom(url.searchParams);
         const rows = assignmentAlertRows(scope, filters);
+        // AB#P-10, criterion 1 (FR-EXP-01): the Excel export holds every row of the tab, search and filters (not one page).
+        if (url.pathname === '/reports/assignment-alerts/export') {
+          const exporter = currentUser(req);
+          if (exporter) recordUserActivity(store.path, 'export', `Assignment Alerts: ${rows.length} rows (Excel)`, exporter.email);
+          const table: XlsxCell[][] = [
+            ['FAIN', 'Alerts', 'Recipient', 'Grant Program', 'GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO'],
+            ...rows.map((g): XlsxCell[] => [
+              textOrDash(g.fain),
+              textOrDash(g.alerts.join(', ')),
+              textOrDash(g.recipient),
+              textOrDash(g.grantProgram),
+              textOrDash(g.gsModule),
+              textOrDash(g.people.GMS.join(', ')),
+              textOrDash(g.people.GMO.join(', ')),
+              textOrDash(g.people.PO.join(', ')),
+              textOrDash(g.people.PAO.join(', ')),
+            ]),
+          ];
+          sendReportExport(res, 'Assignment Alerts', table, reportPageHref(url));
+          return;
+        }
         // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
         const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
         const tabBase = new URLSearchParams(url.searchParams);
@@ -3415,6 +3486,8 @@ export function createServer(
             options: assignmentAlertOptions(scope),
             paging,
             path: url.pathname,
+            // AB#P-10, criterion 1 (FR-EXP-01): the Excel export of the same rows (tab, search and filters).
+            exportHref: reportExportHref(url),
             // AB#FIX-07, criterion 1: the Edit Assignment action is shown only while pam.feature.assignmentEdit is on.
             editAssignmentEnabled: isAssignmentEditEnabled(),
           })
@@ -3424,21 +3497,79 @@ export function createServer(
 
       // AB#ST-003, criteria 1-2 (FR-RPT-02, BR-ALR-20): the Carryover Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
       // Rows are the not-closed grants with the Carryover Available alert; the tile and totals are over those rows.
-      if (req.method === 'GET' && url.pathname === '/reports/carryover-alerts') {
+      // AB#P-10, criteria 1-3, 6-7: the search, the filters and the Excel export (FR-EXP-01) apply to the same rows as the grid. The
+      // tile and the Remaining Amount total count every Carryover row (the grid filters do not change them).
+      if (req.method === 'GET' && (url.pathname === '/reports/carryover-alerts' || url.pathname === '/reports/carryover-alerts/export')) {
         const today = new Date().toISOString().slice(0, 10);
-        const rows = carryoverAlertRows(
-          store.listGrants({}),
+        // AB#P-10, criterion 1 (performance): only the grants with the Carryover alert are read; the alert filter runs in SQL.
+        const allRows = carryoverAlertRows(
+          store.listGrants({ alert: [CARRYOVER_ALERT] }),
           grantAlertsByGrant(store),
           (grantId) => store.listFinancialLines(grantId),
-          today
+          today,
+          store.grantPortfolios()
         );
+        const filters = carryoverFiltersFrom(url.searchParams);
+        const rows = filterCarryoverRows(allRows, filters);
+        if (url.pathname === '/reports/carryover-alerts/export') {
+          // AB#ST-025, criterion 4 (pam.export.maxRows): an export never holds a partial set of rows. A search that matches more
+          // rows than the configured limit is refused with an explanation, so the workbook is never silently cut short.
+          const maxRows = readExportMaxRows(process.env);
+          if (rows.length > maxRows) {
+            return send(
+              413,
+              `This export has ${rows.length} rows, more than the limit of ${maxRows}. Narrow the search or the filters, then export again.`,
+              { 'Content-Type': 'text/plain; charset=utf-8' }
+            );
+          }
+          const period = (start: string, end: string) => (start === '' && end === '' ? '' : `${start} to ${end}`);
+          const cells: XlsxCell[][] = [
+            [...CARRYOVER_EXPORT_HEADERS],
+            ...rows.map((r): XlsxCell[] => [
+              r.fain,
+              r.recipient,
+              period(r.projectPeriodStart, r.projectPeriodEnd),
+              r.daysUntilEnd ?? '',
+              r.remaining,
+              r.status,
+              r.people.GMS.join(', '),
+              r.people.GMO.join(', '),
+              r.people.PO.join(', '),
+              r.people.PAO.join(', '),
+            ]),
+          ];
+          res.writeHead(200, {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition': `attachment; filename="${exportFileName('Carryover', today)}"`,
+            'Cache-Control': 'no-store',
+          });
+          res.end(buildXlsx('Carryover', cells));
+          return;
+        }
         const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        // The Export and Refresh links keep the search and the filters (not the page).
+        const linkQuery = new URLSearchParams(url.searchParams);
+        linkQuery.delete('page');
+        linkQuery.delete('size');
+        const query = linkQuery.toString();
         const page = renderToStaticMarkup(
           createElement(CarryoverAlertsReport, {
             rows,
-            tile: carryoverTile(rows, store.listActiveGrantAlerts(), today),
-            totals: carryoverTotals(rows),
+            tile: carryoverTile(allRows, store.listActiveGrantAlerts(), today),
+            totals: carryoverTotals(allRows),
             paging,
+            filters,
+            // AB#P-10, criterion 3: the portfolio, region, grant program, program office and GMM/MGM boxes list the N-02 values.
+            options: carryoverFilterOptions(allRows, {
+              portfolio: fixedListValues(FIXED_LIST_PORTFOLIOS),
+              region: fixedListValues(FIXED_LIST_REGIONS),
+              grantProgram: fixedListValues(FIXED_LIST_GRANT_PROGRAMS),
+              programOffice: fixedListValues(FIXED_LIST_PROGRAM_OFFICES),
+              gsModule: fixedListValues(FIXED_LIST_GS_MODULES),
+            }),
+            path: url.pathname,
+            exportHref: `/reports/carryover-alerts/export${query === '' ? '' : `?${query}`}`,
+            refreshHref: `${url.pathname}${query === '' ? '' : `?${query}`}`,
           })
         );
         return send(200, htmlPage('Carryover Alerts', page, '/reports/carryover-alerts'));
@@ -3446,15 +3577,52 @@ export function createServer(
 
       // AB#ST-004, criteria 1-2 (FR-RPT-03, BR-ALR-21 to 23): the Closeout Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
       // Rows are the not-closed grants with a closeout alert; the three tiles are counted over those rows, with their trends.
-      if (req.method === 'GET' && url.pathname === '/reports/closeout-alerts') {
+      // AB#P-10, criteria 1-3 (FR-EXP-01, FR-GRID-01, FR-FLT-01): the search, the filters and the Excel export apply to the same rows.
+      // The tiles count every closeout row (the grid filters do not change them).
+      if (req.method === 'GET' && (url.pathname === '/reports/closeout-alerts' || url.pathname === '/reports/closeout-alerts/export')) {
         const today = new Date().toISOString().slice(0, 10);
-        const rows = closeoutAlertRows(store.listGrants({}), grantAlertsByGrant(store), today);
+        const allRows = closeoutAlertRows(store.listGrants({}), grantAlertsByGrant(store), today, store.grantPortfolios());
+        const filters = closeoutFiltersFrom(url.searchParams);
+        const rows = filterCloseoutRows(allRows, filters);
+        if (url.pathname === '/reports/closeout-alerts/export') {
+          const exporter = currentUser(req);
+          if (exporter) recordUserActivity(store.path, 'export', `Closeout Alerts: ${rows.length} rows (Excel)`, exporter.email);
+          const table: XlsxCell[][] = [
+            [...CLOSEOUT_EXPORT_HEADERS],
+            ...rows.map((r): XlsxCell[] => [
+              textOrDash(r.fain),
+              textOrDash(r.alerts.join(', ')),
+              textOrDash(r.recipient),
+              textOrDash(r.budgetPeriodStart.trim() === '' && r.budgetPeriodEnd.trim() === '' ? '' : `${r.budgetPeriodStart} to ${r.budgetPeriodEnd}`),
+              textOrDash(r.projectPeriodStart.trim() === '' && r.projectPeriodEnd.trim() === '' ? '' : `${r.projectPeriodStart} to ${r.projectPeriodEnd}`),
+              r.daysUntilEnd ?? EMPTY_VALUE,
+              textOrDash(r.status.trim().toUpperCase()),
+              textOrDash(r.people.GMS.join(', ')),
+              textOrDash(r.people.GMO.join(', ')),
+              textOrDash(r.people.PO.join(', ')),
+              textOrDash(r.people.PAO.join(', ')),
+            ]),
+          ];
+          sendReportExport(res, 'Closeout Alerts', table, reportPageHref(url));
+          return;
+        }
         const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
         const page = renderToStaticMarkup(
           createElement(CloseoutAlertsReport, {
             rows,
-            tiles: closeoutTiles(rows, store.listActiveGrantAlerts(), today),
+            tiles: closeoutTiles(allRows, store.listActiveGrantAlerts(), today),
             paging,
+            filters,
+            // AB#P-10, criterion 3: Portfolio, Region, Grant Program, Program Office and GMM/MGM list the N-02 values.
+            options: closeoutFilterOptions(allRows, {
+              portfolio: fixedListValues(FIXED_LIST_PORTFOLIOS),
+              region: fixedListValues(FIXED_LIST_REGIONS),
+              grantProgram: fixedListValues(FIXED_LIST_GRANT_PROGRAMS),
+              programOffice: fixedListValues(FIXED_LIST_PROGRAM_OFFICES),
+              gsModule: fixedListValues(FIXED_LIST_GS_MODULES),
+            }),
+            path: url.pathname,
+            exportHref: reportExportHref(url),
           })
         );
         return send(200, htmlPage('Closeout Alerts', page, '/reports/closeout-alerts'));
@@ -3463,17 +3631,36 @@ export function createServer(
       // AB#ST-005, criteria 1-3 (FR-RPT-04): the Drawdown Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
       // Active tab = grants not CLOSED and their active document numbers; All tab = every grant and document number. Rows are one
       // per document number with a drawdown alert; the tiles are counted over the tab (the grid filters do not change them).
-      if (req.method === 'GET' && url.pathname === '/reports/drawdown-alerts') {
+      // AB#P-10, criteria 1-3 (FR-EXP-01, FR-GRID-01, FR-FLT-01): the search, the filters and the Excel export apply to the same rows.
+      if (req.method === 'GET' && (url.pathname === '/reports/drawdown-alerts' || url.pathname === '/reports/drawdown-alerts/export')) {
         const tab: DrawdownTab = parseDrawdownTab(url.searchParams.get('tab'));
         const linesOf = (grantId: number) => store.listFinancialLines(grantId);
         // An explicit empty status (status: []) keeps every status, closed grants included (the All tab).
         const scope = store.listGrants(tab === 'all' ? { status: [] } : {});
-        const allRows = drawdownAlertRows(scope, linesOf, tab);
-        const filters: DrawdownAlertFilters = {
-          po: multiParam(url.searchParams, 'po'),
-          pao: multiParam(url.searchParams, 'pao'),
-        };
-        const rows = filterDrawdownRows(allRows, filters);
+        const allRows = drawdownAlertRows(scope, linesOf, tab, store.grantPortfolios());
+        const filters: DrawdownAlertFilters = drawdownFiltersFrom(url.searchParams);
+        // The default sort of the grid is Document Number, ascending (screen 17).
+        const rows = filterDrawdownRows(allRows, filters).sort((a, b) => a.documentNumber.localeCompare(b.documentNumber));
+        if (url.pathname === '/reports/drawdown-alerts/export') {
+          const exporter = currentUser(req);
+          if (exporter) recordUserActivity(store.path, 'export', `Drawdown Alerts: ${rows.length} rows (Excel)`, exporter.email);
+          const table: XlsxCell[][] = [
+            [...DRAWDOWN_EXPORT_HEADERS],
+            ...rows.map((r): XlsxCell[] => [
+              textOrDash(r.documentNumber),
+              textOrDash(r.alerts.join(', ')),
+              textOrDash(r.fain),
+              textOrDash(r.recipient),
+              textOrDash(r.obligationStart.trim() === '' && r.obligationEnd.trim() === '' ? '' : `${r.obligationStart} to ${r.obligationEnd}`),
+              textOrDash(r.people.GMS.join(', ')),
+              textOrDash(r.people.GMO.join(', ')),
+              textOrDash(r.people.PO.join(', ')),
+              textOrDash(r.people.PAO.join(', ')),
+            ]),
+          ];
+          sendReportExport(res, 'Drawdown Alerts', table, reportPageHref(url));
+          return;
+        }
         // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
         const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
         const tabBase = new URLSearchParams(url.searchParams);
@@ -3492,12 +3679,17 @@ export function createServer(
             tab,
             tabHref,
             filters,
-            options: {
-              po: distinctSorted(allRows.flatMap((r) => r.people.PO)),
-              pao: distinctSorted(allRows.flatMap((r) => r.people.PAO)),
-            },
+            // AB#P-10, criterion 3: Portfolio, Region, Grant Program, Program Office and GMM/MGM list the N-02 values.
+            options: drawdownFilterOptions(allRows, {
+              portfolio: fixedListValues(FIXED_LIST_PORTFOLIOS),
+              region: fixedListValues(FIXED_LIST_REGIONS),
+              grantProgram: fixedListValues(FIXED_LIST_GRANT_PROGRAMS),
+              programOffice: fixedListValues(FIXED_LIST_PROGRAM_OFFICES),
+              gsModule: fixedListValues(FIXED_LIST_GS_MODULES),
+            }),
             paging,
             path: url.pathname,
+            exportHref: reportExportHref(url),
           })
         );
         return send(200, htmlPage('Drawdown Alerts', page, '/reports/drawdown-alerts'));
@@ -3506,7 +3698,7 @@ export function createServer(
       // AB#ST-006, criteria 1-4 (FR-RPT-05): the Amendments (PAA) Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
       // Rows are the Post-Award Amendments of every grant. Active tab = amendments not COMPLETE, with the Substatus filter starting
       // at Submitted (Post Award) when no Substatus parameter is sent; All tab = every amendment, with a Status filter.
-      if (req.method === 'GET' && url.pathname === '/reports/amendment-alerts') {
+      if (req.method === 'GET' && (url.pathname === '/reports/amendment-alerts' || url.pathname === '/reports/amendment-alerts/export')) {
         const tab: AmendmentTab = parseAmendmentTab(url.searchParams.get('tab'));
         const today = new Date();
         // An explicit empty status (status: []) keeps every grant, closed grants included (an amendment is not closed with its grant).
@@ -3518,6 +3710,8 @@ export function createServer(
         // AB#ST-006, criterion 3: an empty hidden Substatus value sent by the form clears the default (no substatus restriction).
         // AB#ST-006, AC4: a fresh Active open applies no substatus restriction, so the grid matches the Total Active Amendments tile.
         const filters: AmendmentAlertFilters = {
+          // AB#P-10, criterion 2 (FR-GRID-01): the keyword search.
+          q: (url.searchParams.get('q') ?? '').slice(0, 100),
           paaType: multiParam(url.searchParams, 'paaType'),
           substatus: url.searchParams.has('substatus') ? multiParam(url.searchParams, 'substatus') : [],
           status: tab === 'all' ? multiParam(url.searchParams, 'status') : [],
@@ -3528,6 +3722,30 @@ export function createServer(
           ? filters.substatus
           : tab === 'active' ? [PAA_DEFAULT_SUBSTATUS] : [];
         const rows = filterAmendmentRows(allRows, tab, filters);
+        // AB#P-10, criterion 1 (FR-EXP-01): the Excel export holds every row of the tab, search and filters (not one page).
+        if (url.pathname === '/reports/amendment-alerts/export') {
+          const exporter = currentUser(req);
+          if (exporter) recordUserActivity(store.path, 'export', `Amendment (PAA) Alerts: ${rows.length} rows (Excel)`, exporter.email);
+          const table: XlsxCell[][] = [
+            ['Application Number', 'Alerts', 'FAIN', 'Recipient', 'PAA Type', 'Date Received', 'Days Since Received', 'Substatus', 'GMS', 'GMO', 'PO', 'PAO'],
+            ...rows.map((r): XlsxCell[] => [
+              textOrDash(r.applicationNumber),
+              textOrDash(r.alerts.join(', ')),
+              textOrDash(r.fain),
+              textOrDash(r.recipient),
+              textOrDash(r.paaType),
+              textOrDash(r.dateReceived),
+              r.daysSinceReceived ?? EMPTY_VALUE,
+              textOrDash(r.substatus),
+              textOrDash(r.people.GMS.join(', ')),
+              textOrDash(r.people.GMO.join(', ')),
+              textOrDash(r.people.PO.join(', ')),
+              textOrDash(r.people.PAO.join(', ')),
+            ]),
+          ];
+          sendReportExport(res, 'Amendment (PAA) Alerts', table, reportPageHref(url));
+          return;
+        }
         // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
         const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
         const tabBase = new URLSearchParams(url.searchParams);
@@ -3574,6 +3792,7 @@ export function createServer(
             },
             paging,
             path: url.pathname,
+            exportHref: reportExportHref(url),
           })
         );
         return send(200, htmlPage('Amendment (PAA) Alerts', page, '/reports/amendment-alerts'));
@@ -3581,21 +3800,57 @@ export function createServer(
 
       // AB#ST-007, criteria 1-3 (FR-RPT-06): the NCC Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
       // Rows are the Non-Competing Continuations of every grant. Active tab = NCCs not Complete; All tab = every NCC, with a Status filter.
-      if (req.method === 'GET' && url.pathname === '/reports/ncc-alerts') {
+      // AB#P-10, criteria 1-3 (FR-EXP-01, FR-GRID-01, FR-FLT-01): the search, the filters and the Excel export apply to the same rows.
+      if (req.method === 'GET' && (url.pathname === '/reports/ncc-alerts' || url.pathname === '/reports/ncc-alerts/export')) {
         const tab: NccAlertTab = parseNccAlertTab(url.searchParams.get('tab'));
         const today = new Date();
         // An explicit empty status (status: []) keeps every grant, closed grants included (an NCC is not closed with its grant).
         const allRows = nccAlertRows(
           store.listGrants({ status: [] }),
           (grantId) => store.listNonCompetingContinuations(grantId),
-          today
+          today,
+          store.grantPortfolios()
         );
         const filters: NccAlertFilters = {
+          q: (url.searchParams.get('q') ?? '').slice(0, 100),
           alert: multiParam(url.searchParams, 'alert'),
           substatus: multiParam(url.searchParams, 'substatus'),
           status: tab === 'all' ? multiParam(url.searchParams, 'status') : [],
+          portfolio: multiParam(url.searchParams, 'portfolio'),
+          region: multiParam(url.searchParams, 'region'),
+          grantProgram: multiParam(url.searchParams, 'grantProgram'),
+          programOffice: multiParam(url.searchParams, 'programOffice'),
+          recipient: multiParam(url.searchParams, 'recipient'),
+          gsModule: multiParam(url.searchParams, 'gsModule'),
+          gms: multiParam(url.searchParams, 'gms'),
+          gmo: multiParam(url.searchParams, 'gmo'),
+          po: multiParam(url.searchParams, 'po'),
+          pao: multiParam(url.searchParams, 'pao'),
         };
         const rows = filterNccAlertRows(allRows, tab, filters);
+        // AB#P-10, criterion 1 (FR-EXP-01): the Excel export holds every row of the tab, search and filters (not one page).
+        if (url.pathname === '/reports/ncc-alerts/export') {
+          const exporter = currentUser(req);
+          if (exporter) recordUserActivity(store.path, 'export', `NCC Alerts: ${rows.length} rows (Excel)`, exporter.email);
+          const table: XlsxCell[][] = [
+            [...NCC_EXPORT_HEADERS],
+            ...rows.map((r): XlsxCell[] => [
+              textOrDash(r.applicationNumber),
+              textOrDash(r.alerts.join(', ')),
+              textOrDash(r.fain),
+              textOrDash(r.recipient),
+              textOrDash(r.dateReceived),
+              r.daysSinceReceived ?? EMPTY_VALUE,
+              textOrDash(r.substatus),
+              textOrDash(r.people.GMS.join(', ')),
+              textOrDash(r.people.GMO.join(', ')),
+              textOrDash(r.people.PO.join(', ')),
+              textOrDash(r.people.PAO.join(', ')),
+            ]),
+          ];
+          sendReportExport(res, 'NCC Alerts', table, reportPageHref(url));
+          return;
+        }
         // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
         const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
         const tabBase = new URLSearchParams(url.searchParams);
@@ -3634,13 +3889,20 @@ export function createServer(
             tab,
             tabHref,
             filters,
+            // AB#P-10, criterion 3: Portfolio, Region, Grant Program, Program Office and GMM/MGM list the N-02 values.
             options: {
-              alert: [...NCC_ALERT_TYPES],
-              substatus: [...NCC_SUBSTATUSES],
+              ...nccFilterOptions(allRows, {
+                portfolio: fixedListValues(FIXED_LIST_PORTFOLIOS),
+                region: fixedListValues(FIXED_LIST_REGIONS),
+                grantProgram: fixedListValues(FIXED_LIST_GRANT_PROGRAMS),
+                programOffice: fixedListValues(FIXED_LIST_PROGRAM_OFFICES),
+                gsModule: fixedListValues(FIXED_LIST_GS_MODULES),
+              }),
               status: distinctSorted(allRows.map((r) => r.status)),
             },
             paging,
             path: url.pathname,
+            exportHref: reportExportHref(url),
           })
         );
         return send(200, htmlPage('NCC Alerts', page, '/reports/ncc-alerts'));
@@ -3649,7 +3911,7 @@ export function createServer(
       // AB#FIX-06, criteria 1-3 (FR-RPT-07, BR-ALR-30 to BR-ALR-33): the SF-425 Alerts report, read-only, ALL_USERS (see
       // ALL_USERS_PAGES). Rows are the SF-425 reports of every grant that carry an SF-425 alert. Active tab = reports not submitted
       // on grants not CLOSED; All tab = every such report. The filters apply to both tabs.
-      if (req.method === 'GET' && url.pathname === '/reports/sf425-alerts') {
+      if (req.method === 'GET' && (url.pathname === '/reports/sf425-alerts' || url.pathname === '/reports/sf425-alerts/export')) {
         const tab: Sf425AlertsTab = parseSf425AlertsTab(url.searchParams.get('tab'));
         // An explicit empty status (status: []) keeps every grant, closed grants included (the tiles count the not-closed grants).
         const grants = store.listGrants({ status: [] });
@@ -3670,6 +3932,29 @@ export function createServer(
           pao: multiParam(url.searchParams, 'pao'),
         };
         const rows = filterSf425AlertRows(allRows, tab, filters);
+        // AB#P-10, criterion 1 (FR-EXP-01): the Excel export holds every row of the tab, search and filters (not one page).
+        if (url.pathname === '/reports/sf425-alerts/export') {
+          const exporter = currentUser(req);
+          if (exporter) recordUserActivity(store.path, 'export', `SF-425 Alerts: ${rows.length} rows (Excel)`, exporter.email);
+          const table: XlsxCell[][] = [
+            ['Document Number', 'Alerts', 'FAIN', 'Recipient', 'Reporting Period', 'Reporting Frequency', 'Report Status', 'GMS', 'GMO', 'PO', 'PAO'],
+            ...rows.map((r): XlsxCell[] => [
+              textOrDash(r.documentNumber),
+              textOrDash(r.alerts.join(', ')),
+              textOrDash(r.fain),
+              textOrDash(r.recipient),
+              textOrDash(r.reportingPeriod),
+              textOrDash(r.reportingFrequency.toUpperCase()),
+              textOrDash(r.reportStatus.toUpperCase()),
+              textOrDash(r.people.GMS.join(', ')),
+              textOrDash(r.people.GMO.join(', ')),
+              textOrDash(r.people.PO.join(', ')),
+              textOrDash(r.people.PAO.join(', ')),
+            ]),
+          ];
+          sendReportExport(res, 'SF-425 Alerts', table, reportPageHref(url));
+          return;
+        }
         // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
         const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
         const tabBase = new URLSearchParams(url.searchParams);
@@ -3700,6 +3985,8 @@ export function createServer(
             options: sf425FilterOptions(allRows),
             paging,
             path: url.pathname,
+            // AB#P-10, criterion 1 (FR-EXP-01): the Excel export of the same rows (tab, search and filters).
+            exportHref: reportExportHref(url),
           })
         );
         return send(200, htmlPage('SF-425 Alerts', page, '/reports/sf425-alerts'));
@@ -3707,7 +3994,8 @@ export function createServer(
 
       // AB#ST-010, FR-RPT-09 (criteria 1-3): the Recipient Alerts report, UEI view (the default view), read-only, ALL_USERS
       // (see ALL_USERS_PAGES). Rows are the recipients of the Recipients grid with a UEI alert; the filters are the grid's filters.
-      if (req.method === 'GET' && url.pathname === '/reports/recipient-alerts') {
+      // AB#P-10, criteria 1-2 (FR-EXP-01, FR-GRID-01): the keyword search and the Excel export apply to the rows of the view shown.
+      if (req.method === 'GET' && (url.pathname === '/reports/recipient-alerts' || url.pathname === '/reports/recipient-alerts/export')) {
         const today = new Date().toISOString().slice(0, 10);
         const grants = store.listRecipientGridGrants();
         const filters = recipientGridFiltersFrom(url.searchParams);
@@ -3715,7 +4003,28 @@ export function createServer(
         // AB#ST-010, FR-RPT-09: the UEI view is shown unless ?view=new asks for the New Recipient view.
         const reportView = parseRecipientAlertsView(url.searchParams.get('view'));
         // AB#ST-030, AC1: the grid shows the rows of the selected tab (UEI or New Recipient).
-        const viewRows = reportView === 'new' ? view.newRecipientRows : view.rows;
+        const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
+        const needle = keyword.trim().toLowerCase();
+        const keywordMatch = (r: { recipient: string; alert: string; uei: string }) =>
+          needle === '' || [r.recipient, r.alert, r.uei].some((v) => (v ?? '').toLowerCase().includes(needle));
+        const viewRows = (reportView === 'new' ? view.newRecipientRows : view.rows).filter(keywordMatch);
+        if (url.pathname === '/reports/recipient-alerts/export') {
+          const exporter = currentUser(req);
+          if (exporter) recordUserActivity(store.path, 'export', `Recipient Alerts: ${viewRows.length} rows (Excel)`, exporter.email);
+          const table: XlsxCell[][] = [
+            ['Recipient', 'Alert', 'Active Grants', 'UEI', 'Expiration Date', 'Days from Expiration'],
+            ...viewRows.map((r): XlsxCell[] => [
+              textOrDash(r.recipient),
+              textOrDash(r.alert),
+              r.activeGrants,
+              textOrDash(r.uei),
+              textOrDash(r.expirationDate),
+              r.daysFromExpiration ?? EMPTY_VALUE,
+            ]),
+          ];
+          sendReportExport(res, reportView === 'new' ? 'New Recipient Alerts' : 'Recipient Alerts', table, reportPageHref(url));
+          return;
+        }
         // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default.
         const paging = gridPaging(url.searchParams, url.pathname, viewRows.length, defaultPageSize('other'));
         const page = renderToStaticMarkup(
@@ -3731,6 +4040,9 @@ export function createServer(
             paging,
             path: url.pathname,
             viewHref: (v: RecipientAlertsView) => (v === 'new' ? `${url.pathname}?view=new` : url.pathname),
+            keyword,
+            // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the view, search and filters).
+            exportHref: reportExportHref(url),
           })
         );
         return send(200, htmlPage('Recipient Alerts', page, '/reports/recipient-alerts'));
@@ -3739,7 +4051,7 @@ export function createServer(
       // AB#ST-009, criteria 1-4 (FR-RPT-08): the Payment Request Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
       // Rows are the payment requests of the queue; payment request data is shown to FEATURE_MPA members only (PERM-01), so other
       // members see an empty report. Active tab = undecided requests; All tab = every request, with the decision filters.
-      if (req.method === 'GET' && url.pathname === '/reports/payment-request-alerts') {
+      if (req.method === 'GET' && (url.pathname === '/reports/payment-request-alerts' || url.pathname === '/reports/payment-request-alerts/export')) {
         const tab: PaymentRequestAlertsTab = parsePaymentRequestAlertsTab(url.searchParams.get('tab'));
         const nowMs = Date.now();
         const queueRows = currentGroups(req).has('FEATURE_MPA') ? store.listAllPaymentRequestQueue() : [];
@@ -3763,9 +4075,42 @@ export function createServer(
           decisionBy: tab === 'all' ? multiParam(url.searchParams, 'decisionBy') : [],
           decisionOnFrom: dateFilterValue(url.searchParams.get('decisionOnFrom')),
           decisionOnTo: dateFilterValue(url.searchParams.get('decisionOnTo')),
+          // AB#P-10, criteria 2-3 (FR-GRID-01, FR-RPT-08): the keyword search and the Recipient filter, applied in the grid and the export.
+          q: (url.searchParams.get('q') ?? '').slice(0, 100),
+          recipient: multiParam(url.searchParams, 'recipient'),
         };
         const tabRows = paymentRequestAlertTabRows(allRows, tab);
         const rows = filterPaymentRequestAlertRows(allRows, tab, filters);
+        // AB#P-10, criterion 1 (FR-EXP-01): the Excel export of all rows the grid matches (tab, search and filters), not one page.
+        if (url.pathname === '/reports/payment-request-alerts/export') {
+          const exporter = currentUser(req);
+          if (exporter) recordUserActivity(store.path, 'export', `Payment Request Alerts: ${rows.length} rows (Excel)`, exporter.email);
+          const table: XlsxCell[][] = [
+            ['Request ID', 'FAIN', 'Recipient', 'Alerts', 'Received', 'Due', 'Owner(s)', 'Status', 'Decision', 'Decision By', 'Decision On', 'Portfolio', 'Region', 'Grant Program', 'Program Office', 'GMM/MGM', 'GMS', 'GMO'],
+            ...rows.map((r): XlsxCell[] => [
+              textOrDash(r.requestId),
+              textOrDash(r.fains.join(', ')),
+              textOrDash(r.recipients.join(', ')),
+              textOrDash(r.alerts.join(', ')),
+              textOrDash(r.receivedDate),
+              textOrDash(r.dueDate),
+              textOrDash(r.owners),
+              textOrDash(r.status),
+              textOrDash(r.decision),
+              textOrDash(r.decisionBy),
+              textOrDash(r.decisionOn),
+              textOrDash(r.portfolio),
+              textOrDash(r.region),
+              textOrDash(r.grantProgram),
+              textOrDash(r.programOffice),
+              textOrDash(r.gsModule),
+              textOrDash(r.gms.join(', ')),
+              textOrDash(r.gmo.join(', ')),
+            ]),
+          ];
+          sendReportExport(res, 'Payment Request Alerts', table, reportPageHref(url));
+          return;
+        }
         // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
         const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
         const tabBase = new URLSearchParams(url.searchParams);
@@ -3805,11 +4150,13 @@ export function createServer(
             tabHref,
             filters,
             options: {
-              portfolio: distinctSorted(allRows.map((r) => r.portfolio)),
-              region: distinctSorted(allRows.map((r) => r.region)),
-              grantProgram: distinctSorted(allRows.map((r) => r.grantProgram)),
-              programOffice: distinctSorted(allRows.map((r) => r.programOffice)),
-              gsModule: distinctSorted(allRows.map((r) => r.gsModule)),
+              // AB#P-10, criterion 3: the Portfolio, Region, Grant Program, Program Office and GMM/MGM choices come from the N-02 lists.
+              portfolio: fixedListValues(FIXED_LIST_PORTFOLIOS),
+              region: fixedListValues(FIXED_LIST_REGIONS),
+              grantProgram: fixedListValues(FIXED_LIST_GRANT_PROGRAMS),
+              programOffice: fixedListValues(FIXED_LIST_PROGRAM_OFFICES),
+              recipient: distinctSorted(allRows.flatMap((r) => r.recipients)),
+              gsModule: fixedListValues(FIXED_LIST_GS_MODULES),
               status: [...PR_ALERT_STATUSES],
               gms: distinctSorted(allRows.flatMap((r) => r.gms)),
               gmo: distinctSorted(allRows.flatMap((r) => r.gmo)),
@@ -3819,6 +4166,8 @@ export function createServer(
             },
             paging,
             path: url.pathname,
+            // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the tab, search and filters).
+            exportHref: reportExportHref(url),
           })
         );
         return send(200, htmlPage('Payment Request Alerts', page, '/reports/payment-request-alerts'));
@@ -3827,8 +4176,27 @@ export function createServer(
       // AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report, read-only, ALL_USERS (see ALL_USERS_PAGES).
       // Assumption: the repository has no note data source yet, so the report has no rows and shows "No items available" in its
       // All Notes card. The card and note-cell layout are in place for when the rows are supplied.
-      if (req.method === 'GET' && url.pathname === '/reports/notes') {
-        const page = renderToStaticMarkup(createElement(NotesReport, { rows: [] }));
+      // AB#P-10, criteria 1-2 (FR-EXP-01, FR-GRID-01): the keyword search and the Excel export of the Notes grid (no rows yet).
+      if (req.method === 'GET' && (url.pathname === '/reports/notes' || url.pathname === '/reports/notes/export')) {
+        const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
+        const noteRows: NoteRow[] = [];
+        if (url.pathname === '/reports/notes/export') {
+          const exporter = currentUser(req);
+          if (exporter) recordUserActivity(store.path, 'export', `Notes: ${noteRows.length} rows (Excel)`, exporter.email);
+          const table: XlsxCell[][] = [
+            ['FAIN', 'Recipient', 'Notes', 'Note Created By', 'Note Created On', 'Task Status', 'GMS', 'GMO', 'PO', 'PAO'],
+          ];
+          sendReportExport(res, 'Notes', table, reportPageHref(url));
+          return;
+        }
+        const page = renderToStaticMarkup(
+          createElement(NotesReport, {
+            rows: noteRows,
+            keyword,
+            path: url.pathname,
+            exportHref: reportExportHref(url),
+          })
+        );
         return send(200, htmlPage('Notes', page, '/reports/notes'));
       }
 

@@ -1,77 +1,68 @@
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { FilterIconButtons, FilterSearchBox, GridFilterSelect } from './gridControls';
+import type { GridFilterOption } from './gridControls';
 import { MetricTrendLine } from './MetricTrend';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import { CLOSEOUT_TILES } from './closeoutAlerts';
-import type { CloseoutAlertRow, CloseoutTile } from './closeoutAlerts';
+import type { CloseoutAlertRow, CloseoutFilters, CloseoutTile } from './closeoutAlerts';
 import { TREND_DAYS_DEFAULT } from './metricTrends';
 
-// AB#ST-025, criterion 1 (spec 16-reports-closeout.md): the filter boxes of the card, in the order of the spec.
-// Row 1 holds the first five boxes, row 2 the rest (the ALERT box is last).
-const FILTER_ROW_1 = ['Portfolio', 'Region', 'Grant Program', 'Program Office', 'Recipient'] as const;
-const FILTER_ROW_2 = ['GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO'] as const;
+// AB#ST-025, criterion 1 (spec 16-reports-closeout.md): the filter boxes of the card, in the order of the spec (screen 16).
+// Row 1 holds the Search box and the first five boxes, row 2 the rest; the ALERT box is last.
+type CloseoutFilterName = keyof Omit<CloseoutFilters, 'q' | 'alert'>;
+const FILTER_ROW_1: { name: CloseoutFilterName; label: string }[] = [
+  { name: 'portfolio', label: 'Portfolio' },
+  { name: 'region', label: 'Region' },
+  { name: 'grantProgram', label: 'Grant Program' },
+  { name: 'programOffice', label: 'Program Office' },
+  { name: 'recipient', label: 'Recipient' },
+];
+const FILTER_ROW_2: { name: CloseoutFilterName; label: string }[] = [
+  { name: 'gsModule', label: 'GMM/MGM' },
+  { name: 'gms', label: 'GMS' },
+  { name: 'gmo', label: 'GMO' },
+  { name: 'po', label: 'PO' },
+  { name: 'pao', label: 'PAO' },
+];
 
-const FILTER_STYLE = { margin: 0 } as const;
-
-// Distinct, non-empty values of a list, sorted, for the choices of a filter box.
-const choicesOf = (values: readonly string[]): string[] =>
-  [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
-
-// AB#ST-025, criterion 1 (spec): the ALERT box opens on the three closeout alerts.
-const ALERT_CHOICES: string[] = CLOSEOUT_TILES.map((t) => t.alert);
+const toOptions = (values: readonly string[] = []): GridFilterOption[] => values.map((v) => ({ value: v, label: v }));
 
 export interface CloseoutAlertsReportProps {
+  // The rows of the grid: the rows that match the search and the filters.
   rows: CloseoutAlertRow[];
   tiles: CloseoutTile[];
   paging: GridPaging;
+  // The filter values in use (the defaults when absent).
+  filters?: CloseoutFilters;
+  // The choices of each filter box (by filter name).
+  options?: Record<string, string[]>;
+  // The page path the filter form submits to.
+  path?: string;
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the search and the filters).
+  exportHref?: string;
 }
 
 // AB#ST-025, criterion 1 (FR-UI-11): the Closeout report. Two columns: the "All Closeouts" card (about 73%) holds the filters and
 // the grid; the "Closeout Alerts" card (about 26%) holds the three full-width tiles, each with its trend. Read-only; the values are
-// rendered as React text (escaped).
-// Assumption: the filter boxes show the choices found in the rows; their values are not yet applied to the grid.
-export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsReportProps) {
+// rendered as React text (escaped). The filters are applied by the server (GET form), so the grid pages over the rows that match them.
+export function CloseoutAlertsReport({ rows, tiles, paging, filters, options, path, exportHref }: CloseoutAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
-  const choices: Record<(typeof FILTER_ROW_1 | typeof FILTER_ROW_2)[number] | 'Alert', string[]> = {
-    Portfolio: [],
-    Region: [],
-    'Grant Program': [],
-    'Program Office': [],
-    Recipient: choicesOf(rows.map((r) => r.recipient)),
-    'GMM/MGM': [],
-    GMS: choicesOf(rows.flatMap((r) => r.people.GMS)),
-    GMO: choicesOf(rows.flatMap((r) => r.people.GMO)),
-    PO: choicesOf(rows.flatMap((r) => r.people.PO)),
-    PAO: choicesOf(rows.flatMap((r) => r.people.PAO)),
-    Alert: ALERT_CHOICES,
+  const action = path ?? '/reports/closeout-alerts';
+  const values: CloseoutFilters = filters ?? {
+    q: '', portfolio: '', region: '', grantProgram: '', programOffice: '', recipient: '',
+    gsModule: '', gms: '', gmo: '', po: '', pao: '', alert: CLOSEOUT_TILES.map((t) => t.alert),
   };
-  const filterId = (label: string) => `closeout-filter-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-  const renderFilter = (label: string) => (
-    <p key={label} style={FILTER_STYLE}>
-      <label htmlFor={filterId(label)}>{label}</label>{' '}
-      {/* AB#ST-025, criterion 1 (screen 16): the ALERT box opens on the closeout alerts; the other boxes open on Any. */}
-      {label === 'Alert' ? (
-        <select
-          id={filterId(label)}
-          name={filterId(label)}
-          multiple
-          size={1}
-          defaultValue={ALERT_CHOICES}
-        >
-          {choices.Alert.map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
-      ) : (
-        <select id={filterId(label)} name={filterId(label)} defaultValue="">
-          <option value="">Any</option>
-          {choices[label as keyof typeof choices].map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
-      )}
-    </p>
+  const renderFilter = ({ name, label }: { name: CloseoutFilterName; label: string }) => (
+    <GridFilterSelect
+      key={name}
+      id={`closeout-filter-${name}`}
+      name={name}
+      label={label}
+      selected={values[name]}
+      options={toOptions(options?.[name])}
+    />
   );
   return (
     <main>
@@ -80,22 +71,35 @@ export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsRepo
       <div className="report-main">
       <section className="card" aria-labelledby="closeout-grid-h">
         <h2 id="closeout-grid-h">All Closeouts</h2>
-        {/* AB#ST-025, criterion 1: the filters of the card, row 1 then row 2 (the Search box, then Export, Saved filters, Refresh). */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }} role="group" aria-label="Closeout filters">
-          <p style={FILTER_STYLE}>
-            <label htmlFor="closeout-search">Search</label>{' '}
-            <input id="closeout-search" type="search" name="q" placeholder="Search using keywords" />{' '}
-            <button type="button">Search</button>
-          </p>
-          {FILTER_ROW_1.map((label) => renderFilter(label))}
-          <p style={{ ...FILTER_STYLE, display: 'flex', gap: 4 }}>
-            <button type="button" aria-label="Export">Export</button>{' '}
-            <button type="button" aria-label="Saved filters">Saved filters</button>{' '}
-            <button type="button" aria-label="Refresh">Refresh</button>
-          </p>
-          {FILTER_ROW_2.map((label) => renderFilter(label))}
-          {renderFilter('Alert')}
-        </div>
+        {/* AB#ST-025, criterion 1 / AB#P-10, criteria 2-3: the search box, the filter boxes (row 1, then row 2 and ALERT) and the icons. */}
+        <form method="get" action={action} aria-label="Closeout filters">
+          <div className="filter-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <FilterSearchBox id="closeout-search" name="q" value={values.q} />
+            {FILTER_ROW_1.map((f) => renderFilter(f))}
+            {/* AB#P-10, criterion 1 (FR-EXP-01): Export, Saved filters and Refresh, after the first row's boxes. */}
+            <FilterIconButtons
+              idPrefix="closeout-alerts"
+              exportHref={exportHref}
+              exportLabel="Export closeout alerts to Excel"
+              savedFiltersHref="/saved-filters"
+              refreshHref={action}
+            />
+          </div>
+          <div className="filter-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            {FILTER_ROW_2.map((f) => renderFilter(f))}
+            {/* AB#ST-025, criterion 1 (spec): the ALERT box opens on the three closeout alerts. */}
+            <GridFilterSelect
+              id="closeout-filter-alert"
+              name="alert"
+              label="Alert"
+              multiple
+              selected={values.alert}
+              options={toOptions(options?.alert ?? CLOSEOUT_TILES.map((t) => t.alert))}
+            />
+          </div>
+          <button type="submit">Apply filters</button>{' '}
+          <a id="closeout-alerts-clear" href={action}>Clear Filters</a>
+        </form>
         {/* AB#ST-025, criterion 1: the grid columns of the spec. */}
         <table>
           <caption>Grants with a closeout alert</caption>
@@ -117,6 +121,7 @@ export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsRepo
           <tbody>
             {shown.map((r) => (
               <tr key={r.grantId}>
+                {/* AB#P-10, criterion 7: the FAIN opens Grant Detail. */}
                 <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
                 <td>{orEmptyDash(r.alerts.join(', '))}</td>
                 <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>

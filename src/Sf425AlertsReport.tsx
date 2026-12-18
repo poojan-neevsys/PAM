@@ -1,6 +1,6 @@
 import { AlertCharts } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
-import { FilterSearchBox } from './gridControls';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
@@ -63,6 +63,8 @@ export interface Sf425AlertsReportProps {
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the tab, search and filters).
+  exportHref?: string;
 }
 
 // AB#FIX-06, criterion 1 (SF-425 Delinquency Alert Trend): one line per SF-425 alert, labelled by month. The values are also listed
@@ -132,7 +134,7 @@ function Sf425TrendChart({ days, series }: { days: string[]; series: Sf425TrendS
 // and the grid) is on the left; the alert tiles, the status donut and the delinquency trend are on the right. Read-only; the values
 // are rendered as React text (escaped).
 export function Sf425AlertsReport({
-  rows, tiles, statusChart, trendDays, trend, tab, tabHref, filters, options, paging, path,
+  rows, tiles, statusChart, trendDays, trend, tab, tabHref, filters, options, paging, path, exportHref,
 }: Sf425AlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
@@ -195,6 +197,8 @@ export function Sf425AlertsReport({
               </div>
               <button type="submit">Apply filters</button>{' '}
               <a id="sf425-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
+              {/* AB#P-10, criterion 1 (FR-EXP-01): the Excel export of the rows the grid matches. */}
+              <FilterIconButtons idPrefix="sf425-alerts" exportHref={exportHref} exportLabel="Export SF-425 alerts to Excel" />
             </form>
             {/* AB#FIX-06, criterion 2: one row per SF-425 report with an SF-425 alert, with the listed columns. */}
             <table>

@@ -14,6 +14,8 @@ export function parseAssignmentAlertTab(raw: string | null | undefined): Assignm
 // AB#ST-001, FR-RPT-01: the filters of the report. The common set (Region, Grant Program, Program Office, Recipient,
 // GMM/MGM) plus GMS, GMO, PO, PAO and Alert. Within one filter the values combine with OR; the filters combine with AND.
 export interface AssignmentAlertFilters {
+  // AB#P-10, criterion 2 (FR-GRID-01): the keyword search over the row's displayed fields ('' or absent: no search).
+  q?: string;
   region: string[];
   grantProgram: string[];
   programOffice: string[];
@@ -26,7 +28,8 @@ export interface AssignmentAlertFilters {
   alert: string[];
 }
 
-export const ASSIGNMENT_ALERT_FILTERS: { name: keyof AssignmentAlertFilters; label: string }[] = [
+// AB#P-10, criterion 3: the multi-select filters (the keyword 'q' is not one of them).
+export const ASSIGNMENT_ALERT_FILTERS: { name: Exclude<keyof AssignmentAlertFilters, 'q'>; label: string }[] = [
   { name: 'region', label: 'Region' },
   { name: 'grantProgram', label: 'Grant Program' },
   { name: 'programOffice', label: 'Program Office' },
@@ -70,6 +73,25 @@ export function assignmentAlertTiles(grants: readonly AssignmentAlertGrant[]): A
 
 // AB#ST-001, FR-RPT-01: the rows of the grid. A row is a grant with at least one of the selected assignment alerts (the
 // Alert filter is pre-set to all of them), and it must match every other filter the user set.
+// AB#P-10, criterion 2 (FR-GRID-01): the keyword matches the FAIN, Alerts, Recipient, Grant Program, GMM/MGM and the GMS, GMO, PO and
+// PAO names of the row (case-insensitive, partial).
+export function assignmentAlertKeywordMatch(g: AssignmentAlertGrant, keyword: string | undefined): boolean {
+  const kw = (keyword ?? '').trim().toLowerCase();
+  if (kw === '') return true;
+  const values = [
+    g.fain,
+    g.alerts.join(', '),
+    g.recipient,
+    g.grantProgram,
+    g.gsModule,
+    ...g.people.GMS,
+    ...g.people.GMO,
+    ...g.people.PO,
+    ...g.people.PAO,
+  ];
+  return values.some((v) => (v ?? '').toLowerCase().includes(kw));
+}
+
 export function assignmentAlertRows(grants: readonly AssignmentAlertGrant[], filters: AssignmentAlertFilters): AssignmentAlertGrant[] {
   const alertWant = wanted(filters.alert).filter((a) => ASSIGNMENT_ALERT_TYPES.some((t) => norm(t) === a));
   const alertSet = alertWant.length === 0 ? ASSIGNMENT_ALERT_TYPES.map(norm) : alertWant;
@@ -79,6 +101,7 @@ export function assignmentAlertRows(grants: readonly AssignmentAlertGrant[], fil
     const alerts = g.alerts.map(norm);
     return (
       alertSet.some((a) => alerts.includes(a)) &&
+      assignmentAlertKeywordMatch(g, filters.q) &&
       fieldIn(g.region, wanted(filters.region)) &&
       fieldIn(g.grantProgram, wanted(filters.grantProgram)) &&
       fieldIn(g.programOffice, wanted(filters.programOffice)) &&

@@ -1,4 +1,5 @@
 import { MultiFilterSelect } from './ContactsByGrant';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
@@ -41,10 +42,12 @@ export interface AssignmentAlertsReportProps {
   // AB#FIX-07, criterion 1 (FR-ASG-00): pam.feature.assignmentEdit. The Edit Assignment action is shown only when the switch is on;
   // the server answers 404 to Edit Assignment while it is off, so no row may link there.
   editAssignmentEnabled?: boolean;
+  // AB#P-10, criterion 1 (FR-EXP-01): the Excel export link (keeps the tab, search and filters).
+  exportHref?: string;
 }
 
 // AB#ST-001, FR-RPT-01 / FR-GRID / FR-FLT: the Assignment Alerts report. Read-only, apart from the Edit Assignment link.
-export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, editAssignmentEnabled = false }: AssignmentAlertsReportProps) {
+export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, editAssignmentEnabled = false, exportHref }: AssignmentAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
   const chartItems: ChartItem[] = tiles
     .filter((t) => CHART_TILE_LABELS.includes(t.label))
@@ -76,6 +79,8 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
       </nav>
       <form method="get" action={path} aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
+        {/* AB#P-10, criterion 2 (FR-GRID-01): the keyword search. */}
+        <FilterSearchBox id="assignment-alerts-q" name="q" value={filters.q ?? ''} />
         {ASSIGNMENT_ALERT_FILTERS.map((f) => (
           <MultiFilterSelect
             key={f.name}
@@ -87,6 +92,8 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
         ))}
         <button type="submit">Apply filters</button>{' '}
         <a id="assignment-alerts-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
+        {/* AB#P-10, criterion 1 (FR-EXP-01): the Excel export of the rows the grid matches. */}
+        <FilterIconButtons idPrefix="assignment-alerts" exportHref={exportHref} exportLabel="Export assignment alerts to Excel" />
       </form>
       <table>
         <caption>{tab === 'all' ? 'All grants with assignment alerts' : 'Active grants with assignment alerts'}</caption>

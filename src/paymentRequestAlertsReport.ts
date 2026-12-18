@@ -38,6 +38,18 @@ export interface PaymentRequestAlertFilters {
   decisionBy: string[];
   decisionOnFrom: string;
   decisionOnTo: string;
+  // AB#P-10, criteria 2-3 (screen 20): the keyword search and the Recipient box (optional; an absent one is not applied).
+  q?: string;
+  recipient?: string[];
+}
+
+// AB#P-10, criterion 2 (FR-GRID-01): the keyword matches the Request ID, FAIN, Recipient, Alerts, Owner(s), Status and the GMS and GMO
+// names of the row (case-insensitive, partial).
+export function paymentRequestKeywordMatch(r: PaymentRequestAlertRow, keyword: string | undefined): boolean {
+  const kw = (keyword ?? '').trim().toLowerCase();
+  if (kw === '') return true;
+  const values = [r.requestId, ...r.fains, ...r.recipients, ...r.alerts, r.owners, r.status, ...r.gms, ...r.gmo];
+  return values.some((v) => (v ?? '').toLowerCase().includes(kw));
 }
 
 // One row of the grid, with the display values the report needs.
@@ -173,8 +185,11 @@ export function filterPaymentRequestAlertRows(
     if (day === '') return false;
     return (onFrom === '' || day >= onFrom) && (onTo === '' || day <= onTo);
   };
+  const recipient = pick(f.recipient ?? []);
   return paymentRequestAlertTabRows(rows, tab).filter(
     (r) =>
+      paymentRequestKeywordMatch(r, f.q) &&
+      anyOf(recipient, r.recipients) &&
       anyOf(portfolio, [r.portfolio]) &&
       anyOf(region, [r.region]) &&
       anyOf(grantProgram, [r.grantProgram]) &&
