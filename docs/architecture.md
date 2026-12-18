@@ -105,3 +105,5 @@ Each original file stays as a thin re-export of its folder, so existing imports 
 | `nightlyChain/locks.ts` | Job locks so one job runs at a time |
 | `nightlyChain/run.ts` | Running the chain, reruns and last-run status |
 | `nightlyChain/upstreamLoad.ts` | Replacing a table from its staging copy |
+
+- Tests: test files are .mjs or .js and import built code from dist/*.js; never import .ts source files from a test.
