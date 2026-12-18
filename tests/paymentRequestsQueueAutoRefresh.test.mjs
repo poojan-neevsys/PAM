@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { fileURLToPath } from 'node:url';
-
-const sourcePath = fileURLToPath(new URL('../src/PaymentRequestsQueue.tsx', import.meta.url));
+import { QUEUE_SCRIPT } from '../dist/PaymentRequestsQueue.js';
 
 function element(id, elements) {
   return {
@@ -17,9 +14,7 @@ function element(id, elements) {
 }
 
 test('periodic queue refresh replaces counts and rows while preserving filters and scroll', async () => {
-  const source = await readFile(sourcePath, 'utf8');
-  const match = source.match(/export const QUEUE_SCRIPT = `([\s\S]*?)`;/);
-  assert.ok(match, 'QUEUE_SCRIPT should be present');
+  assert.equal(typeof QUEUE_SCRIPT, 'string', 'QUEUE_SCRIPT should be present');
 
   const elements = new Map();
   const originalTabs = element('pr-tabs', elements);
@@ -73,7 +68,7 @@ test('periodic queue refresh replaces counts and rows while preserving filters a
     return Promise.resolve({ ok: true, text: () => Promise.resolve('<html></html>') });
   };
 
-  vm.runInNewContext(match[1], {
+  vm.runInNewContext(QUEUE_SCRIPT, {
     window,
     document,
     fetch,

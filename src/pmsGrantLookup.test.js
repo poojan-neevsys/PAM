@@ -1,20 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
-const ts = require('typescript');
 
-const sourcePath = path.join(__dirname, 'pmsGrantLookup.ts');
-const source = fs.readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-}).outputText;
-const loaded = new Module(sourcePath, module);
-loaded.filename = sourcePath;
-loaded.paths = Module._nodeModulePaths(__dirname);
-loaded._compile(compiled, sourcePath);
-const { findGrantsForRequest } = loaded.exports;
+const { findGrantsForRequest } = require('../dist/pmsGrantLookup.js');
 
 const lineItem = (overrides = {}) => ({
   documentNumber: 'LINE-DOC',

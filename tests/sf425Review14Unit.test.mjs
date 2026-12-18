@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSf425Review14Days, sf425Review14Candidates } from '../src/nightlyAlertRefresh.ts';
+import { isSf425Review14Days, sf425Review14Candidates } from '../dist/nightlyAlertRefresh.js';
 
 test('SF-425 Review 14+ Days includes the exact 14-day boundary and excludes newer submissions', () => {
   assert.equal(isSf425Review14Days('2025-02-06', '2025-03-01', null, 'In Review', '2025-02-20'), true);

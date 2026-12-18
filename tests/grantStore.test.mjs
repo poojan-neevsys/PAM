@@ -1,26 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
-import path from 'node:path';
-
-const require = createRequire(import.meta.url);
-const sourcePath = fileURLToPath(new URL('../src/contactStore.ts', import.meta.url));
-const ts = require('typescript');
-const source = require('node:fs').readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-const compiledModule = { exports: {} };
-vm.runInNewContext(compiled, {
-  module: compiledModule,
-  exports: compiledModule.exports,
-  require: createRequire(sourcePath),
-  __dirname: path.dirname(sourcePath),
-  __filename: sourcePath,
-});
-const { ContactStore } = compiledModule.exports;
+import { ContactStore } from '../dist/contactStore.js';
 
 test('listGrants excludes closed grants and applies text and role filters', () => {
   const store = new ContactStore(':memory:');

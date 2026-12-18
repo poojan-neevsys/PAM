@@ -1,10 +1,6 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const fs = require('node:fs');
-const Module = require('node:module');
-const path = require('node:path');
 const test = require('node:test');
-const ts = require('typescript');
 
 let activeSocket;
 const mockNet = {
@@ -14,7 +10,6 @@ const mockNet = {
     return activeSocket;
   },
 };
-mockNet.default = mockNet;
 
 class FakeSocket extends EventEmitter {
   writes = [];
@@ -40,30 +35,14 @@ class FakeSocket extends EventEmitter {
   }
 }
 
-const sourcePath = path.join(__dirname, 'mailer.ts');
-const source = fs.readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2020,
-    esModuleInterop: true,
-  },
-}).outputText;
-const mailerModule = new Module(sourcePath, module);
-mailerModule.filename = sourcePath;
-mailerModule.paths = Module._nodeModulePaths(path.dirname(sourcePath));
-const originalLoad = Module._load;
-Module._load = function (request, parent, isMain) {
-  if (request === 'node:net') return mockNet;
-  if (request === './featureFlags') return originalLoad.call(this, path.join(__dirname, '../dist/featureFlags.js'), parent, isMain);
-  return originalLoad.call(this, request, parent, isMain);
-};
-try {
-  mailerModule._compile(compiled, sourcePath);
-} finally {
-  Module._load = originalLoad;
-}
-const { smtpMailer } = mailerModule.exports;
+// dist/mailer.js reads connect from the node:net module object at send time, so replacing it here mocks the socket.
+const net = require('node:net');
+const originalConnect = net.connect;
+net.connect = mockNet.connect;
+test.after(() => {
+  net.connect = originalConnect;
+});
+const { smtpMailer } = require('../dist/mailer.js');
 
 const mail = {
   from: { name: 'PAM', email: 'pam@example.com' },

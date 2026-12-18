@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ContactStore } from './contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 function storeWithRows(rows) {
   const store = Object.create(ContactStore.prototype);

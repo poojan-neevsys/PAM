@@ -1,19 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const ts = require('typescript');
-
-// Load the TypeScript store directly so these tests exercise the module's behavior without a build artifact.
-require.extensions['.ts'] = (module, filename) => {
-  const fs = require('node:fs');
-  const source = fs.readFileSync(filename, 'utf8');
-  const output = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    fileName: filename,
-  }).outputText;
-  module._compile(output, filename);
-};
-
-const { ContactStore } = require('./src/contactStore.ts');
+const { ContactStore } = require('./dist/contactStore.js');
 
 test('upcoming and expired assignments include status and source, but omit active assignments', () => {
   const store = new ContactStore(':memory:');

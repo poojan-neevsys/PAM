@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import Module from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,19 +6,10 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const ts = require('typescript');
 const testDir = path.dirname(fileURLToPath(import.meta.url));
-const sourcePath = path.resolve(testDir, '../src/mailer.ts');
+const sourcePath = path.resolve(testDir, '../dist/mailer.js');
 
 test('smtpMailer logs before sending and retries a failed send', async () => {
-  const source = readFileSync(sourcePath, 'utf8');
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-    },
-  }).outputText;
   const events = [];
   const failure = new Error('connection failed');
   const fakeNet = {
@@ -55,10 +45,10 @@ test('smtpMailer logs before sending and retries a failed send', async () => {
   };
 
   try {
-    const loaded = new Module(sourcePath);
-    loaded.filename = sourcePath;
-    loaded.paths = Module._nodeModulePaths(path.dirname(sourcePath));
-    loaded._compile(compiled, sourcePath);
+    // Load a fresh copy so the fake node:net and feature flags are bound at require time.
+    delete require.cache[sourcePath];
+    const loaded = { exports: require(sourcePath) };
+    delete require.cache[sourcePath];
 
     const mail = {
       from: { name: 'Caller', email: 'caller@example.invalid' },

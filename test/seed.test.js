@@ -1,12 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const ts = require('typescript');
+const Module = require('node:module');
 
+// Loads the built seed module with node:sqlite replaced by a fake that records every INSERT, so the test can check that
+// loading the module writes nothing and seedEmailTemplates writes the templates.
 function loadSeedModule(insertedRows) {
   class FakeDatabaseSync {
+    exec() {}
     prepare(sql) {
       if (sql.startsWith('SELECT id FROM gmpa_email_template')) {
         return { get: () => undefined };
@@ -19,18 +19,19 @@ function loadSeedModule(insertedRows) {
     close() {}
   }
 
-  const source = fs.readFileSync(path.join(__dirname, '../src/seed.ts'), 'utf8');
-  const javascript = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
-  const module = { exports: {} };
-  const localRequire = (specifier) => {
-    if (specifier === 'node:sqlite') return { DatabaseSync: FakeDatabaseSync };
-    throw new Error(`Unexpected module: ${specifier}`);
+  const seedPath = require.resolve('../dist/seed.js');
+  delete require.cache[seedPath];
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'node:sqlite' && parent?.filename === seedPath) return { DatabaseSync: FakeDatabaseSync };
+    return originalLoad.call(this, request, parent, isMain);
   };
-  localRequire.main = undefined;
-  vm.runInNewContext(javascript, { exports: module.exports, module, require: localRequire });
-  return module.exports;
+  try {
+    return require(seedPath);
+  } finally {
+    Module._load = originalLoad;
+    delete require.cache[seedPath];
+  }
 }
 
 // AB#FIX-03, criterion 1: the alert templates (TPL-01 to TPL-05) are seeded into gmpa_email_template again, by
@@ -54,4 +55,7 @@ test('defines the Full Drawdown template with the required body and closing, and
   assert.ok(body.endsWith(
     'If you have any questions, please contact your Grants Management Team.\n\nThank you,'
   ));
+
+  seed.seedEmailTemplates('fake.db');
+  assert.ok(insertedRows.some(([rowName]) => rowName === 'Full Drawdown'));
 });

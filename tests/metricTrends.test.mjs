@@ -1,15 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 
-const require = createRequire(import.meta.url);
-const ts = require('typescript');
-const source = await readFile(new URL('../src/metricTrends.ts', import.meta.url), 'utf8');
-const javascript = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText;
-const { trendChartRange } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const { trendChartRange } = createRequire(import.meta.url)('../dist/metricTrends.js');
 
 test('report range starts two months before the current month and spans three months', () => {
   assert.deepEqual(trendChartRange('report', new Date('2026-12-15T12:00:00Z')), {

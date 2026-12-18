@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatPhone, validateRecipientContact } from '../src/contactStore.ts';
+import { formatPhone, validateRecipientContact } from '../dist/contactStore.js';
 
 const validContact = (overrides = {}) => ({
   name: 'Alex Example',

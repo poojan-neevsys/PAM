@@ -1,0 +1,227 @@
+import type { ReactNode } from 'react';
+import { GRANT_ROLES, parseRoles } from '../contactStore';
+import type { Assignment, GrantRole, GrantRow } from '../contactStore';
+import { grantDetailHref } from '../RecordLinks';
+import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
+import { NoItemsMessage } from '../Pager';
+import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from '../gridColumns';
+import { GridFilterSelect } from '../gridControls';
+
+export interface GrantsGridProps {
+  caption: string;
+  grants: GrantRow[];
+  // AB#ST-030, criterion 1: the assignments of each grant (by grant id) for the email and phone of each role cell's names.
+  assignmentsByGrant?: Map<number, Assignment[]>;
+  // The grant currently selected in the grid (its row is marked aria-selected).
+  selectedId?: number;
+  // Where the cells of a row link (the whole row is clickable; only the FAIN link is a tab stop).
+  rowHref: (id: number) => string;
+  // AB#ST-015, FR-GRID-05: the optional columns shown (keys of GRANT_GRID_OPTIONAL_COLUMNS); the default columns when not given.
+  columns?: string[];
+  // AB#ST-015, criterion 1: the Portfolio of each grant, by grant id.
+  portfolios?: Record<number, string>;
+  // AB#ST-004, criterion 1 (BR-ALR-02): the active alerts of each grant, by grant id.
+  alertsByGrant?: Map<number, string[]>;
+  // AB#ST-004, criterion 1 (BR-ALR-02): draws the Alerts cell (alert badges); the alert names as text when not given.
+  renderAlerts?: (alerts: string[]) => ReactNode;
+}
+
+// AB#ST-017, FR-GRID-07 criterion 3: a role cell lists this many names; a longer list shows "show more".
+const ROLE_CELL_NAME_LIMIT = 3;
+
+// AB#ST-017, FR-GRID-07 criterion 2: the names of a role column, alphabetical.
+function roleNames(g: GrantRow, key: string): string[] {
+  return [...g.people[key as GrantRole]].sort((a, b) => a.localeCompare(b));
+}
+
+// AB#ST-015, FR-GRID-05: the text of one optional column of a grant row. Columns without a stored value show an en dash.
+// AB#ST-025, criterion 1: exported by the Excel export (same values as the screen).
+export function gridCellText(g: GrantRow, key: string, portfolios: Record<number, string>, alerts: string[] = []): string {
+  if ((GRANT_ROLES as readonly string[]).includes(key)) {
+    // AB#ST-008, criterion 1: no contact in this role shows an en dash.
+    // AB#ST-017, criteria 2-3: names are comma-separated and alphabetical; the first names only (see "show more").
+    const names = roleNames(g, key).slice(0, ROLE_CELL_NAME_LIMIT);
+    return names.length === 0 ? EMPTY_VALUE : names.join(', ');
+  }
+  // AB#ST-010, AC1 / FR-GRT-03: the other columns; an empty value shows an en dash.
+  const value = (() => {
+    switch (key) {
+      case 'alerts': return alerts.join(', ');
+      case 'portfolio': return portfolios[g.id] ?? '';
+      case 'recipient': return g.recipient;
+      case 'grantProgram': return g.grantProgram;
+      case 'programOffice': return g.programOffice;
+      case 'projectPeriod': return g.projectPeriodEnd ?? '';
+      // AB#ST-010, AC4 (BR-GEN-01): the readable status.
+      case 'status': return g.status ?? '';
+      case 'region': return g.region;
+      case 'gmmMgm': return g.gsModule;
+      case 'budgetPeriod': return g.budgetPeriodEnd ?? '';
+      default: return '';
+    }
+  })();
+  return value.trim() === '' ? EMPTY_VALUE : value.trim();
+}
+
+// AB#ST-030, criterion 1: the text of a role cell of the Grants grid: each contact name (the first names, as gridCellText)
+// with its email and phone; an en dash for a value not recorded. The details come from the grant's assignments, matched by
+// name and role (a name with no assignment shows en dashes).
+function roleContactCellText(g: GrantRow, key: string, assignments: Assignment[]): string {
+  const names = roleNames(g, key).slice(0, ROLE_CELL_NAME_LIMIT);
+  if (names.length === 0) return EMPTY_VALUE;
+  return names
+    .map((name) => {
+      const a = assignments.find((x) => x.name === name && parseRoles(x.role).includes(key)) ?? assignments.find((x) => x.name === name);
+      return `${name} (${orEmptyDash(a?.email)}, ${orEmptyDash(a?.phone)})`;
+    })
+    .join(', ');
+}
+
+// The Grants grid: FAIN (opens Grant Detail) and the chosen columns (by default one column per GRANT_ROLES role).
+// Shared by By Grant and the Grant Program / Program Office / Portfolio record pages (AB#ST-010, criterion 2), so both
+// show the same columns.
+export function GrantsGrid({
+  caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {}, assignmentsByGrant = new Map<number, Assignment[]>(),
+  alertsByGrant = new Map<number, string[]>(), renderAlerts,
+}: GrantsGridProps) {
+  // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
+  const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
+  return (
+    <>
+    <table>
+      <caption>{caption}</caption>
+      <thead>
+        <tr>
+          {/* AB#ST-018, AC1-AC2 (07-grants.md): the grid starts with a selection checkbox column, then FAIN. */}
+          <th scope="col"><input type="checkbox" aria-label="Select all grants" /></th>
+          <th scope="col">FAIN</th>
+          {shown.map((c) => (
+            <th scope="col" key={c.key}>{c.label}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {grants.map((g) => (
+          // AB#ST-022, criterion 1 (FR-UI-08): a click on the row (outside its own links) opens the Assignments panel of the grant.
+          <tr key={g.id} aria-selected={selectedId === g.id} data-open-panel="true" data-open-href={rowHref(g.id)}>
+            <td><input type="checkbox" aria-label={`Select grant ${g.fain}`} /></td>
+            {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
+            <th scope="row">
+              <a href={grantDetailHref(g.id)}>{g.fain}</a>
+            </th>
+            {/* Every cell links to the panel so the whole row is clickable; only the FAIN link is a tab stop,
+                keeping keyboard navigation simple. */}
+            {shown.map((c) => {
+              // AB#ST-004, criterion 1 (BR-ALR-02) / AB#ST-010, AC1: the Alerts column has one colored badge per active alert, in display order.
+              if (c.key === 'alerts') {
+                const alerts = alertsByGrant.get(g.id) ?? [];
+                return (
+                  <td key={c.key}>
+                    {renderAlerts ? renderAlerts(alerts) : (alerts.join(', ') || EMPTY_VALUE)}
+                  </td>
+                );
+              }
+              // AB#PAM-10, criterion 6: role cells are plain text (only FAIN is a link here); the row click opens the panel, which
+              // lists every name of the role. AB#ST-017, criterion 3: a long list shows its first names, the panel shows the rest.
+              return (
+                <td key={c.key}>
+                  {(GRANT_ROLES as readonly string[]).includes(c.key)
+                    ? roleContactCellText(g, c.key, assignmentsByGrant.get(g.id) ?? [])
+                    : gridCellText(g, c.key, portfolios, alertsByGrant.get(g.id) ?? [])}
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
+    {grants.length === 0 && <NoItemsMessage />}
+    </>
+  );
+}
+
+// AB#ST-015, FR-GRID-05: the Show/Select Grid Columns control. Closed, it is a link that opens the checklist (?columns=edit);
+// open, it is a form that saves the checked columns (POST /grants/columns) for this user and grid.
+export function GridColumnsPicker({
+  path,
+  query,
+  checked,
+  error = false,
+}: {
+  path: string;
+  query: string;
+  checked?: string[];
+  error?: boolean;
+}) {
+  const params = new URLSearchParams(query.replace(/^\?/, ''));
+  params.delete('columns');
+  params.delete('pick');
+  params.delete('colsError');
+  const hrefWith = (extra: Record<string, string>): string => {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(extra)) p.set(k, v);
+    const s = p.toString();
+    return `${path}${s ? `?${s}` : ''}`;
+  };
+  if (checked === undefined) {
+    return (
+      <p>
+        <a id="grid-columns-link" href={hrefWith({ columns: 'edit' })}>Show/Select Grid Columns</a>
+      </p>
+    );
+  }
+  const returnTo = hrefWith({});
+  return (
+    <section aria-labelledby="grid-columns-title" id="grid-columns">
+      <h2 id="grid-columns-title">Show/Select Grid Columns</h2>
+      {error && <p role="alert">The column choice could not be saved. Choose the columns again.</p>}
+      <p>
+        <a href={hrefWith({ columns: 'edit', pick: 'all' })}>Select All</a>{' '}
+        <a href={hrefWith({ columns: 'edit', pick: 'default' })}>Select Default</a>{' '}
+        <a href={hrefWith({ columns: 'edit', pick: 'none' })}>Select None</a>
+      </p>
+      <form method="post" action="/grants/columns">
+        <input type="hidden" name="returnTo" value={returnTo} />
+        <fieldset>
+          <legend>Columns</legend>
+          {GRANT_GRID_OPTIONAL_COLUMNS.map((c) => (
+            <p key={c.key}>
+              <label>
+                <input type="checkbox" name="col" value={c.key} defaultChecked={(checked ?? []).includes(c.key)} /> {c.label}
+              </label>
+            </p>
+          ))}
+        </fieldset>
+        <button type="submit">Save columns</button>
+      </form>
+    </section>
+  );
+}
+
+// AB#ST-012, FR-GRID-02: a multi-select filter with a visible label. Selected values stay in the list even when the
+// data no longer offers them, so the user can see and clear them.
+export function MultiFilterSelect({
+  name,
+  label,
+  selected,
+  options,
+}: {
+  name: string;
+  label: string;
+  selected: string[];
+  options: string[];
+}) {
+  // AB#ST-006, criterion 1 (00-shared.md, Filter bar): drawn as the shared bordered filter box ("Any" when nothing is selected).
+  const items = [...new Set([...options, ...selected])];
+  return (
+    <GridFilterSelect
+      multiple
+      id={`filter-${name}`}
+      name={name}
+      label={label}
+      selected={selected}
+      options={items.map((v) => ({ value: v, label: v }))}
+    />
+  );
+}

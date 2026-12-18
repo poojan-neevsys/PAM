@@ -1,24 +1,7 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const Module = require('node:module');
-const path = require('node:path');
 const test = require('node:test');
-const ts = require('typescript');
 
-const sourcePath = path.join(__dirname, 'SendEmail.tsx');
-const compiled = ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2020,
-    jsx: ts.JsxEmit.ReactJSX,
-  },
-}).outputText;
-const loaded = new Module(sourcePath, module);
-loaded.filename = sourcePath;
-loaded.paths = Module._nodeModulePaths(path.dirname(sourcePath));
-loaded._compile(compiled, sourcePath);
-
-const { convertEmailTemplateToEmailText, obligationPeriod } = loaded.exports;
+const { convertEmailTemplateToEmailText, obligationPeriod } = require('../dist/SendEmail.js');
 
 test('obligationPeriod uses the earliest start and latest end', () => {
   assert.equal(

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 function makeStore(setup) {
   const dir = mkdtempSync(join(tmpdir(), 'pam-log-immutability-'));

@@ -1,43 +1,7 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const Module = require('node:module');
-const path = require('node:path');
 const test = require('node:test');
-const ts = require('typescript');
 
-const sourcePath = path.resolve(__dirname, '../src/mpaRouting.ts');
-const source = fs.readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-  },
-}).outputText;
-
-const loaded = new Module(sourcePath, module);
-loaded.filename = sourcePath;
-loaded.paths = Module._nodeModulePaths(path.dirname(sourcePath));
-const originalLoad = Module._load;
-Module._load = function (request, parent, isMain) {
-  if (request === './contactStore' && parent && parent.filename === sourcePath) {
-    return {
-      isActiveAssignment: () => true,
-      isPrimaryAssignment: () => true,
-      parseRoles: () => [],
-    };
-  }
-  if (request === './featureFlags' && parent && parent.filename === sourcePath) {
-    return originalLoad.call(this, path.resolve(__dirname, '../dist/featureFlags.js'), parent, isMain);
-  }
-  return originalLoad.call(this, request, parent, isMain);
-};
-try {
-  loaded._compile(compiled, sourcePath);
-} finally {
-  Module._load = originalLoad;
-}
-
-const { buildDeadLetterEmail } = loaded.exports;
+const { buildDeadLetterEmail } = require('../dist/mpaRouting.js');
 
 test('dead-letter email contains the N-03 notice and original email', () => {
   const email = buildDeadLetterEmail(

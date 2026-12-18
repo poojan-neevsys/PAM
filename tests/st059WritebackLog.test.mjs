@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('logWritebackError writes the error details to the admin writeback log', () => {
   const dir = mkdtempSync(join(tmpdir(), 'st059-'));

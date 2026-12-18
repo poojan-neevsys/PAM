@@ -1,16 +1,7 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
-const ts = require('typescript');
 
-const source = fs.readFileSync(path.join(__dirname, 'paymentRequestAlerts.ts'), 'utf8');
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-});
-const mod = { exports: {} };
-new Function('exports', 'require', 'module', outputText)(mod.exports, require, mod);
-const { statusBanners } = mod.exports;
+const { statusBanners } = require('../dist/paymentRequestAlerts.js');
 
 const now = new Date('2025-03-10T16:00:00Z'); // Monday, noon Eastern.
 

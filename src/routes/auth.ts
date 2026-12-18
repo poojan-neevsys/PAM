@@ -1,0 +1,54 @@
+import { recordUserAccount } from '../userMetrics';
+import { htmlPage } from '../layout';
+import { endSession, isAzureAuthOn, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, startSession, touchSession } from '../signIn';
+import { noAccessPage, signInFailedPage } from '../signInPages';
+import { currentGroups, currentUser, hasActivePamAccount, recordSignInOutcome, sessionKey } from './access';
+import { NEXT, RouteContext } from './context';
+
+export async function authRoutes({ req, url, send, store }: RouteContext): Promise<unknown> {
+  // ST-018 AC1/AC2: server-side group check for every page and action (hiding UI is not enough).
+  // Fails closed: a trusted identity is always required (pages and actions alike), and the
+  // caller must belong to a group the route's policy allows.
+  // ST-001 AC1-AC3: sign-in return point and sign-out. Both are reached without a PAM page check.
+  // /sign-in is where SSO returns the user; it records the outcome and then sends the user to the page asked for.
+  if (req.method === 'GET' && url.pathname === '/sign-in') {
+    const next = safeReturnPath(url.searchParams.get('next'));
+    const user = currentUser(req);
+    // AC3: every failed SSO outcome is recorded before the failure page is shown: SSO returns with an error, or returns
+    // without a trusted identity.
+    if (url.searchParams.has('error') || !user) {
+      recordSignInEvent(store.path, 'sign_in', 'failed', user?.email ?? '');
+      return send(401, signInFailedPage(next));
+    }
+    // AC2: signed in without an active PAM account (missing or deactivated) shows the "no access" page.
+    // AB#ST-002, criterion 1 (BR-MET-02): the account and its license groups are recorded at each sign-in, for User Metrics.
+    const active = hasActivePamAccount(req);
+    recordUserAccount(store.path, user.email, [...currentGroups(req)], active);
+    // AB#ST-003, criteria 1-4: the sign-in creates the session row when it is missing (touchSession), then starts it afresh.
+    const newSession = touchSession(store.path, sessionKey(user.email), user.email) === undefined;
+    if (!active) {
+      recordSignInOutcome(store.path, user.email, 'no_access', newSession);
+      return send(403, noAccessPage(readSupportMailbox()));
+    }
+    recordSignInOutcome(store.path, user.email, 'success', newSession);
+    // AB#ST-003, criterion 1: a new sign-in starts a new idle session.
+    startSession(store.path, sessionKey(user.email), user.email);
+    return send(303, '', { Location: next });
+  }
+
+  if (req.method === 'GET' && url.pathname === '/sign-out') {
+    const user = currentUser(req);
+    recordSignInEvent(store.path, 'sign_out', 'success', user?.email ?? '');
+    // AB#ST-003, criteria 1-4 / AB#FIX-08, criterion 3: sign-out ends the session row. The next request with a valid sign-in
+    // starts a new session (and, with Azure sign-in, its sign-in is recorded again). /sign-out skips the idle check, so the
+    // redirect from an idle sign-out cannot loop back here.
+    if (user) endSession(store.path, sessionKey(user.email));
+    // AB#FIX-08, criterion 5: with Azure sign-in on, sign out through the Container Apps sign-out address.
+    if (isAzureAuthOn()) return send(303, '', { Location: '/.auth/logout?post_logout_redirect_uri=/' });
+    const logoutUrl = readSsoLogoutUrl();
+    if (logoutUrl !== '') return send(303, '', { Location: logoutUrl });
+    return send(200, htmlPage('Signed out', '<main><h1>You have signed out.</h1></main>', ''));
+  }
+
+  return NEXT;
+}

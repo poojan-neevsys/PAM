@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ContactStore, grantRecordId } from '../src/contactStore.ts';
+import { ContactStore, grantRecordId } from '../dist/contactStore.js';
 
 test('grant activity includes supported grant keys and orders events by timestamp newest first', () => {
   const store = new ContactStore(':memory:');

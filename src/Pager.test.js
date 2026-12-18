@@ -1,28 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
 
-function loadPager() {
-  const ts = require('typescript');
-  const filename = path.join(__dirname, 'Pager.tsx');
-  const source = fs.readFileSync(filename, 'utf8');
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  }).outputText;
-  const loaded = new Module(filename, module);
-  loaded.filename = filename;
-  loaded.paths = Module._nodeModulePaths(path.dirname(filename));
-  loaded._compile(output, filename);
-  return loaded.exports;
-}
-
-const pager = loadPager();
+const pager = require('../dist/Pager.js');
 
 test('pageWindow clamps requested pages and returns inclusive-start, exclusive-end indexes', () => {
   assert.deepEqual(pager.pageWindow(45, 2, 20), { page: 2, pages: 3, start: 20, end: 40 });

@@ -1,34 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const ts = require('typescript');
-
-const source = fs.readFileSync(new URL('./PaymentRequestDetail.tsx', `file://${__filename}`), 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2020,
-    jsx: ts.JsxEmit.ReactJSX,
-  },
-}).outputText;
-const moduleUnderTest = { exports: {} };
-vm.runInNewContext(compiled, {
-  module: moduleUnderTest,
-  exports: moduleUnderTest.exports,
-  require(specifier) {
-    if (specifier === './PaymentRequestsQueue') return { formatEtDateTime: () => '', sortAlertsByDisplayOrder: (alerts) => alerts };
-    // AB#ST-029, criterion 3: the decided-request rule (isDecidedRequest) lives in paymentRequestAlerts; the real one is used.
-    if (specifier === './paymentRequestAlerts') return require('../dist/paymentRequestAlerts.js');
-    if (specifier === './EmailLink') return { EmailLink: () => null, EmailLinks: () => null };
-    if (specifier === './RecordLinks') {
-      return { ValueLink: () => null, grantDetailHref: () => '', grantProgramHref: () => '', recipientDetailHref: () => '' };
-    }
-    if (specifier === 'react/jsx-runtime') return { jsx: () => null, jsxs: () => null, Fragment: Symbol('Fragment') };
-    throw new Error(`Unexpected dependency: ${specifier}`);
-  },
-});
-const { requestActions } = moduleUnderTest.exports;
+// AB#ST-029, criterion 3: the decided-request rule (isDecidedRequest) lives in paymentRequestAlerts; the built module uses it.
+const { requestActions } = require('../dist/PaymentRequestDetail.js');
 const dueAt = '2030-01-01T12:00:00.000Z';
 const beforeDue = Date.parse(dueAt) - 1;
 const actions = (state) => Array.from(requestActions({

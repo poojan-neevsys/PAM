@@ -1,33 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
-import ts from 'typescript';
-import vm from 'node:vm';
 import { createRequire } from 'node:module';
 
-// ES module: there is no CommonJS require, so node:sqlite is loaded through createRequire.
-const require = createRequire(import.meta.url);
-
-const sourcePath = resolve(fileURLToPath(new URL('.', import.meta.url)), '../src/contactStore.ts');
-const compiled = ts.transpileModule(readFileSync(sourcePath, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-
-const module = { exports: {} };
-const context = {
-  exports: module.exports,
-  module,
-  require(name) {
-    if (name === 'node:sqlite') return require(name);
-    if (name === './paymentRequestAlerts') return { paymentRequestAlertTags: () => [] };
-    if (name === './gridColumns') return { roleSortOrder: () => 0 };
-    throw new Error(`Unexpected dependency: ${name}`);
-  },
-};
-vm.runInNewContext(compiled, context, { filename: 'contactStore.compiled.js' });
-const { ContactStore } = module.exports;
+const { ContactStore } = createRequire(import.meta.url)('../dist/contactStore.js');
 
 test('defaultSavedFilter returns only the signed-in user’s marked default', () => {
   const store = new ContactStore(':memory:');

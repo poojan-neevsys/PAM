@@ -1,32 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-
-const require = createRequire(import.meta.url);
-const ts = require('typescript');
-const sourcePath = fileURLToPath(new URL('../src/financialSummary.ts', import.meta.url));
-const source = await readFile(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-  },
-}).outputText;
-const moduleObject = { exports: {} };
-const mockEmptyValue = '—';
-const mockRequire = (id) => {
-  if (id === './emptyValue') {
-    return {
-      EMPTY_VALUE: mockEmptyValue,
-      orEmptyDash: (value) => (value.trim() === '' ? mockEmptyValue : value),
-    };
-  }
-  return require(id);
-};
-new Function('require', 'module', 'exports', compiled)(mockRequire, moduleObject, moduleObject.exports);
-const financialSummary = moduleObject.exports;
+import financialSummary from '../dist/financialSummary.js';
+import { EMPTY_VALUE } from '../dist/emptyValue.js';
 
 const line = (overrides = {}) => ({
   documentNumber: 'DOC-1',
@@ -71,6 +46,6 @@ test('remaining amount is zero for nonpositive authorization and never negative'
 
 test('a missing expired amount is displayed as a placeholder and counted as zero', () => {
   const [row] = financialSummary.financialSummaryRows([line({ expired: null })], 'all');
-  assert.equal(row.expired, mockEmptyValue);
+  assert.equal(row.expired, EMPTY_VALUE);
   assert.equal(row.remaining, '$800.00');
 });

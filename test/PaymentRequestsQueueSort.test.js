@@ -1,28 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const ts = require('typescript');
 
-// Load the TSX module under test and its TypeScript dependencies without requiring a separate runner.
-function registerTypeScript(extension, jsx) {
-  require.extensions[extension] = function compile(module, filename) {
-    const source = fs.readFileSync(filename, 'utf8');
-    const output = ts.transpileModule(source, {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2020,
-        jsx,
-        esModuleInterop: true,
-      },
-      fileName: filename,
-    }).outputText;
-    module._compile(output, filename);
-  };
-}
-registerTypeScript('.ts', ts.JsxEmit.ReactJSX);
-registerTypeScript('.tsx', ts.JsxEmit.ReactJSX);
-
-const { sortQueueRows } = require('../src/PaymentRequestsQueue.tsx');
+const { sortQueueRows } = require('../dist/PaymentRequestsQueue.js');
 
 function row(requestNumber, receivedDate, overrides = {}) {
   return {

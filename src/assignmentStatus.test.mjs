@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assignmentStatus, ASSIGNMENT_STATUS_COLORS } from './contactStore.ts';
+import { assignmentStatus, ASSIGNMENT_STATUS_COLORS } from '../dist/contactStore.js';
 
 const today = '2026-12-10';
 

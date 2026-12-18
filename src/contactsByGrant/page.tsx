@@ -1,0 +1,261 @@
+import type { ReactNode } from 'react';
+import type { Assignment } from '../contactStore';
+import { isContactEditEnabled } from '../featureFlags';
+import { grantDetailHref } from '../RecordLinks';
+import { formatStoredDate } from '../dataFreshness';
+import { orEmptyDash } from '../emptyValue';
+import { Pager, pageParams } from '../Pager';
+import { GrantContactsSection, grantSummaryOf } from './contactsSection';
+import { GrantFilterForm, SaveFilterDialog } from './filterForm';
+import { CONTACTS_BY_GRANT_PATH, queryFor, savedFilterQuery } from './filters';
+import { GrantsGrid, GridColumnsPicker } from './grid';
+import { AssignmentsPanel, ContactsViewTabs, DETAIL_ACTIONS_STYLE, DETAIL_HEADER_STYLE, GrantActionLinks } from './panels';
+import { FfrReportsSection, NccSection, PamNotesSection, PostAwardAmendmentsSection } from './sections';
+import { ContactsByGrantProps, GRANT_DETAIL_TABS, RAIL_LAYOUT_STYLE, RAIL_MAIN_STYLE } from './types';
+
+// The Grants page (By Grant), and Grant Detail (/grants/:id) when detail is set: the Filters form, the grid, paging,
+// the column choice and export, the Assignments panel (By Grant) or the Grant Detail tabs with the right rail (Grant Detail).
+export function ContactsByGrant({
+  grants = [],
+  filters = {},
+  selected,
+  assignments = [],
+  selectedUpdatedAt = '',
+  keyword = '',
+  options = {},
+  paging,
+  columns,
+  portfolios = {},
+  columnPicker,
+  savedFilters = [],
+  assignmentsByGrant = new Map<number, Assignment[]>(),
+  detail = false,
+  filterNotice,
+  saveOpen = false,
+  alertsByGrant = new Map<number, string[]>(),
+  paymentRequestAlerts = [],
+  metricTiles,
+  obligationCounts,
+  obligation,
+  tab = 'info',
+  rail,
+  ffrReports = [],
+  ffrShowAll = false,
+  paa = [],
+  paaShowAll = false,
+  ncc = [],
+  nccShowAll = false,
+  financialLines = [],
+  financialFilter = 'active',
+  financialSaved = false,
+  financials,
+  history,
+  grantContacts,
+  notes = [],
+  notesTotal,
+  notesPaging,
+  renderers = {},
+  contactsView = false,
+  assignmentKeyword = '',
+}: ContactsByGrantProps) {
+  const pagingBase = pageParams(paging);
+  // The grid's own page: /contacts-by-grant for the Contacts view, /grants for the Grants page.
+  const gridPath = contactsView ? CONTACTS_BY_GRANT_PATH : '/grants';
+  // Grant Detail keeps its grant in the path; the By Grant view keeps the selected grant in the grant parameter.
+  const basePath = detail && selected ? `/grants/${selected.id}` : gridPath;
+  const gridGrantId = detail ? undefined : selected?.id;
+  const tabBase: Record<string, string> = detail ? { tab } : {};
+  // AB#ST-009, criterion 4: the obligation bucket of the grid is kept by every link and form of the By Grant view.
+  const obligationBase: Record<string, string> = !detail && obligation ? { obligation } : {};
+  const hiddenFields: Record<string, string> = detail
+    ? { tab }
+    : { ...obligationBase, ...(selected ? { grant: String(selected.id) } : {}) };
+  const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
+  const rowHref = (id: number): string => (detail ? grantDetailHref(id) : `${gridPath}${queryFor(filters, id, { ...pagingBase, ...obligationBase }, keyword)}`);
+  const saveBack = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase }, keyword)}`;
+  const saveAsHref = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase, saveFilter: '1' }, keyword)}`;
+  const paymentAlertsNode = detail && selected && paymentRequestAlerts.length > 0 && renderers.paymentAlerts
+    ? renderers.paymentAlerts(paymentRequestAlerts)
+    : null;
+  return (
+    <main>
+      {paymentAlertsNode}
+      {/* AB#PAM-10, criterion 1 (FR-GDP-02): Grant Detail title "FAIN: {FAIN} | Grant Program: {program}". */}
+      {/* AB#PAM-10, round 2: on Grant Detail the page header holds the title (left) and Send Email / Edit Grantor Assignment (top right). */}
+      {detail && selected ? (
+        <div style={DETAIL_HEADER_STYLE}>
+          <h1 style={{ margin: 0 }}>{`FAIN: ${selected.fain} | Grant Program: ${orEmptyDash(selected.grantProgram)}`}</h1>
+          <div style={DETAIL_ACTIONS_STYLE}>
+            <GrantActionLinks grant={selected} />
+          </div>
+        </div>
+      ) : contactsView ? (
+        // AB#PAM-10, criterion 8: the page title on the left, the action buttons at the top right.
+        <div style={DETAIL_HEADER_STYLE}>
+          <h1 style={{ margin: 0 }}>Contacts</h1>
+          <div style={DETAIL_ACTIONS_STYLE}>
+            {isContactEditEnabled() && <a href="/recipient-contacts/new">Add Recipient Contact</a>}
+          </div>
+        </div>
+      ) : (
+        <h1>Grants</h1>
+      )}
+      {/* AB#ST-021, criterion 1 (FR-UI-08): on the Contacts By Grant page the BY GRANT, BY RECIPIENT and BY CONTACT tabs replace
+          the sidebar links. The Grants page and Grant Detail (detail) have no tabs. */}
+      {!detail && contactsView && (
+        <ContactsViewTabs current="grant" />
+      )}
+      {/* AB#ST-017, criterion 1 (FR-UI-06): order of the Grants page is the five metric tiles, the Grant Obligation Period Breakdown
+          card, then the All Grants card. */}
+      {/* AB#PAM-10, round 4 (criterion 2): the Contacts By Grant grid is its own page, so the Grants dashboard sections stay off it. */}
+      {!detail && !contactsView && metricTiles !== undefined && renderers.metricTiles ? (
+        <>
+          <p>The metrics below are based on active grants. Hover over the data visualizations to view tooltips containing labels and their associated values.</p>
+          {renderers.metricTiles(metricTiles)}
+        </>
+      ) : null}
+      {/* AB#ST-009, criteria 1-4 (FR-GRT-02): the stacked bar of active grants by obligation period; a segment filters the grid. */}
+      {!detail && !contactsView && obligationCounts !== undefined && renderers.obligationChart
+        ? renderers.obligationChart({
+            counts: obligationCounts,
+            selected: obligation,
+            hrefFor: (key) => `${gridPath}${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`,
+          })
+        : null}
+      {/* AB#ST-017, criterion 1 (FR-UI-06): the All Grants card follows the obligation period card. */}
+      {/* AB#ST-012, criteria 1-2 (00-shared.md Side panel): with the Assignments panel open, the list and the panel sit side by side. */}
+      {(() => {
+        const listBlock = (
+          <>
+            <GrantFilterForm
+              filters={filters}
+              action={basePath}
+              hiddenFields={hiddenFields}
+              keyword={keyword}
+              options={options}
+              clearHref={`${basePath}?clear=1`}
+              refreshHref={`${basePath}${queryFor(filters, gridGrantId, { ...pagingBase, ...obligationBase }, keyword)}`}
+              savedFilters={savedFilters}
+              savedFilterHref={(next) => `${basePath}${savedFilterQuery(next, keyword)}`}
+              manageHref="/saved-filters"
+              saveAsHref={saveAsHref}
+              exportHref={`/grants/export${queryFor(filters, undefined, obligationBase, keyword)}`}
+            />
+            {saveOpen && <SaveFilterDialog returnTo={saveBack} notice={filterNotice} />}
+            {filterNotice === 'saved' && <p role="status">Filter saved.</p>}
+            <GrantsGrid
+              caption="Grants"
+              grants={shown}
+              selectedId={selected?.id}
+              rowHref={rowHref}
+              columns={columns}
+              portfolios={portfolios}
+              assignmentsByGrant={assignmentsByGrant}
+              alertsByGrant={alertsByGrant}
+              renderAlerts={renderers.alerts}
+            />
+            {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
+            {paging && <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />}
+            {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid (the grid's own saved choice). */}
+            <GridColumnsPicker
+              path={detail ? '/grants' : basePath}
+              query={queryFor(filters, detail ? undefined : selected?.id, { ...pagingBase, ...obligationBase }, keyword)}
+              checked={columnPicker?.checked}
+              error={columnPicker?.error}
+            />
+          </>
+        );
+        // AB#ST-017, criterion 1: on the Grants page the list is the "All Grants" card (not on Grant Detail).
+        // AB#PAM-10, criterion 2: the Contacts By Grant page draws the grid without the "All Grants" card.
+        const allGrantsCard = (body: ReactNode) => detail || contactsView ? body : (
+          <section aria-labelledby="all-grants-title" id="all-grants">
+            <h2 id="all-grants-title">All Grants</h2>
+            {body}
+          </section>
+        );
+        // AB#PAM-10, round 2 (story: Grant Detail is its own record page): Grant Detail draws no grants list, filters or grid.
+        if (detail) return null;
+        if (!selected) return allGrantsCard(listBlock);
+        return allGrantsCard(
+          <div className="side-split">
+            <div className="side-split-main">{listBlock}</div>
+            <AssignmentsPanel
+              selected={selected}
+              assignments={assignments}
+              selectedUpdatedAt={selectedUpdatedAt}
+              closeHref={`${gridPath}${queryFor(filters, undefined, { ...pagingBase, ...obligationBase }, keyword)}`}
+              panelHref={`${gridPath}${queryFor(filters, selected.id, { ...pagingBase, ...obligationBase }, keyword)}`}
+              keyword={assignmentKeyword}
+            />
+          </div>
+        );
+      })()}
+      {detail && selected && (
+        <section aria-labelledby="grant-detail-title" id="grant-detail">
+          <h2 id="grant-detail-title">Grant Detail - {selected.fain}</h2>
+          {/* AB#ST-007, criterion 2: the Last Updated date of the grant record. */}
+          <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
+          {/* AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. */}
+          <nav aria-label="Grant Detail tabs">
+            <ul>
+              {GRANT_DETAIL_TABS.map((t) => (
+                <li key={t.key}>
+                  <a href={`/grants/${selected.id}?tab=${t.key}`} aria-current={tab === t.key ? 'page' : undefined}>{t.label}</a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <div style={RAIL_LAYOUT_STYLE}>
+            <div style={RAIL_MAIN_STYLE}>
+              {tab === 'info' && (
+                <>
+                  {/* AB#PAM-10, criterion 1 (FR-GDP-02): PAM Notes, a collapsible card of the grant's notes (grant_note). */}
+                  <PamNotesSection notes={notes} total={notesTotal} paging={notesPaging} />
+                  {/* AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary, its Active / All toggle, export and saved filter. */}
+                  {renderers.financialSummary
+                    ? renderers.financialSummary({
+                        lines: financialLines,
+                        filter: financialFilter,
+                        hrefFor: (f) => `/grants/${selected.id}?tab=info&fin=${f}`,
+                        exportHref: `/grants/${selected.id}/financial-summary/export?fin=${financialFilter}`,
+                        saveAction: `/grants/${selected.id}/financial-summary/filter`,
+                        saved: financialSaved,
+                        renderAlerts: renderers.alerts,
+                        stored: financials,
+                      })
+                    : null}
+                  <FfrReportsSection
+                    grantId={selected.id}
+                    reports={ffrReports}
+                    showAll={ffrShowAll}
+                    renderAlerts={renderers.alerts}
+                  />
+                  {/* AB#ST-019, criteria 1-2 (FR-GDP-08): the Post-Award Amendments grid with its completed-items toggle. */}
+                  <PostAwardAmendmentsSection
+                    grantId={selected.id}
+                    rows={paa}
+                    showAll={paaShowAll}
+                    renderAlerts={renderers.alerts}
+                  />
+                  {/* AB#ST-020, criteria 1-2 (FR-GDP-09): the Non-Competing Continuations grid with its completed-items toggle. */}
+                  <NccSection
+                    grantId={selected.id}
+                    rows={ncc}
+                    showAll={nccShowAll}
+                    renderAlerts={renderers.alerts}
+                  />
+                </>
+              )}
+              {/* AB#FIX-05, criterion 1 (FR-GDP-02): the Contacts tab (grantor and recipient contacts with their roles). */}
+              {tab === 'contacts' && <GrantContactsSection assignments={assignments} view={grantContacts} />}
+              {/* AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab (event log with filters). */}
+              {tab === 'history' && history !== undefined && renderers.history ? renderers.history(history) : null}
+            </div>
+            {/* AB#FIX-05, criterion 2 (FR-GDP-03): the right rail carries the Grant Summary card of the selected grant. */}
+            {rail !== undefined && renderers.rail ? renderers.rail({ ...rail, summary: grantSummaryOf(selected, financials) }, assignments) : null}
+          </div>
+        </section>
+      )}
+    </main>
+  );
+}

@@ -1,53 +1,18 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const ts = require('typescript');
-
-const sourcePath = fileURLToPath(new URL('../src/CarryoverAlertsReport.tsx', import.meta.url));
-const source = readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    jsx: ts.JsxEmit.ReactJSX,
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2020,
-  },
-}).outputText;
-
-const linkStub = ({ value }) => React.createElement('a', null, value);
-const dependencyStubs = {
-  './emptyValue': { EMPTY_VALUE: '—', orEmptyDash: (value) => value || '—' },
-  './financialSummary': { formatUsd: (value) => `$${value}` },
-  './MetricTrend': { MetricTrendLine: () => React.createElement('span', null, 'trend') },
-  './Pager': {
-    NoItemsMessage: () => React.createElement('p', null, 'No items available'),
-    Pager: () => React.createElement('nav', null, 'pages'),
-  },
-  './RecordLinks': {
-    ValueLink: linkStub,
-    grantDetailHref: (id) => `/grants/${id}`,
-    recipientDetailHref: (name) => `/recipients/${name}`,
-  },
-  './carryoverAlerts': { CARRYOVER_ALERT: 'Carryover Available' },
-  './metricTrends': { TREND_DAYS_DEFAULT: 30 },
-};
-
-const exports = {};
-const module = { exports };
-const localRequire = (specifier) => dependencyStubs[specifier] ?? require(specifier);
-new Function('require', 'exports', 'module', compiled)(localRequire, exports, module);
-const { CarryoverAlertsReport } = module.exports;
+const { CarryoverAlertsReport } = require('../dist/CarryoverAlertsReport.js');
+const { gridPaging } = require('../dist/Pager.js');
 
 function renderReport() {
   return renderToStaticMarkup(React.createElement(CarryoverAlertsReport, {
     rows: [],
     tile: { today: 1301, earlier: 1230 },
-    paging: { win: { start: 0, end: 10 } },
+    paging: gridPaging(new URLSearchParams(), '/reports/carryover-alerts', 0, 10),
   }));
 }
 

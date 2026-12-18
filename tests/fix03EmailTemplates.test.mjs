@@ -1,32 +1,15 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import net from 'node:net';
-import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
-const oldTsHandler = require.extensions['.ts'];
-require.extensions['.ts'] = (mod, filename) => {
-  const source = readFileSync(filename, 'utf8');
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      esModuleInterop: true,
-    },
-  }).outputText;
-  mod._compile(output, filename);
-};
-
-const seed = require('../src/seed.ts');
-const { smtpMailer } = require('../src/mailer.ts');
-
-if (oldTsHandler) require.extensions['.ts'] = oldTsHandler;
-else delete require.extensions['.ts'];
+const seed = require('../dist/seed.js');
+const { smtpMailer } = require('../dist/mailer.js');
 
 test('seedEmailTemplates inserts only missing alert templates and preserves existing rows', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'fix03-templates-'));

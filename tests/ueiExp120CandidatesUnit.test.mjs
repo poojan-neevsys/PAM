@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ueiExp120Candidates } from '../src/nightlyAlertRefresh.ts';
+import { ueiExp120Candidates } from '../dist/nightlyAlertRefresh.js';
 
 function dayAfter(today, days) {
   const date = new Date(`${today}T00:00:00Z`);

@@ -1,29 +1,23 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const ts = require('typescript');
 
-function loadLayout(environment) {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'layout.ts'), 'utf8');
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-    },
-  }).outputText;
-  const exports = {};
-  vm.runInNewContext(compiled, {
-    exports,
-    process: { env: { PAM_DEPLOYMENT_ENVIRONMENT: environment } },
-  });
-  return exports;
+const layoutPath = require.resolve('../dist/layout.js');
+
+// Loads the built layout module with PAM_DEPLOYMENT_ENVIRONMENT set; htmlPage reads it at call time, so the caller renders
+// inside the callback while the value is still set.
+function withLayout(environment, render) {
+  const prior = process.env.PAM_DEPLOYMENT_ENVIRONMENT;
+  process.env.PAM_DEPLOYMENT_ENVIRONMENT = environment;
+  try {
+    return render(require(layoutPath));
+  } finally {
+    if (prior === undefined) delete process.env.PAM_DEPLOYMENT_ENVIRONMENT;
+    else process.env.PAM_DEPLOYMENT_ENVIRONMENT = prior;
+  }
 }
 
 test('page shells show the test banner before the top bar outside Production', () => {
-  const layout = loadLayout('staging');
-  const html = layout.htmlPage('Example', '<p>Page</p>', '/example');
+  const { layout, html } = withLayout('staging', (layout) => ({ layout, html: layout.htmlPage('Example', '<p>Page</p>', '/example') }));
   const bannerIndex = html.indexOf('<div class="test-banner">ACF TEST ENVIRONMENT</div>');
   const topBarIndex = html.indexOf('<header class="topbar">');
 
@@ -34,8 +28,7 @@ test('page shells show the test banner before the top bar outside Production', (
 });
 
 test('page shells omit the test banner in Production', () => {
-  const layout = loadLayout(' Production ');
-  const html = layout.htmlPage('Example', '<p>Page</p>', '/example');
+  const html = withLayout(' Production ', (layout) => layout.htmlPage('Example', '<p>Page</p>', '/example'));
 
   assert.equal(html.includes('ACF TEST ENVIRONMENT'), false);
 });

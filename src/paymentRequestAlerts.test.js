@@ -1,23 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const ts = require('typescript');
-const here = dirname(fileURLToPath(import.meta.url));
-
-function loadAlerts() {
-  const source = readFileSync(join(here, 'paymentRequestAlerts.ts'), 'utf8');
-  const js = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
-  const module = { exports: {} };
-  new Function('exports', 'require', 'module', js)(module.exports, require, module);
-  return module.exports;
-}
+const loadAlerts = () => require('../dist/paymentRequestAlerts.js');
 
 test('Update Request accepts valid Other detail and normalizes a grouped currency amount', () => {
   const { validateUpdateRequestValues } = loadAlerts();

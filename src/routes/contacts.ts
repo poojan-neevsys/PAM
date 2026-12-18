@@ -1,0 +1,442 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ContactsPage, contactGridRows } from '../ContactsPage';
+import { CONTACTS_BY_GRANT_PATH } from '../ContactsByGrant';
+import { readExportMaxRows } from '../xlsxExport';
+import type { XlsxCell } from '../xlsxExport';
+import { recordUserActivity } from '../userActivity';
+import { ContactsByContact, contactMatchesKeyword } from '../ContactsByContact';
+import { ContactDetail } from '../ContactDetail';
+import { AddRecipientContact, POP_11_MESSAGE } from '../AddRecipientContact';
+import type { AddRecipientContactProps, WizardOrigin, WizardState } from '../AddRecipientContact';
+import { EditRecipientContact } from '../EditRecipientContact';
+import type { EditRecipientContactProps } from '../EditRecipientContact';
+import { ContactStore, validateContact, validateRecipientContact } from '../contactStore';
+import type { ContactFilters } from '../contactStore';
+import { isContactEditEnabled } from '../featureFlags';
+import { htmlPage } from '../layout';
+import { LOAD_MORE_STEP, defaultPageSize, gridPaging, parseLoadMoreShown } from '../Pager';
+import { currentUser, navContextStorage } from './access';
+import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook, textOrDash } from './context';
+
+// Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
+function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
+  const [col, d] = (p.get('order') ?? '').split(':');
+  const sort = col === 'lastName' || col === 'email' ? col : p.get('sort') === 'email' && !col ? 'email' : 'firstName';
+  return { sort, dir: d === 'desc' ? 'desc' : 'asc' };
+}
+
+function render(
+  store: ContactStore,
+  props: {
+    mode?: 'add' | 'edit';
+    selectedId?: number;
+    error?: string;
+    query?: string;
+    sort?: 'firstName' | 'lastName' | 'email';
+    dir?: 'asc' | 'desc';
+    // AB#ST-013, FR-GRID-03: the request's query string carries the page and rows per page of the Contacts grid.
+    search?: URLSearchParams;
+  }
+): string {
+  const { search = new URLSearchParams(), ...rest } = props;
+  // AB#ST-014, criterion 1: the filter and sort run once here, and only the requested page of rows goes to the page.
+  const contacts = store.list();
+  const matching = contactGridRows(contacts, rest.query ?? '', rest.sort ?? 'firstName', rest.dir ?? 'asc');
+  const paging = gridPaging(search, '/', matching.length, defaultPageSize('other'));
+  const page = renderToStaticMarkup(
+    createElement(ContactsPage, {
+      contacts,
+      ...rest,
+      pageRows: matching.slice(paging.win.start, paging.win.end),
+      total: matching.length,
+      pagingFor: () => paging,
+    })
+  );
+  return htmlPage('Contacts', page, '/');
+}
+
+// ST-007 AC1: type-ahead for step 1; builds the suggestion list with DOM text nodes (no raw HTML).
+const TYPE_AHEAD_SCRIPT = `(function(){
+var i=document.getElementById('f-q'),box=document.getElementById('suggestions'),s=document.querySelector('input[name=start]'),o=document.querySelector('input[name=origin]');
+if(!i||!box)return;var t,n=0;
+function hid(f,k,v){var e=document.createElement('input');e.type='hidden';e.name=k;e.value=v;f.appendChild(e);}
+function show(list){box.textContent='';
+if(!list.length){var p=document.createElement('p');p.textContent='No matching contacts found.';box.appendChild(p);return;}
+var ul=document.createElement('ul');ul.setAttribute('aria-label','Matching contacts');
+list.forEach(function(c){var li=document.createElement('li'),f=document.createElement('form');f.method='post';f.action='/recipient-contacts/new';
+hid(f,'step','1');hid(f,'action','choose');hid(f,'origin',o?o.value:'');hid(f,'start',s?s.value:'');hid(f,'q',i.value);hid(f,'name',c.name);hid(f,'email',c.email);
+f.appendChild(document.createTextNode(c.name+' ('+c.email+') - Source: '+c.source+' '));
+var b=document.createElement('button');b.type='submit';b.textContent='Choose '+c.name;f.appendChild(b);li.appendChild(f);ul.appendChild(li);});
+box.appendChild(ul);}
+function go(){var q=i.value.trim(),k=++n;if(!q){box.textContent='';return;}
+fetch('/recipient-contacts/search?q='+encodeURIComponent(q)).then(function(r){return r.ok?r.json():[];}).then(function(l){if(k===n)show(l);}).catch(function(){});}
+i.addEventListener('input',function(){clearTimeout(t);t=setTimeout(go,200);});
+})();`;
+
+// The By Contact filters and scope of a request (the same rules as the grid).
+function contactFiltersFrom(p: URLSearchParams): { filters: ContactFilters; scope: 'active' | 'all' } {
+  const q = (k: string) => (p.get(k) ?? '').slice(0, 100);
+  return {
+    filters: {
+      portfolio: q('portfolio'),
+      region: q('region'),
+      grantProgram: q('grantProgram'),
+      programOffice: q('programOffice'),
+      contactType: q('contactType'),
+      recipient: q('recipient'),
+      organization: q('organization'),
+      source: q('source'),
+    },
+    scope: p.get('scope') === 'all' ? 'all' : 'active',
+  };
+}
+
+export async function contactRoutes({ req, res, url, send, store, upstream }: RouteContext): Promise<unknown> {
+  // AB#PAM-10, criterion 1: the leftover first/last/email Contacts page is gone; the Contacts menu opens Contacts By Grant.
+  if (req.method === 'GET' && url.pathname === '/') {
+    return send(303, '', { Location: CONTACTS_BY_GRANT_PATH });
+  }
+
+  // AB#ST-025, criteria 1-4, 6 (FR-EXP-01): the By Contact grid exported to .xlsx (every contact that matches the filters and scope).
+  if (req.method === 'GET' && url.pathname === '/contacts-by-contact/export') {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    const { filters, scope } = contactFiltersFrom(url.searchParams);
+    const rows = store.listContacts(filters, scope).rows;
+    const maxRows = readExportMaxRows();
+    if (rows.length > maxRows) return send(422, exportTooLargePage(maxRows, '/contacts-by-contact'));
+    // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
+    recordUserActivity(store.path, 'export', `Contacts By Contact: ${rows.length} rows (Excel)`, user.email);
+    const table: XlsxCell[][] = [
+      ['Name', 'Phone', 'Email', 'Job Title', 'Contact Type', 'Organization', 'Source', 'Status'],
+      ...rows.map((c) => [
+        textOrDash(c.name),
+        textOrDash(c.phone),
+        textOrDash(c.email),
+        textOrDash(c.jobTitle),
+        textOrDash(c.contactType),
+        textOrDash(c.organization),
+        textOrDash(c.source),
+        textOrDash(c.status),
+      ]),
+    ];
+    sendWorkbook(res, 'Contacts By Contact', table);
+    return;
+  }
+
+  // ST-004: read-only By Contact view with statistics.
+  if (req.method === 'GET' && url.pathname === '/contacts-by-contact') {
+    const { filters, scope } = contactFiltersFrom(url.searchParams);
+    const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
+    const all = store.listContacts(filters, scope);
+    // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search narrows the rows; the stats keep every contact.
+    const result = keyword.trim() === '' ? all : { ...all, rows: all.rows.filter((c) => contactMatchesKeyword(c, keyword)) };
+    // AB#ST-013, FR-GRID-03: the contacts grid pages 20 rows at a time by default.
+    const paging = gridPaging(url.searchParams, url.pathname, result.rows.length, defaultPageSize('other'));
+    const page = renderToStaticMarkup(
+      createElement(ContactsByContact, { result, filters, scope, paging, keyword })
+    );
+    return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
+  }
+
+  // ST-005: read-only recipient Contact Detail.
+  if (req.method === 'GET' && url.pathname === '/contact-detail') {
+    const name = (url.searchParams.get('name') ?? '').slice(0, 200);
+    const email = (url.searchParams.get('email') ?? '').slice(0, 254);
+    const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'active';
+    const grantor = url.searchParams.get('type') === 'grantor';
+    const detail = store.getContactDetail(
+      name,
+      email,
+      scope,
+      new Date().toISOString().slice(0, 10),
+      grantor ? 'Grantor' : 'Recipient'
+    );
+    if (!detail) return send(404, 'Not found');
+    // AB#ST-013, AC4: each Load More list starts with one step of rows; Load More asks for more (up to 500).
+    const assignmentLimit = parseLoadMoreShown(url.searchParams.get('assignLimit'), LOAD_MORE_STEP);
+    const associationLimit = parseLoadMoreShown(url.searchParams.get('assocLimit'), LOAD_MORE_STEP);
+    // AB#ST-014, criterion 2: the page gets only the rows of the requested steps (the rest is counted, not rendered);
+    // the full counts keep Load More correct.
+    const shownDetail = {
+      ...detail,
+      assignments: detail.assignments.slice(0, assignmentLimit),
+      grantAssociations: detail.grantAssociations.slice(0, associationLimit),
+    };
+    const page = renderToStaticMarkup(
+      createElement(ContactDetail, {
+        detail: shownDetail,
+        scope,
+        grantor,
+        assignmentLimit,
+        associationLimit,
+        assignmentTotal: detail.assignments.length,
+        associationTotal: detail.grantAssociations.length,
+      })
+    );
+    return send(200, htmlPage('Contact Detail', page, '/contacts-by-contact'));
+  }
+
+  // ST-007 AC1: type-ahead suggestions (JSON); same gate as the wizard.
+  if (req.method === 'GET' && url.pathname === '/recipient-contacts/search') {
+    if (!isContactEditEnabled()) return send(404, 'Not found');
+    const q = (url.searchParams.get('q') ?? '').slice(0, 100);
+    return send(200, JSON.stringify(store.searchContacts(q)), { 'Content-Type': 'application/json; charset=utf-8' });
+  }
+
+  // ST-007: Add Recipient Contact wizard; refused while pam.feature.contactEdit is off.
+  if (url.pathname === '/recipient-contacts/new' && (req.method === 'GET' || req.method === 'POST')) {
+    if (!isContactEditEnabled()) return send(404, 'Not found');
+    // AB#ST-002, criterion 4: where the wizard was opened from (grant, recipient or Contacts); set from the query on GET
+    // and from the posted origin on every later step, so the redisplays keep the originating item underlined.
+    let origin: WizardOrigin = '';
+    const wrap = (props: AddRecipientContactProps, status = 200) =>
+      send(
+        status,
+        htmlPage(
+          'Add Recipient Contact',
+          renderToStaticMarkup(createElement(AddRecipientContact, { ...props, origin })),
+          '/',
+          props.step === 1 ? `<script>${TYPE_AHEAD_SCRIPT}</script>` : ''
+        )
+      );
+    const blank: WizardState = {
+      start: '', q: '', existing: false, name: '', organization: '', jobTitle: '', department: '',
+      email: '', phone: '', roles: [], portalAccess: false, comment: '', grants: [],
+    };
+    if (req.method === 'GET') {
+      // Same rule as sectionFor in layout.ts: a grant query wins over a recipient query.
+      origin = url.searchParams.has('grant') ? 'grants' : url.searchParams.has('recipient') ? 'recipients' : '';
+      const gid = Number(url.searchParams.get('grant'));
+      const grant = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
+      const org = (url.searchParams.get('recipient') ?? '').slice(0, 200);
+      return wrap({
+        step: 1,
+        state: {
+          ...blank,
+          start: grant ? String(grant.id) : '',
+          organization: grant ? grant.recipient : org,
+          grants: grant ? [grant.id] : [],
+        },
+      });
+    }
+    const body = await readBody(req);
+    // AB#ST-002, criterion 4: the POST has no query string, so the origin comes from the posted field. Only the two
+    // known values are accepted; anything else is treated as Contacts (the page's default section).
+    const postedOrigin = body.get('origin');
+    origin = postedOrigin === 'grants' || postedOrigin === 'recipients' ? postedOrigin : '';
+    const navCtx = navContextStorage.getStore();
+    if (navCtx) navCtx.section = origin === '' ? 'contacts' : origin;
+    // AC5: validated fields are not truncated here, so over-limit values get a validation message
+    // (the request body itself is capped by readBody).
+    const s = (k: string) => body.get(k) ?? '';
+    const state: WizardState = {
+      start: s('start').slice(0, 20),
+      q: s('q').slice(0, 100),
+      existing: body.get('existing') === '1',
+      name: s('name'),
+      // AB#PAM-10, criterion 8: the first and last name come in their own fields (step 2).
+      firstName: s('firstName'),
+      lastName: s('lastName'),
+      organization: s('organization'),
+      jobTitle: s('jobTitle'),
+      department: s('department'),
+      email: s('email'),
+      phone: s('phone'),
+      roles: body.getAll('roles').slice(0, 10),
+      portalAccess: body.get('portalAccess') === '1',
+      comment: s('comment'),
+      grants: body.getAll('grants').map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500),
+    };
+    const startId = Number(state.start);
+    if (state.grants.length === 0 && Number.isInteger(startId) && startId > 0 && body.get('step') === '1') {
+      state.grants = [startId];
+      const g = store.getGrant(startId);
+      if (g && state.organization === '') state.organization = g.recipient;
+    }
+    const step = body.get('step');
+    const choicesFor = () =>
+      store.listGrantChoices(state.existing ? undefined : store.resolveRecipient(state.organization));
+    const toGrantsStep = (errors?: Record<string, string>) => {
+      const choices = choicesFor();
+      // AC4: the grant the user started from stays pre-selected when it is a valid choice.
+      state.grants = state.grants.filter((id) => choices.some((c) => c.id === id));
+      return wrap({ step: 3, state, grantChoices: choices, errors });
+    };
+    const input = () => ({ ...state });
+
+    if (step === '1') {
+      const action = body.get('action');
+      if (action === 'new') return wrap({ step: 2, state: { ...state, existing: false } });
+      if (action === 'choose') {
+        // AC1/AC2: only contacts created in PAM can be associated.
+        const found = store
+          .searchContacts(state.email !== '' ? state.email : state.name)
+          .find((c) => c.name === state.name && c.email === state.email);
+        if (!found) return wrap({ step: 1, state: { ...state, name: '', email: '' }, searched: true });
+        if (found.source !== 'PAM') {
+          return wrap({ step: 1, state, results: store.searchContacts(state.q), searched: true, notice: POP_11_MESSAGE });
+        }
+        state.existing = true;
+        return toGrantsStep();
+      }
+      return wrap({ step: 1, state, results: store.searchContacts(state.q), searched: true });
+    }
+    if (step === '2') {
+      // AB#PAM-10, criterion 8: the contact name is the first and last name joined; each missing part is an error on its field.
+      const firstName = (state.firstName ?? '').trim();
+      const lastName = (state.lastName ?? '').trim();
+      state.name = [firstName, lastName].filter((p) => p !== '').join(' ');
+      const errors: Record<string, string> = { ...validateRecipientContact(input()) };
+      if (errors.name !== undefined) {
+        errors.lastName = errors.lastName ?? errors.name;
+        delete errors.name;
+      }
+      if (firstName === '') errors.firstName = 'Enter a first name.';
+      if (lastName === '') errors.lastName = 'Enter a last name.';
+      if (!errors.organization && store.resolveRecipient(state.organization) === undefined) {
+        errors.organization = 'Enter a recipient name or UEI that exists.';
+      }
+      if (Object.keys(errors).length > 0) return wrap({ step: 2, state, errors }, 400);
+      return toGrantsStep();
+    }
+    if (step === '3') {
+      if (state.grants.length === 0) return toGrantsStep({ grants: 'Choose at least one grant.' });
+      return wrap({ step: 4, state, grantChoices: choicesFor() });
+    }
+    if (step === '4') {
+      // Upstream writeback (pam.feature.upstreamWriteback) is off: no upstream call is made on save.
+      if (state.existing) {
+        // AB#ST-009, criterion 1: the history row records the signed-in user.
+        const r = store.associateExistingContact(state.name, state.email, state.grants, currentUser(req)?.name ?? '');
+        if (r === 'notPam') return wrap({ step: 1, state, notice: POP_11_MESSAGE });
+        if (r === 'invalid') return wrap({ step: 4, state, grantChoices: choicesFor(), errors: { grants: 'Choose at least one valid grant.' } }, 400);
+      } else {
+        // AB#ST-009, criterion 1: the history row records the signed-in user.
+        const r = store.addRecipientContact(input(), state.grants, currentUser(req)?.name ?? '');
+        if (!r.ok) {
+          if (r.errors.grants) return wrap({ step: 4, state, grantChoices: choicesFor(), errors: r.errors }, 400);
+          return wrap({ step: 2, state, errors: r.errors }, 400);
+        }
+      }
+      // ST-043 (MSG-02), criterion 1: the confirmation screen lists the saved grants.
+      return wrap({ step: 5, state, grantChoices: choicesFor(), savedCount: new Set(state.grants).size });
+    }
+    return send(400, 'Bad request');
+  }
+
+  // ST-008: Edit Recipient Contact; refused while pam.feature.contactEdit is off.
+  if (url.pathname === '/recipient-contacts/edit' && (req.method === 'GET' || req.method === 'POST')) {
+    if (!isContactEditEnabled()) return send(404, 'Not found');
+    const page = (props: EditRecipientContactProps, status = 200) =>
+      send(
+        status,
+        htmlPage('Edit Recipient Contact', renderToStaticMarkup(createElement(EditRecipientContact, props)), '/')
+      );
+    if (req.method === 'GET') {
+      const contact = store.getEditableContact(
+        (url.searchParams.get('name') ?? '').slice(0, 200),
+        (url.searchParams.get('email') ?? '').slice(0, 254)
+      );
+      if (!contact) return send(404, 'Not found');
+      return page({ contact });
+    }
+    // CSRF: a POST must come from this site (Origin/Referer host matches, or Sec-Fetch-Site says same-origin).
+    {
+      const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+      let sameSite = false;
+      if (src) {
+        try {
+          sameSite = new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
+        } catch {
+          sameSite = false;
+        }
+      } else {
+        sameSite = req.headers['sec-fetch-site'] === 'same-origin';
+      }
+      if (!sameSite) return send(403, 'Forbidden');
+    }
+    const body = await readBody(req);
+    const name = body.get('origName') ?? '';
+    const email = body.get('origEmail') ?? '';
+    const current = store.getEditableContact(name, email);
+    if (!current) return send(404, 'Not found');
+    // ST-021 AC2 (PERM-15): a non-PAM contact accepts a Comment change only; any submitted
+    // value for another field that differs from the stored one is rejected.
+    if (!current.pamCreated) {
+      const differs = (k: string, cur: string) => body.has(k) && (body.get(k) ?? '') !== cur;
+      const rolesSent = body.getAll('roles');
+      // Unchecked checkboxes are omitted from a form post, so omitted roles/portalAccess count as
+      // empty/false and are compared with the stored values.
+      const rolesChanged =
+        [...new Set(rolesSent)].sort().join('|') !== [...current.roles].sort().join('|');
+      if (
+        differs('name', current.name) ||
+        differs('email', current.email) ||
+        differs('organization', current.organization) ||
+        differs('jobTitle', current.jobTitle) ||
+        differs('department', current.department) ||
+        differs('phone', current.phone) ||
+        rolesChanged ||
+        (body.get('portalAccess') === '1') !== current.portalAccess
+      ) {
+        return send(403, 'Forbidden');
+      }
+    }
+    // Fields a non-PAM contact may not change are ignored by the store.
+    // For non-PAM contacts every non-comment field is taken from the stored record, so omitted
+    // fields can never turn into a change.
+    const input = current.pamCreated
+      ? {
+          name: body.get('name') ?? current.name,
+          phone: body.get('phone') ?? '',
+          jobTitle: body.get('jobTitle') ?? '',
+          department: body.get('department') ?? '',
+          portalAccess: body.get('portalAccess') === '1',
+          comment: body.get('comment') ?? '',
+          roles: body.getAll('roles').slice(0, 10),
+          organization: body.get('organization') ?? undefined,
+        }
+      : {
+          name: current.name,
+          phone: current.phone,
+          jobTitle: current.jobTitle,
+          department: current.department,
+          portalAccess: current.portalAccess,
+          comment: body.get('comment') ?? '',
+          roles: [...current.roles],
+          organization: current.organization as string | undefined,
+        };
+    // AB#ST-009, criterion 1: the history rows record the signed-in user.
+    const r = store.updateRecipientContact(name, email, input, currentUser(req)?.name ?? '');
+    if (!r.ok) {
+      if (r.notFound) return send(404, 'Not found');
+      return page({ contact: { ...current, ...input, organization: input.organization ?? current.organization, roles: current.pamCreated ? input.roles : current.roles, name: current.pamCreated ? input.name : current.name }, errors: r.errors }, 400);
+    }
+    const saved = store.getEditableContact(input.name.trim() || name, email) ?? current;
+    return page({ contact: current.pamCreated ? saved : (store.getEditableContact(name, email) ?? current), saved: true });
+  }
+
+  const match = /^\/contacts(?:\/(\d+))?$/.exec(url.pathname);
+
+  if (req.method === 'POST' && match) {
+    // ST-001 AC1: writes are refused while pam.feature.contactEdit is off.
+    if (!isContactEditEnabled()) return send(404, 'Not found');
+    const body = await readBody(req);
+    const input = { name: body.get('name') ?? '', email: body.get('email') ?? '' };
+    const id = match[1] ? Number(match[1]) : undefined;
+    const error = validateContact(input);
+    if (error) {
+      return send(400, render(store, { mode: id ? 'edit' : 'add', selectedId: id, error }));
+    }
+    // ST-001 AC2: contact is saved to the PAM database.
+    // AB#ST-009, criterion 1: the contact history row records the signed-in user.
+    const actorName = currentUser(req)?.name ?? '';
+    if (id === undefined) store.add(input, actorName);
+    else if (!store.update(id, input, actorName)) return send(404, 'Not found');
+    return send(303, '', { Location: '/' });
+  }
+
+  return NEXT;
+}

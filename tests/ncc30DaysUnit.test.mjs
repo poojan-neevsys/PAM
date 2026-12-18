@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ncc30DaysCandidates } from '../src/nightlyAlertRefresh.ts';
+import { ncc30DaysCandidates } from '../dist/nightlyAlertRefresh.js';
 
 function addDays(day, count) {
   const date = new Date(`${day}T00:00:00Z`);

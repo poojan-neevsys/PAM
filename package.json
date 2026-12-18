@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "seed": "node dist/seed.js",
-    "start":"node dist/server.js",
+    "start": "node dist/server.js",
     "mpa-intake": "node dist/mpaIntakeCli.js",
     "mpa-daily-notifications": "node dist/mpaDailyNotificationsCli.js",
     "mpa-mailbox-listener": "node dist/mpaMailboxListenerCli.js",
@@ -13,7 +13,8 @@
     "nightly-chain": "node dist/nightlyChainCli.js",
     "usage-capture": "node dist/usageCaptureCli.js",
     "database-backup": "node dist/databaseBackupCli.js",
-    "inactivity-warning": "node dist/inactivityWarningCli.js"
+    "inactivity-warning": "node dist/inactivityWarningCli.js",
+    "test": "node --test"
   },
   "dependencies": {
     "react": "^18.3.1",

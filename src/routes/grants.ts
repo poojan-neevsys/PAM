@@ -1,0 +1,484 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CONTACTS_BY_GRANT_PATH, ContactsByGrant, gridCellText, matchesGrantKeyword, parseGrantDetailTab, queryFor } from '../ContactsByGrant';
+import { grantMetricTiles } from '../grantMetricTiles';
+import { countObligationBuckets, parseObligationKey } from '../grantObligationPeriod';
+import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridIdForPath, parseGridColumnKeys } from '../gridColumns';
+import { dateOrText, readExportMaxRows } from '../xlsxExport';
+import type { XlsxCell } from '../xlsxExport';
+import { recordUserActivity } from '../userActivity';
+import { matchesAssignmentKeyword } from '../ContactsByRecipient';
+import type { GroupRecordKind } from '../contactStore';
+import { GroupRecordPage } from '../GroupRecordPage';
+import { grantHistoryView } from '../GrantHistory';
+import { paaRowsFor } from '../postAwardAmendments';
+import { nccRowsFor } from '../ncc';
+import { financialSummaryRows, parseFinancialFilter } from '../financialSummary';
+import { grantProgramHref, portfolioHref, programOfficeHref } from '../RecordLinks';
+import { isAssignmentEditEnabled, isUpstreamWritebackEnabled } from '../featureFlags';
+import { writebackWithRetry } from '../upstreamWriteback';
+import { ASSIGNMENT_SELECTION_SCRIPT, CONFIRM_ASSIGNMENT_SCRIPT, EditGrantorAssignment, validateAssignmentChoices } from '../EditGrantorAssignment';
+import { htmlPage } from '../layout';
+import { Pager, defaultPageSize, gridPaging } from '../Pager';
+import { currentUser, isSameSiteRequest } from './access';
+import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook } from './context';
+import { FINANCIAL_SUMMARY_GRID_ID, GRANT_VIEW_RENDERERS, RECORD_KINDS, assignmentsOfGrants, defaultSavedFilterLocation, grantAlertsByGrant, grantContactsViewFor, grantFilterOptions, grantFiltersFrom, grantRailData, gridColumnProps, obligationBucketLookup, paymentRequestAlertCardsFor, savedFiltersFor, savedFinancialFilterFor } from './grantHelpers';
+
+export async function grantRoutes({ req, res, url, send, store, upstream }: RouteContext): Promise<unknown> {
+  // ST-002: read-only By Grant view and Assignments panel.
+  // AB#PAM-10, criteria 1-2: /contacts-by-grant is the Contacts By Grant grid (the same grid, with the Contacts tabs).
+  if (req.method === 'GET' && (url.pathname === '/grants' || url.pathname === CONTACTS_BY_GRANT_PATH)) {
+    // AB#ST-021, criterion 1: a fresh open applies the default saved filter (the Grants page).
+    const defaulted = url.pathname === '/grants' ? defaultSavedFilterLocation(store, req, url) : undefined;
+    if (defaulted !== undefined) return send(303, '', { Location: defaulted });
+    // AB#ST-012, FR-GRID-02: multi-select filters (see grantFiltersFrom).
+    const { filters, keyword } = grantFiltersFrom(url.searchParams);
+    // AB#ST-019, FR-FLT-01 / AC4-AC6: the "Save Filters As…" dialog and its result (saved, or refused with its message).
+    const saveError = url.searchParams.get('saveError');
+    const filterNotice: 'saved' | 'saveError' | 'duplicate' | undefined =
+      saveError === 'duplicate' ? 'duplicate' : saveError === '1' ? 'saveError' : undefined;
+    // AB#ST-011, criteria 1-2 (FR-GRID-01): the keyword search narrows the grid's grants.
+    const gid = Number(url.searchParams.get('grant'));
+    const selected = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
+    // AB#ST-009, criteria 1-4 (FR-GRT-02): the chart counts the not-closed grants; ?obligation= filters the grid to one bucket.
+    const now = new Date();
+    const bucketOf = obligationBucketLookup(store, now);
+    const obligation = parseObligationKey(url.searchParams.get('obligation'));
+    // AB#PAM-10, round 4 (criterion 2): the Contacts By Grant page is its own grid, so it reads no Grants dashboard counts.
+    const contactsOnly = url.pathname === CONTACTS_BY_GRANT_PATH;
+    const obligationCounts = contactsOnly ? undefined : countObligationBuckets(store.listGrants({}).map((g) => bucketOf(g.id)));
+    const grantRows = store
+      .listGrants(filters)
+      .filter((g) => matchesGrantKeyword(g, keyword) && (obligation === undefined || bucketOf(g.id) === obligation));
+    // AB#ST-013, FR-GRID-03: the grants grid pages 20 rows at a time by default.
+    const paging = gridPaging(url.searchParams, url.pathname, grantRows.length, defaultPageSize('other'));
+    // AB#PAM-10, round 4 (performance): the role cells of the rows shown read their grants' assignments only.
+    const assignmentsOfShown = assignmentsOfGrants(store, grantRows.slice(paging.win.start, paging.win.end).map((g) => g.id));
+    const page = renderToStaticMarkup(
+      createElement(ContactsByGrant, {
+        grants: grantRows,
+        paging,
+        filters,
+        keyword,
+        options: grantFilterOptions(store),
+        selected,
+        assignments: selected ? store.listAssignments(selected.id) : [],
+        // AB#ST-009, criteria 1-4: the obligation period chart and the bucket the grid is filtered to.
+        obligationCounts,
+        obligation,
+        // AB#ST-007, criterion 2: Last Updated of the selected grant record.
+        selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
+        ...gridColumnProps(store, req, url),
+        // AB#ST-020, criterion 1 (FR-FLT-02): the signed-in user's own saved filters, shown in the "Filters" row.
+        savedFilters: savedFiltersFor(store, req),
+        // AB#ST-019, FR-FLT-01: the Save Filters As… dialog (?saveFilter=1, or reopened after a refused save) and its notice.
+        saveOpen: url.searchParams.get('saveFilter') === '1' || filterNotice !== undefined,
+        filterNotice,
+        // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells (the rows shown).
+        assignmentsByGrant: assignmentsOfShown,
+        // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles count every not-closed grant (not the grid filters).
+        // Not drawn on the Contacts By Grant page, so not read there.
+        metricTiles: contactsOnly ? undefined : grantMetricTiles(store.listGrants({}).map((g) => g.id), store.listActiveGrantAlerts()),
+        // AB#ST-010, AC1: the Alerts column of each grant.
+        alertsByGrant: grantAlertsByGrant(store),
+        renderers: GRANT_VIEW_RENDERERS,
+        // AB#PAM-10, criteria 1-2 / criterion 7: the Contacts view (tabs, Add Recipient Contact) and the panel's keyword search.
+        contactsView: url.pathname === CONTACTS_BY_GRANT_PATH,
+        assignmentKeyword: (url.searchParams.get('aq') ?? '').slice(0, 100),
+      })
+    );
+    return send(200, htmlPage('Contacts By Grant', page, url.pathname));
+  }
+
+  // AB#ST-015, AC2-AC4 (FR-GRID-05): saves the user's grid columns (PAM_USER_GRID_PREFERENCE) for the grid of the page
+  // the user came from. The FAIN link column is always shown, so a choice with no other column is saved as it is
+  // (an empty optional-column preference), not replaced by the defaults.
+  if (req.method === 'POST' && url.pathname === '/grants/columns') {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+    const body = await readBody(req);
+    // Only known column keys are kept.
+    const chosen = parseGridColumnKeys(body.getAll('col'));
+    // The page the user came from (its filters, page and selected grant); only the grid pages with a picker are accepted.
+    let path = '/grants';
+    let back = new URLSearchParams();
+    try {
+      const u = new URL((body.get('returnTo') ?? '').slice(0, 2000) || '/grants', 'http://localhost');
+      if (GRID_PAGE_PATHS.includes(u.pathname)) {
+        path = u.pathname;
+        back = new URLSearchParams(u.search);
+      }
+    } catch {
+      back = new URLSearchParams();
+    }
+    back.delete('columns');
+    back.delete('pick');
+    back.delete('colsError');
+    store.setGridColumns(user.email, gridIdForPath(path), chosen);
+    const qs = back.toString();
+    return send(303, '', { Location: `${path}${qs ? `?${qs}` : ''}` });
+  }
+
+  // AB#ST-025, criteria 1-3 (FR-EXP-01): the Grants grid exported to .xlsx. The rows are those the grid shows for its search
+  // and filters (every page, not only the page on screen), with the columns currently shown, their headers and values.
+  if (req.method === 'GET' && url.pathname === '/grants/export') {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    const { filters, keyword } = grantFiltersFrom(url.searchParams);
+    // AB#ST-025, criterion 1 (FR-GRID-07, FR-GEN-09): a record page (Grant Program, Program Office, Portfolio) exports its
+    // Related Grants (record and value); the By Grant view and Grant Detail export every grant that matches.
+    const recordParam = url.searchParams.get('record') ?? '';
+    const recordKind = RECORD_KINDS.get(recordParam);
+    const recordValue = (url.searchParams.get('value') ?? '').slice(0, 200);
+    const members =
+      recordKind !== undefined && recordValue !== ''
+        ? new Set(store.groupRecordGrants(recordKind, recordValue).map((m) => m.id))
+        : undefined;
+    // AB#ST-009, criterion 4: the export follows the grid's obligation filter (?obligation=), if any.
+    const obligation = parseObligationKey(url.searchParams.get('obligation'));
+    const bucketOf = obligationBucketLookup(store, new Date());
+    const rows = store
+      .listGrants(filters)
+      .filter((g) =>
+        matchesGrantKeyword(g, keyword) &&
+        (members === undefined || members.has(g.id)) &&
+        (obligation === undefined || bucketOf(g.id) === obligation));
+    // AB#ST-025, criterion 4 (pam.export.maxRows): a larger result is not exported; the user is asked to narrow the filters.
+    const maxRows = readExportMaxRows();
+    if (rows.length > maxRows) {
+      const back = members !== undefined
+        ? `/${recordParam}${queryFor(filters, undefined, { value: recordValue }, keyword)}`
+        : `/grants${queryFor(filters, undefined, {}, keyword)}`;
+      return send(422, exportTooLargePage(maxRows, back));
+    }
+    // The columns shown are the ones saved for this grid (the record page has its own grid id).
+    const gridId = members !== undefined ? gridIdForPath(`/${recordParam}`) : GRANT_GRID_ID;
+    const { columns, portfolios } = gridColumnProps(store, req, url, gridId);
+    const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
+    // AB#ST-010, AC1: the Alerts column exports the same alerts as the screen.
+    const alertsByGrant = grantAlertsByGrant(store);
+    const table: XlsxCell[][] = [
+      ['FAIN', ...shown.map((c) => c.label)],
+      ...rows.map((g) => [g.fain, ...shown.map((c) => gridCellText(g, c.key, portfolios, alertsByGrant.get(g.id) ?? []))]),
+    ];
+    // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
+    recordUserActivity(store.path, 'export', `Grants grid: ${rows.length} rows (Excel)`, user.email);
+    sendWorkbook(res, 'Grants', table);
+    return;
+  }
+
+  // AB#ST-017, criterion 7 (FR-FLT-05): saves the Financial Summary's Active / All choice of the signed-in user, then returns
+  // to Grant Information with that choice shown and the saved message.
+  const finSave = /^\/grants\/(\d+)\/financial-summary\/filter$/.exec(url.pathname);
+
+  if (req.method === 'POST' && finSave) {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+    const grantId = Number(finSave[1]);
+    if (!store.getGrant(grantId)) return send(404, 'Not found');
+    const body = await readBody(req);
+    const filter = parseFinancialFilter(body.get('fin'));
+    store.setGridColumns(user.email, FINANCIAL_SUMMARY_GRID_ID, [filter]);
+    return send(303, '', { Location: `/grants/${grantId}?tab=info&fin=${filter}&finSaved=1` });
+  }
+
+  // AB#ST-017, criterion 7 (FR-EXP-01): the Financial Summary of a grant exported to .xlsx. The rows are those of the toggle
+  // (?fin=), with the same values as the screen.
+  const finExport = /^\/grants\/(\d+)\/financial-summary\/export$/.exec(url.pathname);
+
+  if (req.method === 'GET' && finExport) {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    const grant = store.getGrant(Number(finExport[1]));
+    if (!grant) return send(404, 'Not found');
+    const filter = parseFinancialFilter(url.searchParams.get('fin'));
+    const rows = financialSummaryRows(store.listFinancialLines(grant.id), filter);
+    // AB#ST-025, criterion 4 (pam.export.maxRows): a larger result is not exported; the user is asked to narrow it.
+    const maxRows = readExportMaxRows();
+    if (rows.length > maxRows) return send(422, exportTooLargePage(maxRows, `/grants/${grant.id}?tab=info&fin=${filter}`));
+    // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
+    recordUserActivity(store.path, 'export', `Financial Summary: ${rows.length} rows (Excel)`, user.email);
+    const table: XlsxCell[][] = [
+      ['Document Number', 'Alerts', 'FY', 'CAN', 'PMS Status', 'Obligation Period', 'Authorized Amount', 'Charged Amount', 'Disbursed Amount', 'Expired Amount', 'Remaining Amount'],
+      ...rows.map((r) => [
+        r.documentNumber,
+        r.alerts.join('; '),
+        r.fy,
+        r.can,
+        r.pmsStatuses.join('; '),
+        r.obligationPeriod,
+        r.authorized,
+        r.charged,
+        r.disbursed,
+        r.expired,
+        r.remaining,
+      ]),
+    ];
+    sendWorkbook(res, 'Financial Summary', table);
+    return;
+  }
+
+  // ST-018 AC1: Grant Detail (read-only) is the By Grant view with the grant selected.
+  const grantDetail = /^\/grants\/(\d+)$/.exec(url.pathname);
+
+  if (req.method === 'GET' && grantDetail) {
+    const selected = store.getGrant(Number(grantDetail[1]));
+    if (!selected) return send(404, 'Not found');
+    // AB#ST-021, criterion 1: a fresh open of Grant Detail applies the default saved filter too (same grid).
+    const defaulted = defaultSavedFilterLocation(store, req, url);
+    if (defaulted !== undefined) return send(303, '', { Location: defaulted });
+    // AB#PAM-10, round 2 (story: Grant Detail is its own page): the page draws the grant only. The grants list, its filters,
+    // grid and paging are not read or drawn here, so no whole-table list is loaded for this page.
+    // AB#PAM-10, round 3 (correctness): the PAM notes are paged in SQL on Grant Information (?page= and ?size=), with the total
+    // count, so older notes are reachable through the pager and nothing is cut off silently.
+    const onInfoTab = parseGrantDetailTab(url.searchParams.get('tab')) === 'info';
+    const notesTotal = onInfoTab ? store.countGrantNotes(selected.id) : 0;
+    const notesPaging = gridPaging(url.searchParams, url.pathname, notesTotal, defaultPageSize('other'));
+    const page = renderToStaticMarkup(
+      createElement(ContactsByGrant, {
+        selected,
+        assignments: store.listAssignments(selected.id),
+        // AB#ST-007, criterion 2: Last Updated of the grant record (Grant Detail).
+        selectedUpdatedAt: store.getGrantUpdatedAt(selected.id),
+        // AB#ST-023, FR-FLT-05: Grant Detail (/grants/:id) is the page the grant is shown on.
+        detail: true,
+        // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tab (?tab=); Grant Information when none is given.
+        tab: parseGrantDetailTab(url.searchParams.get('tab')),
+        renderers: GRANT_VIEW_RENDERERS,
+        // AB#ST-015, criterion 1 (FR-GDP-04, ROLE ALL_USERS): payment request alert cards at the top of Grant Detail, shown to every
+        // user who can open Grant Detail. The Request ID link goes to the Payment Request Detail, which keeps its FEATURE_MPA check.
+        paymentRequestAlerts: paymentRequestAlertCardsFor(store, selected.id),
+        // AB#ST-016, criteria 1-3 (FR-GDP-05): the right rail (alerts, recipient and UEI details, recent activity).
+        rail: grantRailData(store, selected),
+        // AB#PAM-10, criterion 1 (FR-GDP-02): the PAM notes of the grant (Grant Information only), newest first; one page is read
+        // in SQL (LIMIT and OFFSET), with the total and the pager of the notes.
+        notes: onInfoTab ? store.listGrantNotes(selected.id, notesPaging.pageSize, notesPaging.win.start) : undefined,
+        notesTotal,
+        notesPaging: onInfoTab ? notesPaging : undefined,
+        // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the grant; the "All" toggle (?ffr=all) adds the past ones.
+        ffrShowAll: url.searchParams.get('ffr') === 'all',
+        ffrReports: store.listFfrReports(selected.id, url.searchParams.get('ffr') === 'all'),
+        // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary lines of the grant; the Active / All toggle (?fin=) defaults to
+        // the user's saved choice (Active when none is saved).
+        financialLines: store.listFinancialLines(selected.id),
+        // AB#PAM-11, criterion 4 (FR-GDP-03, FR-GDP-06): the stored grant amounts and periods, read as recorded.
+        financials: store.getGrantStoredFinancials(selected.id),
+        financialFilter: url.searchParams.has('fin') ? parseFinancialFilter(url.searchParams.get('fin')) : savedFinancialFilterFor(store, req),
+        financialSaved: url.searchParams.get('finSaved') === '1',
+        // AB#ST-019, criteria 1-2 (FR-GDP-08): the PAAs of the grant, open ones first; the toggle (?paa=all) adds the completed ones.
+        paaShowAll: url.searchParams.get('paa') === 'all',
+        paa: paaRowsFor(store.listPostAwardAmendments(selected.id), url.searchParams.get('paa') === 'all', new Date()),
+        // AB#ST-020, criteria 1-2 (FR-GDP-09): the NCCs of the grant, open ones first; the toggle (?ncc=all) adds the completed ones.
+        nccShowAll: url.searchParams.get('ncc') === 'all',
+        ncc: nccRowsFor(store.listNonCompetingContinuations(selected.id), url.searchParams.get('ncc') === 'all', new Date()),
+        // AB#PAM-10, criterion 4 (FR-GDP-10): the Contacts tab (primary cards, upcoming and expired assignments, grant associations);
+        // read only on that tab.
+        grantContacts: parseGrantDetailTab(url.searchParams.get('tab')) === 'contacts'
+          ? grantContactsViewFor(store, selected, url)
+          : undefined,
+        // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab's event log (all events of the grant, newest first) with its
+        // Start Date, End Date and Event Type filters; read only on the History tab.
+        history: parseGrantDetailTab(url.searchParams.get('tab')) === 'history'
+          ? grantHistoryView(selected.id, url.searchParams, store.listGrantActivity(selected.id, Number.MAX_SAFE_INTEGER))
+          : undefined,
+      })
+    );
+    return send(200, htmlPage('Grant Detail', page, '/grants'));
+  }
+
+  // ST-018 AC1: read-only Grant Program / Program Office / Portfolio pages (grant counts per value).
+  const groupPage = /^\/(grant-programs|program-offices|portfolios)$/.exec(url.pathname);
+
+  if (req.method === 'GET' && groupPage) {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    const kind = groupPage[1];
+    // AB#ST-028, criterion 1 (PERM-25): no row-level restriction by portfolio or by assignment. The Portfolio values come
+    // from every not-closed grant, like the Grant Program and Program Office values below (not only the user's grants).
+    const portfolioOf: Record<number, string> = store.grantPortfolios();
+    const values: string[] =
+      kind === 'portfolios'
+        ? store.listGrants({}).map((g) => portfolioOf[g.id] ?? '')
+        : store.listGrants({}).map((g) => (kind === 'grant-programs' ? g.grantProgram : g.programOffice));
+    // AB#ST-003, criterion 2 (FR-GEN-09): ?value= is the record of the clicked value; the value is shown even with no grants.
+    const selectedValue = (url.searchParams.get('value') ?? '').slice(0, 200);
+    // AB#ST-010, criteria 1-2 (FR-GEN-09): the record page of the clicked value, with a Summary card and a Related Grants grid.
+    if (selectedValue !== '') {
+      const recordKind: GroupRecordKind = kind === 'grant-programs' ? 'grantProgram' : kind === 'program-offices' ? 'programOffice' : 'portfolio';
+      const members = store.groupRecordGrants(recordKind, selectedValue);
+      const memberIds = new Set(members.map((m) => m.id));
+      // The Summary card reads every related grant; the Related Grants grid reads them after the Grants filters (FR-GRID).
+      const related = store.listGrants({}).filter((g) => memberIds.has(g.id));
+      // AB#ST-012, FR-GRID-02: the Related Grants filters are multi-select (see grantFiltersFrom).
+      const { filters, keyword } = grantFiltersFrom(url.searchParams);
+      // AB#ST-011, criterion 2 (FR-GRID-01): the Related Grants keyword search.
+      const grants = store.listGrants(filters).filter((g) => memberIds.has(g.id) && matchesGrantKeyword(g, keyword));
+      // The selected grant (its assignments panel) must belong to this record.
+      const gid = Number(url.searchParams.get('grant'));
+      const selected = Number.isInteger(gid) && gid > 0 && memberIds.has(gid) ? store.getGrant(gid) : undefined;
+      const kindLabel = kind === 'grant-programs' ? 'Grant Program' : kind === 'program-offices' ? 'Program Office' : 'Portfolio';
+      // AB#ST-013, FR-GRID-03: the Related Grants grid pages 20 rows at a time by default.
+      const paging = gridPaging(url.searchParams, url.pathname, grants.length, defaultPageSize('other'));
+      const page = renderToStaticMarkup(
+        createElement(GroupRecordPage, {
+          kindLabel,
+          name: selectedValue,
+          pagePath: `/${kind}`,
+          summaryPortfolios: members.map((m) => m.portfolio),
+          programOffices: related.map((g) => g.programOffice),
+          gsModules: related.map((g) => g.gsModule),
+          grants,
+          filters,
+          keyword,
+          filterOptions: grantFilterOptions(store),
+          paging,
+          selected,
+          assignments: selected ? store.listAssignments(selected.id) : [],
+          selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
+          // AB#ST-015, FR-GRID-05: the Related Grants grid has its own column choice (grid id = its page).
+          ...gridColumnProps(store, req, url, gridIdForPath(`/${kind}`)),
+          // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
+          assignmentsByGrant: store.listAssignmentsByGrant(),
+          // AB#ST-010, AC1: the Alerts column of each related grant.
+          alertsByGrant: grantAlertsByGrant(store),
+        })
+      );
+      // The page title is a fixed label (the value is shown escaped in the page body).
+      return send(200, htmlPage(`${kindLabel} Record`, page, `/${kind}`));
+    }
+    const counts = new Map<string, number>();
+    for (const v of values) {
+      if (selectedValue !== '' && v !== selectedValue) continue;
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    if (selectedValue !== '' && !counts.has(selectedValue)) counts.set(selectedValue, 0);
+    const title = kind === 'grant-programs' ? 'Grant Programs' : kind === 'program-offices' ? 'Program Offices' : 'Portfolios';
+    // AB#ST-010, criterion 1 (FR-GEN-09): each value links to its record page (?value= carries the clicked value).
+    const recordHref = kind === 'grant-programs' ? grantProgramHref : kind === 'program-offices' ? programOfficeHref : portfolioHref;
+    const sortedCounts = [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    // AB#ST-013, FR-GRID-03: one page of the values (20 at a time by default), with its paging controls below the table.
+    const paging = gridPaging(url.searchParams, url.pathname, sortedCounts.length, defaultPageSize('other'));
+    const rows = sortedCounts
+      .slice(paging.win.start, paging.win.end)
+      .map(([v, n]) =>
+        createElement('tr', { key: v },
+          createElement('td', null, v === '' ? '(none)' : createElement('a', { href: recordHref(v) }, v)),
+          createElement('td', null, String(n)))
+      );
+    const page = renderToStaticMarkup(
+      createElement('main', null,
+        createElement('h1', null, title),
+        createElement('table', null,
+          createElement('thead', null, createElement('tr', null,
+            createElement('th', { scope: 'col' }, title.replace(/s$/, '')),
+            createElement('th', { scope: 'col' }, 'Grants'))),
+          createElement('tbody', null, ...rows)),
+        createElement(Pager, { idPrefix: 'group', label: `${title} pages`, total: sortedCounts.length, ...paging }))
+    );
+    return send(200, htmlPage(title, page, '/grants'));
+  }
+
+  // AB#ST-003, criterion 1 (FR-GEN-03): a FAIN shown without its grant id opens Grant Detail; the grant is found by its FAIN.
+  if (req.method === 'GET' && url.pathname === '/grant-detail') {
+    const fain = (url.searchParams.get('fain') ?? '').slice(0, 100);
+    // AB#P-01, criterion 6 (FR-GEN-03): a closed grant is found too (no status default).
+    const grant = fain === '' ? undefined : store.listGrants({ status: [] }).find((g) => g.fain === fain);
+    if (!grant) return send(404, 'Not found');
+    return send(303, '', { Location: `/grants/${grant.id}` });
+  }
+
+  // ST-011: Edit Grantor Assignment; refused while pam.feature.assignmentEdit is off.
+  const editAsg = /^\/grants\/(\d+)\/edit-assignment$/.exec(url.pathname);
+
+  if (editAsg && (req.method === 'GET' || req.method === 'POST')) {
+    if (!isAssignmentEditEnabled()) return send(404, 'Not found');
+    // Authenticated principal required (same mechanism as the other write routes).
+    if (!currentUser(req)) return send(401, 'Sign in required.');
+    if (req.method === 'POST') {
+      const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+      let sameSite = false;
+      if (src) {
+        try {
+          sameSite = new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
+        } catch {
+          sameSite = false;
+        }
+      } else {
+        sameSite = req.headers['sec-fetch-site'] === 'same-origin';
+      }
+      if (!sameSite) return send(403, 'Forbidden');
+    }
+    const grant = store.getGrant(Number(editAsg[1]));
+    if (!grant) return send(404, 'Not found');
+    // ST-022 AC3 (PERM-16): only MGM grants may have their grantor assignment edited.
+    if (grant.gsModule !== 'MGM') {
+      return send(403, 'Grantor assignments can be edited only for MGM grants.');
+    }
+    const show = (errors?: Record<string, string>, saved = false, status = 200, values?: Record<string, { name: string; phone: string; email: string; startDate: string; endDate: string; action?: string }>) =>
+      send(status, htmlPage('Edit Grantor Assignment',
+        renderToStaticMarkup(createElement(EditGrantorAssignment, { grant, assignments: store.listGrantorAssignments(grant.id), errors, saved, values })),
+        '/grants', `<script>${CONFIRM_ASSIGNMENT_SCRIPT}</script><script>${ASSIGNMENT_SELECTION_SCRIPT}</script>`));
+    if (req.method === 'GET') return show();
+    const body = await readBody(req, 100_000);
+    // ST-038-AC1: every existing role is validated, whether or not the client submitted its id.
+    const edits = store.listGrantorAssignments(grant.id)
+      .map((a) => a.id)
+      .map((id) => ({
+        id,
+        name: body.get(`name-${id}`) ?? '',
+        phone: body.get(`phone-${id}`) ?? '',
+        email: body.get(`email-${id}`) ?? '',
+        startDate: body.get(`start-${id}`) ?? '',
+        endDate: body.get(`end-${id}`) ?? '',
+        action: body.get(`action-${id}`) ?? '',
+      }));
+    const redisplay = Object.fromEntries(edits.map((e) => [String(e.id), e]));
+    // ST-038 (VAL-19 to VAL-21), criteria 1-4.
+    const choiceErrors = validateAssignmentChoices(edits);
+    if (Object.keys(choiceErrors).length > 0) return show(choiceErrors, false, 400, redisplay);
+    // AB#FIX-07, criterion 2: the store applies each row's Change (submitted values), Remove (row removed) or Keep (no change).
+    // AB#ST-009, criterion 1: the history rows record the signed-in user.
+    const errors = store.updateGrantorAssignments(grant.id, edits, currentUser(req)?.name ?? '');
+    if (errors) return show(errors, false, 400, redisplay);
+    // AB#ST-059, criteria 1-2 (TR-INT-05): with the switch off (PAM_FEATURE_UPSTREAMWRITEBACK unset or false) the assignment is saved
+    // to the PAM database only and no upstream call is made. ST-016 AC1: with the switch on, retry a failing upstream call, log it,
+    // and do not report success.
+    if (isUpstreamWritebackEnabled()) {
+      const ok = await writebackWithRetry(
+        upstream,
+        { grantId: grant.id, fain: grant.fain, assignments: store.listGrantorAssignments(grant.id) },
+        (attempt, message) => store.logWritebackError(grant.id, attempt, message)
+      );
+      if (!ok) {
+        return show({ form: 'The assignment could not be sent to the upstream system. The failure has been logged.' }, false, 502);
+      }
+    }
+    return show(undefined, true);
+  }
+
+  const exportMatch =/^\/grants\/(\d+)\/export$/.exec(url.pathname);
+
+  if (req.method === 'GET' && exportMatch) {
+    const grant = store.getGrant(Number(exportMatch[1]));
+    if (!grant) return send(404, 'Not found');
+    // AB#ST-025, criterion 6 (FR-MGT-05): every export is recorded as a user activity event.
+    const exporter = currentUser(req);
+    if (exporter) recordUserActivity(store.path, 'export', `Assignments panel: grant ${grant.id} (Excel)`, exporter.email);
+    // AB#ST-025, criteria 1-2: the Assignments panel's columns; the start and end dates are written as dates.
+    // AB#PAM-10, criterion 7 (round 4, correctness): the panel's search (aq) narrows the export to the rows the panel shows.
+    const aqNeedle = (url.searchParams.get('aq') ?? '').slice(0, 100).trim().toLowerCase();
+    const table: XlsxCell[][] = [
+      ['Role', 'Name', 'Phone', 'Email', 'Start Date', 'End Date'],
+      ...store
+        .listAssignments(grant.id)
+        .filter((a) => aqNeedle === '' || matchesAssignmentKeyword(a, aqNeedle))
+        .map((a) => [a.role, a.name, a.phone, a.email, dateOrText(a.startDate), dateOrText(a.endDate)]),
+    ];
+    sendWorkbook(res, 'Assignments', table);
+    return;
+  }
+
+  return NEXT;
+}

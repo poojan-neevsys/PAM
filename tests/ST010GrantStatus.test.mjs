@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { grantStatusValue } from '../src/contactStore.ts';
+import { grantStatusValue } from '../dist/contactStore.js';
 
 test('grantStatusValue maps PMS status codes to readable labels', () => {
   assert.equal(grantStatusValue('O'), 'Open');

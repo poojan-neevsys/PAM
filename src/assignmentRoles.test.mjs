@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isPrimaryAssignment, joinRoles, parseRoles } from './contactStore.ts';
+import { isPrimaryAssignment, joinRoles, parseRoles } from '../dist/contactStore.js';
 
 test('classifies stored grant assignment role codes as primary', () => {
   for (const role of ['GMS', 'GMO', 'PO', 'PAO', 'PI/PD', 'AO']) {

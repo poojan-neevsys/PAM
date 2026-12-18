@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { ContactStore, EVENT_TYPE_SENT_EMAIL, grantRecordId } from '../src/contactStore.ts';
+import { ContactStore, EVENT_TYPE_SENT_EMAIL, grantRecordId } from '../dist/contactStore.js';
 
 test('listRecipientActivity includes recipient emails and UEI events for that recipient’s grants', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'pam-recipient-activity-'));

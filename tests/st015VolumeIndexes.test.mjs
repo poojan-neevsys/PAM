@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('volume index installation issues idempotent indexes for grant and history lookups', () => {
   const statements = [];

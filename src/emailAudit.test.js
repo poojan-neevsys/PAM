@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
  test('completing a sent-email audit stores its fields and creates grant and recipient history events', async () => {
-  const { ContactStore } = await import('./contactStore.ts');
+  const { ContactStore } = await import('../dist/contactStore.js');
   const store = new ContactStore(':memory:');
   try {
     const id = store.beginEmailAudit({

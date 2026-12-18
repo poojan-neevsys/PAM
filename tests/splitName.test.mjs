@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { splitName } from '../src/contactStore.ts';
+import { splitName } from '../dist/contactStore.js';
 
 test('splitName assigns the first word to firstName and the remaining words to lastName', () => {
   assert.deepEqual(splitName('  Ada Lovelace Byron  '), {

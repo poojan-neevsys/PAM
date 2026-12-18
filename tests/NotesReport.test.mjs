@@ -1,24 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
-import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
-const source = readFileSync(new URL('../src/NotesReport.tsx', import.meta.url), 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    jsx: ts.JsxEmit.ReactJSX,
-    target: ts.ScriptTarget.ES2020
-  }
-}).outputText;
-const module = { exports: {} };
-const localRequire = (name) => name === './emptyValue'
-  ? { EMPTY_VALUE: '—', orEmptyDash: (value) => value || '—' }
-  : require(name);
-new Function('require', 'exports', 'module', compiled)(localRequire, module.exports, module);
-const { NoteCell } = module.exports;
+const { NoteCell } = require('../dist/NotesReport.js');
 const renderToStaticMarkup = require('react-dom/server').renderToStaticMarkup;
 
 const note = (taskDue) => ({

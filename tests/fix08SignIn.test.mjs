@@ -1,32 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import Module from 'node:module';
 import test from 'node:test';
-import ts from 'typescript';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const filename = resolve(here, '../src/signIn.ts');
-const source = readFileSync(filename, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2022,
-    esModuleInterop: true,
-  },
-}).outputText;
-const loaded = new Module(filename);
-loaded.filename = filename;
-loaded.paths = Module._nodeModulePaths(dirname(filename));
-const realRequire = createRequire(filename);
-loaded.require = (specifier) => {
-  if (specifier === './layout') return { htmlPage: (_title, body) => body };
-  return realRequire(specifier);
-};
-loaded._compile(compiled, filename);
-const { azurePrincipalOf, isAllowedEmailDomain, isAzureAuthOn, readAdminEmails, readAllowedEmailDomain, readDefaultGroups } = loaded.exports;
+const require = createRequire(import.meta.url);
+const { azurePrincipalOf, isAllowedEmailDomain, isAzureAuthOn, readAdminEmails, readAllowedEmailDomain, readDefaultGroups } = require('../dist/signIn.js');
 
  test('Azure auth is enabled only by a case-insensitive true setting', () => {
   assert.equal(isAzureAuthOn({ PAM_TRUST_AZURE_AUTH: ' TRUE ' }), true);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateRecipientContact } from '../src/contactStore.ts';
+import { validateRecipientContact } from '../dist/contactStore.js';
 
 const validInput = {
   name: 'Jordan Example',

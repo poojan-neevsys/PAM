@@ -1,27 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import vm from 'node:vm';
-import path from 'node:path';
 
-const require = createRequire(import.meta.url);
-const sourcePath = fileURLToPath(new URL('../src/contactStore.ts', import.meta.url));
-const ts = require('typescript');
-const source = readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-const module = { exports: {} };
-vm.runInNewContext(compiled, {
-  module,
-  exports: module.exports,
-  require: createRequire(sourcePath),
-  __dirname: path.dirname(sourcePath),
-  __filename: sourcePath,
-});
-const { sortAssignments } = module.exports;
+const { sortAssignments } = createRequire(import.meta.url)('../dist/contactStore.js');
 
 test('sortAssignments orders roles and sorts names alphabetically within each role', () => {
   const input = [

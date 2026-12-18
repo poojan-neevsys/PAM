@@ -1,34 +1,7 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
 const test = require('node:test');
-const ts = require('typescript');
 
-function loadDecisionModule() {
-  const filename = path.join(__dirname, 'mpaDecision.ts');
-  const source = fs.readFileSync(filename, 'utf8');
-  const javascript = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
-  const loaded = new Module(filename, module);
-  loaded.filename = filename;
-  loaded.paths = Module._nodeModulePaths(path.dirname(filename));
-  const originalRequire = loaded.require.bind(loaded);
-  loaded.require = (request) => {
-    if (request === './mpaRouting') return { DECISION_KEY_LABEL: 'Decision Key (DO NOT EDIT): ' };
-    if (request === 'node:sqlite') return { DatabaseSync: class DatabaseSync {} };
-    if (request === './mailer' || request === './contactStore' || request === './mpaIntake' || request === './paymentRequestAlerts') return {};
-    return originalRequire(request);
-  };
-  loaded._compile(javascript, filename);
-  return loaded.exports;
-}
-
-const { parseDecisionEmail } = loadDecisionModule();
+const { parseDecisionEmail } = require('../dist/mpaDecision.js');
 
 test('parses an Approved decision, request ID, and 36-character key from the email', () => {
   const key = '12345678-1234-1234-1234-123456789012';

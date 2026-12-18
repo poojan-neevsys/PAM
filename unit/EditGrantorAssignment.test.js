@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const vm = require('node:vm');
+const { CONFIRM_ASSIGNMENT_SCRIPT } = require('../dist/EditGrantorAssignment.js');
 
 function makeElement(tagName = 'div') {
   const listeners = {};
@@ -30,9 +30,7 @@ function makeElement(tagName = 'div') {
 }
 
 function loadConfirmationScript() {
-  const source = fs.readFileSync('src/EditGrantorAssignment.tsx', 'utf8');
-  const match = source.match(/export const CONFIRM_ASSIGNMENT_SCRIPT = `([\s\S]*?)`;/);
-  assert.ok(match, 'confirmation script is present');
+  assert.equal(typeof CONFIRM_ASSIGNMENT_SCRIPT, 'string', 'confirmation script is present');
 
   const dialog = makeElement('dialog');
   dialog.setAttribute('data-grant', 'FAIN-123');
@@ -85,7 +83,7 @@ function loadConfirmationScript() {
     querySelector() { return form; },
     createElement(tag) { return makeElement(tag); },
   };
-  vm.runInNewContext(match[1], { document });
+  vm.runInNewContext(CONFIRM_ASSIGNMENT_SCRIPT, { document });
   return { body, dialog, back, save, form, formListeners, submitted: () => submitted };
 }
 

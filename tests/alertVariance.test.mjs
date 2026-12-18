@@ -1,13 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import * as ts from 'typescript';
-
-const source = readFileSync(new URL('../src/alertVariance.ts', import.meta.url), 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-const { appianVariance } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+import { appianVariance } from '../dist/alertVariance.js';
 
 test('appianVariance reports an exact match', () => {
   const result = appianVariance(12, 12);

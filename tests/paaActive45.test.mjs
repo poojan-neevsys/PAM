@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { paaActive45Candidates } from '../src/nightlyAlertRefresh.ts';
+import { paaActive45Candidates } from '../dist/nightlyAlertRefresh.js';
 
 test('PAA Active 45+ Days includes day 45 and excludes day 44, day 365, and completed applications', () => {
   const rows = [

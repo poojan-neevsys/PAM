@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ueiAlertForExpiry } from './nightlyAlertRefresh.ts';
+import { ueiAlertForExpiry } from '../dist/nightlyAlertRefresh.js';
 
 test('UEI expiry boundaries classify expired, expiring, and unalerted dates', () => {
   assert.equal(ueiAlertForExpiry('2026-12-17', '2026-12-18'), 'UEI Expired');

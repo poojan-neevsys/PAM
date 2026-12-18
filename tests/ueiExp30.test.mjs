@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ueiExp30Candidates } from '../src/nightlyAlertRefresh.ts';
+import { ueiExp30Candidates } from '../dist/nightlyAlertRefresh.js';
 
 test('UEI Exp 30 Days includes days 1 and 30, excludes days 0 and 31, and alerts on every grant of a qualifying recipient', () => {
   const rows = [

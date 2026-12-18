@@ -1,0 +1,628 @@
+import { ASSIGNMENT_STATUS_COLORS, assignmentStatus, expandRoles, grantRoleCode, joinRoles, parseRoles, roleSortOrder } from './assignmentModel';
+import { AssignmentStore } from './assignments';
+import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, ContactRow, ContactType, EditContactInput, EditableContact, ExistingContact, RECIPIENT_CONTACT_ROLES, RECIPIENT_ROLES, RecipientContactInput, formatPhone, splitName, validateRecipientContact } from './contactModel';
+import { RecipientContactSummary, grantStatusValue } from './grantModel';
+
+// Contacts: the contact grid, contact detail and recipient contact add/edit.
+export class ContactDataStore extends AssignmentStore {
+  // AB#PAM-10, criterion 4 (FR-REC-04): the contacts of one recipient, read in SQL from the assignments of its grants (the grants
+  // with that recipient name; with a UEI given, only those with that UEI). Recipient contacts hold a recipient-side role (AO, PI/PD);
+  // grantor contacts hold any other role. Each contact lists its roles and the number of its grants that are not CLOSED.
+  listRecipientContacts(recipient: string, uei?: string): { recipientContacts: RecipientContactSummary[]; grantorContacts: RecipientContactSummary[] } {
+    const clauses = ['TRIM(g.recipient) = ?'];
+    const params: string[] = [recipient.trim()];
+    if (uei !== undefined) {
+      clauses.push('TRIM(g.uei) = ?');
+      params.push(uei.trim());
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT a.name AS name, a.email AS email, a.role AS role, g.id AS grantId, g.status AS status
+           FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
+          WHERE ${clauses.join(' AND ')}
+          ORDER BY a.name, a.id`
+      )
+      .all(...params) as unknown as { name: string; email: string; role: string; grantId: number; status: string }[];
+    const groups = new Map<string, { name: string; email: string; recipientSide: boolean; roles: Set<string>; grants: Set<number> }>();
+    for (const r of expandRoles(rows)) {
+      const role = grantRoleCode(r.role);
+      if (role === '') continue;
+      const recipientSide = RECIPIENT_ROLES.includes(role);
+      const key = `${recipientSide ? 'R' : 'G'}\u0000${r.name}\u0000${r.email}`;
+      let group = groups.get(key);
+      if (group === undefined) {
+        group = { name: r.name, email: r.email, recipientSide, roles: new Set<string>(), grants: new Set<number>() };
+        groups.set(key, group);
+      }
+      group.roles.add(role);
+      if (grantStatusValue(r.status) !== 'Closed') group.grants.add(Number(r.grantId));
+    }
+    const summaries = [...groups.values()].map((g) => ({
+      name: g.name,
+      email: g.email,
+      roles: [...g.roles].sort((a, b) => roleSortOrder(a) - roleSortOrder(b) || a.localeCompare(b)),
+      activeGrants: g.grants.size,
+      recipientSide: g.recipientSide,
+    }));
+    const byName = (a: RecipientContactSummary, b: RecipientContactSummary) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email);
+    return {
+      recipientContacts: summaries.filter((s) => s.recipientSide).sort(byName).map(({ recipientSide: _side, ...s }) => s),
+      grantorContacts: summaries.filter((s) => !s.recipientSide).sort(byName).map(({ recipientSide: _side, ...s }) => s),
+    };
+  }
+
+  listContactHistory(email: string): { name: string; event: string; createdAt: string }[] {
+    return this.db
+      .prepare('SELECT name, event, created_at AS createdAt FROM contact_history WHERE email = ? ORDER BY id')
+      .all(email) as unknown as { name: string; event: string; createdAt: string }[];
+  }
+
+  // ST-007 AC1: type-ahead search of existing contacts by name or email.
+  searchContacts(q: string): ExistingContact[] {
+    // '!' is the single-character LIKE escape.
+    const term = q.trim().toLowerCase().replace(/[!%_]/g, (m) => `!${m}`);
+    if (term === '') return [];
+    const like = `%${term}%`;
+    const fromAssignments = this.db
+      .prepare(
+        `SELECT name, email, MAX(phone) AS phone, MIN(source) AS source
+         FROM grant_assignment
+         WHERE LOWER(name) LIKE ? ESCAPE '!' OR LOWER(email) LIKE ? ESCAPE '!'
+         GROUP BY name, email`
+      )
+      .all(like, like) as unknown as ExistingContact[];
+    const fromContacts = this.db
+      .prepare(
+        `SELECT name, email, '' AS phone, 'PAM' AS source FROM contact
+         WHERE LOWER(name) LIKE ? ESCAPE '!' OR LOWER(email) LIKE ? ESCAPE '!'`
+      )
+      .all(like, like) as unknown as ExistingContact[];
+    const merged = new Map<string, ExistingContact>();
+    for (const c of [...fromAssignments, ...fromContacts]) {
+      const k = `${c.name}|${c.email}`;
+      const prev = merged.get(k);
+      if (!prev) merged.set(k, { ...c });
+      else {
+        if (prev.phone === '') prev.phone = c.phone;
+      }
+    }
+    // Only a row in the contact table reliably proves the contact was created in PAM;
+    // legacy assignments default to source 'PAM' and are not trusted.
+    for (const c of merged.values()) {
+      c.source = this.hasPamContactRow(c.name, c.email) ? 'PAM' : c.source === 'PAM' ? 'Unknown' : c.source;
+    }
+    return [...merged.values()]
+      .sort((a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email))
+      .slice(0, 10);
+  }
+
+  protected hasPamContactRow(name: string, email: string): boolean {
+    return !!this.db.prepare('SELECT 1 AS x FROM contact WHERE name = ? AND email = ?').get(name, email);
+  }
+
+  // Resolves an organization typed as recipient name or UEI to the recipient name.
+  resolveRecipient(org: string): string | undefined {
+    const v = org.trim();
+    if (v === '') return undefined;
+    const row = this.db
+      .prepare('SELECT recipient FROM grant_record WHERE recipient = ? OR (uei <> \'\' AND uei = ?) ORDER BY id LIMIT 1')
+      .get(v, v) as unknown as { recipient: string } | undefined;
+    return row?.recipient;
+  }
+
+  // Not-closed grants; limited to one recipient when given.
+  listGrantChoices(recipient?: string): { id: number; fain: string; recipient: string }[] {
+    return this.listGrants()
+      .filter((g) => recipient === undefined || g.recipient === recipient)
+      .map((g) => ({ id: g.id, fain: g.fain, recipient: g.recipient }));
+  }
+
+  // ST-007 AC6/AC7: saves a new PAM contact on each selected grant and writes a history event per grant.
+  // The actor (signed-in user name) is recorded on each history row; empty for automation ("System").
+  addRecipientContact(input: RecipientContactInput, grantIds: number[], actor: string = ''): { ok: true } | { ok: false; errors: Record<string, string> } {
+    const errors = validateRecipientContact(input);
+    const recipient = this.resolveRecipient(input.organization);
+    if (!errors.organization && recipient === undefined) errors.organization = 'Enter a recipient name or UEI that exists.';
+    if (Object.keys(errors).length > 0) return { ok: false, errors };
+    const allowed = new Set(this.listGrantChoices(recipient).map((g) => g.id));
+    const ids = [...new Set(grantIds)];
+    if (ids.length === 0 || !ids.every((id) => allowed.has(id))) {
+      return { ok: false, errors: { grants: 'Choose at least one grant of the organization.' } };
+    }
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      const ins = this.db.prepare(
+        `INSERT INTO grant_assignment (grant_id, role, name, phone, email, source, updated_at, job_title, department, comment, portal_access)
+         VALUES (?, ?, ?, ?, ?, 'PAM', ?, ?, ?, ?, ?)`
+      );
+      // AC6: also keep the contact in the contact table so the Contacts page lists it.
+      if (!this.hasPamContactRow(input.name.trim(), input.email.trim())) {
+        this.db
+          .prepare('INSERT INTO contact (name, email, organization, first_name, last_name) VALUES (?, ?, ?, ?, ?)')
+          .run(input.name.trim(), input.email.trim(), recipient ?? input.organization.trim(),
+            splitName(input.name).firstName, splitName(input.name).lastName);
+      }
+      // Roles are optional; a contact without roles is stored with an empty role.
+      // ST-025 criterion 2: all roles of the contact on one grant go into one comma-separated value.
+      const roleValue = joinRoles([...new Set(input.roles)]);
+      for (const id of ids) {
+        ins.run(id, roleValue, input.name.trim(), formatPhone(input.phone) ?? input.phone.trim(), input.email.trim(), now, input.jobTitle.trim(),
+          input.department.trim(), input.comment.trim(), input.portalAccess ? 1 : 0);
+        // AB#ST-009, criterion 1: the added contact is a history event on the grant, with its user and the new values
+        // (name, organization, roles, email, phone, job title, department, portal access, comment).
+        const added = [
+          `Name: ${input.name.trim()}`,
+          `Organization: ${recipient ?? input.organization.trim()}`,
+          `Roles: ${roleValue}`,
+          `Email: ${input.email.trim()}`,
+          `Phone: ${formatPhone(input.phone) ?? input.phone.trim()}`,
+          `Job Title: ${input.jobTitle.trim()}`,
+          `Department: ${input.department.trim()}`,
+          `Portal access: ${input.portalAccess ? 'Yes' : 'No'}`,
+          `Comment: ${input.comment.trim()}`,
+        ].join('; ');
+        this.writeGrantHistory(id, `Contact added (Source = PAM): ${input.name.trim()}`, now, actor, 'Contact', '', added);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return { ok: true };
+  }
+
+  // ST-007 AC1/AC2: associates an existing contact; only contacts created in PAM are allowed.
+  associateExistingContact(name: string, email: string, grantIds: number[], actor: string = ''): 'ok' | 'notPam' | 'invalid' {
+    // Only the contact table proves PAM creation (legacy assignments default to source 'PAM').
+    if (!this.hasPamContactRow(name, email)) return 'notPam';
+    const rows = this.db
+      .prepare("SELECT role, phone, job_title AS jobTitle, department, comment, portal_access AS portal FROM grant_assignment WHERE name = ? AND email = ? AND source = 'PAM'")
+      .all(name, email) as unknown as { role: string; phone: string; jobTitle: string; department: string; comment: string; portal: number }[];
+    if (rows.length === 0) {
+      rows.push({ role: '', phone: '', jobTitle: '', department: '', comment: '', portal: 0 });
+    }
+    const allowed = new Set(this.listGrantChoices().map((g) => g.id));
+    const ids = [...new Set(grantIds)];
+    if (ids.length === 0 || !ids.every((id) => allowed.has(id))) return 'invalid';
+    const template = rows[0];
+    const roleList = [...new Set(rows.flatMap((r) => parseRoles(r.role)))];
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      const has = this.db.prepare('SELECT id, role FROM grant_assignment WHERE grant_id = ? AND name = ? AND email = ? ORDER BY id');
+      const upd = this.db.prepare('UPDATE grant_assignment SET role = ?, updated_at = ? WHERE id = ?');
+      const del = this.db.prepare('DELETE FROM grant_assignment WHERE id = ?');
+      const ins = this.db.prepare(
+        `INSERT INTO grant_assignment (grant_id, role, name, phone, email, source, updated_at, job_title, department, comment, portal_access)
+         VALUES (?, ?, ?, ?, ?, 'PAM', ?, ?, ?, ?, ?)`
+      );
+      for (const id of ids) {
+        const existing = has.all(id, name, email) as unknown as { id: number; role: string }[];
+        // AB#ST-009, criterion 1: the old and new roles of the contact on this grant (empty old value when none existed).
+        let before = '';
+        let after: string;
+        if (existing.length === 0) {
+          after = joinRoles(roleList);
+          ins.run(id, after, name, template.phone, email, now, template.jobTitle, template.department, template.comment, template.portal);
+        } else {
+          // ST-025 criterion 2: merge into the existing comma-separated roles of the contact on this grant.
+          before = joinRoles([...new Set(existing.flatMap((x) => parseRoles(x.role)))]);
+          after = joinRoles([...new Set([...existing.flatMap((x) => parseRoles(x.role)), ...roleList])]);
+          if (after !== existing[0].role) upd.run(after, now, existing[0].id);
+          for (const extra of existing.slice(1)) del.run(extra.id);
+        }
+        // AB#ST-009, criterion 1: the associated contact is a history event on the grant, with its user and the old and new values.
+        this.writeGrantHistory(id, `Contact associated (Source = PAM): ${name}`, now, actor, 'Contact',
+          `${name}; Roles: ${before}`, `${name}; Roles: ${after}`);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return 'ok';
+  }
+
+  // ST-008: current editable values of a contact; pamCreated is proven only by the contact table.
+  getEditableContact(name: string, email: string): EditableContact | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT phone, job_title AS jobTitle, department, comment, portal_access AS portal
+         FROM grant_assignment WHERE name = ? AND email = ? ORDER BY id LIMIT 1`
+      )
+      .get(name, email) as unknown as
+      | { phone: string; jobTitle: string; department: string; comment: string; portal: number }
+      | undefined;
+    const pam = this.hasPamContactRow(name, email);
+    if (!row && !pam) return undefined;
+    const roleRows = [...new Set(
+      (this.db
+        .prepare("SELECT DISTINCT role FROM grant_assignment WHERE name = ? AND email = ? AND role <> ''")
+        .all(name, email) as unknown as { role: string }[]).flatMap((r) => parseRoles(r.role))
+    )].sort().map((role) => ({ role }));
+    // Stored organization for PAM contacts; otherwise (or for legacy rows) the recipient of the first grant.
+    const stored = this.db
+      .prepare('SELECT organization FROM contact WHERE name = ? AND email = ? ORDER BY id LIMIT 1')
+      .get(name, email) as unknown as { organization: string } | undefined;
+    const fromGrant = this.db
+      .prepare(
+        `SELECT g.recipient AS recipient FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
+         WHERE a.name = ? AND a.email = ? ORDER BY a.id LIMIT 1`
+      )
+      .get(name, email) as unknown as { recipient: string } | undefined;
+    return {
+      pamCreated: pam,
+      organization: stored?.organization || fromGrant?.recipient || '',
+      roles: roleRows.map((r) => r.role),
+      name,
+      email,
+      phone: row?.phone ?? '',
+      jobTitle: row?.jobTitle ?? '',
+      department: row?.department ?? '',
+      comment: row?.comment ?? '',
+      portalAccess: (row?.portal ?? 0) === 1,
+    };
+  }
+
+  // ST-008 AC1/AC2/AC3: PAM-created contacts edit every field except email; other sources edit Comment only.
+  // Each change writes a history event with old and new values on every affected grant.
+  // AB#ST-009, criterion 1: the actor (signed-in user name) is recorded with the history rows; empty means "System".
+  updateRecipientContact(
+    name: string,
+    email: string,
+    input: EditContactInput,
+    actor: string = ''
+  ): { ok: true } | { ok: false; notFound?: true; errors: Record<string, string> } {
+    const current = this.getEditableContact(name, email);
+    if (!current) return { ok: false, notFound: true, errors: {} };
+    const allowedRoles = RECIPIENT_CONTACT_ROLES as readonly string[];
+    const next: EditContactInput = current.pamCreated
+      ? input
+      : { ...input, name: current.name, phone: current.phone, jobTitle: current.jobTitle, department: current.department, portalAccess: current.portalAccess, roles: undefined };
+    const errors = validateRecipientContact({
+      name: next.name, organization: '-', jobTitle: next.jobTitle, department: next.department,
+      email, phone: next.phone, roles: next.roles ?? [], portalAccess: next.portalAccess, comment: next.comment,
+    });
+    delete errors.organization;
+    // Email is read-only on edit (ST-037 AC6); fields of other-source contacts are not editable, so not validated.
+    delete errors.email;
+    if (!current.pamCreated) {
+      delete errors.name;
+      delete errors.phone;
+    }
+    // Organization is editable for PAM contacts only; a changed value must name an existing recipient or UEI.
+    let newOrg = current.organization;
+    if (current.pamCreated && input.organization !== undefined && input.organization.trim() !== current.organization) {
+      const typed = input.organization.trim();
+      if (typed === '') errors.organization = 'A value is required';
+      else if (typed.length > 200) errors.organization = 'Enter an organization of up to 200 characters.';
+      else {
+        const resolved = this.resolveRecipient(typed);
+        if (resolved === undefined) errors.organization = 'Enter a recipient name or UEI that exists.';
+        else newOrg = resolved;
+      }
+    }
+    if (Object.keys(errors).length > 0) return { ok: false, errors };
+    // Roles outside the editable set are preserved as they are.
+    const keptRoles = current.roles.filter((r) => !allowedRoles.includes(r));
+    const newRoles = next.roles === undefined ? current.roles : [...new Set([...next.roles, ...keptRoles])].sort();
+    const clean: EditContactInput = {
+      name: next.name.trim(), phone: formatPhone(next.phone) ?? next.phone.trim(), jobTitle: next.jobTitle.trim(),
+      department: next.department.trim(), portalAccess: next.portalAccess, comment: next.comment.trim(),
+    };
+    const rolesChanged = newRoles.join(',') !== current.roles.join(',');
+    const labels: [string, string, string][] = [
+      ['Name', current.name, clean.name],
+      ['Organization', current.organization, newOrg],
+      ['Phone', current.phone, clean.phone],
+      ['Job Title', current.jobTitle, clean.jobTitle],
+      ['Department', current.department, clean.department],
+      ['Recipient Portal access', current.portalAccess ? 'Yes' : 'No', clean.portalAccess ? 'Yes' : 'No'],
+      ['Roles', current.roles.join(', '), newRoles.join(', ')],
+      ['Comment', current.comment, clean.comment],
+    ];
+    const changes = labels.filter(([, o, n]) => o !== n);
+    if (changes.length === 0) return { ok: true };
+    const now = new Date().toISOString();
+    const text = `Contact edited: ${changes.map(([l, o, n]) => `${l} "${o}" -> "${n}"`).join('; ')}`;
+    this.db.exec('BEGIN');
+    try {
+      const grants = this.db
+        .prepare('SELECT DISTINCT grant_id AS g FROM grant_assignment WHERE name = ? AND email = ?')
+        .all(name, email) as unknown as { g: number }[];
+      if (current.pamCreated) {
+        this.db
+          .prepare(
+            `UPDATE grant_assignment SET name = ?, phone = ?, job_title = ?, department = ?, portal_access = ?, comment = ?, updated_at = ?
+             WHERE name = ? AND email = ? AND source = 'PAM'`
+          )
+          .run(clean.name, clean.phone, clean.jobTitle, clean.department, clean.portalAccess ? 1 : 0, clean.comment, now, name, email);
+        this.db
+          .prepare('UPDATE contact SET name = ?, organization = ?, first_name = ?, last_name = ? WHERE name = ? AND email = ?')
+          .run(clean.name, newOrg, splitName(clean.name).firstName, splitName(clean.name).lastName, name, email);
+        if (rolesChanged) this.applyRoles(grants.map((x) => x.g), clean.name, email, newRoles, now);
+      } else {
+        this.db
+          .prepare('UPDATE grant_assignment SET comment = ?, updated_at = ? WHERE name = ? AND email = ?')
+          .run(clean.comment, now, name, email);
+      }
+      // AB#ST-009, criterion 1: each history row keeps the user, the changed fields, and their old and new values.
+      const field = changes.map(([l]) => l).join(', ');
+      const oldText = changes.map(([l, o]) => `${l}: ${o}`).join('; ');
+      const newText = changes.map(([l, , n]) => `${l}: ${n}`).join('; ');
+      for (const { g } of grants) this.writeGrantHistory(g, text, now, actor, field, oldText, newText);
+      // AC3: always recorded, also for a contact without any grant.
+      this.db
+        .prepare('INSERT INTO contact_history (name, email, event, created_at, user_name, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(clean.name, email, text, now, actor.trim() || 'System', field, oldText, newText);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return { ok: true };
+  }
+
+  // ST-008 AC1: makes each grant's PAM assignments of the contact match the chosen roles.
+  protected applyRoles(grantIds: number[], name: string, email: string, roles: string[], now: string): void {
+    const sel = this.db.prepare("SELECT id, role FROM grant_assignment WHERE grant_id = ? AND name = ? AND email = ? AND source = 'PAM' ORDER BY id");
+    const del = this.db.prepare('DELETE FROM grant_assignment WHERE id = ?');
+    const upd = this.db.prepare('UPDATE grant_assignment SET role = ?, updated_at = ? WHERE id = ?');
+    for (const g of grantIds) {
+      const rows = sel.all(g, name, email) as unknown as { id: number; role: string }[];
+      if (rows.length === 0) continue;
+      // ST-025 criterion 2: one row per grant holding the comma-separated roles.
+      upd.run(joinRoles(roles), now, rows[0].id);
+      for (const r of rows.slice(1)) del.run(r.id);
+    }
+  }
+
+  // ST-004 AC1-AC3: By Contact rows (toggle + filters) and right-rail statistics.
+  listContacts(
+    filters: ContactFilters = {},
+    scope: 'active' | 'all' = 'active',
+    today: string = new Date().toISOString().slice(0, 10)
+  ): ByContactResult {
+    const raw = this.db
+      .prepare(
+        `SELECT a.name AS name, a.phone AS phone, a.email AS email, a.role AS jobTitle, a.source AS source,
+                a.end_date AS endDate, a.start_date AS startDate, g.recipient AS recipient, g.program_office AS programOffice,
+                g.portfolio AS portfolio, g.region AS region, g.grant_program AS grantProgram, g.status AS grantStatus
+         FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
+         ORDER BY a.name, a.id`
+      )
+      .all() as unknown as (Omit<ContactRow, 'contactType' | 'organization' | 'status' | 'statusColor'> & { endDate: string; startDate: string; grantStatus: string })[];
+    const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
+    const seen = new Set<string>();
+    const rows: ContactRow[] = [];
+    for (const r of expandRoles(raw.map((x) => ({ ...x, role: x.jobTitle })))) {
+      r.jobTitle = r.role;
+      // Active: started (no start date or not after today) and not ended.
+      if (scope === 'active' && ((r.endDate !== '' && r.endDate < today) || (r.startDate !== '' && r.startDate > today))) {
+        continue;
+      }
+      const contactType: ContactType = RECIPIENT_ROLES.includes(r.jobTitle) ? 'Recipient' : 'Grantor';
+      const organization = contactType === 'Recipient' ? r.recipient : r.programOffice;
+      const status = assignmentStatus(r, r.grantStatus, today);
+      // ST-024: assignments with different statuses stay separate rows so each keeps its own status.
+      const key = [r.email === '' ? r.name : r.email, r.jobTitle, organization, r.source, status].join('|');
+      if (seen.has(key)) continue;
+      if (
+        !(
+          has(r.portfolio, filters.portfolio) &&
+          has(r.region, filters.region) &&
+          has(r.grantProgram, filters.grantProgram) &&
+          has(r.programOffice, filters.programOffice) &&
+          (!filters.contactType || filters.contactType === contactType) &&
+          has(r.recipient, filters.recipient) &&
+          has(organization, filters.organization) &&
+          has(r.source, filters.source)
+        )
+      ) {
+        continue;
+      }
+      seen.add(key);
+      rows.push({
+        status,
+        statusColor: ASSIGNMENT_STATUS_COLORS[status],
+        name: r.name,
+        phone: r.phone,
+        email: r.email,
+        jobTitle: r.jobTitle,
+        contactType,
+        organization,
+        source: r.source,
+        portfolio: r.portfolio,
+        region: r.region,
+        grantProgram: r.grantProgram,
+        programOffice: r.programOffice,
+        recipient: r.recipient,
+      });
+    }
+    const grantorContacts = rows.filter((c) => c.contactType === 'Grantor').length;
+    const recipientRows = rows.filter((c) => c.contactType === 'Recipient');
+    const recipients = new Set(recipientRows.map((c) => c.organization));
+    const bySource = new Map<string, number>();
+    for (const c of rows) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
+    return {
+      rows,
+      stats: {
+        totalGrantorContacts: grantorContacts,
+        totalRecipientContacts: recipientRows.length,
+        averageContactsPerRecipient:
+          recipients.size === 0 ? 0 : Math.round((recipientRows.length / recipients.size) * 100) / 100,
+      },
+      sourceBreakdown: [...bySource.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([source, count]) => ({ source, count })),
+    };
+  }
+
+  // ST-005 AC1-AC3: detail for one recipient contact, identified by name and email.
+  getContactDetail(
+    name: string,
+    email: string,
+    scope: 'active' | 'all' = 'active',
+    today: string = new Date().toISOString().slice(0, 10),
+    contactType: ContactType = 'Recipient'
+  ): ContactDetail | undefined {
+    const raw = this.db
+      .prepare(
+        `SELECT a.role AS role, a.phone AS phone, a.source AS source, a.start_date AS startDate, a.end_date AS endDate,
+                a.updated_at AS updatedAt, g.fain AS fain, g.status AS pmsStatus, g.recipient AS recipient, g.program_office AS programOffice
+         FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
+         WHERE a.name = ? AND a.email = ?
+         ORDER BY g.fain, a.id`
+      )
+      .all(name, email) as unknown as {
+      role: string;
+      phone: string;
+      source: string;
+      startDate: string;
+      endDate: string;
+      fain: string;
+      pmsStatus: string;
+      recipient: string;
+      programOffice: string;
+      updatedAt?: string;
+    }[];
+    const recipientRows = expandRoles(raw)
+      // ST-006 AC1: grantor detail uses the non-recipient roles.
+      .filter((r) => RECIPIENT_ROLES.includes(r.role) === (contactType === 'Recipient'))
+      .sort((x, y) => (x.fain < y.fain ? -1 : x.fain > y.fain ? 1 : 0));
+    if (recipientRows.length === 0) return undefined;
+    const first = recipientRows[0];
+    const uniq = (v: string[]) => [...new Set(v.filter((x) => x !== ''))].sort((x, y) => x.localeCompare(y));
+    const period = (r: { startDate: string; endDate: string }) =>
+      r.startDate === '' && r.endDate === '' ? '' : `${r.startDate} - ${r.endDate}`;
+    const assignments = recipientRows
+      .filter((r) => scope === 'all' || !((r.endDate !== '' && r.endDate < today) || (r.startDate !== '' && r.startDate > today)))
+      .map((r) => {
+        const status = assignmentStatus(r, r.pmsStatus, today);
+        return {
+          role: r.role,
+          fain: r.fain,
+          projectPeriod: period(r),
+          pmsStatus: r.pmsStatus,
+          startDate: r.startDate,
+          endDate: r.endDate,
+          status,
+          statusColor: ASSIGNMENT_STATUS_COLORS[status],
+          source: r.source,
+        };
+      });
+    return {
+      name,
+      email,
+      phone: first.phone,
+      jobTitle: uniq(recipientRows.map((r) => r.role)).join(', '),
+      recipients: uniq(recipientRows.map((r) => r.recipient)),
+      departments: uniq(recipientRows.map((r) => r.programOffice)),
+      sources: uniq(recipientRows.map((r) => r.source)),
+      // Latest recorded update across the contact's assignments; empty when none is recorded.
+      lastUpdated: recipientRows.map((r) => r.updatedAt ?? '').reduce((m, v) => (v > m ? v : m), ''),
+      assignments,
+      grantAssociations: recipientRows.map((r) => ({
+        fain: r.fain,
+        role: r.role,
+        projectPeriod: period(r),
+        pmsStatus: r.pmsStatus,
+      })),
+    };
+  }
+
+  // AB#ST-003, criterion 1: Contact Detail is keyed by name and email, but the By Recipient rows carry names only.
+  // This maps each contact name to the email of its assignment (first by id). Names without an email are left out.
+  listContactEmailsByName(): Map<string, string> {
+    const rows = this.db
+      .prepare("SELECT name, email FROM grant_assignment WHERE email <> '' ORDER BY id")
+      .all() as unknown as { name: string; email: string }[];
+    const byName = new Map<string, string>();
+    for (const r of rows) {
+      if (!byName.has(r.name)) byName.set(r.name, r.email);
+    }
+    return byName;
+  }
+
+  list(): Contact[] {
+    this.backfillNames();
+    const rows = this.db
+      .prepare('SELECT id, name, email, first_name AS firstName, last_name AS lastName FROM contact ORDER BY name, id')
+      .all() as unknown as Contact[];
+    // Rows written without split fields (e.g. seed data) fall back to splitting the combined name.
+    return rows.map((r) => (r.firstName === '' && r.lastName === '' ? { ...r, ...splitName(r.name) } : r));
+  }
+
+  // AB#ST-009, criterion 1 (NFR-AUD-01): adding a contact writes a contact history row (user, time, new values) in the same
+  // transaction as the insert. The actor is the signed-in user name; empty means "System".
+  add(input: ContactInput, actor: string = ''): void {
+    const s = splitName(input.name);
+    const name = input.name.trim();
+    const email = input.email.trim();
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      this.db
+        .prepare('INSERT INTO contact (name, email, first_name, last_name) VALUES (?, ?, ?, ?)')
+        .run(name, email, s.firstName, s.lastName);
+      this.writeContactHistory(name, email, 'Contact added', now, actor, 'Contact', '', `Name: ${name}; Email: ${email}`);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  // AB#ST-009, criterion 1 (NFR-AUD-01): editing a contact writes a contact history row with the user, time, changed fields and
+  // their old and new values, in the same transaction as the update. Nothing is written when no value changed.
+  update(id: number, input: ContactInput, actor: string = ''): boolean {
+    const current = this.db.prepare('SELECT name, email FROM contact WHERE id = ?').get(id) as unknown as
+      | { name: string; email: string }
+      | undefined;
+    if (current === undefined) return false;
+    const s = splitName(input.name);
+    const name = input.name.trim();
+    const email = input.email.trim();
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      const result = this.db
+        .prepare('UPDATE contact SET name = ?, email = ?, first_name = ?, last_name = ? WHERE id = ?')
+        .run(name, email, s.firstName, s.lastName, id);
+      const changed = Number(result.changes) > 0;
+      const labels: [string, string, string][] = [
+        ['Name', String(current.name), name],
+        ['Email', String(current.email), email],
+      ];
+      const changes = labels.filter(([, o, n]) => o !== n);
+      if (changed && changes.length > 0) {
+        const text = `Contact edited: ${changes.map(([l, o, n]) => `${l} "${o}" -> "${n}"`).join('; ')}`;
+        const oldText = changes.map(([l, o]) => `${l}: ${o}`).join('; ');
+        const newText = changes.map(([l, , n]) => `${l}: ${n}`).join('; ');
+        this.writeContactHistory(name, email, text, now, actor, changes.map(([l]) => l).join(', '), oldText, newText);
+      }
+      this.db.exec('COMMIT');
+      return changed;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  // AB#ST-009, criterion 1: one contact history row with its user ("System" when empty), time, field and old/new values.
+  protected writeContactHistory(
+    name: string,
+    email: string,
+    event: string,
+    createdAt: string,
+    actor: string,
+    field: string,
+    oldValue: string,
+    newValue: string
+  ): void {
+    this.db
+      .prepare('INSERT INTO contact_history (name, email, event, created_at, user_name, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(name, email, event, createdAt, actor.trim() || 'System', field, oldValue, newValue);
+  }
+}

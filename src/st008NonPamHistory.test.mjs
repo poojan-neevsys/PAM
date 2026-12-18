@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ContactStore } from './contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('editing a non-PAM contact records old and new comment values in history', (t) => {
   const store = new ContactStore(':memory:');

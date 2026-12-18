@@ -1,25 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const ts = require('typescript');
 
-function loadSignIn() {
-  const source = fs.readFileSync(path.join(__dirname, '../src/signIn.ts'), 'utf8');
-  const js = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
-  const module = { exports: {} };
-  const mockedRequire = (name) => {
-    if (name === 'node:sqlite') return { DatabaseSync: class {} };
-    if (name === './layout') return { htmlPage: (title, body) => `<title>${title}</title>${body}` };
-    return require(name);
-  };
-  new Function('require', 'module', 'exports', js)(mockedRequire, module, module.exports);
-  return module.exports;
-}
-
-const { noAccessPage, safeReturnPath, ssoRedirectLocation } = loadSignIn();
+const { noAccessPage, safeReturnPath, ssoRedirectLocation } = require('../dist/signIn.js');
 
 test('safeReturnPath preserves local paths and rejects external or unsafe targets', () => {
   assert.equal(safeReturnPath('/home?tab=1'), '/home?tab=1');

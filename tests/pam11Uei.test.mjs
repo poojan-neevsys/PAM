@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('UEI changes retain prior values and mark only the latest value current', () => {
   const store = new ContactStore(':memory:');

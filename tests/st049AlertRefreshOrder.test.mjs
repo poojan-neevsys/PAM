@@ -1,15 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
+import { createRequire } from 'node:module';
 
-const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const source = readFileSync(resolve(projectRoot, 'src/nightlyChain.ts'), 'utf8');
+const { NIGHTLY_CHAIN_STEPS } = createRequire(import.meta.url)('../dist/nightlyChain.js');
 
 test('nightly alert refresh is ordered after the HISTORY sync step', () => {
-  const historyIndex = source.indexOf("code: 'HISTORY'");
-  const alertIndex = source.indexOf("code: 'ALERT_REFRESH'");
+  const codes = NIGHTLY_CHAIN_STEPS.map((step) => step.code);
+  const historyIndex = codes.indexOf('HISTORY');
+  const alertIndex = codes.indexOf('ALERT_REFRESH');
 
   assert.notEqual(historyIndex, -1, 'HISTORY step should be present');
   assert.notEqual(alertIndex, -1, 'ALERT_REFRESH step should be present');

@@ -1,0 +1,259 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CUSTOM_CLOSING, REQUIRED_MESSAGE, SEND_EMAIL_SCRIPT, SendEmail, TO_INVALID_MESSAGE, convertEmailTemplateToEmailText, fillPlaceholders, htmlToText, isValidAddress, parseAddresses, sanitizeHtml } from '../SendEmail';
+import type { EmailContact } from '../SendEmail';
+import { SentEmailView } from '../SentEmailView';
+import { htmlPage } from '../layout';
+import { currentGroups, currentUser, navContextStorage } from './access';
+import { NEXT, RouteContext, escHtml, readBody } from './context';
+
+export async function emailRoutes({ req, url, send, store, mailer }: RouteContext): Promise<unknown> {
+  // AB#ST-016, criterion 3 (FR-HIS-01): "View Email" on a Sent Email history event opens the sent email (read-only, ALL_USERS).
+  const sentEmailPath = /^\/sent-emails\/(\d{1,10})$/.exec(url.pathname);
+
+  if (req.method === 'GET' && sentEmailPath) {
+    const emailId = Number(sentEmailPath[1]);
+    // Only an email linked to a grant history event (its Sent Email event's "View Email") is shown; any other id is 404.
+    const access = store.sentEmailAccess(emailId);
+    if (!access || !access.onGrantHistory) return send(404, 'Not found');
+    // A payment request email follows the Payment Request Detail policy (FEATURE_MPA, PERM-01).
+    if (access.paymentRequestRef !== '' && !currentGroups(req).has('FEATURE_MPA')) {
+      return send(403, 'Forbidden');
+    }
+    const email = store.getSentEmail(emailId);
+    if (!email) return send(404, 'Not found');
+    return send(200, htmlPage('Sent Email', renderToStaticMarkup(createElement(SentEmailView, { email })), '/grants'));
+  }
+
+  // ST-009: Send Email form from Grant Detail (?grant=) or Recipient Detail (?recipient=).
+  if (url.pathname === '/send-email' && (req.method === 'GET' || req.method === 'POST')) {
+    const sender = currentUser(req);
+    if (!sender) return send(401, 'Sign in required.');
+    // CSRF: a POST must come from this site (Origin/Referer host matches, or Sec-Fetch-Site says same-origin).
+    if (req.method === 'POST') {
+      const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+      let sameSite = false;
+      if (src) {
+        try {
+          const h = new URL(src).host;
+          const hostHdr = (n: string) => {
+            const v = req.headers[n];
+            return (Array.isArray(v) ? v[0] : v ?? '').toLowerCase();
+          };
+          sameSite = h.toLowerCase() === hostHdr('host') || (hostHdr('x-forwarded-host') !== '' && h.toLowerCase() === hostHdr('x-forwarded-host'));
+        } catch {
+          sameSite = false;
+        }
+      } else {
+        sameSite = req.headers['sec-fetch-site'] === 'same-origin';
+      }
+      if (!sameSite) return send(403, 'Forbidden');
+    }
+    const posted = req.method === 'POST' ? await readBody(req, 200_000) : undefined;
+    const param = (k: string) => (posted ? posted.get(k) : url.searchParams.get(k));
+    const gid = Number(param('grant'));
+    const recipientName = (param('recipient') ?? '').slice(0, 200);
+    const grants =
+      Number.isInteger(gid) && gid > 0
+        ? [store.getGrant(gid)].filter((g): g is NonNullable<typeof g> => !!g)
+        : recipientName !== ''
+          ? store.listGrants().filter((g) => g.recipient === recipientName)
+          : [];
+    if (grants.length === 0) return send(404, 'Not found');
+    const byGrant = grants.length === 1 && Number.isInteger(gid) && gid > 0;
+    // AB#ST-002, criterion 4: the page belongs to Grants or Recipients by its posted context (grant or recipient), so a
+    // redisplay after validation errors keeps the originating item underlined.
+    const navCtx = navContextStorage.getStore();
+    if (navCtx) navCtx.section = byGrant ? 'grants' : 'recipients';
+    const assignments = grants.flatMap((g) => store.listAssignments(g.id));
+    const pick = (roles: string[]) => {
+      const seen = new Set<string>();
+      const out: EmailContact[] = [];
+      for (const a of assignments) {
+        const k = a.email.trim().toLowerCase();
+        if (!roles.includes(a.role) || k === '' || seen.has(k)) continue;
+        seen.add(k);
+        out.push({ name: a.name, email: a.email.trim(), role: a.role });
+      }
+      return out;
+    };
+    const recipientContacts = pick(['AO', 'PI/PD']);
+    const grantorContacts = pick(['GMS', 'GMO', 'PO', 'PAO']);
+    const templates = [
+      ...new Map(grants.flatMap((g) => store.listEmailTemplates(g.id)).map((t) => [t.id, t])).values(),
+    ];
+    const chosen = param('template') ?? 'custom';
+    const tpl = templates.find((t) => String(t.id) === chosen);
+    // ST-019 AC2 (PERM-13): outside Production, test mode always applies (mail goes to administrators only).
+    const testMode = process.env.NODE_ENV?.trim().toLowerCase() !== 'production';
+    const bccAddress = (process.env.PAM_EMAIL_BCC ?? '').trim();
+    const values = {
+      GrantNumber: grants.map((g) => g.fain).join(', '),
+      Recipient: grants[0].recipient,
+      SenderName: sender.name,
+      SenderEmail: sender.email,
+    };
+    // ST-026 / BR-EML-01 (AC1-AC3): ###...### placeholders filled from the alert's document and the grants' data.
+    const today = new Date().toISOString().slice(0, 10);
+    const alertGrant = tpl ? grants.find((g) => store.getAlertDocumentNumber(g.id, tpl.id) !== '') : undefined;
+    // The grant whose alert supplies the document number; otherwise the first grant of the record.
+    const ctxGrant = alertGrant ?? grants[0];
+    const ueiExpiration = store.getGrantUeiExpiration(ctxGrant.id);
+    const daysLeft = /^\d{4}-\d{2}-\d{2}$/.test(ueiExpiration)
+      ? Math.round((Date.parse(ueiExpiration) - Date.parse(today)) / 86_400_000)
+      : undefined;
+    const documentNumber = tpl && alertGrant ? store.getAlertDocumentNumber(alertGrant.id, tpl.id) : '';
+    const budgets = alertGrant && documentNumber !== '' ? store.listDocumentBudgets(alertGrant.id, documentNumber) : { starts: [], ends: [] };
+    const tplContext = {
+      fain: ctxGrant.fain,
+      recipientName: ctxGrant.recipient,
+      ueiNumber: store.getGrantUei(ctxGrant.id),
+      numOfDays: daysLeft === undefined ? '' : String(daysLeft),
+      expirationDate: ueiExpiration,
+      documentNumber,
+      budgetStarts: budgets.starts,
+      budgetEnds: budgets.ends,
+      ffrItems: store.listOverdueFfrReports(ctxGrant.id, today),
+      templateName: tpl?.name,
+    };
+    const fill = (t: string) => convertEmailTemplateToEmailText(fillPlaceholders(t, values), tplContext);
+    // TPL-06: every template body ends with the closing (once) before the signature.
+    const withClosing = (t: string) => {
+      const b = t.trimEnd();
+      return b.endsWith(CUSTOM_CLOSING) ? b : b === '' ? CUSTOM_CLOSING : `${b}\n\n${CUSTOM_CLOSING}`;
+    };
+    // ST-009 AC2/AC3: server-side validation, test-mode routing, send, log, history and confirmation.
+    let formState: { to: string; cc: string; subject: string; body: string } | undefined;
+    let formError: string | undefined;
+    let bodyHtml: string | undefined;
+    const fieldErrors: { to?: string; subject?: string; body?: string } = {};
+    if (posted) {
+      // Rich-text body: sanitized to a formatting whitelist; plain text derived for validation.
+      bodyHtml = sanitizeHtml((posted.get('body') ?? '').slice(0, 100_000));
+      formState = {
+        to: (posted.get('to') ?? '').slice(0, 2000),
+        cc: (posted.get('cc') ?? '').slice(0, 2000),
+        subject: (posted.get('subject') ?? '').slice(0, 500),
+        body: htmlToText(bodyHtml),
+      };
+      const toList = parseAddresses(formState.to);
+      const ccList = parseAddresses(formState.cc);
+      // ST-036 (VAL-13, VAL-14), criteria 2 and 3: field messages shown next to To, Subject and Body.
+      if (toList.length === 0 || !toList.every(isValidAddress)) fieldErrors.to = TO_INVALID_MESSAGE;
+      if (formState.subject.trim() === '') fieldErrors.subject = REQUIRED_MESSAGE;
+      if (formState.body === '') fieldErrors.body = REQUIRED_MESSAGE;
+      if (Object.keys(fieldErrors).length > 0) formError = 'Correct the errors below and try again.';
+      else if (!ccList.every(isValidAddress)) formError = 'Enter valid CC addresses.';
+      // The PAM shared mailbox is always BCC'd, so sending requires it to be configured.
+      else if (!testMode && !isValidAddress(bccAddress)) formError = 'The email could not be sent because the shared mailbox is not configured.';
+      if (!formError) {
+        const admins = parseAddresses(process.env.PAM_EMAIL_ADMINS ?? '').filter(isValidAddress);
+        if (testMode && admins.length === 0) {
+          formError = 'Test mode is on but no system administrator address is configured.';
+        } else {
+          // ST-030 AC1: a body that already ends with the signature (template) is not signed twice.
+          const signature = `${sender.name}\n${sender.email}`;
+          const endsSigned = formState.body.trimEnd().endsWith(signature);
+          // ST-035: a Custom Email always gets the closing right before the signature, even when the
+          // typed body already carries the signature; that signature is removed and re-added after it.
+          // TPL-06: named templates get the same closing; it is not added twice when already present.
+          const customBody = endsSigned ? formState.body.trimEnd().slice(0, -signature.length).trimEnd() : formState.body;
+          const hasClosing = customBody.trimEnd().endsWith(CUSTOM_CLOSING);
+          const alreadySigned = endsSigned && hasClosing;
+          const customHtml = endsSigned
+            ? customBody.split(/\n{2,}/).map((p) => `<p>${escHtml(p).replace(/\n/g, '<br>')}</p>`).join('')
+            : `${bodyHtml}`;
+          const mail = {
+            from: sender,
+            to: testMode ? admins : toList,
+            cc: testMode ? [] : ccList,
+            // ST-010 AC3/AC4: test mode reaches the administrators only; otherwise the shared mailbox is BCC'd.
+            bcc: testMode ? [] : [bccAddress],
+            subject: formState.subject.trim(),
+            // The bold signature is appended here; it is not part of the validated message content.
+            // ST-035: Custom Email gets the standard closing line before the signature.
+            text: alreadySigned ? formState.body : `${customBody}\n\n${hasClosing ? '' : `${CUSTOM_CLOSING}\n\n`}${sender.name}\n${sender.email}`,
+            html: alreadySigned ? `${bodyHtml}` : `${customHtml}${hasClosing ? '' : `<p>${escHtml(CUSTOM_CLOSING)}</p>`}<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>`,
+          };
+          // ST-028 / BR-EML-03, criterion 1: the audit entry is stored durably before sending, so a
+          // sent email is always logged with its history event (completed or retried afterwards).
+          let auditId: number | undefined;
+          try {
+            auditId = store.beginEmailAudit({
+              grantIds: grants.map((g) => g.id),
+              recipient: grants[0].recipient,
+              senderName: sender.name,
+              senderEmail: sender.email,
+              to: mail.to.join('; '),
+              cc: mail.cc.join('; '),
+              bcc: mail.bcc.join('; '),
+              subject: mail.subject,
+              body: mail.text,
+              templateType: tpl ? tpl.name : 'Custom Email',
+              testMode,
+            });
+          } catch {
+            formError = 'The email could not be sent. Try again later.';
+          }
+          if (!formError && auditId !== undefined) {
+            try {
+              await mailer(mail);
+            } catch {
+              formError = 'The email could not be sent. Try again later.';
+              try {
+                store.abandonEmailAudit(auditId);
+              } catch {
+                // an unconfirmed entry is never logged as sent
+              }
+            }
+          }
+          if (!formError && auditId !== undefined) {
+            try {
+              store.markEmailSent(auditId);
+              store.completeEmailAudit(auditId);
+            } catch {
+              // The email is sent; the entry stays in the outbox and is completed on a later retry.
+              try {
+                store.flushEmailAudits();
+              } catch {
+                // retried again on the next send or restart
+              }
+            }
+            const done = createElement('main', null,
+              createElement('h1', null, 'Email sent'),
+              createElement('p', { role: 'status' }, `Your email "${mail.subject}" was sent${testMode ? ' (test mode: system administrators only)' : ''}.`),
+              // ST-042 AC1 (MSG-01): confirmation names the addresses the email was sent to.
+              createElement('p', { id: 'email-sent-addresses' }, `Email sent to ${[...mail.to, ...mail.cc].join('; ')}`),
+              createElement('a', { href: byGrant ? '/grants' : '/recipients', id: 'email-sent-confirm', role: 'button' }, 'Confirm'));
+            return send(200, htmlPage('Email sent', renderToStaticMarkup(done), '/grants'));
+          }
+        }
+      }
+    }
+    const page = renderToStaticMarkup(
+      createElement(SendEmail, {
+        error: formError,
+        fieldErrors,
+        sender,
+        recordQuery: byGrant ? { key: 'grant', value: String(grants[0].id) } : { key: 'recipient', value: recipientName },
+        recordLabel: byGrant ? grants[0].fain : grants[0].recipient,
+        recipientContacts,
+        grantorContacts,
+        templates,
+        template: tpl ? String(tpl.id) : 'custom',
+        to: formState ? formState.to : recipientContacts.map((c) => c.email).join('; '),
+        cc: formState ? formState.cc : '',
+        subject: formState ? formState.subject : tpl ? fill(tpl.subject) : '',
+        // ST-030 AC1: a template's filled Body ends with the sender's signature line.
+        body: formState ? formState.body : tpl ? `${withClosing(fill(tpl.body))}\n\n${sender.name}\n${sender.email}` : '',
+        signed: !!formState,
+        bodyHtml,
+        bcc: bccAddress,
+        testMode,
+      })
+    );
+    return send(200, htmlPage('Send Email', page, '/grants', `<script>${SEND_EMAIL_SCRIPT}</script>`));
+  }
+
+  return NEXT;
+}

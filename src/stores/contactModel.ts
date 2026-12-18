@@ -1,0 +1,182 @@
+import { AssignmentStatus } from './assignmentModel';
+
+export interface Contact {
+  id: number;
+  name: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+}
+
+export interface ContactInput {
+  name: string;
+  email: string;
+}
+
+// Combined name -> first word is the first name, the rest is the last name.
+export function splitName(full: string): { firstName: string; lastName: string } {
+  const t = full.trim();
+  const i = t.search(/\s/);
+  if (i < 0) return { firstName: t, lastName: '' };
+  return { firstName: t.slice(0, i), lastName: t.slice(i).trim().replace(/\s+/g, ' ') };
+}
+
+// Server-side validation; returns an error message or null.
+export function validateContact(input: ContactInput): string | null {
+  const name = input.name.trim();
+  const email = input.email.trim();
+  if (name.length === 0 || name.length > 200) return 'Enter a name of up to 200 characters.';
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return 'Enter a valid email address.';
+  }
+  return null;
+}
+
+export interface ExistingContact {
+  name: string;
+  email: string;
+  phone: string;
+  source: string;
+}
+
+export interface RecipientContactInput {
+  name: string;
+  organization: string;
+  jobTitle: string;
+  department: string;
+  email: string;
+  phone: string;
+  roles: string[];
+  portalAccess: boolean;
+  comment: string;
+}
+
+export interface EditContactInput {
+  name: string;
+  phone: string;
+  jobTitle: string;
+  department: string;
+  portalAccess: boolean;
+  comment: string;
+  // Recipient roles (RECIPIENT_CONTACT_ROLES); when omitted, roles are left unchanged.
+  roles?: string[];
+  // Organization (recipient name or UEI); when omitted it is left unchanged.
+  organization?: string;
+}
+
+export interface EditableContact extends EditContactInput {
+  organization: string;
+  pamCreated: boolean;
+  email: string;
+  roles: string[];
+}
+
+// Roles offered for recipient contacts (same set the By Contact view treats as recipient-side).
+export const RECIPIENT_CONTACT_ROLES = ['AO', 'PI/PD'] as const;
+
+export const EMAIL_PATTERN = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+// ST-037 AC7: 10 digits with an optional extension; returns "(123) 111-2222 EXT. 1234", or null when invalid.
+export function formatPhone(raw: string): string | null {
+  if (raw.length > 50) return null;
+  const m = /^\(?(\d{3})\)?[\s.-]*(\d{3})[\s.-]*(\d{4})(?:\s*(?:ext\.?|x)\s*(\d+))?$/i.exec(raw.trim());
+  if (!m) return null;
+  return `(${m[1]}) ${m[2]}-${m[3]}${m[4] ? ` EXT. ${m[4]}` : ''}`;
+}
+
+// ST-007 AC5: server-side validation; returns messages keyed by field.
+export function validateRecipientContact(i: RecipientContactInput): Record<string, string> {
+  const e: Record<string, string> = {};
+  const name = i.name.trim();
+  // Email is checked as submitted (no trimming) so surrounding whitespace is rejected.
+  const email = i.email;
+  // ST-037 VAL-15 (AC1, AC2): required; letters, spaces, hyphen, apostrophe, period.
+  if (name === '') e.name = 'A value is required';
+  else if (name.length > 200 || !/^[\p{L} '.-]+$/u.test(name)) e.name = 'Enter a valid name';
+  // ST-037 VAL-16 (AC3)
+  if (i.organization.trim() === '') e.organization = 'A value is required';
+  else if (i.organization.trim().length > 200) e.organization = 'Enter an organization of up to 200 characters.';
+  // ST-037 VAL-17 (AC4, AC5)
+  if (email.trim() === '') e.email = 'A value is required';
+  else if (email.length > 255 || !EMAIL_PATTERN.test(email)) e.email = 'Email must be a valid email address';
+  // ST-037 VAL-18 (AC7): optional.
+  if (i.phone.trim() !== '' && formatPhone(i.phone) === null) e.phone = 'Enter a valid phone number';
+  if (i.jobTitle.trim().length > 200) e.jobTitle = 'Enter a job title of up to 200 characters.';
+  if (i.department.trim().length > 200) e.department = 'Enter a department of up to 200 characters.';
+  if (i.comment.trim().length > 2000) e.comment = 'Enter a comment of up to 2000 characters.';
+  // Roles are optional; only known values are accepted.
+  if (!i.roles.every((r) => (RECIPIENT_CONTACT_ROLES as readonly string[]).includes(r))) {
+    e.roles = 'Choose valid roles.';
+  }
+  return e;
+}
+
+export type ContactType = 'Grantor' | 'Recipient';
+
+// Assumption: recipient-side roles; all other roles are grantor staff.
+export const RECIPIENT_ROLES: string[] = ['AO', 'PI/PD'];
+
+export interface ContactFilters {
+  portfolio?: string;
+  region?: string;
+  grantProgram?: string;
+  programOffice?: string;
+  contactType?: string;
+  recipient?: string;
+  organization?: string;
+  source?: string;
+}
+
+export interface ContactRow {
+  name: string;
+  phone: string;
+  email: string;
+  jobTitle: string;
+  contactType: ContactType;
+  organization: string;
+  source: string;
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  recipient: string;
+  status: AssignmentStatus;
+  statusColor: string;
+}
+
+export interface ContactStats {
+  totalGrantorContacts: number;
+  totalRecipientContacts: number;
+  averageContactsPerRecipient: number;
+}
+
+export interface ByContactResult {
+  rows: ContactRow[];
+  stats: ContactStats;
+  sourceBreakdown: { source: string; count: number }[];
+}
+
+export interface ContactDetailAssignment {
+  role: string;
+  fain: string;
+  projectPeriod: string;
+  pmsStatus: string;
+  startDate: string;
+  endDate: string;
+  status: string;
+  statusColor: string;
+  source: string;
+}
+
+export interface ContactDetail {
+  name: string;
+  email: string;
+  phone: string;
+  jobTitle: string;
+  recipients: string[];
+  departments: string[];
+  sources: string[];
+  lastUpdated: string;
+  assignments: ContactDetailAssignment[];
+  grantAssociations: { fain: string; role: string; projectPeriod: string; pmsStatus: string }[];
+}

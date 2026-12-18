@@ -1,40 +1,7 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const Module = require('node:module');
 const test = require('node:test');
-const ts = require('typescript');
 
-function loadRoutingModule() {
-  const filename = path.join(__dirname, 'mpaRouting.ts');
-  const source = fs.readFileSync(filename, 'utf8');
-  const javascript = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
-  const loaded = new Module(filename, module);
-  loaded.filename = filename;
-  loaded.paths = Module._nodeModulePaths(path.dirname(filename));
-  const originalRequire = loaded.require.bind(loaded);
-  loaded.require = (request) => {
-    if (request === 'node:sqlite') return { DatabaseSync: class DatabaseSync {} };
-    if (request === './featureFlags') return originalRequire(path.join(__dirname, '../dist/featureFlags.js'));
-    if (request === './contactStore') {
-      return {
-        isActiveAssignment: () => true,
-        isPrimaryAssignment: () => true,
-        parseRoles: () => [],
-      };
-    }
-    return originalRequire(request);
-  };
-  loaded._compile(javascript, filename);
-  return loaded.exports;
-}
-
-const { buildAssignmentEmail } = loadRoutingModule();
+const { buildAssignmentEmail } = require('../dist/mpaRouting.js');
 
 test('assignment email decision links prefill the decision address, subject, and required body fields', () => {
   const email = buildAssignmentEmail(

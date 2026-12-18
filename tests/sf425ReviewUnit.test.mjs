@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isSf425Review, sf425ReviewCandidates } from '../src/nightlyAlertRefresh.ts';
+import { isSf425Review, sf425ReviewCandidates } from '../dist/nightlyAlertRefresh.js';
 
 test('isSf425Review applies the submit-date window and required report fields', () => {
   const today = '2025-01-15';

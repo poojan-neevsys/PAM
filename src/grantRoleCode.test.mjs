@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { grantRoleCode } from './contactStore.ts';
+import { grantRoleCode } from '../dist/contactStore.js';
 
 test('grantRoleCode maps long assignment names to their grant role codes', () => {
   assert.equal(grantRoleCode('GMS Assignment'), 'GMS');

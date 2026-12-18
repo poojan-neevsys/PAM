@@ -7,7 +7,7 @@ import {
   TLS_MIN_VERSION,
   readTlsFiles,
   transportConfigError,
-} from '../src/transportSecurity.ts';
+} from '../dist/transportSecurity.js';
 
 test('TLS minimum is TLS 1.2', () => {
   assert.equal(TLS_MIN_VERSION, 'TLSv1.2');

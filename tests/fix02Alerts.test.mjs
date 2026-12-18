@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('active nightly alerts are returned for Home, grant counts, and document reports', () => {
   const dir = mkdtempSync(join(tmpdir(), 'fix02-alerts-'));

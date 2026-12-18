@@ -5,7 +5,7 @@ import {
   EVENT_TYPE_UEI_DATA_PULLED,
   EVENT_TYPE_UEI_EXPIRATION_CHANGED,
   EVENT_TYPE_UEI_EXPIRED,
-} from '../src/contactStore.ts';
+} from '../dist/contactStore.js';
 
 function shiftDay(day, offset) {
   const date = new Date(`${day}T12:00:00Z`);

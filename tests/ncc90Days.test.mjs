@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ncc90DaysCandidates } from '../src/nightlyAlertRefresh.ts';
+import { ncc90DaysCandidates } from '../dist/nightlyAlertRefresh.js';
 
 const budget = (grantId, budgetEnd, budgetStart = '2024-01-01') => ({
   grantId,

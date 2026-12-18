@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ueiExpiredCandidates } from '../src/nightlyAlertRefresh.ts';
+import { ueiExpiredCandidates } from '../dist/nightlyAlertRefresh.js';
 
 test('UEI Expired includes every grant for a recipient with an expired UEI', () => {
   const rows = [

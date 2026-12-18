@@ -1,14 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
 
+const { ASSIGNMENT_SELECTION_SCRIPT } = createRequire(import.meta.url)('../dist/EditGrantorAssignment.js');
+
 async function loadSelectionScript() {
-  const source = await readFile(fileURLToPath(new URL('../src/EditGrantorAssignment.tsx', import.meta.url)), 'utf8');
-  const match = source.match(/export const ASSIGNMENT_SELECTION_SCRIPT = `([\s\S]*?)`;/);
-  assert.ok(match, 'assignment selection script is present');
-  return match[1];
+  assert.equal(typeof ASSIGNMENT_SELECTION_SCRIPT, 'string', 'assignment selection script is present');
+  return ASSIGNMENT_SELECTION_SCRIPT;
 }
 
 test('assignment selection shows the selected count and synchronizes select-all state', async () => {

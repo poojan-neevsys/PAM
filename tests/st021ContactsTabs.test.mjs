@@ -1,32 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 
-const readSource = (path) => readFile(new URL(path, import.meta.url), 'utf8');
+const require = createRequire(import.meta.url);
+const { createElement } = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
+const { ContactsByGrant, ContactsViewTabs } = require('../dist/ContactsByGrant.js');
+const { ContactsByRecipient } = require('../dist/ContactsByRecipient.js');
+const { ContactsByContact } = require('../dist/ContactsByContact.js');
+const { ContactsPage } = require('../dist/ContactsPage.js');
 
-test('Contacts view tabs link to all three views', async () => {
-  const source = await readSource('../src/ContactsByGrant.tsx');
-  assert.match(source, /label: 'By Grant', href: '\/contacts-by-grant'/);
-  assert.match(source, /label: 'By Recipient', href: '\/contacts-by-recipient'/);
-  assert.match(source, /label: 'By Contact', href: '\/contacts-by-contact'/);
+const render = (component, props = {}) => renderToStaticMarkup(createElement(component, props));
+
+test('Contacts view tabs link to all three views', () => {
+  const markup = render(ContactsViewTabs, { current: 'grant' });
+  assert.match(markup, /<a[^>]*href="\/contacts-by-grant"[^>]*>By Grant<\/a>/);
+  assert.match(markup, /<a[^>]*href="\/contacts-by-recipient"[^>]*>By Recipient<\/a>/);
+  assert.match(markup, /<a[^>]*href="\/contacts-by-contact"[^>]*>By Contact<\/a>/);
 });
 
-test('each Contacts page renders the Contacts views navigation', async () => {
-  const files = [
-    '../src/ContactsByGrant.tsx',
-    '../src/ContactsByRecipient.tsx',
-    '../src/ContactsByContact.tsx',
-    '../src/ContactsPage.tsx',
+test('each Contacts page renders the Contacts views navigation', () => {
+  const pages = [
+    ['ContactsByGrant', ContactsByGrant, { contactsView: true }],
+    ['ContactsByRecipient', ContactsByRecipient, {}],
+    ['ContactsByContact', ContactsByContact, {}],
+    ['ContactsPage', ContactsPage, {}],
   ];
-  const sources = await Promise.all(files.map(readSource));
-  // ST-021: a page may render the shared ContactsViewTabs (defined in ContactsByGrant.tsx) instead of writing the nav out.
-  const [grantSource] = sources;
-  assert.match(grantSource, /export function ContactsViewTabs[\s\S]*?aria-label="Contacts views"/);
-  for (const [index, raw] of sources.entries()) {
-    const source = /<ContactsViewTabs current=/.test(raw) ? `${raw}\n${grantSource}` : raw;
-    assert.match(source, /aria-label="Contacts views"/, files[index]);
-    assert.match(source, /By Grant/);
-    assert.match(source, /By Recipient/);
-    assert.match(source, /By Contact/);
+  // ST-021: a page may render the shared ContactsViewTabs instead of writing the nav out; either way the markup carries it.
+  assert.match(render(ContactsViewTabs, { current: 'grant' }), /<nav[^>]*aria-label="Contacts views"/);
+  for (const [name, component, props] of pages) {
+    const markup = render(component, props);
+    const nav = markup.match(/<nav[^>]*aria-label="Contacts views"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
+    assert.ok(nav, name);
+    assert.match(nav, /By Grant/, name);
+    assert.match(nav, /By Recipient/, name);
+    assert.match(nav, /By Contact/, name);
   }
 });

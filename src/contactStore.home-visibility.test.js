@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ContactStore } from './contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 function makeStore(t) {
   const dir = mkdtempSync(join(tmpdir(), 'pam-home-visibility-'));

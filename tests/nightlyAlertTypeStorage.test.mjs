@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureAlertSchema } from '../src/nightlyAlertRefresh.ts';
+import { ensureAlertSchema } from '../dist/nightlyAlertRefresh.js';
 
 test('ensureAlertSchema migrates existing alert types and rows to ALERT_TYPE_ID references', () => {
   const db = new DatabaseSync(':memory:');

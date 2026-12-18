@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ContactStore } from '../src/contactStore.ts';
-import { ensureAlertSchema } from '../src/nightlyAlertRefresh.ts';
+import { ContactStore } from '../dist/contactStore.js';
+import { ensureAlertSchema } from '../dist/nightlyAlertRefresh.js';
 
 test('listFfrReports defaults to unsubmitted reports and includeAll adds submitted reports', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pam-ffr-'));

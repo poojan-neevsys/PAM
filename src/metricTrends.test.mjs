@@ -1,22 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { runInNewContext } from 'node:vm';
-import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
 
 const require = createRequire(import.meta.url);
-const ts = require('typescript');
-const sourcePath = resolve(dirname(fileURLToPath(import.meta.url)), 'metricTrends.ts');
-const source = readFileSync(sourcePath, 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 }
-}).outputText;
-const exports = {};
-// Keep the module isolated and verify its default configuration with an empty environment.
-runInNewContext(compiled, { exports, process: { env: {} } });
-const { metricTrend, trendDaysFor } = exports;
+// Verify the default configuration with the UEI trend setting unset.
+delete process.env.PAM_METRICS_TRENDDAYS_UEI;
+const { metricTrend, trendDaysFor } = require('../dist/metricTrends.js');
 
 test('formats a decrease with a rounded negative percentage and period', () => {
   const result = metricTrend(2560, 5676, 30);

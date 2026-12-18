@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('grantProgressCounts counts qualifying events within the 30-day window for each grant ID form', () => {
   const now = new Date('2026-12-15T12:00:00.000Z');

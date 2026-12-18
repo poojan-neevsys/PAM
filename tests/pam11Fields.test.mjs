@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('stored grant financials and SF-425 metadata are returned as recorded', () => {
   const store = new ContactStore(':memory:');

@@ -1,0 +1,184 @@
+import { StoreCore } from './core';
+import { PMT_REQ_TAGS, paymentRequestAlertTags } from './paymentModel';
+
+// Active alerts (GMPA_ALERT) read for grants, recipients and documents.
+export class AlertStore extends StoreCore {
+  // AB#PAM-10, criterion 5 (FR-GDP-04, BR-MPA-70) / round 3 (performance): the payment request alert cards of one grant, read in SQL.
+  // Only the requests routed to one of the grant's document numbers are read. The links are the ones grantsForDocument uses: the
+  // grant's budgets, SF-425 reports, upstream documents and PMS lines, and the SF-425 / document alerts of its FAIN. A card is an
+  // undecided request whose due time is Overdue, Due Soon or Pending (needs-routing alone gives no card). Values are bound parameters.
+  listGrantPaymentRequestAlertCards(grantId: number, now: Date = new Date()): { id: number; requestNumber: string; tag: string }[] {
+    if (!this.hasTable('PAM_WF_PAYMENT_REQUEST') || !this.hasTable('grant_record')) return [];
+    const t = 'PAM_WF_PAYMENT_REQUEST';
+    const docSources: string[] = [];
+    const params: number[] = [];
+    for (const table of ['grant_document_budget', 'grant_ffr_report', 'grant_upstream_document', 'grant_pms_fco_line']) {
+      if (!this.hasTable(table)) continue;
+      docSources.push(`SELECT document_number AS d FROM ${table} WHERE grant_id = ?`);
+      params.push(grantId);
+    }
+    if (this.alertTablesExist()) {
+      docSources.push(
+        "SELECT a.SUBJECT_KEY AS d FROM GMPA_ALERT a JOIN grant_record g ON g.fain = a.GRANT_FAIN WHERE g.id = ? AND a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')"
+      );
+      params.push(grantId);
+    }
+    if (docSources.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT ID AS id, REQUEST_REF AS requestNumber, COALESCE(STATUS, '') AS status, ${this.blankIfMissing(t, 'DUE_AT')} AS dueAt
+           FROM ${t}
+          WHERE REQUEST_REF IS NOT NULL AND REQUEST_REF <> ''
+            AND TRIM(${this.blankIfMissing(t, 'ROUTED_DOCUMENT_NUMBER')}) <> ''
+            AND TRIM(${this.blankIfMissing(t, 'ROUTED_DOCUMENT_NUMBER')}) IN (SELECT d FROM (${docSources.join(' UNION ')}))
+          ORDER BY RECEIVED_AT DESC, ID DESC`
+      )
+      .all(...params) as unknown as { id: number; requestNumber: string; status: string; dueAt: string }[];
+    const cards: { id: number; requestNumber: string; tag: string }[] = [];
+    for (const r of rows) {
+      const tags = paymentRequestAlertTags({ status: String(r.status ?? ''), decision: '', dueAt: String(r.dueAt ?? '') }, now);
+      const tag = tags.find((x) => x === PMT_REQ_TAGS.overdue || x === PMT_REQ_TAGS.dueSoon || x === PMT_REQ_TAGS.pending);
+      if (tag !== undefined) cards.push({ id: Number(r.id), requestNumber: String(r.requestNumber), tag });
+    }
+    return cards;
+  }
+
+  // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): every active grant alert with the day it became active (yyyy-mm-dd, empty
+  // when unknown). The Grants metric tiles count these per grant; parameterized, no input is read here.
+  // AB#FIX-02, criterion 1: read from GMPA_ALERT joined to GMPA_ALERT_TYPE. One entry per grant and alert; the earliest day kept.
+  listActiveGrantAlerts(): { grantId: number; alert: string; since: string }[] {
+    const byKey = new Map<string, { grantId: number; alert: string; since: string }>();
+    for (const r of this.activeAlertRows()) {
+      const key = JSON.stringify([r.grantId, r.alert]);
+      const prev = byKey.get(key);
+      if (prev === undefined) byKey.set(key, { grantId: r.grantId, alert: r.alert, since: r.since });
+      else if (r.since !== '' && (prev.since === '' || r.since < prev.since)) prev.since = r.since;
+    }
+    return [...byKey.values()];
+  }
+
+  // AB#FIX-02, criterion 1 (FR-ALR-01, TR-DAT-08): the active alerts, read from GMPA_ALERT joined to GMPA_ALERT_TYPE (the rows the
+  // nightly alert refresh writes). The alert is the type name (as sf425ReportTiles reads it). A grant holds every active alert whose
+  // GRANT_FAIN is its FAIN (AB#P-06, criterion 8): the grant-level rows (documentNumber ''), whatever their subject kind, and the
+  // SF-425 and document alerts on its document numbers (grant budgets and SF-425 reports).
+  // Active: the refresh deletes an alert it no longer calculates (see nightlyAlertRefresh.ts, the cleared alerts), so every stored row
+  // is active. since is the day raised (yyyy-mm-dd, empty when unknown). grantIds limits the result when given. Empty until the
+  // refresh has created the tables. Parameterized; the ids are bound values.
+  // grantScope (AB#PAM-10, criterion 3) is a grant id subquery with its bound values, used instead of a list of ids.
+  protected activeAlertRows(
+    grantIds?: number[],
+    grantScope?: { sql: string; params: unknown[] }
+  ): { grantId: number; alert: string; documentNumber: string; since: string }[] {
+    if (!this.alertTablesExist()) return [];
+    const ids = grantIds === undefined ? undefined : [...new Set(grantIds)].filter((id) => Number.isInteger(id));
+    if (ids !== undefined && ids.length === 0) return [];
+    const params: unknown[] = ids ?? grantScope?.params ?? [];
+    const scope = (column: string) => {
+      if (ids !== undefined) return ` AND ${column} IN (${ids.map(() => '?').join(', ')})`;
+      return grantScope === undefined ? '' : ` AND ${column} IN (${grantScope.sql})`;
+    };
+    // AB#P-06, criterion 8: a document alert of the refresh with a composite subject key ("<FAIN> <document number>", the drawdown
+    // rules) is read by the document query below, not as a grant-level row, so each one is listed once with its document number.
+    const byFain = this.db
+      .prepare(
+        `SELECT g.id AS grantId, t.NAME AS alert, '' AS documentNumber, a.RAISED_AT AS raisedAt
+         FROM GMPA_ALERT a
+         JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         JOIN grant_record g ON g.fain = a.GRANT_FAIN
+         WHERE NOT (a.SUBJECT_KIND = 'DOCUMENT' AND SUBSTR(a.SUBJECT_KEY, 1, LENGTH(a.GRANT_FAIN) + 1) = a.GRANT_FAIN || ' ')${scope('g.id')}
+         ORDER BY a.ID`
+      )
+      .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
+    // AB#P-06, criterion 8 (FR-ALR-01): a document alert stored with the subject key "<FAIN> <document number>" and its FAIN is
+    // read against the grant of that FAIN and its document number (the grant's budget documents), so the alert shows on the grant,
+    // its Grants Alerts column, Home and its document lines, and the document number is kept with it.
+    const byFainDocument = this.db
+      .prepare(
+        `SELECT DISTINCT g.id AS grantId, t.NAME AS alert, TRIM(d.document_number) AS documentNumber, a.RAISED_AT AS raisedAt
+         FROM GMPA_ALERT a
+         JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         JOIN grant_record g ON g.fain = a.GRANT_FAIN
+         JOIN grant_document_budget d ON d.grant_id = g.id AND a.SUBJECT_KEY = g.fain || ' ' || TRIM(d.document_number)
+         WHERE a.SUBJECT_KIND = 'DOCUMENT' AND a.GRANT_FAIN IS NOT NULL${scope('g.id')}`
+      )
+      .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
+    const byDocument = this.db
+      .prepare(
+        `SELECT d.grant_id AS grantId, t.NAME AS alert, a.SUBJECT_KEY AS documentNumber, a.RAISED_AT AS raisedAt
+         FROM GMPA_ALERT a
+         JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         JOIN (SELECT grant_id, document_number FROM grant_document_budget
+               UNION SELECT grant_id, document_number FROM grant_ffr_report) d ON d.document_number = a.SUBJECT_KEY
+         -- A document number can repeat across grants: the alert belongs only to the grant with the alert's FAIN.
+         JOIN grant_record g ON g.id = d.grant_id AND g.fain = a.GRANT_FAIN
+         WHERE a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')${scope('d.grant_id')}
+         ORDER BY a.ID`
+      )
+      .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
+    return [...byFain, ...byDocument, ...byFainDocument]
+      .map((r) => ({
+        grantId: Number(r.grantId),
+        alert: String(r.alert),
+        documentNumber: String(r.documentNumber ?? '').trim(),
+        since: String(r.raisedAt ?? '').trim().slice(0, 10),
+      }))
+      .sort((x, y) => x.grantId - y.grantId || x.alert.localeCompare(y.alert) || x.documentNumber.localeCompare(y.documentNumber));
+  }
+
+  // AB#PAM-10, round 2 (NFR-PRF): the distinct active alert names of one grant, read with the grant id bound in SQL (the
+  // Grant Detail right rail), so the page does not load every grant's alerts.
+  listActiveAlertNamesOfGrant(grantId: number): string[] {
+    return [...new Set(this.activeAlertRows([grantId]).map((a) => a.alert))];
+  }
+
+  // AB#FIX-02, criterion 1: the nightly refresh creates GMPA_ALERT and GMPA_ALERT_TYPE; reads return nothing until both exist.
+  protected alertTablesExist(): boolean {
+    return this.hasTable('GMPA_ALERT') && this.hasTable('GMPA_ALERT_TYPE');
+  }
+
+  // AB#FIX-02, criterion 1: the active alert names of one application number (PAA or NCC) of a grant, from GMPA_ALERT
+  // (subject kind APPLICATION, on the grant's FAIN). Parameterized.
+  protected applicationAlerts(grantId: number, applicationNumber: string): string[] {
+    if (!this.alertTablesExist()) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT t.NAME AS alert FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         WHERE a.SUBJECT_KIND = 'APPLICATION' AND a.SUBJECT_KEY = ?
+           AND a.GRANT_FAIN IN (SELECT g.fain FROM grant_record g WHERE g.id = ?)
+         ORDER BY a.ID`
+      )
+      .all(applicationNumber, grantId) as unknown as { alert: string }[];
+    return [...new Set(rows.map((a) => String(a.alert)))];
+  }
+
+  // ST-026 AC1: document number of the active alert that the template (by id) matches on the grant.
+  getAlertDocumentNumber(grantId: number, templateId: number): string {
+    // AB#FIX-02, criterion 1: the template's alert type matched against the grant's active alerts (GMPA_ALERT).
+    const template = this.db
+      .prepare('SELECT alert_type AS alertType FROM gmpa_email_template WHERE id = ?')
+      .get(templateId) as unknown as { alertType: string } | undefined;
+    if (template === undefined) return '';
+    const wanted = String(template.alertType).trim().toLowerCase();
+    return this.activeAlertRows([grantId]).find((a) => a.documentNumber !== '' && a.alert.trim().toLowerCase() === wanted)?.documentNumber ?? '';
+  }
+
+  // Records (or updates) the active alert of the grant with the document number it is on.
+  // AB#ST-004, BR-MET-05: the day the alert became active is recorded (active_since). A new alert starts today; an alert
+  // that is already active keeps its start day; an inactive alert that is set active again starts again today.
+  setAlertDocument(grantId: number, alertType: string, documentNumber: string): void {
+    const today = new Date().toISOString().slice(0, 10);
+    const row = this.db.prepare('SELECT id FROM grant_alert WHERE grant_id = ? AND alert_type = ? ORDER BY id LIMIT 1').get(grantId, alertType) as unknown as { id: number } | undefined;
+    if (row) {
+      // SQLite reads the active and active_since values as they were before this update.
+      this.db
+        .prepare(
+          "UPDATE grant_alert SET document_number = ?, active = 1, active_since = CASE WHEN active = 1 AND active_since <> '' THEN active_since ELSE ? END WHERE id = ?"
+        )
+        .run(documentNumber.trim(), today, row.id);
+    } else {
+      this.db
+        .prepare('INSERT INTO grant_alert (grant_id, alert_type, document_number, active_since) VALUES (?, ?, ?, ?)')
+        .run(grantId, alertType, documentNumber.trim(), today);
+    }
+  }
+}

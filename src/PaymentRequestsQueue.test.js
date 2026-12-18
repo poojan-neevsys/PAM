@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('./PaymentRequestsQueue.tsx', import.meta.url), 'utf8');
-const scriptMatch = source.match(/export const QUEUE_SCRIPT = `([\s\S]*?)`;/);
-assert.ok(scriptMatch, 'QUEUE_SCRIPT should be present');
+const { QUEUE_SCRIPT } = createRequire(import.meta.url)('../dist/PaymentRequestsQueue.js');
+assert.equal(typeof QUEUE_SCRIPT, 'string', 'QUEUE_SCRIPT should be present');
 
 function makeHarness() {
   const calls = [];
@@ -52,7 +51,7 @@ function makeHarness() {
     return { ok: true, text: async () => '<html></html>' };
   };
   const window = { fetch, DOMParser, location: { href: 'https://example.test/payment-requests?tab=active' } };
-  runInNewContext(scriptMatch[1], {
+  runInNewContext(QUEUE_SCRIPT, {
     window,
     document,
     fetch,

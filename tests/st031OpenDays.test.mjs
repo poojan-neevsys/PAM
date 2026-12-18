@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nccOpenCandidates, paaOpenCandidates } from '../src/nightlyAlertRefresh.ts';
-import { shownDaysSinceReceived } from '../src/postAwardAmendments.ts';
+import { nccOpenCandidates, paaOpenCandidates } from '../dist/nightlyAlertRefresh.js';
+import { shownDaysSinceReceived } from '../dist/postAwardAmendments.js';
 
 test('PAA Open is raised only when the open application has no other PAA alert', () => {
   const rows = [

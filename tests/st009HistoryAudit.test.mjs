@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('recipient contact edit history stores actor, time, record, and old/new values', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pam-st009-'));

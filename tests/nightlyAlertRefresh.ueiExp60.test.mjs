@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ueiExp60Candidates } from '../src/nightlyAlertRefresh.ts';
+import { ueiExp60Candidates } from '../dist/nightlyAlertRefresh.js';
 
 test('UEI Exp 60 uses an exclusive 30-day and inclusive 60-day boundary and includes all recipient grants', () => {
   const rows = [

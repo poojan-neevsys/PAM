@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('SF-425 report paging returns only the requested rows and the total count', () => {
   const store = new ContactStore(':memory:');

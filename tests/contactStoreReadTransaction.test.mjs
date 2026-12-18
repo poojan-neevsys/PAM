@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ContactStore } from '../src/contactStore.ts';
+import { ContactStore } from '../dist/contactStore.js';
 
 test('readTransaction rejects writes and rolls them back', () => {
   const directory = mkdtempSync(join(tmpdir(), 'pam-read-transaction-'));

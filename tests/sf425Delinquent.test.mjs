@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSf425Delinquent, sf425DelinquentCandidates } from '../src/nightlyAlertRefresh.ts';
+import { isSf425Delinquent, sf425DelinquentCandidates } from '../dist/nightlyAlertRefresh.js';
 
 const today = '2026-12-15';
 

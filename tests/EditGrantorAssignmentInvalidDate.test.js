@@ -1,27 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
+import { createRequire } from 'node:module';
 
-const source = readFileSync('src/EditGrantorAssignment.tsx', 'utf8');
-const compiled = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    jsx: ts.JsxEmit.ReactJSX,
-  },
-}).outputText;
-const exports = {};
-vm.runInNewContext(compiled, {
-  exports,
-  require: (name) => {
-    if (name === 'react/jsx-runtime') return { jsx() {}, jsxs() {} };
-    throw new Error(`Unexpected module: ${name}`);
-  },
-});
+const require = createRequire(import.meta.url);
+const { validateAssignmentChoices } = require('../dist/EditGrantorAssignment.js');
 
 test('returns the end-date validation error for an invalid date string', () => {
-  const errors = exports.validateAssignmentChoices(
+  const errors = validateAssignmentChoices(
     [{ id: 7, name: 'Alex', endDate: '2026-13-01', action: 'Keep' }],
     '2026-06-01',
   );
