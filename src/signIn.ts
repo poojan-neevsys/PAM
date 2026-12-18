@@ -201,3 +201,60 @@ export function recordSignInEvent(
     db.close();
   }
 }
+
+// AB#ST-003, criteria 3-4 (NFR-SEC-03, FR-GEN-01): sessions live only in the sessions table. Every read and write goes through
+// the database, so a new connection or a restarted server sees the same sessions. Columns: id (the session id), user (the
+// signed-in user's email), created and last_activity (milliseconds since the epoch).
+export function ensureSessionSchema(db: DatabaseSync): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    last_activity INTEGER NOT NULL
+  )`);
+}
+
+// AB#ST-003, criterion 4: updates the last activity of the session; when the row is missing, it is created. Returns the last
+// activity before this call, or undefined when the row was just created (a new session).
+export function touchSession(dbPath: string, id: string, user: string, now: number = Date.now()): number | undefined {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureSessionSchema(db);
+    const row = db.prepare('SELECT last_activity AS lastActivity FROM sessions WHERE id = ?').get(id) as unknown as
+      | { lastActivity: number }
+      | undefined;
+    if (row === undefined) {
+      db.prepare('INSERT INTO sessions (id, user, created, last_activity) VALUES (?, ?, ?, ?)').run(id, user, now, now);
+      return undefined;
+    }
+    db.prepare('UPDATE sessions SET last_activity = ? WHERE id = ?').run(now, id);
+    return Number(row.lastActivity);
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-003, criterion 2: a successful sign-in starts a new session (replaces any earlier row for the same id).
+export function startSession(dbPath: string, id: string, user: string, now: number = Date.now()): void {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureSessionSchema(db);
+    db.prepare(
+      `INSERT INTO sessions (id, user, created, last_activity) VALUES (?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET user = excluded.user, created = excluded.created, last_activity = excluded.last_activity`
+    ).run(id, user, now, now);
+  } finally {
+    db.close();
+  }
+}
+
+// AB#ST-003, criteria 1-2: ends the session (sign-out, or the idle sign-out). The next request with a valid sign-in starts a new one.
+export function endSession(dbPath: string, id: string): void {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureSessionSchema(db);
+    db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+  } finally {
+    db.close();
+  }
+}
