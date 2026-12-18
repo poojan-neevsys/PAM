@@ -10,11 +10,23 @@ export interface FfrReportRow {
   reportingFrequency: string;
   dueDate: string;
   submitted: boolean;
+  // AB#PAM-11, criterion 4 (FR-RPT-04): the stored SF-425 metadata; optional so rows without it show en dashes.
+  receivedDate?: string;
+  reviewStatus?: string;
+  reviewer?: string;
+  daysInReview?: number | null;
+  complianceStatus?: string;
 }
 
-const HEADERS = ['FAIN', 'Recipient', 'Document Number', 'Reporting Period', 'Reporting Frequency', 'Due Date', 'Submitted'];
+const HEADERS = [
+  'FAIN', 'Recipient', 'Document Number', 'Reporting Period', 'Reporting Frequency', 'Due Date', 'Submitted',
+  'Received Date', 'Review Status', 'Reviewer', 'Days in Review', 'Compliance Status',
+];
 
-const shown = (value: string): string => (value.trim() === '' ? EMPTY_VALUE : value);
+const shown = (value: string | undefined): string => ((value ?? '').trim() === '' ? EMPTY_VALUE : (value as string));
+
+// AB#PAM-11, criterion 4: days in review as a number; an en dash when not recorded.
+const daysShown = (days: number | null | undefined): string => (days === null || days === undefined ? EMPTY_VALUE : String(days));
 
 // AB#ST-028, criterion 1 (PERM-25): the Reports page lists every SF-425 report with no row-level restriction by portfolio.
 // Read-only; the values are rendered as text (React escapes them).
@@ -52,7 +64,12 @@ export function ReportsPage({ reports, pager }: { reports: FfrReportRow[]; pager
                 createElement('td', null, shown(r.reportingPeriod)),
                 createElement('td', null, shown(r.reportingFrequency)),
                 createElement('td', null, shown(r.dueDate)),
-                createElement('td', null, r.submitted ? 'Yes' : 'No')
+                createElement('td', null, r.submitted ? 'Yes' : 'No'),
+                createElement('td', null, shown(r.receivedDate)),
+                createElement('td', null, shown(r.reviewStatus)),
+                createElement('td', null, shown(r.reviewer)),
+                createElement('td', null, daysShown(r.daysInReview)),
+                createElement('td', null, shown(r.complianceStatus))
               )
             )
           )

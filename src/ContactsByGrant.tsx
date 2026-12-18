@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, RECIPIENT_CONTACT_ROLES, filterValues, parseRoles, sortAssignments } from './contactStore';
-import type { Assignment, FfrReportView, GrantContactRow, GrantFilters, GrantNoteRecord, GrantRole, GrantRow } from './contactStore';
+import type { Assignment, FfrReportView, GrantContactRow, GrantFilters, GrantNoteRecord, GrantRole, GrantRow, GrantStoredFinancials } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref } from './RecordLinks';
@@ -131,6 +131,9 @@ export interface ContactsByGrantProps {
   financialLines?: PmsFinancialLine[];
   financialFilter?: FinancialFilter;
   financialSaved?: boolean;
+  // AB#PAM-11, criteria 4 (FR-GDP-03, FR-GDP-06): the grant's stored amounts and periods, read by the Grant Summary and the
+  // Financial Summary (Grant Detail only).
+  financials?: GrantStoredFinancials;
   // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab's event log, filters and field error (History tab only).
   history?: GrantHistoryView;
   // AB#PAM-10, criterion 4 (FR-GDP-10): the Contacts tab data (Contacts tab only).
@@ -1160,15 +1163,17 @@ export function GrantContactsSection({ assignments, view }: { assignments: Assig
 }
 
 // AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card data of the selected grant (empty values show an en dash).
-function grantSummaryOf(g: GrantRow): GrantSummaryData {
+// AB#PAM-11, criterion 4: the stored project and current budget periods of the grant record are read when recorded; the
+// budget row values are kept when the grant record holds none.
+function grantSummaryOf(g: GrantRow, stored?: GrantStoredFinancials): GrantSummaryData {
   return {
     fain: g.fain,
     fundingOpportunityNumber: g.fundingOpportunityNumber ?? '',
-    projectPeriodStart: g.projectPeriodStart ?? '',
-    projectPeriodEnd: g.projectPeriodEnd ?? '',
+    projectPeriodStart: stored?.projectPeriodStart || (g.projectPeriodStart ?? ''),
+    projectPeriodEnd: stored?.projectPeriodEnd || (g.projectPeriodEnd ?? ''),
     currentDocumentNumber: g.currentDocumentNumber ?? '',
-    currentBudgetStart: g.currentBudgetStart ?? '',
-    currentBudgetEnd: g.currentBudgetEnd ?? '',
+    currentBudgetStart: stored?.currentBudgetStart || (g.currentBudgetStart ?? ''),
+    currentBudgetEnd: stored?.currentBudgetEnd || (g.currentBudgetEnd ?? ''),
   };
 }
 
@@ -1207,6 +1212,7 @@ export function ContactsByGrant({
   financialLines = [],
   financialFilter = 'active',
   financialSaved = false,
+  financials,
   history,
   grantContacts,
   notes = [],
@@ -1379,6 +1385,7 @@ export function ContactsByGrant({
                         saveAction: `/grants/${selected.id}/financial-summary/filter`,
                         saved: financialSaved,
                         renderAlerts: renderers.alerts,
+                        stored: financials,
                       })
                     : null}
                   <FfrReportsSection
@@ -1409,7 +1416,7 @@ export function ContactsByGrant({
               {tab === 'history' && history !== undefined && renderers.history ? renderers.history(history) : null}
             </div>
             {/* AB#FIX-05, criterion 2 (FR-GDP-03): the right rail carries the Grant Summary card of the selected grant. */}
-            {rail !== undefined && renderers.rail ? renderers.rail({ ...rail, summary: grantSummaryOf(selected) }, assignments) : null}
+            {rail !== undefined && renderers.rail ? renderers.rail({ ...rail, summary: grantSummaryOf(selected, financials) }, assignments) : null}
           </div>
         </section>
       )}

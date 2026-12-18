@@ -159,6 +159,15 @@ export function ensureUserAdminSchema(db: DatabaseSync): void {
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`);
+  // AB#PAM-11, criterion 1: the last login time and the login count of the user, added for existing databases (empty and 0 until
+  // a sign-in records them).
+  const userColumns = db.prepare('PRAGMA table_info(PAM_APP_USER)').all() as unknown as { name: string }[];
+  if (!userColumns.some((c) => c.name === 'last_login_at')) {
+    db.exec("ALTER TABLE PAM_APP_USER ADD COLUMN last_login_at TEXT NOT NULL DEFAULT ''");
+  }
+  if (!userColumns.some((c) => c.name === 'login_count')) {
+    db.exec('ALTER TABLE PAM_APP_USER ADD COLUMN login_count INTEGER NOT NULL DEFAULT 0');
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS PAM_APP_GROUP (
     group_name TEXT PRIMARY KEY,
     group_type TEXT NOT NULL

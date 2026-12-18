@@ -45,6 +45,17 @@ function createStore(uei, expirationDate) {
           },
         };
       }
+      // AB#PAM-11, criterion 2: the UEI history (grant_uei) of a changed UEI; no rows are read back by these tests.
+      if (sql.includes('grant_uei')) {
+        return {
+          run() {
+            return { changes: 1 };
+          },
+          get() {
+            return undefined;
+          },
+        };
+      }
       throw new Error(`Unexpected SQL: ${sql}`);
     },
   };

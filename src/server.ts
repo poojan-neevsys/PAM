@@ -2059,6 +2059,7 @@ export function createServer(
             message === 'Invalid action.' ||
             message === 'Invalid payment request.' ||
             message === 'Invalid intake message.' ||
+            message === 'Invalid decision note.' ||
             message === 'A value is required.'
           ) {
             return send(400, 'Bad request');
@@ -2142,7 +2143,8 @@ export function createServer(
               requestRef,
               'Confirm Return of Funds',
               actor,
-              { responseToRequest: response },
+              // AB#PAM-11, criterion 5: the Decision Note of the Confirm Return of Funds pop-up is saved and shown in History.
+              { responseToRequest: response, decisionNote: body.get('decisionNote') ?? '' },
               process.env,
               mailer
             );
@@ -2219,6 +2221,7 @@ export function createServer(
             message === 'Invalid action.' ||
             message === 'Invalid payment request.' ||
             message === 'Invalid intake message.' ||
+            message === 'Invalid decision note.' ||
             message === 'A value is required.'
           ) {
             return send(400, 'Bad request');
@@ -2301,7 +2304,19 @@ export function createServer(
           try {
             // AB#ST-016, criterion 3 (AC1, AC2): the status, source, user, time and PMS amounts are stored and the decision
             // email to PMS is queued in recordPaymentRequestDecision, which also checks the request state on the server.
-            await recordPaymentRequestDecision(store.path, requestRef, 'Approve', actor, process.env, mailer);
+            // AB#PAM-11, criterion 5: the Decision Note of the Confirm Approval pop-up is saved and shown in History.
+            await recordPaymentRequestDecision(
+              store.path,
+              requestRef,
+              'Approve',
+              actor,
+              process.env,
+              mailer,
+              undefined,
+              undefined,
+              '',
+              body.get('decisionNote') ?? ''
+            );
           } catch (err) {
             return sendApproveFailure(err);
           }
@@ -2395,6 +2410,7 @@ export function createServer(
             message === 'Invalid payment request.' ||
             message === 'Invalid intake message.' ||
             message === 'Invalid rejection reason.' ||
+            message === 'Invalid decision note.' ||
             message === 'A value is required.'
           ) {
             return send(400, 'Bad request');
@@ -2473,6 +2489,7 @@ export function createServer(
           try {
             // AB#ST-018, criterion 4 (AC4, BR-MPA-23): the status Rejected, the reason, the user and time are stored, and the
             // decision email to PMS is queued in recordPaymentRequestDecision, which also checks the request state on the server.
+            // AB#PAM-11, criterion 5: the Decision Note of the Confirm Rejection pop-up is saved and shown in History.
             await recordPaymentRequestDecision(
               store.path,
               requestRef,
@@ -2482,7 +2499,8 @@ export function createServer(
               mailer,
               new Date(),
               DECISION_SOURCE_IN_APP,
-              reason
+              reason,
+              body.get('decisionNote') ?? ''
             );
           } catch (err) {
             return sendRejectFailure(err);
@@ -2845,6 +2863,8 @@ export function createServer(
             // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary lines of the grant; the Active / All toggle (?fin=) defaults to
             // the user's saved choice (Active when none is saved).
             financialLines: store.listFinancialLines(selected.id),
+            // AB#PAM-11, criterion 4 (FR-GDP-03, FR-GDP-06): the stored grant amounts and periods, read as recorded.
+            financials: store.getGrantStoredFinancials(selected.id),
             financialFilter: url.searchParams.has('fin') ? parseFinancialFilter(url.searchParams.get('fin')) : savedFinancialFilterFor(store, req),
             financialSaved: url.searchParams.get('finSaved') === '1',
             // AB#ST-019, criteria 1-2 (FR-GDP-08): the PAAs of the grant, open ones first; the toggle (?paa=all) adds the completed ones.
