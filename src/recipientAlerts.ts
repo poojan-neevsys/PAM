@@ -1,30 +1,43 @@
 // AB#ST-010, FR-RPT-09 (UEI view): the Recipient Alerts report, UEI view. The rows are the recipient groups of the Recipients
-// grid (see recipientGrid.ts) whose UEI expiration falls in an alert window. Read-only.
+// grid (see recipientGrid.ts) whose UEI has an alert. Read-only.
+import type * as NightlyAlertRefresh from './nightlyAlertRefresh';
 import type { RecipientGridGrant } from './contactStore';
 import { metricTrend } from './metricTrends';
 import { recipientGridRows } from './recipientGrid';
 import type { RecipientGridFilters, RecipientGridRow } from './recipientGrid';
 
+// Loading rule: the unit tests load this file from source with a mocked require that knows only the two modules above, so the
+// shared UEI rule (nightlyAlertRefresh.ts) is required on first use, inside ueiAlertView, and not at load time.
+function nightlyAlertRefreshModule(): typeof NightlyAlertRefresh {
+  return require('./nightlyAlertRefresh');
+}
+
 // AB#ST-010, criterion 2 (Alert column) and criterion 3 (Alert filter): the UEI alert names.
-// Assumption: a UEI is "Expired" when its expiration date is before today; the other windows are 0 to 30 days,
-// 31 to 60 days and 61 to 120 days from expiration. A UEI more than 120 days from expiration has no alert.
+// AB#P-06, criteria 1-4: the Expired, Expiring in 30 Days and Registration Missing names are the shared UEI rule's names.
 export const UEI_ALERT_EXPIRED = 'UEI Expired';
 export const UEI_ALERT_EXPIRING_30 = 'UEI Expiring in 30 Days';
 export const UEI_ALERT_EXPIRING_60 = 'UEI Expiring in 60 Days';
 export const UEI_ALERT_EXPIRING_120 = 'UEI Expiring in 120 Days';
-export const UEI_ALERT_TYPES: readonly string[] = [
+export const UEI_ALERT_REGISTRATION_MISSING = 'UEI Registration Missing';
+// The windows of the trend chart (the report's own 60 and 120 day windows are kept for the trend and the tiles).
+export const UEI_TREND_ALERT_TYPES: readonly string[] = [
   UEI_ALERT_EXPIRED,
   UEI_ALERT_EXPIRING_30,
   UEI_ALERT_EXPIRING_60,
   UEI_ALERT_EXPIRING_120,
 ];
+// The Alert filter of the UEI view offers every UEI alert the report shows.
+export const UEI_ALERT_TYPES: readonly string[] = [...UEI_TREND_ALERT_TYPES, UEI_ALERT_REGISTRATION_MISSING];
 
 // AB#ST-030, AC1: the ALERT default of the New Recipient tab, and the alert name of its rows.
 export const NEW_RECIPIENT_ALERT = 'New Recipient';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// The alert of a UEI from its days from expiration (negative once passed); null when it is outside every window.
+// The Expired and Expiring in 30 Days boundaries are the shared UEI rule (ueiAlertForExpiry in nightlyAlertRefresh.ts), the same
+// function the nightly refresh uses (AB#P-06, criterion 5). The 31 to 60 and 61 to 120 day windows stay the report's own windows.
+// The report's own day windows for a UEI, from its days from expiration (negative once passed). Same boundaries as the shared
+// rule for Expired (before 0 days) and Expiring in 30 Days (0 to 30 days). Null when outside every window.
 export function ueiAlertFor(days: number): string | null {
   if (days < 0) return UEI_ALERT_EXPIRED;
   if (days <= 30) return UEI_ALERT_EXPIRING_30;
@@ -63,9 +76,10 @@ export interface UeiAlertRow {
   alert: string;
   activeGrants: number;
   uei: string;
-  // yyyy-mm-dd, derived from today and the days from expiration.
+  // yyyy-mm-dd, derived from today and the days from expiration; empty when the UEI has no registration record.
   expirationDate: string;
-  daysFromExpiration: number;
+  // Null when the UEI has no registration record (UEI Registration Missing).
+  daysFromExpiration: number | null;
 }
 
 export interface UeiAlertTile {
@@ -82,7 +96,7 @@ export interface UeiTrendSeries {
 }
 
 export interface UeiAlertView {
-  // The UEI tab rows (UEI expiration-window alerts), filtered by the report filters.
+  // The UEI tab rows (UEI alerts), filtered by the report filters.
   rows: UeiAlertRow[];
   // AB#ST-030, AC1 (New Recipient tab): its own rows, alert "New Recipient", filtered by the report filters.
   newRecipientRows: UeiAlertRow[];
@@ -120,25 +134,41 @@ const isDated = (g: RecipientGridRow): g is DatedGroup => g.uei !== '' && g.days
 // Its alert is not limited to the UEI windows (see newRecipientRows).
 const isNewRecipient = (g: DatedGroup): boolean => g.activeGrants === 1;
 
-function rowOf(g: DatedGroup, today: string, alert: string): UeiAlertRow {
+function rowOf(g: RecipientGridRow, today: string, alert: string): UeiAlertRow {
   return {
     recipient: g.name,
     named: g.named,
     alert,
     activeGrants: g.activeGrants,
     uei: g.uei,
-    expirationDate: addDays(today, g.daysFromExpiration),
+    expirationDate: g.daysFromExpiration === null ? '' : addDays(today, g.daysFromExpiration),
     daysFromExpiration: g.daysFromExpiration,
   };
 }
 
-function toUeiRow(g: DatedGroup, today: string): UeiAlertRow | null {
-  const alert = ueiAlertFor(g.daysFromExpiration);
-  return alert === null ? null : rowOf(g, today, alert);
+// AB#P-06, criteria 4-5: the UEI alert of a recipient group with a UEI. The shared rule (ueiAlertForExpiry, the one the nightly
+// refresh uses) is the only rule for the alert rows: Expired, Expiring in 30 Days and UEI Registration Missing (no expiration
+// date). A UEI more than 30 days away has no alert row, as in the refresh, so the report and the refresh show the same UEIs.
+function ueiGroupAlert(g: RecipientGridRow, today: string): string | null {
+  const expiry = g.daysFromExpiration === null ? undefined : addDays(today, g.daysFromExpiration);
+  return nightlyAlertRefreshModule().ueiAlertForExpiry(expiry, today);
+}
+
+// The UEI rows of the recipient groups that carry a UEI and have an alert.
+function ueiRowsOf(groups: readonly RecipientGridRow[], today: string): UeiAlertRow[] {
+  const out: UeiAlertRow[] = [];
+  for (const g of groups) {
+    if (g.uei === '') continue;
+    const alert = ueiGroupAlert(g, today);
+    if (alert !== null) out.push(rowOf(g, today, alert));
+  }
+  return out;
 }
 
 // AB#ST-010, criteria 1-3 (FR-RPT-09): the UEI view. The grid rows follow the report filters (Portfolio, Region, Grant Program,
 // Program Office, State/Territory, Business Type, Alert); the tiles and the trend use every recipient, as the report's totals.
+// AB#P-06, criterion 5: the UEI rows use the same UEI rule as the nightly refresh (ueiGroupAlert), so the report shows the same
+// UEIs, including the UEIs with no registration record.
 // Assumption: the trend counts each UEI in the alert window it falls in on that date, from its current expiration date
 // (no alert history is kept). "UEIs Expired" compares today with the count expired trendDays ago.
 export function ueiAlertView(
@@ -147,17 +177,17 @@ export function ueiAlertView(
   today: string,
   trendDays: number
 ): UeiAlertView {
-  const dated = recipientGridRows(grants, NO_FILTERS, 'all', '', today).filter(isDated);
-  const alertRows = (groups: DatedGroup[]): UeiAlertRow[] =>
-    groups.map((g) => toUeiRow(g, today)).filter((r): r is UeiAlertRow => r !== null);
+  const all = recipientGridRows(grants, NO_FILTERS, 'all', '', today);
+  const dated = all.filter(isDated);
 
   // The grid rows of both tabs follow every report filter except Alert; the Alert filter is applied per tab below.
-  const gridFiltered = recipientGridRows(grants, { ...filters, alert: [] }, 'all', '', today).filter(isDated);
+  const gridFiltered = recipientGridRows(grants, { ...filters, alert: [] }, 'all', '', today);
   const wanted = filters.alert.map((a) => a.trim().toLowerCase()).filter((a) => a !== '');
   const alertWanted = (alert: string) => wanted.length === 0 || wanted.includes(alert.trim().toLowerCase());
 
-  const rows = alertRows(gridFiltered).filter((r) => alertWanted(r.alert));
+  const rows = ueiRowsOf(gridFiltered, today).filter((r) => alertWanted(r.alert));
   const newRecipientRows = gridFiltered
+    .filter(isDated)
     .filter(isNewRecipient)
     .map((g) => rowOf(g, today, NEW_RECIPIENT_ALERT))
     .filter((r) => alertWanted(r.alert));
@@ -169,7 +199,7 @@ export function ueiAlertView(
   const expiredThen = dated.filter((g) => g.daysFromExpiration + trendDays < 0).length;
 
   const activeUeis = dated.filter((g) => g.daysFromExpiration >= 0).length;
-  const alertTotal = alertRows(dated).length;
+  const alertTotal = ueiRowsOf(all, today).length;
   const newRecipientTotal = dated.filter(isNewRecipient).length;
   const tiles: UeiAlertTile[] = [
     { label: 'Total UEI Alerts', count: alertTotal, trend: '' },
@@ -182,7 +212,7 @@ export function ueiAlertView(
 
   // AB#ST-010, criterion 2: the trend over three months, one line per alert.
   const trendDates = [addMonths(today, -2), addMonths(today, -1), today];
-  const trend: UeiTrendSeries[] = UEI_ALERT_TYPES.map((alert) => ({
+  const trend: UeiTrendSeries[] = UEI_TREND_ALERT_TYPES.map((alert) => ({
     alert,
     values: trendDates.map((day) => {
       // The days from expiration on that day are the current days plus the days between that day and today.
