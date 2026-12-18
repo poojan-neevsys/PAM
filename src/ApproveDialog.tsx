@@ -28,6 +28,12 @@ export function ApproveConfirmDialog({ requestRef, requesterEmail, confirmToken 
         <form method="post" action={`${base}/approve`}>
           <input type="hidden" name="step" value="confirm" />
           <input type="hidden" name="confirmToken" value={confirmToken} />
+          {/* AB#PAM-11, criterion 5: the optional decision note, saved with the approval and shown in the request History tab. */}
+          <p>
+            <label htmlFor="ap-decisionNote">Decision Note</label>
+            <br />
+            <textarea id="ap-decisionNote" name="decisionNote" maxLength={255} rows={3} />
+          </p>
           <p>
             <a href={base} role="button" autoFocus>
               Cancel

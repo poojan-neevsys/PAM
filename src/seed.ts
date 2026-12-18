@@ -102,6 +102,97 @@ const SEED_NCCS: Record<string, SeedNcc[]> = {
   ],
 };
 
+// AB#PAM-11, criteria 1 and 3 (FR-GDP-03, FR-GDP-06, FR-REC-03, FR-CON-03, FR-RPT-04): realistic values for the new fields of the
+// seeded grants, contacts, SF-425 reports and users. Values are fixed or derived from the position of the record, so a re-run gives
+// the same values.
+const SEED_CONTACT_SOURCE = 'GrantSolutions';
+// Job title by the contact's grant role code.
+const ROLE_JOB_TITLES: Record<string, string> = {
+  GMS: 'Grants Management Specialist',
+  GMO: 'Grants Management Officer',
+  PO: 'Program Official',
+  PAO: 'Program Analyst',
+  AO: 'Authorized Official',
+  'PI/PD': 'Principal Investigator',
+};
+// Recipient-side roles (contact type Recipient); every other role is grantor staff (contact type Grantor).
+const RECIPIENT_SIDE_ROLES: readonly string[] = ['AO', 'PI/PD'];
+const contactTypeOf = (role: string): string => (RECIPIENT_SIDE_ROLES.includes(role) ? 'Recipient' : 'Grantor');
+
+// The grant financial values and dates, from the grant's position and status. A closed grant has a past budget period.
+function seedGrantFinance(index: number, closed: boolean) {
+  const award = 250000 + (index % 10) * 75000;
+  const obligated = Math.round(award * 0.8);
+  const drawn = Math.round(obligated * (0.3 + (index % 5) * 0.1));
+  return {
+    totalAwardAmount: award,
+    totalObligated: obligated,
+    totalDrawnDown: drawn,
+    availableBalance: obligated - drawn,
+    currentBudgetStart: closed ? '2024-10-01' : '2026-10-01',
+    currentBudgetEnd: closed ? '2025-09-30' : '2027-09-30',
+    projectPeriodStart: '2023-10-01',
+    projectPeriodEnd: closed ? '2025-09-30' : '2028-09-30',
+  };
+}
+
+// A deterministic 12-character UEI (SAM.gov format: upper-case letters and digits) for a key, so a recipient keeps one UEI.
+function seedUei(key: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0;
+  return `UEI${h.toString(36).toUpperCase().padStart(9, '0')}`;
+}
+
+// AB#PAM-11, criteria 2-3 (FR-REC-03): writes the financial values and the UEI history of one grant. Values are only written while
+// still empty, so an administrator's data is kept. The current UEI is set on grant_record last: the grant_record trigger then marks
+// that row current in grant_uei (ContactStore). Every third grant also holds an earlier UEI with its own start date.
+function seedGrantRecordDetails(db: DatabaseSync, grantId: number, recipient: string, index: number, closed: boolean): void {
+  const f = seedGrantFinance(index, closed);
+  db.prepare(
+    `UPDATE grant_record SET total_award_amount = ?, total_obligated = ?, total_drawn_down = ?, available_balance = ?,
+            current_budget_start = ?, current_budget_end = ?, budget_period_end = ?, project_period_start = ?, project_period_end = ?
+      WHERE id = ? AND total_award_amount IS NULL`
+  ).run(
+    f.totalAwardAmount,
+    f.totalObligated,
+    f.totalDrawnDown,
+    f.availableBalance,
+    f.currentBudgetStart,
+    f.currentBudgetEnd,
+    f.currentBudgetEnd,
+    f.projectPeriodStart,
+    f.projectPeriodEnd,
+    grantId
+  );
+  const held = db.prepare('SELECT COUNT(*) AS c FROM grant_uei WHERE grant_id = ?').get(grantId) as unknown as { c: number };
+  if (Number(held.c) === 0) {
+    if (index % 3 === 0) {
+      db.prepare('INSERT INTO grant_uei (grant_id, uei, start_date, is_current) VALUES (?, ?, ?, 0)').run(
+        grantId,
+        seedUei(`${recipient} (earlier)`),
+        '2019-03-15'
+      );
+    }
+    const current = seedUei(recipient);
+    db.prepare('INSERT INTO grant_uei (grant_id, uei, start_date, is_current) VALUES (?, ?, ?, 0)').run(grantId, current, '2024-07-01');
+    db.prepare("UPDATE grant_record SET uei = ? WHERE id = ? AND uei = ''").run(current, grantId);
+  }
+}
+
+// AB#PAM-11, criteria 1 and 3 (FR-RPT-04): two SF-425 reports of a grant, written once per grant: one submitted, received and
+// reviewed, and one still to be submitted. The reviewer of the submitted report is the grant's GMO.
+function seedSf425Reports(db: DatabaseSync, grantId: number, documentNumber: string, reviewer: string): void {
+  const held = db.prepare('SELECT COUNT(*) AS c FROM grant_ffr_report WHERE grant_id = ?').get(grantId) as unknown as { c: number };
+  if (Number(held.c) > 0) return;
+  const add = db.prepare(
+    `INSERT INTO grant_ffr_report (grant_id, document_number, reporting_period, reporting_frequency, due_date, submitted, submit_date,
+       agency_review_date, status, received_date, review_status, reviewer, days_in_review, compliance_status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  add.run(grantId, documentNumber, '2025-03-31', 'Semi-Annual', '2025-05-30', 1, '2025-05-12', '2025-06-20', 'Accepted', '2025-05-14', 'Accepted', reviewer, 37, 'Compliant');
+  add.run(grantId, documentNumber, '2025-09-30', 'Semi-Annual', '2025-11-30', 0, '', '', 'Not Submitted', '', 'Not Yet Received', '', null, 'Pending');
+}
+
 // Idempotent: existing grants (by FAIN), contacts (by email) and assignments are skipped.
 export function seedDemoData(path: string): void {
   const { splitName } = loadStore();
@@ -109,29 +200,42 @@ export function seedDemoData(path: string): void {
   try {
     db.exec('BEGIN');
     const findGrant = db.prepare('SELECT id FROM grant_record WHERE fain = ?');
+    // AB#PAM-11, criteria 2-3: a new grant is written with its financial values (the UEI history is added by seedDemoGrantDetails).
     const addGrant = db.prepare(
-      'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office, gs_module, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      `INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office, gs_module, updated_at,
+         total_award_amount, total_obligated, total_drawn_down, available_balance, current_budget_start, current_budget_end,
+         budget_period_end, project_period_start, project_period_end)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     // AB#ST-007, criterion 2: a grant record created here gets its Last Updated time.
     const createdAt = new Date().toISOString();
     const findContact = db.prepare('SELECT id FROM contact WHERE email = ?');
-    const addContact = db.prepare('INSERT INTO contact (name, email, first_name, last_name) VALUES (?, ?, ?, ?)');
+    const addContact = db.prepare(
+      'INSERT INTO contact (name, email, first_name, last_name, role, contact_type, source_system, job_title, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)'
+    );
     const findAssign = db.prepare('SELECT id FROM grant_assignment WHERE grant_id = ? AND role = ? AND name = ?');
     const addAssign = db.prepare(
       'INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
     let n = 0;
-    for (const g of GRANTS) {
+    for (const [gi, g] of GRANTS.entries()) {
       let row = findGrant.get(g.fain) as { id: number } | undefined;
       if (!row) {
-        const r = addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, MGM_FAINS.has(g.fain) ? 'MGM' : 'GMM', createdAt);
+        const f = seedGrantFinance(gi, g.status === 'CLOSED');
+        const r = addGrant.run(
+          g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, MGM_FAINS.has(g.fain) ? 'MGM' : 'GMM', createdAt,
+          f.totalAwardAmount, f.totalObligated, f.totalDrawnDown, f.availableBalance, f.currentBudgetStart, f.currentBudgetEnd,
+          f.currentBudgetEnd, f.projectPeriodStart, f.projectPeriodEnd
+        );
         row = { id: Number(r.lastInsertRowid) };
       }
       for (const [role, name] of g.people) {
         const email = emailFor(name);
+        const contactType = contactTypeOf(role);
+        const jobTitle = ROLE_JOB_TITLES[role] ?? '';
         if (!findContact.get(email)) {
           const s = splitName(name);
-          addContact.run(name, email, s.firstName, s.lastName);
+          addContact.run(name, email, s.firstName, s.lastName, role, contactType, SEED_CONTACT_SOURCE, jobTitle);
         }
         if (!findAssign.get(row.id, role, name)) {
           n += 1;
@@ -281,6 +385,10 @@ export function seedDemoGrantDetails(path: string): void {
       "CREATE TABLE IF NOT EXISTS grant_pms_fco_line (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL DEFAULT '', document_status TEXT NOT NULL DEFAULT '', pms_status TEXT NOT NULL DEFAULT '', fy TEXT NOT NULL DEFAULT '', can TEXT NOT NULL DEFAULT '', obligation_start TEXT NOT NULL DEFAULT '', obligation_end TEXT NOT NULL DEFAULT '', authorized REAL NOT NULL DEFAULT 0, charged REAL NOT NULL DEFAULT 0, disbursed REAL NOT NULL DEFAULT 0, expired REAL)"
     );
     const findGrant = db.prepare('SELECT id FROM grant_record WHERE fain = ?');
+    // AB#PAM-11, criterion 3: contacts written before these fields existed get them once (their role is still empty).
+    const fillContact = db.prepare(
+      "UPDATE contact SET role = ?, contact_type = ?, source_system = ?, job_title = ?, active = 1 WHERE email = ? AND role = ''"
+    );
     const countLines = db.prepare('SELECT COUNT(*) AS c FROM grant_pms_fco_line WHERE grant_id = ?');
     const addLine = db.prepare(
       'INSERT INTO grant_pms_fco_line (grant_id, document_number, document_status, pms_status, fy, can, obligation_start, obligation_end, authorized, charged, disbursed, expired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -293,9 +401,14 @@ export function seedDemoGrantDetails(path: string): void {
     const addNcc = db.prepare(
       'INSERT INTO grant_ncc (grant_id, application_number, date_received, status, substatus) VALUES (?, ?, ?, ?, ?)'
     );
-    for (const g of GRANTS) {
+    for (const [gi, g] of GRANTS.entries()) {
       const row = findGrant.get(g.fain) as { id: number } | undefined;
       if (!row) continue;
+      // AB#PAM-11, criteria 2-3: the grant's financial values and UEI history, and the contact fields of its people.
+      seedGrantRecordDetails(db, row.id, g.recipient, gi, g.status === 'CLOSED');
+      for (const [role, name] of g.people) {
+        fillContact.run(role, contactTypeOf(role), SEED_CONTACT_SOURCE, ROLE_JOB_TITLES[role] ?? '', emailFor(name));
+      }
       const lines = SEED_FINANCIAL_LINES[g.fain] ?? [];
       if (lines.length > 0 && Number((countLines.get(row.id) as unknown as { c: number }).c) === 0) {
         for (const l of lines) {
@@ -314,6 +427,9 @@ export function seedDemoGrantDetails(path: string): void {
           addNcc.run(row.id, c.applicationNumber, c.dateReceived, c.status, c.substatus);
         }
       }
+      // AB#PAM-11, criteria 1 and 3 (FR-RPT-04): the SF-425 reports of the grant (written once per grant).
+      const gmo = g.people.find(([r]) => r === 'GMO')?.[1] ?? '';
+      seedSf425Reports(db, row.id, SEED_FINANCIAL_LINES[g.fain]?.[0]?.documentNumber ?? `DOC-${g.fain}`, gmo);
     }
     db.exec('COMMIT');
   } catch (e) {
@@ -467,11 +583,14 @@ export function seedDemoDataset(path: string): void {
     const addGrant = db.prepare(
       'INSERT INTO grant_record (fain, status, recipient, region, grant_program, program_office, gs_module, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
-    for (const g of DEMO_GRANTS) {
-      if (!findGrant.get(g.fain)) {
-        addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, g.gsModule, at);
+    DEMO_GRANTS.forEach((g, i) => {
+      let row = findGrant.get(g.fain) as { id: number } | undefined;
+      if (!row) {
+        row = { id: Number(addGrant.run(g.fain, g.status, g.recipient, g.region, g.grantProgram, g.programOffice, g.gsModule, at).lastInsertRowid) };
       }
-    }
+      // AB#PAM-11, criteria 2-3: the financial values and UEI history of the demo grant (positions after the 8 named grants).
+      seedGrantRecordDetails(db, row.id, g.recipient, GRANTS.length + i, g.status === 'Closed');
+    });
 
     // AB#ST-029, criteria 1 and 3: the demo payment requests are written to PAM_WF_PAYMENT_REQUEST (the one table the queue reads).
     seedDemoPaymentRequests(db, new Date(at));
@@ -482,14 +601,18 @@ export function seedDemoDataset(path: string): void {
     for (const role of admin.ROLE_GROUP_CHOICES) registerGroup.run(role, 'role');
     for (const feature of admin.FEATURE_GROUP_CHOICES) registerGroup.run(feature, 'feature');
     const addUser = db.prepare(
-      'INSERT OR IGNORE INTO PAM_APP_USER (user_email, first_name, last_name, user_type, status, sign_in_method, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT OR IGNORE INTO PAM_APP_USER (user_email, first_name, last_name, user_type, status, sign_in_method, created_at, updated_at, last_login_at, login_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     );
+    // AB#PAM-11, criterion 3: the last login time and login count of a test user (a user row kept from an earlier seed gets them once).
+    const fillUserLogin = db.prepare('UPDATE PAM_APP_USER SET last_login_at = ?, login_count = ? WHERE user_email = ? AND login_count = 0');
     const addLink = db.prepare('INSERT OR IGNORE INTO PAM_APP_USER_GROUP (user_email, group_name) VALUES (?, ?)');
     for (const group of [...admin.ROLE_GROUP_CHOICES, ...admin.FEATURE_GROUP_CHOICES]) {
       // Test accounts use example.org addresses only.
       const email = `test.${group.toLowerCase().replace(/_/g, '.')}@example.org`;
       const userType = group === 'ADMINISTRATORS' ? 'administrator' : 'basic';
-      addUser.run(email, 'Test', group.replace(/_/g, ' '), userType, 'active', 'piv', at, at);
+      const loginCount = 5 + (group.length % 11);
+      addUser.run(email, 'Test', group.replace(/_/g, ' '), userType, 'active', 'piv', at, at, at, loginCount);
+      fillUserLogin.run(at, loginCount, email);
       addLink.run(email, 'ALL_USERS');
       addLink.run(email, group);
     }

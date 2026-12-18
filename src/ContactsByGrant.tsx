@@ -1374,6 +1374,8 @@ export function ContactsByGrant({
                     ? renderers.financialSummary({
                         lines: financialLines,
                         filter: financialFilter,
+                        // AB#PAM-11, criterion 4: the stored grant totals (the rail's financial fields of this grant).
+                        totals: rail?.financial,
                         hrefFor: (f) => `/grants/${selected.id}?tab=info&fin=${f}`,
                         exportHref: `/grants/${selected.id}/financial-summary/export?fin=${financialFilter}`,
                         saveAction: `/grants/${selected.id}/financial-summary/filter`,

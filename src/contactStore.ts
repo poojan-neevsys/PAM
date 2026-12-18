@@ -744,6 +744,13 @@ export interface FfrReportView {
   submitDate: string;
   agencyReviewDate: string;
   status: string;
+  // AB#PAM-11, criterion 1 (FR-RPT-04): the received date, review status, reviewer, days in review (null when not recorded)
+  // and compliance status of the report, as recorded (empty when not recorded).
+  receivedDate: string;
+  reviewStatus: string;
+  reviewer: string;
+  daysInReview: number | null;
+  complianceStatus: string;
   // Active alerts recorded on the report's document number.
   alerts: string[];
 }
@@ -1140,6 +1147,56 @@ export class ContactStore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS grant_pms_fco_line (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, document_number TEXT NOT NULL DEFAULT '', document_status TEXT NOT NULL DEFAULT '', pms_status TEXT NOT NULL DEFAULT '', fy TEXT NOT NULL DEFAULT '', can TEXT NOT NULL DEFAULT '', obligation_start TEXT NOT NULL DEFAULT '', obligation_end TEXT NOT NULL DEFAULT '', authorized REAL NOT NULL DEFAULT 0, charged REAL NOT NULL DEFAULT 0, disbursed REAL NOT NULL DEFAULT 0, expired REAL)"
     );
+    // AB#PAM-11, criterion 1 (FR-GDP-03, FR-GDP-06): the grant financial fields and the current budget period, added for existing
+    // databases. Amounts are NULL when not recorded; dates are yyyy-mm-dd, empty when not recorded.
+    const fgcols = this.db.prepare('PRAGMA table_info(grant_record)').all() as unknown as { name: string }[];
+    for (const col of ['total_award_amount', 'total_obligated', 'total_drawn_down', 'available_balance']) {
+      if (!fgcols.some((c) => c.name === col)) this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} REAL NULL`);
+    }
+    for (const col of ['current_budget_start', 'current_budget_end']) {
+      if (!fgcols.some((c) => c.name === col)) this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+    }
+    // AB#PAM-11, criterion 2 (FR-REC-03, data mapping: UPV2_GRANT_UEI): every UEI a grant has held, with its start date and the one
+    // that is current. grant_record.uei stays the current UEI the pages read; the history is kept here.
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS grant_uei (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, uei TEXT NOT NULL, start_date TEXT NOT NULL DEFAULT '', is_current INTEGER NOT NULL DEFAULT 0)"
+    );
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_grant_uei_grant ON grant_uei (grant_id)');
+    // Existing grants with a UEI and no history get their current UEI as the one row (start date not recorded).
+    this.db.exec(
+      `INSERT INTO grant_uei (grant_id, uei, start_date, is_current)
+       SELECT g.id, g.uei, '', 1 FROM grant_record g
+        WHERE g.uei <> '' AND NOT EXISTS (SELECT 1 FROM grant_uei u WHERE u.grant_id = g.id)`
+    );
+    // AB#PAM-11, criterion 2: the current marker follows grant_record.uei on every insert and change of the UEI. Triggers keep it
+    // in step for every writer (an empty UEI leaves no current row; a new UEI gets a row with no start date recorded, which
+    // setGrantUei fills in when the UEI is changed through the app; an earlier UEI is kept, not current).
+    const grantUeiSync = `
+      UPDATE grant_uei SET is_current = 0 WHERE grant_id = NEW.id;
+      INSERT INTO grant_uei (grant_id, uei, start_date, is_current)
+        SELECT NEW.id, NEW.uei, '', 1
+         WHERE NEW.uei <> '' AND NOT EXISTS (SELECT 1 FROM grant_uei WHERE grant_id = NEW.id AND uei = NEW.uei);
+      UPDATE grant_uei SET is_current = 1
+       WHERE NEW.uei <> '' AND id = (SELECT MIN(id) FROM grant_uei WHERE grant_id = NEW.id AND uei = NEW.uei);`;
+    this.db.exec(`CREATE TRIGGER IF NOT EXISTS grant_record_uei_after_insert AFTER INSERT ON grant_record BEGIN ${grantUeiSync} END`);
+    this.db.exec(
+      `CREATE TRIGGER IF NOT EXISTS grant_record_uei_after_update AFTER UPDATE OF uei ON grant_record
+       WHEN NEW.uei IS NOT OLD.uei BEGIN ${grantUeiSync} END`
+    );
+    // AB#PAM-11, criterion 1 (FR-REC-03, FR-CON-03, FR-RPT-04): the contact role, contact type (Grantor or Recipient), source system,
+    // job title and active flag of a contact, added for existing databases.
+    const fccols = this.db.prepare('PRAGMA table_info(contact)').all() as unknown as { name: string }[];
+    for (const col of ['role', 'contact_type', 'source_system', 'job_title']) {
+      if (!fccols.some((c) => c.name === col)) this.db.exec(`ALTER TABLE contact ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!fccols.some((c) => c.name === 'active')) this.db.exec('ALTER TABLE contact ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
+    // AB#PAM-11, criterion 1 (FR-RPT-04, data mapping: UPV2_PMS_AGENCY_STATUS_FFR): the received date, review status, reviewer,
+    // days in review and compliance status of an SF-425 report, added for existing databases.
+    const ffcols = this.db.prepare('PRAGMA table_info(grant_ffr_report)').all() as unknown as { name: string }[];
+    for (const col of ['received_date', 'review_status', 'reviewer', 'compliance_status']) {
+      if (!ffcols.some((c) => c.name === col)) this.db.exec(`ALTER TABLE grant_ffr_report ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!ffcols.some((c) => c.name === 'days_in_review')) this.db.exec('ALTER TABLE grant_ffr_report ADD COLUMN days_in_review INTEGER NULL');
     // ST-017 AC1: event log for grants, recipients and payment requests.
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, record_type TEXT NOT NULL, record_id TEXT NOT NULL, event_type_id INTEGER NOT NULL, event_type TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT 'System', old_value TEXT NOT NULL DEFAULT '', new_value TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
@@ -3031,6 +3088,13 @@ export class ContactStore {
       const changed = Number(this.db.prepare('UPDATE grant_record SET uei = ?, uei_expiration_date = ?, updated_at = ? WHERE id = ?')
         .run(next.uei, exp, now, grantId).changes) > 0;
       // AB#ST-027, criterion 1 (FR-REC-05): the UEI events of the grant are written with the change.
+      // AB#PAM-11, criterion 2: the grant_uei history and its current marker are kept by the grant_record triggers (see the constructor).
+      // A UEI that became current today is dated today (its start date was not recorded when the trigger added it).
+      if (changed && next.uei !== '' && next.uei !== String(current.uei ?? '')) {
+        this.db
+          .prepare("UPDATE grant_uei SET start_date = ? WHERE grant_id = ? AND uei = ? AND is_current = 1 AND start_date = ''")
+          .run(now.slice(0, 10), grantId, next.uei);
+      }
       if (changed) {
         this.recordUeiChanges(grantId, { uei: String(current.uei ?? ''), exp: String(current.exp ?? '') }, next, now.slice(0, 10));
       }
@@ -3040,6 +3104,52 @@ export class ContactStore {
       this.db.exec('ROLLBACK');
       throw err;
     }
+  }
+
+  // AB#PAM-11, criterion 2 (FR-REC-03): every UEI a grant has held, the current one first, then the earlier ones newest first.
+  // The rows are read by the grant id (parameterized); a grant with no history has none.
+  listGrantUeis(grantId: number): { uei: string; startDate: string; isCurrent: boolean }[] {
+    const rows = this.db
+      .prepare('SELECT uei, start_date AS startDate, is_current AS isCurrent FROM grant_uei WHERE grant_id = ? ORDER BY is_current DESC, start_date DESC, id DESC')
+      .all(grantId) as unknown as { uei: string; startDate: string; isCurrent: number }[];
+    return rows.map((r) => ({ uei: String(r.uei), startDate: String(r.startDate ?? ''), isCurrent: Number(r.isCurrent) === 1 }));
+  }
+
+  // AB#PAM-11, criteria 1 and 4 (FR-GDP-03, FR-GDP-06): the grant financial fields the Grant Summary and Financial Summary show,
+  // as recorded. Amounts are null when not recorded; dates are yyyy-mm-dd, empty when not recorded.
+  grantFinancialDetails(grantId: number): {
+    totalAwardAmount: number | null;
+    totalObligated: number | null;
+    totalDrawnDown: number | null;
+    availableBalance: number | null;
+    currentBudgetStart: string;
+    currentBudgetEnd: string;
+    gsModule: string;
+    updatedAt: string;
+  } | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT total_award_amount AS totalAwardAmount, total_obligated AS totalObligated, total_drawn_down AS totalDrawnDown,
+                available_balance AS availableBalance, current_budget_start AS currentBudgetStart, current_budget_end AS currentBudgetEnd,
+                gs_module AS gsModule, updated_at AS updatedAt
+           FROM grant_record WHERE id = ?`
+      )
+      .get(grantId) as unknown as {
+        totalAwardAmount: number | null; totalObligated: number | null; totalDrawnDown: number | null; availableBalance: number | null;
+        currentBudgetStart: string; currentBudgetEnd: string; gsModule: string; updatedAt: string;
+      } | undefined;
+    if (row === undefined) return undefined;
+    const amount = (v: number | null): number | null => (v === null || v === undefined ? null : Number(v));
+    return {
+      totalAwardAmount: amount(row.totalAwardAmount),
+      totalObligated: amount(row.totalObligated),
+      totalDrawnDown: amount(row.totalDrawnDown),
+      availableBalance: amount(row.availableBalance),
+      currentBudgetStart: String(row.currentBudgetStart ?? ''),
+      currentBudgetEnd: String(row.currentBudgetEnd ?? ''),
+      gsModule: String(row.gsModule ?? ''),
+      updatedAt: String(row.updatedAt ?? ''),
+    };
   }
 
   // AB#ST-027, criterion 1 (FR-REC-05): writes the UEI events for a change of the stored UEI data of a grant:
@@ -3093,14 +3203,20 @@ export class ContactStore {
       .run(grantId, documentNumber.trim(), budgetStart.trim(), budgetEnd.trim());
   }
 
+  // AB#PAM-11, criterion 1 (FR-RPT-04): the received date, review status, reviewer, days in review and compliance status are optional.
   addFfrReport(grantId: number, r: {
     documentNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string; submitted?: boolean;
     submitDate?: string; agencyReviewDate?: string; status?: string;
+    receivedDate?: string; reviewStatus?: string; reviewer?: string; daysInReview?: number | null; complianceStatus?: string;
   }): void {
     this.db
-      .prepare('INSERT INTO grant_ffr_report (grant_id, document_number, reporting_period, reporting_frequency, due_date, submitted, submit_date, agency_review_date, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .prepare(`INSERT INTO grant_ffr_report (grant_id, document_number, reporting_period, reporting_frequency, due_date, submitted, submit_date,
+                  agency_review_date, status, received_date, review_status, reviewer, days_in_review, compliance_status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(grantId, r.documentNumber.trim(), r.reportingPeriod.trim(), r.reportingFrequency.trim(), r.dueDate.trim(), r.submitted ? 1 : 0,
-        (r.submitDate ?? '').trim(), (r.agencyReviewDate ?? '').trim(), (r.status ?? '').trim());
+        (r.submitDate ?? '').trim(), (r.agencyReviewDate ?? '').trim(), (r.status ?? '').trim(),
+        (r.receivedDate ?? '').trim(), (r.reviewStatus ?? '').trim(), (r.reviewer ?? '').trim(),
+        r.daysInReview === undefined || r.daysInReview === null ? null : Math.trunc(r.daysInReview), (r.complianceStatus ?? '').trim());
   }
 
   // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of a grant for the Grant Information grid. Open reports are the ones
@@ -3110,12 +3226,15 @@ export class ContactStore {
     const rows = this.db
       .prepare(
         `SELECT document_number AS documentNumber, reporting_period AS reportingPeriod, reporting_frequency AS frequency,
-                due_date AS dueDate, submitted, submit_date AS submitDate, agency_review_date AS agencyReviewDate, status
+                due_date AS dueDate, submitted, submit_date AS submitDate, agency_review_date AS agencyReviewDate, status,
+                received_date AS receivedDate, review_status AS reviewStatus, reviewer, days_in_review AS daysInReview,
+                compliance_status AS complianceStatus
          FROM grant_ffr_report WHERE grant_id = ? AND (? = 1 OR submitted = 0) ORDER BY due_date, id`
       )
       .all(grantId, includeAll ? 1 : 0) as unknown as {
         documentNumber: string; reportingPeriod: string; frequency: string; dueDate: string; submitted: number;
-        submitDate: string; agencyReviewDate: string; status: string;
+        submitDate: string; agencyReviewDate: string; status: string; receivedDate: string; reviewStatus: string;
+        reviewer: string; daysInReview: number | null; complianceStatus: string;
       }[];
     // AB#FIX-02, criterion 1: the document alerts of the grant, read from GMPA_ALERT (see activeAlertRows).
     const alertRows = this.activeAlertRows([grantId]).filter((a) => a.documentNumber !== '');
@@ -3128,6 +3247,11 @@ export class ContactStore {
       submitDate: String(r.submitDate ?? ''),
       agencyReviewDate: String(r.agencyReviewDate ?? ''),
       status: String(r.status ?? ''),
+      receivedDate: String(r.receivedDate ?? ''),
+      reviewStatus: String(r.reviewStatus ?? ''),
+      reviewer: String(r.reviewer ?? ''),
+      daysInReview: r.daysInReview === null || r.daysInReview === undefined ? null : Number(r.daysInReview),
+      complianceStatus: String(r.complianceStatus ?? ''),
       alerts: [...new Set(alertRows.filter((a) => a.documentNumber === r.documentNumber).map((a) => a.alert))],
     }));
   }
@@ -4245,6 +4369,8 @@ export class ContactStore {
   // AB#ST-028, criterion 1 (PERM-25): every SF-425 report of every grant, with no row-level restriction by portfolio or
   // assignment. Read-only; the query has no parameters. AB#P-01, criteria 1 and 3: with a page, only that page's rows are
   // read (SQL LIMIT and OFFSET, same order as the full list).
+  // AB#PAM-11, criterion 4 (FR-RPT-04): each row also carries the received date, review status, reviewer, days in review and
+  // compliance status as recorded (empty or null when not recorded).
   listAllFfrReports(page?: GridPage): {
     fain: string;
     recipient: string;
@@ -4253,6 +4379,11 @@ export class ContactStore {
     reportingFrequency: string;
     dueDate: string;
     submitted: boolean;
+    receivedDate: string;
+    reviewStatus: string;
+    reviewer: string;
+    daysInReview: number | null;
+    complianceStatus: string;
   }[] {
     const p = page === undefined ? undefined : normalizePage(page);
     const limitSql = p === undefined ? '' : ' LIMIT ? OFFSET ?';
@@ -4260,7 +4391,9 @@ export class ContactStore {
       .prepare(
         `SELECT g.fain AS fain, g.recipient AS recipient, r.document_number AS documentNumber,
                 r.reporting_period AS reportingPeriod, r.reporting_frequency AS reportingFrequency,
-                r.due_date AS dueDate, r.submitted AS submitted
+                r.due_date AS dueDate, r.submitted AS submitted, r.received_date AS receivedDate,
+                r.review_status AS reviewStatus, r.reviewer AS reviewer, r.days_in_review AS daysInReview,
+                r.compliance_status AS complianceStatus
          FROM grant_ffr_report r JOIN grant_record g ON g.id = r.grant_id
          ORDER BY r.due_date, g.fain, r.id${limitSql}`
       )
@@ -4272,8 +4405,21 @@ export class ContactStore {
       reportingFrequency: string;
       dueDate: string;
       submitted: number;
+      receivedDate: string | null;
+      reviewStatus: string | null;
+      reviewer: string | null;
+      daysInReview: number | null;
+      complianceStatus: string | null;
     }[];
-    return rows.map((r) => ({ ...r, submitted: Number(r.submitted) === 1 }));
+    return rows.map((r) => ({
+      ...r,
+      submitted: Number(r.submitted) === 1,
+      receivedDate: String(r.receivedDate ?? ''),
+      reviewStatus: String(r.reviewStatus ?? ''),
+      reviewer: String(r.reviewer ?? ''),
+      daysInReview: r.daysInReview === null || r.daysInReview === undefined ? null : Number(r.daysInReview),
+      complianceStatus: String(r.complianceStatus ?? ''),
+    }));
   }
 
   // AB#ST-012, criterion 1: distinct Portfolio values of the not-closed grants (the choices of the Portfolio filter).

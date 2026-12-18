@@ -3,6 +3,7 @@ import type { Assignment, GrantActivityEntry } from './contactStore';
 import { EVENT_TYPE_SENT_EMAIL, parseRoles } from './contactStore';
 import { formatStoredDate } from './dataFreshness';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { formatUsd } from './financialSummary';
 import { AlertCards } from './PaymentRequestDetail';
 import { formatEtDateTime } from './PaymentRequestsQueue';
 import { ContactLink, UsaSpendingLink, ValueLink, recipientDetailHref } from './RecordLinks';
@@ -47,6 +48,21 @@ export interface GrantRailData {
   activity: GrantActivityEntry[];
   // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending address; empty when not recorded.
   usaspendingUrl?: string;
+  // AB#PAM-11, criteria 1 and 4 (FR-GDP-03): the grant's stored financial fields (shown, not calculated); not shown when not given.
+  financial?: GrantFinancialData;
+}
+
+// AB#PAM-11, criteria 1 and 4 (FR-GDP-03): the financial fields of a grant as recorded. Amounts are null when not recorded; dates
+// are yyyy-mm-dd and empty when not recorded.
+export interface GrantFinancialData {
+  totalAwardAmount: number | null;
+  totalObligated: number | null;
+  totalDrawnDown: number | null;
+  availableBalance: number | null;
+  currentBudgetStart: string;
+  currentBudgetEnd: string;
+  gsModule: string;
+  updatedAt: string;
 }
 
 // AB#ST-016, criterion 2: the grantor staff holding one primary role (each name once, alphabetical).
@@ -80,6 +96,9 @@ export function activityDetail(e: GrantActivityEntry): string {
 // AB#ST-016, criteria 1-3 (FR-GDP-05): the Grant Detail right rail with its panels: Grant Alerts, Grantor Primary Assignments,
 // Recipient Details, Recipient UEI Status and Recent Activity. Each panel is a labelled section.
 export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailData; assignments: Assignment[] }) {
+  // AB#PAM-11, criterion 4: the current budget period is the stored grant value when recorded, else the value the card was given.
+  const budgetStart = rail.financial?.currentBudgetStart || rail.summary?.currentBudgetStart || '';
+  const budgetEnd = rail.financial?.currentBudgetEnd || rail.summary?.currentBudgetEnd || '';
   return (
     <aside aria-label="Grant details right rail" id="grant-right-rail" style={{ flex: '0 1 320px', minWidth: 260, maxWidth: '100%' }}>
       {/* AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card; a date or value not recorded shows an en dash. */}
@@ -93,11 +112,28 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
             <dt>Current Document Number</dt>
             <dd>{orEmptyDash(rail.summary.currentDocumentNumber)}</dd>
             <dt>Current PMS Budget Period</dt>
-            <dd>{periodText(rail.summary.currentBudgetStart, rail.summary.currentBudgetEnd)}</dd>
+            <dd>{periodText(budgetStart, budgetEnd)}</dd>
             <dt>Overall Project Period</dt>
             <dd>{periodText(rail.summary.projectPeriodStart, rail.summary.projectPeriodEnd)}</dd>
             <dt>Funding Opportunity Number</dt>
             <dd>{orEmptyDash(rail.summary.fundingOpportunityNumber)}</dd>
+            {/* AB#PAM-11, criterion 4 (FR-GDP-03): the stored financial fields; an amount not recorded shows an en dash. */}
+            {rail.financial !== undefined && (
+              <>
+                <dt>Total Award Amount</dt>
+                <dd>{formatUsd(rail.financial.totalAwardAmount)}</dd>
+                <dt>Total Obligated</dt>
+                <dd>{formatUsd(rail.financial.totalObligated)}</dd>
+                <dt>Total Drawn Down</dt>
+                <dd>{formatUsd(rail.financial.totalDrawnDown)}</dd>
+                <dt>Available Balance</dt>
+                <dd>{formatUsd(rail.financial.availableBalance)}</dd>
+                <dt>GS Module</dt>
+                <dd>{orEmptyDash(rail.financial.gsModule)}</dd>
+                <dt>Last Updated</dt>
+                <dd>{rail.financial.updatedAt.trim() === '' ? EMPTY_VALUE : formatEtDateTime(rail.financial.updatedAt)}</dd>
+              </>
+            )}
           </dl>
         </section>
       )}

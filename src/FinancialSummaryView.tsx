@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { EMPTY_VALUE } from './emptyValue';
-import { FINANCIAL_FILTERS, financialSummaryRows } from './financialSummary';
+import type { GrantFinancialData } from './GrantDetailRightRail';
+import { FINANCIAL_FILTERS, financialSummaryRows, formatUsd } from './financialSummary';
 import type { FinancialFilter, PmsFinancialLine } from './financialSummary';
 
 const FILTER_LABELS: Record<FinancialFilter, string> = { active: 'Active', all: 'All' };
@@ -8,6 +9,9 @@ const FILTER_LABELS: Record<FinancialFilter, string> = { active: 'Active', all: 
 export interface FinancialSummaryProps {
   lines: PmsFinancialLine[];
   filter: FinancialFilter;
+  // AB#PAM-11, criterion 4 (FR-GDP-06): the grant's stored totals (total award, obligated, drawn down and available balance), shown
+  // as recorded above the PMS lines; not calculated. Not shown when not given.
+  totals?: GrantFinancialData;
   // The link of each toggle value (the page keeps its own query).
   hrefFor: (filter: FinancialFilter) => string;
   // AB#ST-017, criterion 7 (FR-EXP-01): the .xlsx export of the rows shown (its link is shown when given).
@@ -22,11 +26,24 @@ export interface FinancialSummaryProps {
 
 // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary section of Grant Information. One row per PMS document number
 // line. The Active / All toggle is a pair of links (the query value is kept by the page); `hrefFor` builds each link.
-export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveAction, saved = false, renderAlerts }: FinancialSummaryProps) {
+export function FinancialSummary({ lines, filter, totals, hrefFor, exportHref, saveAction, saved = false, renderAlerts }: FinancialSummaryProps) {
   const rows = financialSummaryRows(lines, filter);
   return (
     <section aria-labelledby="financial-summary-title" id="financial-summary">
       <h2 id="financial-summary-title">Financial Summary</h2>
+      {/* AB#PAM-11, criterion 4 (FR-GDP-06): the stored grant totals; an amount not recorded shows an en dash. */}
+      {totals !== undefined && (
+        <dl id="financial-totals" aria-label="Grant financial totals">
+          <dt>Total Award Amount</dt>
+          <dd>{formatUsd(totals.totalAwardAmount)}</dd>
+          <dt>Total Obligated</dt>
+          <dd>{formatUsd(totals.totalObligated)}</dd>
+          <dt>Total Drawn Down</dt>
+          <dd>{formatUsd(totals.totalDrawnDown)}</dd>
+          <dt>Available Balance</dt>
+          <dd>{formatUsd(totals.availableBalance)}</dd>
+        </dl>
+      )}
       <nav aria-label="Financial Summary filter">
         {FINANCIAL_FILTERS.map((f) => (
           <a key={f} href={hrefFor(f)} aria-current={f === filter ? 'true' : undefined}>

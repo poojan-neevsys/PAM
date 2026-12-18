@@ -150,10 +150,12 @@ export function ensureMpaIntakeSchema(db: DatabaseSync): void {
     }
   }
   // ST-017 AC1: decision source, decision user and time, and the grant's PMS amounts at the decision.
+  // AB#PAM-11, criterion 5: the decision note entered with Approve, Reject or Confirm Return of Funds (empty when none).
   for (const col of [
     'DECISION_SOURCE',
     'DECISION_USER',
     'DECISION_AT',
+    'DECISION_NOTE',
     'PMS_AUTHORIZED_AMOUNT',
     'PMS_CHARGED_AMOUNT',
     'PMS_DISBURSED_AMOUNT',

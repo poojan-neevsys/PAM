@@ -145,6 +145,12 @@ export function ReturnOfFundsDialog({
                 </p>
               )}
             </fieldset>
+            {/* AB#PAM-11, criterion 5: the optional decision note, saved with the decision and shown in the request History tab. */}
+            <p>
+              <label htmlFor="rof-decisionNote">Decision Note</label>
+              <br />
+              <textarea id="rof-decisionNote" name="decisionNote" maxLength={255} rows={3} />
+            </p>
             <p>
               <a href={base}>Cancel</a> <button type="submit">Confirm</button>
             </p>

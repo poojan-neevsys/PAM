@@ -29,7 +29,7 @@ import { NotesReport } from './NotesReport';
 import { AlertMetricsPage } from './AlertMetricsPage';
 import { UserMetricsPage, UserMetricsSummary, UserMetricsView } from './UserMetricsPage';
 import { CombinedMetricsPage } from './CombinedMetricsPage';
-import { ADMIN_USER_GROUPS, createUser, normalizeEmail, provisionSignedInUser, savedAccessFor, setUserGroups, setUserStatus, UserAdminError, userAdminPage } from './userAdmin';
+import { ADMIN_USER_GROUPS, createUser, normalizeEmail, provisionSignedInUser, recordUserLogin, savedAccessFor, setUserGroups, setUserStatus, UserAdminError, userAdminPage } from './userAdmin';
 import { SETTINGS, applySavedSettings, saveSettings, settingsPage } from './settings';
 import { loadRepoEnvFile } from './envFile';
 import { emailTemplatesPage } from './emailTemplateAdmin';
@@ -306,6 +306,8 @@ const sessionKey = (email: string) => email.trim().toLowerCase();
 function recordSignInOutcome(dbPath: string, email: string, result: SignInResult, newSession: boolean): void {
   if (isAzureAuthOn() && !newSession) return;
   recordSignInEvent(dbPath, 'sign_in', result, email);
+  // AB#PAM-11, criterion 1: a successful sign-in updates the user's last login time and login count (PAM_APP_USER).
+  if (result === 'success') recordUserLogin(dbPath, email);
 }
 
 // AB#ST-002, criteria 1-4: the top navigation needs the signed-in user, the groups and the request path of the request
@@ -986,6 +988,8 @@ function grantRailData(store: ContactStore, grant: GrantRow): GrantRailData {
     activity: store.listGrantActivity(grant.id, GRANT_ACTIVITY_LIMIT),
     // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending link (shown only when recorded).
     usaspendingUrl: store.getGrantUsaspendingUrl(grant.id),
+    // AB#PAM-11, criteria 1 and 4 (FR-GDP-03): the grant's stored financial fields for the Grant Summary card (read, not calculated).
+    financial: store.grantFinancialDetails(grant.id),
   };
 }
 
@@ -2142,7 +2146,8 @@ export function createServer(
               requestRef,
               'Confirm Return of Funds',
               actor,
-              { responseToRequest: response },
+              // AB#PAM-11, criterion 5: the optional decision note entered with the Return of Funds decision.
+              { responseToRequest: response, decisionNote: (body.get('decisionNote') ?? '').trim() },
               process.env,
               mailer
             );
@@ -2219,6 +2224,7 @@ export function createServer(
             message === 'Invalid action.' ||
             message === 'Invalid payment request.' ||
             message === 'Invalid intake message.' ||
+            message === 'Invalid decision note.' ||
             message === 'A value is required.'
           ) {
             return send(400, 'Bad request');
@@ -2301,7 +2307,8 @@ export function createServer(
           try {
             // AB#ST-016, criterion 3 (AC1, AC2): the status, source, user, time and PMS amounts are stored and the decision
             // email to PMS is queued in recordPaymentRequestDecision, which also checks the request state on the server.
-            await recordPaymentRequestDecision(store.path, requestRef, 'Approve', actor, process.env, mailer);
+            // AB#PAM-11, criterion 5: the optional decision note entered with the approval is saved and shown in the History tab.
+            await recordPaymentRequestDecision(store.path, requestRef, 'Approve', actor, process.env, mailer, new Date(), DECISION_SOURCE_IN_APP, (body.get('decisionNote') ?? '').trim());
           } catch (err) {
             return sendApproveFailure(err);
           }

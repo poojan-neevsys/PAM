@@ -10,9 +10,28 @@ export interface FfrReportRow {
   reportingFrequency: string;
   dueDate: string;
   submitted: boolean;
+  // AB#PAM-11, criterion 4 (FR-RPT-04): the stored received date, review status, reviewer, days in review and compliance status.
+  receivedDate?: string;
+  reviewStatus?: string;
+  reviewer?: string;
+  daysInReview?: number | null;
+  complianceStatus?: string;
 }
 
-const HEADERS = ['FAIN', 'Recipient', 'Document Number', 'Reporting Period', 'Reporting Frequency', 'Due Date', 'Submitted'];
+const HEADERS = [
+  'FAIN',
+  'Recipient',
+  'Document Number',
+  'Reporting Period',
+  'Reporting Frequency',
+  'Due Date',
+  'Submitted',
+  'Received Date',
+  'Review Status',
+  'Reviewer',
+  'Days in Review',
+  'Compliance Status',
+];
 
 const shown = (value: string): string => (value.trim() === '' ? EMPTY_VALUE : value);
 
@@ -52,7 +71,12 @@ export function ReportsPage({ reports, pager }: { reports: FfrReportRow[]; pager
                 createElement('td', null, shown(r.reportingPeriod)),
                 createElement('td', null, shown(r.reportingFrequency)),
                 createElement('td', null, shown(r.dueDate)),
-                createElement('td', null, r.submitted ? 'Yes' : 'No')
+                createElement('td', null, r.submitted ? 'Yes' : 'No'),
+                createElement('td', null, shown(r.receivedDate ?? '')),
+                createElement('td', null, shown(r.reviewStatus ?? '')),
+                createElement('td', null, shown(r.reviewer ?? '')),
+                createElement('td', null, r.daysInReview === undefined || r.daysInReview === null ? EMPTY_VALUE : String(r.daysInReview)),
+                createElement('td', null, shown(r.complianceStatus ?? ''))
               )
             )
           )

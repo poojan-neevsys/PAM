@@ -297,16 +297,26 @@ function storeDecisionSnapshot(
   source: string,
   user: string,
   nowIso: string,
-  documentNumber: string
+  documentNumber: string,
+  // AB#PAM-11, criterion 5: the decision note ('' when none was entered).
+  note: string = ''
 ): void {
   if (!DECISION_SOURCES.includes(source)) throw new Error('Invalid decision source.');
   const amounts = readGrantPmsAmounts(db, documentNumber.trim());
   db.prepare(
     `UPDATE PAM_WF_PAYMENT_REQUEST
-     SET STATUS = ?, DECISION_SOURCE = ?, DECISION_USER = ?, DECISION_AT = ?,
+     SET STATUS = ?, DECISION_SOURCE = ?, DECISION_USER = ?, DECISION_AT = ?, DECISION_NOTE = ?,
          PMS_AUTHORIZED_AMOUNT = ?, PMS_CHARGED_AMOUNT = ?, PMS_DISBURSED_AMOUNT = ?, PMS_EXPIRED_AMOUNT = ?
      WHERE ID = ?`
-  ).run(status, source, user, nowIso, amounts.authorized, amounts.charged, amounts.disbursed, amounts.expired, requestId);
+  ).run(status, source, user, nowIso, note, amounts.authorized, amounts.charged, amounts.disbursed, amounts.expired, requestId);
+}
+
+// AB#PAM-11, criterion 5: the decision note (Approve, Reject, Confirm Return of Funds) is optional. Its limit is the length of
+// the documented decision text column, PAM_WF_PAYMENT_REQUEST.DECISION_DETAIL varchar(255) (data-dictionary.md; 09-data-mapping.md,
+// "Decision reason"), so a note of up to 255 characters is saved in full.
+export const DECISION_NOTE_MAX_LENGTH = 255;
+export function isDecisionNoteTooLong(note: string): boolean {
+  return note.length > DECISION_NOTE_MAX_LENGTH;
 }
 
 // N-04: "RE: [original subject]" to the PMS requester, owners in CC, body with the decision values and the original email.
@@ -483,6 +493,17 @@ export async function retryPendingDecisionEmails(
     store.close();
   }
   return failed;
+}
+
+// AB#PAM-11, criterion 5: the decision note in a request body (decisionNote), trimmed; '' when none. A note of the wrong type or
+// longer than DECISION_NOTE_MAX_LENGTH is refused, so nothing is stored.
+function parseDecisionNote(raw: unknown): string {
+  const value = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).decisionNote : undefined;
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') throw new Error('Invalid decision note.');
+  const note = value.trim();
+  if (isDecisionNoteTooLong(note)) throw new Error('Invalid decision note.');
+  return note;
 }
 
 // AB#ST-020, criteria 2-7 (FR-MPA-11, BR-MPA-24, BR-MPA-25): the Response to Request must be one of the two options,
@@ -670,7 +691,9 @@ function recordReturnOfFunds(
   user: string,
   nowIso: string,
   source: string,
-  response: string
+  response: string,
+  // AB#PAM-11, criterion 5: the decision note entered with Confirm Return of Funds ('' when none).
+  note: string = ''
 ): void {
   const status = assertStoredRequestStatus('Return of Funds');
   const previous = db
@@ -681,7 +704,7 @@ function recordReturnOfFunds(
   if (!previous) throw new Error('Payment request not found.');
   // AB#ST-030, criteria 1-2: decision snapshot (PMS totals) and source, written in the same transaction.
   // AB#ST-029, criterion 1: the decision, its user and time are stored on PAM_WF_PAYMENT_REQUEST by storeDecisionSnapshot.
-  storeDecisionSnapshot(db, requestId, status, source, user, nowIso, previous.documentNumber);
+  storeDecisionSnapshot(db, requestId, status, source, user, nowIso, previous.documentNumber, note);
   db.prepare(
     'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(requestId, 'Request Changed', nowIso, user, 'Status', previous.status, status);
@@ -689,6 +712,12 @@ function recordReturnOfFunds(
   db.prepare(
     'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(requestId, 'Action Taken', nowIso, user, 'Response to Request', '', response);
+  // AB#PAM-11, criterion 5: the decision note is shown in the request History tab (a history event with the note as its new value).
+  if (note !== '') {
+    db.prepare(
+      'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(requestId, 'Request Changed', nowIso, user, 'Decision Note', '', note);
+  }
 }
 
 // Records a decision (Approve, Reject or Cancel) on a payment request and emails PMS for Approve and Reject.
@@ -719,6 +748,8 @@ export async function recordPaymentRequestDecision(
   if (decision === 'Reject' && source === DECISION_SOURCE_IN_APP && validateRejectReason(rejectionReason) !== undefined) {
     throw new Error('Invalid rejection reason.');
   }
+  // AB#PAM-11, criterion 5: the decision note entered with Approve (or the reason of a Reject or Cancel) is at most 255 characters.
+  if (isDecisionNoteTooLong(rejectionReason)) throw new Error('Invalid decision note.');
   const user = String(actor.name).trim();
   const actorEmail = String(actor.email).trim();
   if (user === '' || user.length > 254 || actorEmail === '') throw new Error('Decision user is required.');
@@ -816,7 +847,8 @@ export async function recordPaymentRequestDecision(
       // AB#ST-030, criteria 1-2: decision snapshot (PMS totals) and source, written in the same transaction.
       // AB#ST-029, criterion 1: the decision, its user and time are stored on PAM_WF_PAYMENT_REQUEST (one table for the queue,
       // Home, Detail and decision).
-      storeDecisionSnapshot(db, requestId, status, source, user, nowIso, row.documentNumber ?? '');
+      // AB#PAM-11, criterion 5: the decision note is saved with the decision (the same text as the Reason for a Reject or Cancel).
+      storeDecisionSnapshot(db, requestId, status, source, user, nowIso, row.documentNumber ?? '', rejectionReason);
       db.prepare(
         'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
       ).run(requestId, 'Request Changed', nowIso, user, 'Status', previous, status);
@@ -839,6 +871,12 @@ export async function recordPaymentRequestDecision(
           '',
           source === DECISION_SOURCE_EMAIL ? EMAIL_REJECTION_REASON : rejectionReason
         );
+      }
+      // AB#PAM-11, criterion 5: a decision note that is not already a Reason event (Approve) is shown in the History tab.
+      if (!recordsReason && rejectionReason !== '') {
+        db.prepare(
+          'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).run(requestId, 'Request Changed', nowIso, user, 'Decision Note', '', rejectionReason);
       }
       if (email) {
         const queued = db
@@ -1231,9 +1269,12 @@ export async function recordPaymentRequestUpdate(
   // AB#ST-020, criteria 3, 6 (FR-MPA-11, BR-MPA-24, BR-MPA-25): Confirm Return of Funds needs one of the two responses.
   // The PMS email is prepared before any write, so a refused email changes nothing.
   let response = '';
+  let returnDecisionNote = '';
   let returnEmail: { email: OutgoingEmail; testMode: boolean } | undefined;
   if (requestAction === 'Confirm Return of Funds') {
     response = parseReturnOfFundsResponse(raw);
+    // AB#PAM-11, criterion 5: the optional decision note of the Return of Funds decision (refused when too long).
+    returnDecisionNote = parseDecisionNote(raw);
     // Opening the store creates the PAM email tables (outbox and log) when they are missing.
     new ContactStore(dbPath).close();
     returnEmail = prepareReturnOfFundsEmail(dbPath, requestRef, response, user, nowIso, env);
@@ -1283,7 +1324,7 @@ export async function recordPaymentRequestUpdate(
           'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
         ).run(requestId, 'Action Taken', nowIso, user, 'Action', '', requestAction);
         // AB#ST-029, criterion 3: the request becomes Return of Funds (terminal, Archive) in the same transaction.
-        recordReturnOfFunds(db, requestId, requestRef, user, nowIso, DECISION_SOURCE_IN_APP, response);
+        recordReturnOfFunds(db, requestId, requestRef, user, nowIso, DECISION_SOURCE_IN_APP, response, returnDecisionNote);
         if (returnEmail) {
           // AB#ST-020, criterion 6: the email is queued in the same transaction as the status change.
           const queued = db

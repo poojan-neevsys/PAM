@@ -159,6 +159,17 @@ export function ensureUserAdminSchema(db: DatabaseSync): void {
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`);
+  // AB#PAM-11, criterion 1: the last login time and the login count of a user, added for existing databases (the rows
+  // are kept). Empty and 0 until a sign-in is recorded.
+  const userColumns = new Set(
+    (db.prepare('PRAGMA table_info(PAM_APP_USER)').all() as unknown as { name: string }[]).map((c) => String(c.name))
+  );
+  if (!userColumns.has('last_login_at')) {
+    db.exec("ALTER TABLE PAM_APP_USER ADD COLUMN last_login_at TEXT NOT NULL DEFAULT ''");
+  }
+  if (!userColumns.has('login_count')) {
+    db.exec('ALTER TABLE PAM_APP_USER ADD COLUMN login_count INTEGER NOT NULL DEFAULT 0');
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS PAM_APP_GROUP (
     group_name TEXT PRIMARY KEY,
     group_type TEXT NOT NULL
@@ -317,6 +328,19 @@ export function setUserGroups(dbPath: string, email: string, values: GroupValues
     const groups = [ALL_USERS_GROUP, g.role, g.portfolio, ...g.features];
     recordChanges(db, user, membershipOf(found.groups, found.status), membershipOf(groups, found.status), now);
     writeGroups(db, user, groups);
+  });
+}
+
+// AB#PAM-11, criterion 1: records a successful sign-in on the user's row: the last login time (UTC) and one more login. A user
+// with no PAM_APP_USER row (an identity that is not in the user store) is left as it is.
+export function recordUserLogin(dbPath: string, email: string, now: Date = new Date()): void {
+  const user = normalizeEmail(email);
+  if (user === '') return;
+  withTransaction(dbPath, (db) => {
+    db.prepare('UPDATE PAM_APP_USER SET last_login_at = ?, login_count = login_count + 1 WHERE user_email = ?').run(
+      now.toISOString(),
+      user
+    );
   });
 }
 
