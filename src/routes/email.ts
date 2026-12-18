@@ -1,9 +1,11 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CUSTOM_CLOSING, REQUIRED_MESSAGE, SEND_EMAIL_SCRIPT, SendEmail, TO_INVALID_MESSAGE, convertEmailTemplateToEmailText, fillPlaceholders, htmlToText, isValidAddress, parseAddresses, sanitizeHtml } from '../SendEmail';
+import { CUSTOM_CLOSING, REQUIRED_MESSAGE, SEND_EMAIL_SCRIPT, SendEmail, TO_INVALID_MESSAGE, convertEmailTemplateToEmailText, fillPlaceholders, hasPlaceholderText, htmlToText, isValidAddress, parseAddresses, sanitizeHtml, templateBodyToHtml } from '../SendEmail';
 import type { EmailContact } from '../SendEmail';
 import { SentEmailView } from '../SentEmailView';
 import { htmlPage } from '../layout';
+import { emailTestRecipientsRaw, isEmailTestModeOn } from '../featureFlags';
+import type { OutgoingEmail } from '../mailer';
 import { currentGroups, currentUser, navContextStorage } from './access';
 import { NEXT, RouteContext, escHtml, readBody } from './context';
 
@@ -57,7 +59,7 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
       Number.isInteger(gid) && gid > 0
         ? [store.getGrant(gid)].filter((g): g is NonNullable<typeof g> => !!g)
         : recipientName !== ''
-          ? store.listGrants().filter((g) => g.recipient === recipientName)
+          ? store.listGrantsOfRecipient(recipientName)
           : [];
     if (grants.length === 0) return send(404, 'Not found');
     const byGrant = grants.length === 1 && Number.isInteger(gid) && gid > 0;
@@ -84,8 +86,10 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
     ];
     const chosen = param('template') ?? 'custom';
     const tpl = templates.find((t) => String(t.id) === chosen);
-    // ST-019 AC2 (PERM-13): outside Production, test mode always applies (mail goes to administrators only).
-    const testMode = process.env.NODE_ENV?.trim().toLowerCase() !== 'production';
+    // AB#PAM-11, criterion 5 (FR-EML-05): the same test mode decision the mailer makes (ST-019 AC2, ST-060). In test mode
+    // every email goes only to the test recipients (PAM_MPA_TEST_RECIPIENTS, or PAM_EMAIL_ADMINS when that is empty).
+    const testMode = isEmailTestModeOn('mpa', process.env);
+    const testRecipients = emailTestRecipientsRaw('mpa', process.env).split(/[;,]/).map((a) => a.trim()).filter(isValidAddress);
     const bccAddress = (process.env.PAM_EMAIL_BCC ?? '').trim();
     const values = {
       GrantNumber: grants.map((g) => g.fain).join(', '),
@@ -126,7 +130,7 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
     let formState: { to: string; cc: string; subject: string; body: string } | undefined;
     let formError: string | undefined;
     let bodyHtml: string | undefined;
-    const fieldErrors: { to?: string; subject?: string; body?: string } = {};
+    const fieldErrors: { to?: string; cc?: string; subject?: string; body?: string } = {};
     if (posted) {
       // Rich-text body: sanitized to a formatting whitelist; plain text derived for validation.
       bodyHtml = sanitizeHtml((posted.get('body') ?? '').slice(0, 100_000));
@@ -140,16 +144,19 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
       const ccList = parseAddresses(formState.cc);
       // ST-036 (VAL-13, VAL-14), criteria 2 and 3: field messages shown next to To, Subject and Body.
       if (toList.length === 0 || !toList.every(isValidAddress)) fieldErrors.to = TO_INVALID_MESSAGE;
+      // AB#PAM-11, criterion 3: CC is required (it starts with the signed-in user).
+      if (ccList.length === 0) fieldErrors.cc = REQUIRED_MESSAGE;
       if (formState.subject.trim() === '') fieldErrors.subject = REQUIRED_MESSAGE;
       if (formState.body === '') fieldErrors.body = REQUIRED_MESSAGE;
       if (Object.keys(fieldErrors).length > 0) formError = 'Correct the errors below and try again.';
       else if (!ccList.every(isValidAddress)) formError = 'Enter valid CC addresses.';
+      // AB#PAM-11, criterion 2: no placeholder text is sent.
+      else if (hasPlaceholderText(`${formState.subject}\n${formState.body}`)) formError = 'The message still has placeholder text. Replace it before sending.';
       // The PAM shared mailbox is always BCC'd, so sending requires it to be configured.
       else if (!testMode && !isValidAddress(bccAddress)) formError = 'The email could not be sent because the shared mailbox is not configured.';
       if (!formError) {
-        const admins = parseAddresses(process.env.PAM_EMAIL_ADMINS ?? '').filter(isValidAddress);
-        if (testMode && admins.length === 0) {
-          formError = 'Test mode is on but no system administrator address is configured.';
+        if (testMode && testRecipients.length === 0) {
+          formError = 'Test mode is on but no test recipient address is configured.';
         } else {
           // ST-030 AC1: a body that already ends with the signature (template) is not signed twice.
           const signature = `${sender.name}\n${sender.email}`;
@@ -163,12 +170,15 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
           const customHtml = endsSigned
             ? customBody.split(/\n{2,}/).map((p) => `<p>${escHtml(p).replace(/\n/g, '<br>')}</p>`).join('')
             : `${bodyHtml}`;
-          const mail = {
+          const mail: OutgoingEmail = {
             from: sender,
-            to: testMode ? admins : toList,
-            cc: testMode ? [] : ccList,
-            // ST-010 AC3/AC4: test mode reaches the administrators only; otherwise the shared mailbox is BCC'd.
+            // AB#PAM-11, criterion 5: to and cc are the intended recipients. In test mode the mailer sends only to the test
+            // recipients (emailType 'mpa': PAM_MPA_TEST_RECIPIENTS) and lists these intended recipients in the email.
+            to: toList,
+            cc: ccList,
+            // ST-010 AC3/AC4: test mode reaches the test recipients only; otherwise the shared mailbox is BCC'd.
             bcc: testMode ? [] : [bccAddress],
+            emailType: 'mpa',
             subject: formState.subject.trim(),
             // The bold signature is appended here; it is not part of the validated message content.
             // ST-035: Custom Email gets the standard closing line before the signature.
@@ -221,15 +231,20 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
             }
             const done = createElement('main', null,
               createElement('h1', null, 'Email sent'),
-              createElement('p', { role: 'status' }, `Your email "${mail.subject}" was sent${testMode ? ' (test mode: system administrators only)' : ''}.`),
+              createElement('p', { role: 'status' }, `Your email "${mail.subject}" was sent${testMode ? ' (test mode: test recipients only)' : ''}.`),
               // ST-042 AC1 (MSG-01): confirmation names the addresses the email was sent to.
-              createElement('p', { id: 'email-sent-addresses' }, `Email sent to ${[...mail.to, ...mail.cc].join('; ')}`),
+              // AB#PAM-11, criterion 5: in test mode it names the test recipients and who the email was meant for.
+              createElement('p', { id: 'email-sent-addresses' }, testMode
+                ? `Email sent to ${testRecipients.join('; ')}. Intended for ${[...mail.to, ...mail.cc].join('; ')}`
+                : `Email sent to ${[...mail.to, ...mail.cc].join('; ')}`),
               createElement('a', { href: byGrant ? '/grants' : '/recipients', id: 'email-sent-confirm', role: 'button' }, 'Confirm'));
             return send(200, htmlPage('Email sent', renderToStaticMarkup(done), '/grants'));
           }
         }
       }
     }
+    // AB#PAM-11, criterion 8: a template's Message is shown as HTML so the overdue SF-425 reports appear as a table.
+    const templateHtml = tpl && !posted ? templateBodyToHtml(withClosing(fillPlaceholders(tpl.body, values)), tplContext) : undefined;
     const page = renderToStaticMarkup(
       createElement(SendEmail, {
         error: formError,
@@ -241,15 +256,18 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
         grantorContacts,
         templates,
         template: tpl ? String(tpl.id) : 'custom',
+        cancelHref: byGrant ? '/grants' : '/recipients',
         to: formState ? formState.to : recipientContacts.map((c) => c.email).join('; '),
-        cc: formState ? formState.cc : '',
+        // AB#PAM-11, criterion 3: CC starts with the signed-in user.
+        cc: formState ? formState.cc : sender.email,
         subject: formState ? formState.subject : tpl ? fill(tpl.subject) : '',
         // ST-030 AC1: a template's filled Body ends with the sender's signature line.
-        body: formState ? formState.body : tpl ? `${withClosing(fill(tpl.body))}\n\n${sender.name}\n${sender.email}` : '',
+        body: formState ? formState.body : templateHtml !== undefined ? `${htmlToText(templateHtml)}\n\n${sender.name}\n${sender.email}` : '',
         signed: !!formState,
-        bodyHtml,
+        bodyHtml: bodyHtml ?? templateHtml,
         bcc: bccAddress,
         testMode,
+        testRecipients,
       })
     );
     return send(200, htmlPage('Send Email', page, '/grants', `<script>${SEND_EMAIL_SCRIPT}</script>`));

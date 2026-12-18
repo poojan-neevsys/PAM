@@ -108,6 +108,14 @@ export class EmailStore extends AlertStore {
       .all() as unknown as { grantId: number | null; subject: string; templateType: string; toAddresses: string; testMode: number }[];
   }
 
+  // AB#PAM-11, performance: the grants of one recipient, filtered in SQL (not by loading every grant).
+  listGrantsOfRecipient(recipient: string): { id: number; fain: string; recipient: string }[] {
+    return (this.db
+      .prepare('SELECT id, fain, recipient FROM grant_record WHERE recipient = ? ORDER BY id')
+      .all(recipient) as unknown as { id: number; fain: string; recipient: string }[])
+      .map((r) => ({ id: Number(r.id), fain: String(r.fain), recipient: String(r.recipient) }));
+  }
+
   // ST-009 AC5: active templates whose alert type matches an active alert on the grant.
   // ST-027 / BR-EML-02: only active templates, offered by the record's active alerts (Custom Email is
   // always offered by the form). A template with a known name is matched by the alerts listed for it;
