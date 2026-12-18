@@ -19,6 +19,8 @@ const roleCode = (role: string): string => role.trim().replace(/ Assignment$/, '
 
 // AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card of the grant, as recorded (dates yyyy-mm-dd; empty when not recorded).
 export interface GrantSummaryData {
+  // AB#PAM-10, criterion 2 (FR-GDP-03): the grant's FAIN (the first field of the card).
+  fain: string;
   fundingOpportunityNumber: string;
   projectPeriodStart: string;
   projectPeriodEnd: string;
@@ -59,6 +61,15 @@ function namesForRole(assignments: Assignment[], code: string): Assignment[] {
   return [...seen.values()].sort((x, y) => x.name.localeCompare(y.name));
 }
 
+// AB#PAM-10, round 2 (FR-GDP-03): a period as "start - end" (yyyy-mm-dd); an en dash for a side not recorded, and an en dash
+// alone when neither side is recorded.
+export function periodText(start: string, end: string): string {
+  const s = formatStoredDate(start);
+  const e = formatStoredDate(end);
+  if (s === '' && e === '') return EMPTY_VALUE;
+  return `${s || EMPTY_VALUE} - ${e || EMPTY_VALUE}`;
+}
+
 // AB#ST-016, criterion 3: the detail text of a history event (a field change, else the new value or comment).
 export function activityDetail(e: GrantActivityEntry): string {
   const field = (e.field ?? '').trim();
@@ -76,18 +87,17 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
         <section aria-labelledby="rail-summary-title" id="rail-summary">
           <h2 id="rail-summary-title">Grant Summary</h2>
           <dl>
-            <dt>Funding Opportunity Number</dt>
-            <dd>{orEmptyDash(rail.summary.fundingOpportunityNumber)}</dd>
-            <dt>Project Period Start</dt>
-            <dd>{formatStoredDate(rail.summary.projectPeriodStart) || EMPTY_VALUE}</dd>
-            <dt>Project Period End</dt>
-            <dd>{formatStoredDate(rail.summary.projectPeriodEnd) || EMPTY_VALUE}</dd>
+            {/* AB#PAM-10, round 2 (screenshot 31): the card's labels and order; each period is one start - end value. */}
+            <dt>FAIN</dt>
+            <dd>{orEmptyDash(rail.summary.fain)}</dd>
             <dt>Current Document Number</dt>
             <dd>{orEmptyDash(rail.summary.currentDocumentNumber)}</dd>
-            <dt>Current Budget Start</dt>
-            <dd>{formatStoredDate(rail.summary.currentBudgetStart) || EMPTY_VALUE}</dd>
-            <dt>Current Budget End</dt>
-            <dd>{formatStoredDate(rail.summary.currentBudgetEnd) || EMPTY_VALUE}</dd>
+            <dt>Current PMS Budget Period</dt>
+            <dd>{periodText(rail.summary.currentBudgetStart, rail.summary.currentBudgetEnd)}</dd>
+            <dt>Overall Project Period</dt>
+            <dd>{periodText(rail.summary.projectPeriodStart, rail.summary.projectPeriodEnd)}</dd>
+            <dt>Funding Opportunity Number</dt>
+            <dd>{orEmptyDash(rail.summary.fundingOpportunityNumber)}</dd>
           </dl>
         </section>
       )}

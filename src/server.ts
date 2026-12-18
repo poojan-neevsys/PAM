@@ -7,7 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContactsPage, contactGridRows } from './ContactsPage';
 import { ContactsByGrant, gridCellText, matchesGrantKeyword, parseGrantDetailTab, queryFor, savedFilterQuery } from './ContactsByGrant';
-import type { GrantViewRenderers } from './ContactsByGrant';
+import type { GrantContactsView, GrantViewRenderers } from './ContactsByGrant';
 import { GrantMetricTiles } from './GrantMetricTilesView';
 import { grantMetricTiles } from './grantMetricTiles';
 import { countObligationBuckets, obligationBucket, parseObligationKey } from './grantObligationPeriod';
@@ -691,18 +691,14 @@ function grantFilterOptions(store: ContactStore): Record<string, string[]> {
 // AB#ST-015, criterion 1 (FR-GDP-04, BR-MPA-70): the payment request alert cards of a grant. One card per request on the grant
 // that is undecided and Pending, Due Soon or Overdue (its time tag; decided requests carry no tag). The card's Request ID links
 // to the Payment Request Detail (FEATURE_MPA only; the detail route refuses other users). Cards are shown to ALL_USERS.
-const PAYMENT_REQUEST_CARD_TAGS: readonly string[] = [PMT_REQ_TAGS.overdue, PMT_REQ_TAGS.dueSoon, PMT_REQ_TAGS.pending];
-function paymentRequestAlertCardsFor(store: ContactStore, fain: string): PaymentRequestAlertCardItem[] {
-  const cards: PaymentRequestAlertCardItem[] = [];
-  for (const r of store.listAllPaymentRequestQueue()) {
-    // A request can link to more than one grant; fainValues holds each FAIN of the Request ID.
-    const fains = r.fainValues ?? r.fain.split(',').map((f) => f.trim());
-    if (!fains.includes(fain)) continue;
-    const tag = (r.alertTags ?? []).find((t) => PAYMENT_REQUEST_CARD_TAGS.includes(t));
-    if (tag === undefined) continue;
-    cards.push({ alert: tag, requestId: r.requestNumber, href: paymentRequestDetailHref(r.id) });
-  }
-  return cards;
+// AB#PAM-10, round 3 (performance): the cards are read in SQL for this grant only (listGrantPaymentRequestAlertCards scopes the
+// requests to the grant's document numbers); the whole payment request queue is not loaded for a Grant Detail page.
+function paymentRequestAlertCardsFor(store: ContactStore, grantId: number): PaymentRequestAlertCardItem[] {
+  return store.listGrantPaymentRequestAlertCards(grantId, new Date()).map((r) => ({
+    alert: r.tag,
+    requestId: r.requestNumber,
+    href: paymentRequestDetailHref(r.id),
+  }));
 }
 
 // AB#ST-009, criteria 1-4 (FR-GRT-02, BR-GEN-09): the obligation bucket of each grant, from its current budget period.
@@ -919,7 +915,8 @@ function contactFiltersFrom(p: URLSearchParams): { filters: ContactFilters; scop
 function grantRailData(store: ContactStore, grant: GrantRow): GrantRailData {
   const details = store.grantRecipientDetails(grant.id);
   return {
-    alerts: grantAlertsByGrant(store).get(grant.id) ?? [],
+    // AB#PAM-10, round 2: the grant's own alerts (read by its id in SQL).
+    alerts: store.listActiveAlertNamesOfGrant(grant.id),
     recipient: grant.recipient,
     recipientState: details.recipientState,
     ein: details.ein,
@@ -929,6 +926,33 @@ function grantRailData(store: ContactStore, grant: GrantRow): GrantRailData {
     activity: store.listGrantActivity(grant.id, GRANT_ACTIVITY_LIMIT),
     // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending link (shown only when recorded).
     usaspendingUrl: store.getGrantUsaspendingUrl(grant.id),
+  };
+}
+
+// AB#PAM-10, criterion 4 (FR-GDP-10): the Contacts tab of a grant: its primary assignment cards, its upcoming and expired
+// assignments (Status and Source), and its grant associations (the other grants of its recipient, read by SQL filters on the
+// recipient; a grant with no recipient has none).
+// AB#PAM-10, criterion 4 / round 2 (performance): the associations are one page read in SQL (LIMIT and OFFSET, the grant itself
+// left out in the query), with the total count of all associations. The page is the grid's ?page= and ?size= (the same paging
+// as the other grids); a page past the end is clamped to the last page, as gridPaging does.
+function grantContactsViewFor(store: ContactStore, grant: GrantRow, url: URL): GrantContactsView {
+  const hasRecipient = grant.recipient.trim() !== '';
+  const filters: GrantFilters = { recipient: [grant.recipient], status: [] };
+  const size = parsePageSize(url.searchParams.get('size'), defaultPageSize('other'));
+  const requestedOffset = (parsePage(url.searchParams.get('page')) - 1) * size;
+  let found = hasRecipient
+    ? store.listGrantsPage(filters, { limit: size, offset: requestedOffset }, grant.id)
+    : { rows: [] as GrantRow[], total: 0 };
+  const paging = gridPaging(url.searchParams, url.pathname, found.total, size);
+  if (hasRecipient && paging.win.start !== requestedOffset) {
+    found = store.listGrantsPage(filters, { limit: size, offset: paging.win.start }, grant.id);
+  }
+  return {
+    primary: store.listPrimaryAssignments(grant.id),
+    upcomingExpired: store.listUpcomingExpiredAssignments(grant.id),
+    associations: found.rows,
+    associationsTotal: found.total,
+    associationsPaging: paging,
   };
 }
 
@@ -2728,42 +2752,34 @@ export function createServer(
         // AB#ST-021, criterion 1: a fresh open of Grant Detail applies the default saved filter too (same grid).
         const defaulted = defaultSavedFilterLocation(store, req, url);
         if (defaulted !== undefined) return send(303, '', { Location: defaulted });
-        // AB#ST-012, FR-GRID-02: the grid behind Grant Detail takes the same Grants filters as the By Grant view.
-        const { filters, keyword } = grantFiltersFrom(url.searchParams);
-        const grantRows = store.listGrants(filters).filter((g) => matchesGrantKeyword(g, keyword));
-        // AB#ST-013, FR-GRID-03: the grid behind Grant Detail pages the same way as the By Grant view.
-        const paging = gridPaging(url.searchParams, url.pathname, grantRows.length, defaultPageSize('other'));
+        // AB#PAM-10, round 2 (story: Grant Detail is its own page): the page draws the grant only. The grants list, its filters,
+        // grid and paging are not read or drawn here, so no whole-table list is loaded for this page.
+        // AB#PAM-10, round 3 (correctness): the PAM notes are paged in SQL on Grant Information (?page= and ?size=), with the total
+        // count, so older notes are reachable through the pager and nothing is cut off silently.
+        const onInfoTab = parseGrantDetailTab(url.searchParams.get('tab')) === 'info';
+        const notesTotal = onInfoTab ? store.countGrantNotes(selected.id) : 0;
+        const notesPaging = gridPaging(url.searchParams, url.pathname, notesTotal, defaultPageSize('other'));
         const page = renderToStaticMarkup(
           createElement(ContactsByGrant, {
-            grants: grantRows,
-            paging,
-            filters,
-            keyword,
-            options: grantFilterOptions(store),
             selected,
             assignments: store.listAssignments(selected.id),
             // AB#ST-007, criterion 2: Last Updated of the grant record (Grant Detail).
             selectedUpdatedAt: store.getGrantUpdatedAt(selected.id),
-            ...gridColumnProps(store, req, url),
-            // AB#ST-020, criterion 1 (FR-FLT-02): the same "Filters" row as the By Grant view.
-            savedFilters: savedFiltersFor(store, req),
-            // AB#ST-023, FR-FLT-05: Filters, chips and Save filter on this page keep the grant open (/grants/:id).
+            // AB#ST-023, FR-FLT-05: Grant Detail (/grants/:id) is the page the grant is shown on.
             detail: true,
             // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tab (?tab=); Grant Information when none is given.
             tab: parseGrantDetailTab(url.searchParams.get('tab')),
-            // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
-            assignmentsByGrant: store.listAssignmentsByGrant(),
-            filterNotice: url.searchParams.get('saved') === '1' ? 'saved' : url.searchParams.get('saveError') === '1' ? 'saveError' : url.searchParams.get('saveError') === 'duplicate' ? 'duplicate' : undefined,
-            // AB#ST-019, FR-FLT-01: the "Save Filters As…" dialog opens from Grant Detail too (?saveFilter=1, or after a refused save).
-            saveOpen: url.searchParams.get('saveFilter') === '1' || url.searchParams.has('saveError'),
             renderers: GRANT_VIEW_RENDERERS,
-            // AB#ST-010, AC1: the Alerts column of each grant.
-            alertsByGrant: grantAlertsByGrant(store),
             // AB#ST-015, criterion 1 (FR-GDP-04, ROLE ALL_USERS): payment request alert cards at the top of Grant Detail, shown to every
             // user who can open Grant Detail. The Request ID link goes to the Payment Request Detail, which keeps its FEATURE_MPA check.
-            paymentRequestAlerts: paymentRequestAlertCardsFor(store, selected.fain),
+            paymentRequestAlerts: paymentRequestAlertCardsFor(store, selected.id),
             // AB#ST-016, criteria 1-3 (FR-GDP-05): the right rail (alerts, recipient and UEI details, recent activity).
             rail: grantRailData(store, selected),
+            // AB#PAM-10, criterion 1 (FR-GDP-02): the PAM notes of the grant (Grant Information only), newest first; one page is read
+            // in SQL (LIMIT and OFFSET), with the total and the pager of the notes.
+            notes: onInfoTab ? store.listGrantNotes(selected.id, notesPaging.pageSize, notesPaging.win.start) : undefined,
+            notesTotal,
+            notesPaging: onInfoTab ? notesPaging : undefined,
             // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the grant; the "All" toggle (?ffr=all) adds the past ones.
             ffrShowAll: url.searchParams.get('ffr') === 'all',
             ffrReports: store.listFfrReports(selected.id, url.searchParams.get('ffr') === 'all'),
@@ -2778,6 +2794,11 @@ export function createServer(
             // AB#ST-020, criteria 1-2 (FR-GDP-09): the NCCs of the grant, open ones first; the toggle (?ncc=all) adds the completed ones.
             nccShowAll: url.searchParams.get('ncc') === 'all',
             ncc: nccRowsFor(store.listNonCompetingContinuations(selected.id), url.searchParams.get('ncc') === 'all', new Date()),
+            // AB#PAM-10, criterion 4 (FR-GDP-10): the Contacts tab (primary cards, upcoming and expired assignments, grant associations);
+            // read only on that tab.
+            grantContacts: parseGrantDetailTab(url.searchParams.get('tab')) === 'contacts'
+              ? grantContactsViewFor(store, selected, url)
+              : undefined,
             // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab's event log (all events of the grant, newest first) with its
             // Start Date, End Date and Event Type filters; read only on the History tab.
             history: parseGrantDetailTab(url.searchParams.get('tab')) === 'history'

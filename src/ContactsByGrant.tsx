@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, RECIPIENT_CONTACT_ROLES, filterValues, parseRoles, sortAssignments } from './contactStore';
-import type { Assignment, FfrReportView, GrantFilters, GrantRole, GrantRow } from './contactStore';
+import type { Assignment, FfrReportView, GrantContactRow, GrantFilters, GrantNoteRecord, GrantRole, GrantRow } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
 import { ContactLink, grantDetailHref } from './RecordLinks';
@@ -57,6 +57,17 @@ export function parseGrantDetailTab(value: string | null): GrantDetailTab {
   // AB#FIX-05, criterion 1: ?tab=contacts opens the Contacts tab.
   if (value === 'contacts') return 'contacts';
   return 'info';
+}
+
+// AB#PAM-10, criterion 4 (FR-GDP-10): the data of the Contacts tab of Grant Detail: the primary assignment cards, the upcoming and
+// expired assignments (Status and Source), and the grant associations (the other grants of the grant's recipient).
+export interface GrantContactsView {
+  primary: Assignment[];
+  upcomingExpired: GrantContactRow[];
+  // AB#PAM-10, round 2 (performance): the page of associations shown, with the total of all of them and the pager of the grid.
+  associations: GrantRow[];
+  associationsTotal: number;
+  associationsPaging?: GridPaging;
 }
 
 export interface ContactsByGrantProps {
@@ -122,6 +133,13 @@ export interface ContactsByGrantProps {
   financialSaved?: boolean;
   // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab's event log, filters and field error (History tab only).
   history?: GrantHistoryView;
+  // AB#PAM-10, criterion 4 (FR-GDP-10): the Contacts tab data (Contacts tab only).
+  grantContacts?: GrantContactsView;
+  // AB#PAM-10, criterion 1 (FR-GDP-02): the PAM notes of the selected grant (Grant Information tab only), newest first: the page shown.
+  notes?: GrantNoteRecord[];
+  // AB#PAM-10, round 3 (correctness): the total of the grant's notes and the pager of the notes (Grant Information tab only).
+  notesTotal?: number;
+  notesPaging?: GridPaging;
   // The render functions of the parts drawn by other modules.
   renderers?: GrantViewRenderers;
 }
@@ -715,6 +733,10 @@ export function CloseIconLink({ href }: { href: string }) {
   );
 }
 
+// AB#PAM-10, round 2: the Grant Detail page header (title left, action links top right).
+const DETAIL_HEADER_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.5rem' } as const;
+const DETAIL_ACTIONS_STYLE = { marginLeft: 'auto', textAlign: 'right' } as const;
+
 // The action links of the selected grant (Add Recipient Contact, Edit Grantor Assignment, Send Email), each only when its
 // feature is on or it applies to the grant.
 function GrantActionLinks({ grant }: { grant: GrantRow }) {
@@ -802,6 +824,45 @@ export function FfrReportsSection({
         </table>
       )}
     </section>
+  );
+}
+
+// AB#PAM-10, criterion 1 (FR-GDP-02): the PAM Notes of the grant, a collapsible card (open by default) with a table of the
+// notes, newest first. Dates show as yyyy-mm-dd text; an empty value shows an en dash.
+// AB#PAM-10, round 3 (correctness): `notes` is the page shown; the pager (with the total of all notes) reaches the others.
+export function PamNotesSection({ notes, total, paging }: { notes: GrantNoteRecord[]; total?: number; paging?: GridPaging }) {
+  return (
+    <details id="pam-notes" open style={{ marginBottom: '1rem' }}>
+      <summary><strong>PAM Notes</strong></summary>
+      {notes.length === 0 ? (
+        <NoItemsMessage />
+      ) : (
+        <table>
+          <caption>PAM notes of the grant</caption>
+          <thead>
+            <tr>
+              <th scope="col">Tag</th>
+              <th scope="col">Note</th>
+              <th scope="col">Created By</th>
+              <th scope="col">Created On</th>
+            </tr>
+          </thead>
+          <tbody>
+            {notes.map((n) => (
+              <tr key={n.id}>
+                <td>{orEmptyDash(n.tag)}</td>
+                <td>{orEmptyDash(n.text)}</td>
+                <td>{orEmptyDash(n.createdBy)}</td>
+                <td>{formatStoredDate(n.createdAt) || EMPTY_VALUE}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {paging !== undefined && total !== undefined && total > 0 && (
+        <Pager idPrefix="pam-notes" label="PAM notes pages" total={total} {...paging} />
+      )}
+    </details>
   );
 }
 
@@ -918,17 +979,112 @@ export function NccSection({
   );
 }
 
-// AB#FIX-05, criterion 1 (FR-GDP-02): the Contacts tab of Grant Detail. Lists the grant's grantor and recipient contacts with their
-// roles. Recipient contacts hold the recipient-side roles (RECIPIENT_CONTACT_ROLES); every other role is grantor staff.
-export function GrantContactsSection({ assignments }: { assignments: Assignment[] }) {
+// AB#PAM-10, criterion 4 (FR-GDP-10): a card of the Contacts tab (primary assignment cards and the grant associations' frame).
+const CONTACT_CARD_STYLE = { border: '1px solid #c4c4c4', borderRadius: 4, padding: '0.5rem 0.75rem', minWidth: 200 } as const;
+
+// AB#FIX-05, criterion 1 (FR-GDP-02): the Contacts tab of Grant Detail. AB#PAM-10, criterion 4 (FR-GDP-10): it shows the primary
+// assignment cards, the upcoming and expired assignments grid (Status and Source), the grant associations, and then every grantor and
+// recipient contact of the grant. Recipient contacts hold the recipient-side roles (RECIPIENT_CONTACT_ROLES); every other role is grantor staff.
+export function GrantContactsSection({ assignments, view }: { assignments: Assignment[]; view?: GrantContactsView }) {
   const rows = sortAssignments(assignments);
+  const primary = view?.primary ?? [];
+  const upcomingExpired = view?.upcomingExpired ?? [];
+  const associations = view?.associations ?? [];
   return (
-    <section aria-labelledby="grant-contacts-title" id="grant-contacts">
-      <h2 id="grant-contacts-title">Contacts</h2>
-      {rows.length === 0 ? (
-        <NoItemsMessage />
-      ) : (
-        <table>
+    <>
+      <section aria-labelledby="grant-primary-contacts-title" id="grant-primary-contacts">
+        <h2 id="grant-primary-contacts-title">Primary Assignments</h2>
+        {primary.length === 0 ? (
+          <NoItemsMessage />
+        ) : (
+          <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            {primary.map((a, i) => (
+              <li key={`${i}-${a.role}-${a.name}-${a.email}`} className="contact-card" style={CONTACT_CARD_STYLE}>
+                <strong>{orEmptyDash(a.role)}</strong>
+                <div>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</div>
+                <div>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</div>
+                <div>{orEmptyDash(a.phone)}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {/* AB#PAM-10, criterion 4 (FR-GDP-10): the upcoming and expired assignments, with Status and Source. */}
+      <section aria-labelledby="grant-upcoming-title" id="grant-upcoming">
+        <h2 id="grant-upcoming-title">Upcoming and Expired Assignments</h2>
+        {upcomingExpired.length === 0 ? (
+          <NoItemsMessage />
+        ) : (
+          <table>
+            <caption>Upcoming and expired assignments of the grant</caption>
+            <thead>
+              <tr>
+                <th scope="col">Status</th>
+                <th scope="col">Role</th>
+                <th scope="col">Name</th>
+                <th scope="col">Phone</th>
+                <th scope="col">Email</th>
+                <th scope="col">Start Date</th>
+                <th scope="col">End Date</th>
+                <th scope="col">Source</th>
+              </tr>
+            </thead>
+            <tbody>
+              {upcomingExpired.map((a, i) => (
+                <tr key={`${i}-${a.role}-${a.name}-${a.email}`}>
+                  <td>{a.status}</td>
+                  <td>{orEmptyDash(a.role)}</td>
+                  <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+                  <td>{orEmptyDash(a.phone)}</td>
+                  <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
+                  <td>{formatStoredDate(a.startDate) || EMPTY_VALUE}</td>
+                  <td>{formatStoredDate(a.endDate) || EMPTY_VALUE}</td>
+                  <td>{orEmptyDash(a.source)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+      {/* AB#PAM-10, criterion 4 (FR-GDP-10): the grant associations, the other grants of the grant's recipient. */}
+      <section aria-labelledby="grant-associations-title" id="grant-associations">
+        <h2 id="grant-associations-title">Grant Associations</h2>
+        {associations.length === 0 ? (
+          <NoItemsMessage />
+        ) : (
+          <table>
+            <caption>Other grants of the same recipient</caption>
+            <thead>
+              <tr>
+                <th scope="col">FAIN</th>
+                <th scope="col">Program Office</th>
+                <th scope="col">Status</th>
+                <th scope="col">Project Period End</th>
+              </tr>
+            </thead>
+            <tbody>
+              {associations.map((g) => (
+                <tr key={g.id}>
+                  <th scope="row"><a href={grantDetailHref(g.id)}>{g.fain}</a></th>
+                  <td>{orEmptyDash(g.programOffice)}</td>
+                  <td>{orEmptyDash(g.status)}</td>
+                  <td>{formatStoredDate(g.projectPeriodEnd ?? '') || EMPTY_VALUE}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {/* AB#PAM-10, round 2 (FR-GDP-10): the associations grid pages in SQL; the pager shows the total of all associations. */}
+        {view !== undefined && view.associationsPaging !== undefined && (
+          <Pager idPrefix="grant-assoc" label="Grant associations pages" total={view.associationsTotal} {...view.associationsPaging} />
+        )}
+      </section>
+      <section aria-labelledby="grant-contacts-title" id="grant-contacts">
+        <h2 id="grant-contacts-title">All Contacts</h2>
+        {rows.length === 0 ? (
+          <NoItemsMessage />
+        ) : (
+          <table>
           <caption>Grantor and recipient contacts of the grant</caption>
           <thead>
             <tr>
@@ -956,13 +1112,15 @@ export function GrantContactsSection({ assignments }: { assignments: Assignment[
           </tbody>
         </table>
       )}
-    </section>
+      </section>
+    </>
   );
 }
 
 // AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card data of the selected grant (empty values show an en dash).
 function grantSummaryOf(g: GrantRow): GrantSummaryData {
   return {
+    fain: g.fain,
     fundingOpportunityNumber: g.fundingOpportunityNumber ?? '',
     projectPeriodStart: g.projectPeriodStart ?? '',
     projectPeriodEnd: g.projectPeriodEnd ?? '',
@@ -1008,6 +1166,10 @@ export function ContactsByGrant({
   financialFilter = 'active',
   financialSaved = false,
   history,
+  grantContacts,
+  notes = [],
+  notesTotal,
+  notesPaging,
   renderers = {},
 }: ContactsByGrantProps) {
   const pagingBase = pageParams(paging);
@@ -1030,7 +1192,18 @@ export function ContactsByGrant({
   return (
     <main>
       {paymentAlertsNode}
-      <h1>{detail && selected ? selected.fain : 'Grants'}</h1>
+      {/* AB#PAM-10, criterion 1 (FR-GDP-02): Grant Detail title "FAIN: {FAIN} | Grant Program: {program}". */}
+      {/* AB#PAM-10, round 2: on Grant Detail the page header holds the title (left) and Send Email / Edit Grantor Assignment (top right). */}
+      {detail && selected ? (
+        <div style={DETAIL_HEADER_STYLE}>
+          <h1 style={{ margin: 0 }}>{`FAIN: ${selected.fain} | Grant Program: ${orEmptyDash(selected.grantProgram)}`}</h1>
+          <div style={DETAIL_ACTIONS_STYLE}>
+            <GrantActionLinks grant={selected} />
+          </div>
+        </div>
+      ) : (
+        <h1>Grants</h1>
+      )}
       {/* AB#ST-021, criterion 1 (FR-UI-08): on the Contacts By Grant page the BY GRANT, BY RECIPIENT and BY CONTACT tabs replace
           the sidebar links. Grant Detail (detail) has no tabs. */}
       {!detail && (
@@ -1102,7 +1275,9 @@ export function ContactsByGrant({
             {body}
           </section>
         );
-        if (detail || !selected) return allGrantsCard(listBlock);
+        // AB#PAM-10, round 2 (story: Grant Detail is its own record page): Grant Detail draws no grants list, filters or grid.
+        if (detail) return null;
+        if (!selected) return allGrantsCard(listBlock);
         return allGrantsCard(
           <div className="side-split">
             <div className="side-split-main">{listBlock}</div>
@@ -1120,9 +1295,6 @@ export function ContactsByGrant({
           <h2 id="grant-detail-title">Grant Detail - {selected.fain}</h2>
           {/* AB#ST-007, criterion 2: the Last Updated date of the grant record. */}
           <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
-          <p>
-            <GrantActionLinks grant={selected} />
-          </p>
           {/* AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. */}
           <nav aria-label="Grant Detail tabs">
             <ul>
@@ -1137,6 +1309,8 @@ export function ContactsByGrant({
             <div style={RAIL_MAIN_STYLE}>
               {tab === 'info' && (
                 <>
+                  {/* AB#PAM-10, criterion 1 (FR-GDP-02): PAM Notes, a collapsible card of the grant's notes (grant_note). */}
+                  <PamNotesSection notes={notes} total={notesTotal} paging={notesPaging} />
                   {/* AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary, its Active / All toggle, export and saved filter. */}
                   {renderers.financialSummary
                     ? renderers.financialSummary({
@@ -1172,7 +1346,7 @@ export function ContactsByGrant({
                 </>
               )}
               {/* AB#FIX-05, criterion 1 (FR-GDP-02): the Contacts tab (grantor and recipient contacts with their roles). */}
-              {tab === 'contacts' && <GrantContactsSection assignments={assignments} />}
+              {tab === 'contacts' && <GrantContactsSection assignments={assignments} view={grantContacts} />}
               {/* AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab (event log with filters). */}
               {tab === 'history' && history !== undefined && renderers.history ? renderers.history(history) : null}
             </div>
