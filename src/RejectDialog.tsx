@@ -1,7 +1,7 @@
 // AB#ST-018, criteria 2-3 (FR-MPA-09, VAL-04, POP-02, BR-MPA-23): the Reject pop-ups. Server-rendered. The reason pop-up
 // asks for the Reason for Rejection (VAL-04) and posts it with Next. The Confirm Rejection pop-up carries the checked
 // reason and a server-issued token; Cancel returns to the request without a decision, Confirm records the rejection.
-import { APPROVE_CANNOT_BE_UNDONE_TEXT } from './ApproveDialog';
+import { APPROVE_CANNOT_BE_UNDONE_TEXT, DecisionNoteField } from './ApproveDialog';
 
 export function rejectConfirmText(requesterEmail: string): string {
   return `Please confirm the rejection for this payment request. PMS will be notified of the decision at email address ${requesterEmail}.`;
@@ -77,6 +77,7 @@ export function RejectConfirmDialog({ requestRef, requesterEmail, reason, confir
           <input type="hidden" name="step" value="confirm" />
           <input type="hidden" name="rejectionReason" value={reason} />
           <input type="hidden" name="confirmToken" value={confirmToken} />
+          <DecisionNoteField />
           <p>
             <a href={base} role="button" autoFocus>
               Cancel

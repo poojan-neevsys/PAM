@@ -2,12 +2,19 @@ import type { ReactNode } from 'react';
 import { EMPTY_VALUE } from './emptyValue';
 import { FINANCIAL_FILTERS, financialSummaryRows } from './financialSummary';
 import type { FinancialFilter, PmsFinancialLine } from './financialSummary';
+import type { GrantStoredFinancials } from './contactStore';
 
 const FILTER_LABELS: Record<FinancialFilter, string> = { active: 'Active', all: 'All' };
+
+// AB#PAM-11, criterion 4 (FR-GDP-06): a stored grant amount as US dollars; an en dash when not recorded.
+const amountText = (value: number | null): string =>
+  value === null ? EMPTY_VALUE : value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 export interface FinancialSummaryProps {
   lines: PmsFinancialLine[];
   filter: FinancialFilter;
+  // AB#PAM-11, criterion 4 (FR-GDP-06): the grant's stored totals, shown as recorded (nothing is calculated here).
+  stored?: GrantStoredFinancials;
   // The link of each toggle value (the page keeps its own query).
   hrefFor: (filter: FinancialFilter) => string;
   // AB#ST-017, criterion 7 (FR-EXP-01): the .xlsx export of the rows shown (its link is shown when given).
@@ -22,11 +29,23 @@ export interface FinancialSummaryProps {
 
 // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary section of Grant Information. One row per PMS document number
 // line. The Active / All toggle is a pair of links (the query value is kept by the page); `hrefFor` builds each link.
-export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveAction, saved = false, renderAlerts }: FinancialSummaryProps) {
+export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveAction, saved = false, renderAlerts, stored }: FinancialSummaryProps) {
   const rows = financialSummaryRows(lines, filter);
   return (
     <section aria-labelledby="financial-summary-title" id="financial-summary">
       <h2 id="financial-summary-title">Financial Summary</h2>
+      {stored !== undefined && (
+        <dl id="financial-totals" aria-label="Grant totals">
+          <dt>Total Award Amount</dt>
+          <dd>{amountText(stored.totalAwardAmount)}</dd>
+          <dt>Total Obligated</dt>
+          <dd>{amountText(stored.totalObligated)}</dd>
+          <dt>Total Drawn Down</dt>
+          <dd>{amountText(stored.totalDrawnDown)}</dd>
+          <dt>Available Balance</dt>
+          <dd>{amountText(stored.availableBalance)}</dd>
+        </dl>
+      )}
       <nav aria-label="Financial Summary filter">
         {FINANCIAL_FILTERS.map((f) => (
           <a key={f} href={hrefFor(f)} aria-current={f === filter ? 'true' : undefined}>

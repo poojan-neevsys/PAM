@@ -1,3 +1,4 @@
+import { DecisionNoteField } from './ApproveDialog';
 import {
   RETURN_OF_FUNDS_ACTION_REQUIRED_TEXT,
   RETURN_OF_FUNDS_OPTIONS,
@@ -145,6 +146,7 @@ export function ReturnOfFundsDialog({
                 </p>
               )}
             </fieldset>
+            <DecisionNoteField />
             <p>
               <a href={base}>Cancel</a> <button type="submit">Confirm</button>
             </p>

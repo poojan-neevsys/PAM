@@ -197,9 +197,22 @@ export function recordSignInEvent(
       userEmail.slice(0, 254),
       now.toISOString()
     );
+    // AB#PAM-11, criterion 1: a successful sign-in sets the user's last login time and adds one to the login count.
+    if (event === 'sign_in' && result === 'success') recordUserLogin(db, userEmail, now);
   } finally {
     db.close();
   }
+}
+
+// AB#PAM-11, criterion 1: updates PAM_APP_USER.last_login_at and login_count for the signed-in user (parameterized). Does
+// nothing when the user table or its login columns do not exist yet (they are added by ensureUserAdminSchema).
+function recordUserLogin(db: DatabaseSync, userEmail: string, now: Date): void {
+  const columns = (db.prepare("SELECT name FROM pragma_table_info('PAM_APP_USER')").all() as unknown as { name: string }[]).map((c) => c.name);
+  if (!columns.includes('last_login_at') || !columns.includes('login_count')) return;
+  db.prepare('UPDATE PAM_APP_USER SET last_login_at = ?, login_count = login_count + 1 WHERE user_email = ?').run(
+    now.toISOString(),
+    userEmail.trim().toLowerCase()
+  );
 }
 
 // AB#ST-003, criteria 3-4 (NFR-SEC-03, FR-GEN-01): sessions live only in the sessions table. Every read and write goes through
