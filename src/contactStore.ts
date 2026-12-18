@@ -580,6 +580,10 @@ export interface GrantFilters {
   // AB#ST-012, FR-GRID-02: Recipients filters (the grant's recipient State/Territory and Business Type).
   recipientState?: FilterValue;
   businessType?: FilterValue;
+  // AB#PAM-10, criterion 2-3 (Recipient Detail): the grants of one recipient name (exact match) and, when given, of one UEI
+  // (exact match; '' matches the grants that carry no UEI). Undefined leaves the filter out.
+  exactRecipient?: string;
+  exactUei?: string;
 }
 
 export interface RecipientFilters {
@@ -600,6 +604,16 @@ export interface RecipientRow {
   grants: GrantRow[];
 }
 
+// AB#PAM-10, criterion 4 (FR-REC-04): one contact of a recipient on the Recipient Detail Contacts tab.
+export interface RecipientContactSummary {
+  name: string;
+  email: string;
+  // The contact's roles on the recipient's grants (role codes, in role order).
+  roles: string[];
+  // The number of the recipient's grants that are not CLOSED and that carry the contact.
+  activeGrants: number;
+}
+
 // AB#ST-024, FR-REC-02: one grant as the Recipients grid reads it (closed grants included, for the counts).
 export interface RecipientGridGrant {
   id: number;
@@ -615,6 +629,20 @@ export interface RecipientGridGrant {
   grantProgram: string;
   programOffice: string;
   // Active alert types of the grant.
+  alerts: string[];
+}
+
+// AB#PAM-10, round 4 (FR-REC-02, NFR-PRF): one row of the Recipients grid as the database groups it: a recipient name with its
+// UEI (a grant with no name is a row of its own, with an empty name). Display text and days to expiration are made by the caller.
+export interface RecipientGridGroup {
+  name: string;
+  uei: string;
+  recipientState: string;
+  businessType: string;
+  expiration: string;
+  activeGrants: number;
+  closedGrants: number;
+  // The distinct active alerts of the group's grants (unsorted).
   alerts: string[];
 }
 
@@ -834,7 +862,8 @@ function parseSavedFilterValues(raw: string): GrantFilters {
     return {};
   }
   if (data === null || typeof data !== 'object' || Array.isArray(data)) return {};
-  const out: GrantFilters = {};
+  // The saved values are lists of strings per field (multi-select filters), so the result is built as a plain map first.
+  const out: Record<string, string[]> = {};
   for (const k of SAVED_FILTER_FIELDS) {
     const v = (data as Record<string, unknown>)[k];
     if (!Array.isArray(v)) continue;
@@ -845,7 +874,7 @@ function parseSavedFilterValues(raw: string): GrantFilters {
       .slice(0, 100);
     if (values.length > 0) out[k] = values;
   }
-  return out;
+  return out as unknown as GrantFilters;
 }
 
 // AB#ST-010, criterion 1 (NFR-AUD-02): an attachment of a sent email, stored with the email record.
@@ -1769,19 +1798,66 @@ export class ContactStore {
   }
 
   // AB#ST-016, criterion 2 (FR-GDP-05): the recipient state, EIN and UEI details of a grant, as recorded (empty when not recorded).
-  grantRecipientDetails(grantId: number): { recipientState: string; ein: string; uei: string; ueiRegistrationStatus: string; ueiExpirationDate: string } {
+  grantRecipientDetails(grantId: number): { recipientState: string; businessType: string; ein: string; uei: string; ueiRegistrationStatus: string; ueiExpirationDate: string } {
     const row = this.db
       .prepare(
-        `SELECT recipient_state AS recipientState, recipient_ein AS ein, uei, uei_registration_status AS ueiRegistrationStatus,
+        `SELECT recipient_state AS recipientState, business_type AS businessType, recipient_ein AS ein, uei, uei_registration_status AS ueiRegistrationStatus,
                 uei_expiration_date AS ueiExpirationDate FROM grant_record WHERE id = ?`
       )
-      .get(grantId) as unknown as { recipientState: string; ein: string; uei: string; ueiRegistrationStatus: string; ueiExpirationDate: string } | undefined;
+      .get(grantId) as unknown as { recipientState: string; businessType: string; ein: string; uei: string; ueiRegistrationStatus: string; ueiExpirationDate: string } | undefined;
     return {
       recipientState: String(row?.recipientState ?? ''),
+      businessType: String(row?.businessType ?? ''),
       ein: String(row?.ein ?? ''),
       uei: String(row?.uei ?? ''),
       ueiRegistrationStatus: String(row?.ueiRegistrationStatus ?? ''),
       ueiExpirationDate: String(row?.ueiExpirationDate ?? ''),
+    };
+  }
+
+  // AB#PAM-10, criterion 4 (FR-REC-04): the contacts of one recipient, read in SQL from the assignments of its grants (the grants
+  // with that recipient name; with a UEI given, only those with that UEI). Recipient contacts hold a recipient-side role (AO, PI/PD);
+  // grantor contacts hold any other role. Each contact lists its roles and the number of its grants that are not CLOSED.
+  listRecipientContacts(recipient: string, uei?: string): { recipientContacts: RecipientContactSummary[]; grantorContacts: RecipientContactSummary[] } {
+    const clauses = ['TRIM(g.recipient) = ?'];
+    const params: string[] = [recipient.trim()];
+    if (uei !== undefined) {
+      clauses.push('TRIM(g.uei) = ?');
+      params.push(uei.trim());
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT a.name AS name, a.email AS email, a.role AS role, g.id AS grantId, g.status AS status
+           FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
+          WHERE ${clauses.join(' AND ')}
+          ORDER BY a.name, a.id`
+      )
+      .all(...params) as unknown as { name: string; email: string; role: string; grantId: number; status: string }[];
+    const groups = new Map<string, { name: string; email: string; recipientSide: boolean; roles: Set<string>; grants: Set<number> }>();
+    for (const r of expandRoles(rows)) {
+      const role = grantRoleCode(r.role);
+      if (role === '') continue;
+      const recipientSide = RECIPIENT_ROLES.includes(role);
+      const key = `${recipientSide ? 'R' : 'G'}\u0000${r.name}\u0000${r.email}`;
+      let group = groups.get(key);
+      if (group === undefined) {
+        group = { name: r.name, email: r.email, recipientSide, roles: new Set<string>(), grants: new Set<number>() };
+        groups.set(key, group);
+      }
+      group.roles.add(role);
+      if (grantStatusValue(r.status) !== 'Closed') group.grants.add(Number(r.grantId));
+    }
+    const summaries = [...groups.values()].map((g) => ({
+      name: g.name,
+      email: g.email,
+      roles: [...g.roles].sort((a, b) => roleSortOrder(a) - roleSortOrder(b) || a.localeCompare(b)),
+      activeGrants: g.grants.size,
+      recipientSide: g.recipientSide,
+    }));
+    const byName = (a: RecipientContactSummary, b: RecipientContactSummary) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email);
+    return {
+      recipientContacts: summaries.filter((s) => s.recipientSide).sort(byName).map(({ recipientSide: _side, ...s }) => s),
+      grantorContacts: summaries.filter((s) => !s.recipientSide).sort(byName).map(({ recipientSide: _side, ...s }) => s),
     };
   }
 
@@ -2104,12 +2180,19 @@ export class ContactStore {
   // Active: the refresh deletes an alert it no longer calculates (see nightlyAlertRefresh.ts, the cleared alerts), so every stored row
   // is active. since is the day raised (yyyy-mm-dd, empty when unknown). grantIds limits the result when given. Empty until the
   // refresh has created the tables. Parameterized; the ids are bound values.
-  private activeAlertRows(grantIds?: number[]): { grantId: number; alert: string; documentNumber: string; since: string }[] {
+  // grantScope (AB#PAM-10, criterion 3) is a grant id subquery with its bound values, used instead of a list of ids.
+  private activeAlertRows(
+    grantIds?: number[],
+    grantScope?: { sql: string; params: unknown[] }
+  ): { grantId: number; alert: string; documentNumber: string; since: string }[] {
     if (!this.alertTablesExist()) return [];
     const ids = grantIds === undefined ? undefined : [...new Set(grantIds)].filter((id) => Number.isInteger(id));
     if (ids !== undefined && ids.length === 0) return [];
-    const params: number[] = ids ?? [];
-    const scope = (column: string) => (ids === undefined ? '' : ` AND ${column} IN (${ids.map(() => '?').join(', ')})`);
+    const params: unknown[] = ids ?? grantScope?.params ?? [];
+    const scope = (column: string) => {
+      if (ids !== undefined) return ` AND ${column} IN (${ids.map(() => '?').join(', ')})`;
+      return grantScope === undefined ? '' : ` AND ${column} IN (${grantScope.sql})`;
+    };
     // AB#P-06, criterion 8: a document alert of the refresh with a composite subject key ("<FAIN> <document number>", the drawdown
     // rules) is read by the document query below, not as a grant-level row, so each one is listed once with its document number.
     const byFain = this.db
@@ -2162,6 +2245,37 @@ export class ContactStore {
   // Grant Detail right rail), so the page does not load every grant's alerts.
   listActiveAlertNamesOfGrant(grantId: number): string[] {
     return [...new Set(this.activeAlertRows([grantId]).map((a) => a.alert))];
+  }
+
+  // AB#PAM-10, criteria 3 and 5 (FR-REC-03): the grants of one recipient, by its exact name and, when given, its exact UEI, as a
+  // grant id subquery with its bound values. Recipients with the same name and different UEIs are kept apart.
+  private recipientGrantScope(name: string, uei?: string): { sql: string; params: unknown[] } {
+    const where = this.grantWhere({ status: [], exactRecipient: name, exactUei: uei });
+    return { sql: `SELECT g.id AS id FROM grant_record g WHERE ${where.where}`, params: where.params };
+  }
+
+  // AB#PAM-10, criterion 3 (FR-REC-03): how many grants a recipient has (every status), and the first of them by FAIN then id (the grant
+  // the summary card reads). Counted and selected in SQL; no grant list is read. A blank name has no grants.
+  recipientGrantSummary(name: string, uei?: string): { count: number; firstGrantId: number | undefined } {
+    if (name.trim() === '') return { count: 0, firstGrantId: undefined };
+    return this.readTransaction(() => {
+      const scope = this.recipientGrantScope(name, uei);
+      const count = this.db
+        .prepare(`SELECT COUNT(*) AS n FROM (${scope.sql})`)
+        .get(...scope.params) as unknown as { n: number } | undefined;
+      const first = this.db
+        .prepare(`SELECT g.id AS id FROM grant_record g WHERE g.id IN (${scope.sql}) ORDER BY g.fain, g.id LIMIT 1`)
+        .get(...scope.params) as unknown as { id: number } | undefined;
+      return { count: Number(count?.n ?? 0), firstGrantId: first === undefined ? undefined : Number(first.id) };
+    });
+  }
+
+  // AB#PAM-10, criterion 3 (FR-REC-03): the distinct alert names of every grant of one recipient (the Alert filter choices), read in SQL.
+  listRecipientAlertNames(name: string, uei?: string): string[] {
+    if (name.trim() === '') return [];
+    return this.readTransaction(() =>
+      [...new Set(this.activeAlertRows(undefined, this.recipientGrantScope(name, uei)).map((a) => a.alert))].sort((x, y) => x.localeCompare(y))
+    );
   }
 
   // AB#FIX-02, criterion 1: the nightly refresh creates GMPA_ALERT and GMPA_ALERT_TYPE; reads return nothing until both exist.
@@ -3405,19 +3519,22 @@ export class ContactStore {
   // events and its UEI events (UEI data pulled into PAM, UEI expiration changes, UEI expired), recorded on the recipient and
   // on its grants. Grant Sent Email events are left out, since each one has a recipient event already. Excluded event types
   // are left out as in the recipient and grant histories. Parameterized; the recipient name and grant keys are bound values.
-  listRecipientActivity(recipient: string): GrantActivityEntry[] {
+  // AB#PAM-10, criterion 5 (FR-REC-05): with a UEI, only the grants of that recipient name and UEI are read, and no recipient-record
+  // event is kept (those are kept per name only).
+  listRecipientActivity(recipient: string, uei?: string): GrantActivityEntry[] {
     const isUei = (eventType: string) => /\bUEI\b/i.test(eventType.trim());
+    const scope = this.recipientGrantScope(recipient, uei);
     const grantIds = (this.db
-      .prepare('SELECT id FROM grant_record WHERE recipient = ? ORDER BY id')
-      .all(recipient) as unknown as { id: number }[]).map((g) => Number(g.id));
+      .prepare(scope.sql)
+      .all(...scope.params) as unknown as { id: number }[]).map((g) => Number(g.id));
     const grantKeys = grantIds.flatMap((id) => [grantRecordId(id), String(id)]);
     const columns = `SELECT id, record_type AS recordType, record_id AS recordId, event_type_id AS eventTypeId, event_type AS eventType,
                 user_name AS user, field, old_value AS oldValue, new_value AS newValue, comment, created_at AS createdAt,
                 email_id AS emailId FROM event_log WHERE`;
     type Row = GrantActivityEntry & { id: number };
-    const recipientRows = this.db
+    const recipientRows: Row[] = uei !== undefined ? [] : (this.db
       .prepare(`${columns} record_type = 'recipient' AND record_id = ?`)
-      .all(recipient) as unknown as Row[];
+      .all(recipient) as unknown as Row[]);
     const grantRows = grantKeys.length === 0
       ? []
       : (this.db
@@ -3671,6 +3788,179 @@ export class ContactStore {
     }));
   }
 
+  // AB#PAM-10, round 4 (FR-REC-02, NFR-PRF): the Recipients grid query. Grants are grouped by recipient name and UEI (a grant with no
+  // name is grouped by its UEI alone). The filters, the search, the Active tab, the sort and the paging all run in the database, so a
+  // request reads only the rows of its page. A grant is closed when its readable status is Closed (BR-GEN-11). Values are bound parameters.
+  private recipientGridQuery(
+    filters: GrantFilters,
+    tab: 'active' | 'all',
+    keyword: string
+  ): { from: string; params: unknown[]; scope: { where: string; params: unknown[] } } {
+    // The Alert filter: the two spellings of a UEI window name the same alert (as in recipientGrid.ts, alertMatchKey).
+    const alert = filterValues(filters.alert).flatMap((v) => {
+      const t = v.toLowerCase();
+      const m = /^uei exp(?:iring in)? (\d+) days$/.exec(t);
+      return m ? [`uei exp ${m[1]} days`, `uei expiring in ${m[1]} days`] : [t];
+    });
+    // Every grant (no status restriction: closed grants count as closed); the rows that name neither a recipient nor a UEI are left out.
+    const base = this.grantWhere({ ...filters, status: [], alert });
+    const scope = { where: `(${base.where}) AND (TRIM(g.recipient) <> '' OR TRIM(g.uei) <> '')`, params: base.params };
+    const groups = `SELECT TRIM(g.recipient) AS name, TRIM(g.uei) AS uei,
+        MIN(CASE WHEN TRIM(g.recipient_state) <> '' THEN TRIM(g.recipient_state) END) AS recipientState,
+        MIN(CASE WHEN TRIM(g.business_type) <> '' THEN TRIM(g.business_type) END) AS businessType,
+        MIN(CASE WHEN TRIM(g.uei_expiration_date) <> '' THEN TRIM(g.uei_expiration_date) END) AS expiration,
+        SUM(CASE WHEN LOWER(TRIM(g.status)) IN ('c', 'closed') THEN 0 ELSE 1 END) AS activeGrants,
+        SUM(CASE WHEN LOWER(TRIM(g.status)) IN ('c', 'closed') THEN 1 ELSE 0 END) AS closedGrants
+       FROM grant_record g
+      WHERE ${scope.where}
+      GROUP BY TRIM(g.recipient), TRIM(g.uei)`;
+    const clauses: string[] = [];
+    const params: unknown[] = [...scope.params];
+    // AB#ST-024, criterion 4: the Active tab keeps the recipients with at least one grant that is not CLOSED.
+    if (tab === 'active') clauses.push('grp.activeGrants > 0');
+    // The search matches the recipient name and the UEI (case-insensitive).
+    const kw = keyword.trim().toLowerCase();
+    if (kw !== '') {
+      const like = `%${kw.replace(/[!%_]/g, (m) => `!${m}`)}%`;
+      clauses.push("(LOWER(grp.name) LIKE ? ESCAPE '!' OR LOWER(grp.uei) LIKE ? ESCAPE '!')");
+      params.push(like, like);
+    }
+    return { from: `(${groups}) grp WHERE ${clauses.length === 0 ? '1 = 1' : clauses.join(' AND ')}`, params, scope };
+  }
+
+  // AB#PAM-10, round 4 (NFR-PRF): the number of Recipients grid rows for the filters, tab and search (counted in SQL).
+  countRecipientGridGroups(filters: GrantFilters, tab: 'active' | 'all', keyword: string): number {
+    return this.readTransaction(() => {
+      const q = this.recipientGridQuery(filters, tab, keyword);
+      const row = this.db.prepare(`SELECT COUNT(*) AS n FROM ${q.from}`).get(...q.params) as unknown as { n: number } | undefined;
+      return Number(row?.n ?? 0);
+    });
+  }
+
+  // AB#PAM-10, round 4 (FR-REC-02, NFR-PRF): one page of the Recipients grid rows, sorted by display name then UEI, read in SQL
+  // (LIMIT and OFFSET). The active alerts are read for the page's rows only, with the grant id list bound in SQL.
+  listRecipientGridPage(filters: GrantFilters, tab: 'active' | 'all', keyword: string, page: GridPage): RecipientGridGroup[] {
+    if (!(page.limit > 0)) return [];
+    return this.readTransaction(() => {
+      const q = this.recipientGridQuery(filters, tab, keyword);
+      const rows = this.db
+        .prepare(
+          `SELECT grp.name AS name, grp.uei AS uei, grp.recipientState AS recipientState, grp.businessType AS businessType,
+                  grp.expiration AS expiration, grp.activeGrants AS activeGrants, grp.closedGrants AS closedGrants
+             FROM ${q.from}
+            ORDER BY (CASE WHEN grp.name <> '' THEN grp.name ELSE '[No Recipient Name] for UEI ' || grp.uei END) COLLATE NOCASE,
+                     grp.uei COLLATE NOCASE
+            LIMIT ? OFFSET ?`
+        )
+        .all(...q.params, Math.trunc(page.limit), Math.max(0, Math.trunc(page.offset))) as unknown as {
+        name: string; uei: string; recipientState: string; businessType: string; expiration: string; activeGrants: number; closedGrants: number;
+      }[];
+      const idsStmt = this.db.prepare(
+        `SELECT g.id AS id FROM grant_record g WHERE ${q.scope.where} AND TRIM(g.recipient) = ? AND TRIM(g.uei) = ?`
+      );
+      return rows.map((r): RecipientGridGroup => {
+        const name = String(r.name ?? '');
+        const uei = String(r.uei ?? '');
+        const ids = (idsStmt.all(...q.scope.params, name, uei) as unknown as { id: number }[]).map((x) => Number(x.id));
+        return {
+          name,
+          uei,
+          recipientState: String(r.recipientState ?? ''),
+          businessType: String(r.businessType ?? ''),
+          expiration: String(r.expiration ?? ''),
+          activeGrants: Number(r.activeGrants),
+          closedGrants: Number(r.closedGrants),
+          alerts: [...new Set(this.activeAlertRows(ids).map((a) => a.alert))],
+        };
+      });
+    });
+  }
+
+  // AB#PAM-10, round 4 (FR-REC-01, NFR-PRF): the counts behind the Recipients metric tiles and donuts, read in SQL. Recipients are the
+  // recipients with a grant that is not CLOSED (the default grant statuses, as listRecipients), grouped by recipient name and UEI, so
+  // same-name recipients with different UEIs stay separate (AB#PAM-10, criterion 5). The business type of each recipient is the first
+  // non-blank one in grant order (fain, id), else blank. The most urgent UEI alert of each recipient is read on the grant's FAIN.
+  recipientMetricAggregates(): {
+    recipients: number;
+    grants: number;
+    businessTypes: { label: string; count: number }[];
+    ueiUrgency: { urgency: number; count: number }[];
+  } {
+    return this.readTransaction(() => {
+      const scope = this.grantWhere({});
+      const where = scope.where;
+      const params = scope.params;
+      const totals = this.db
+        .prepare(
+          `SELECT COUNT(*) AS recipients, COALESCE(SUM(n), 0) AS grants
+             FROM (SELECT COUNT(*) AS n FROM grant_record g WHERE ${where} GROUP BY TRIM(g.recipient), TRIM(g.uei))`
+        )
+        .get(...params) as unknown as { recipients: number; grants: number };
+      // AB#PAM-10, criterion 6 / round 4: the first grant of each recipient (name and UEI) whose business type is not blank, in
+      // grant order (fain, id). A recipient with no business type recorded gets an empty label (the caller names it).
+      const types = this.db
+        .prepare(
+          `SELECT COALESCE(bt, '') AS label, COUNT(*) AS count
+             FROM (SELECT bt, rn FROM (
+                     SELECT TRIM(g.business_type) AS bt,
+                            ROW_NUMBER() OVER (PARTITION BY TRIM(g.recipient), TRIM(g.uei)
+                                               ORDER BY CASE WHEN TRIM(g.business_type) <> '' THEN 0 ELSE 1 END, g.fain, g.id) AS rn
+                       FROM grant_record g WHERE ${where}))
+            WHERE rn = 1
+            GROUP BY label`
+        )
+        .all(...params) as unknown as { label: string; count: number }[];
+      // UEI status: 1 = Expiring 120 Days, 2 = Expiring 60 Days, 3 = Expiring 30 Days, 4 = Expired (the most urgent per recipient).
+      const ueiUrgency = this.alertTablesExist()
+        ? (this.db
+            .prepare(
+              `SELECT urg AS urgency, COUNT(*) AS count FROM (
+                 SELECT MAX(CASE t.NAME WHEN 'UEI Exp 120 Days' THEN 1 WHEN 'UEI Exp 60 Days' THEN 2 WHEN 'UEI Exp 30 Days' THEN 3
+                                        WHEN 'UEI Expired' THEN 4 ELSE 0 END) AS urg
+                   FROM grant_record g
+                   JOIN GMPA_ALERT a ON a.GRANT_FAIN = g.fain
+                   JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+                  WHERE ${where} AND t.NAME IN ('UEI Exp 120 Days', 'UEI Exp 60 Days', 'UEI Exp 30 Days', 'UEI Expired')
+                  GROUP BY TRIM(g.recipient), TRIM(g.uei))
+                WHERE urg > 0
+                GROUP BY urg`
+            )
+            .all(...params) as unknown as { urgency: number; count: number }[])
+        : [];
+      return {
+        recipients: Number(totals.recipients),
+        grants: Number(totals.grants),
+        businessTypes: types.map((t) => ({ label: String(t.label ?? ''), count: Number(t.count) })),
+        ueiUrgency: ueiUrgency.map((u) => ({ urgency: Number(u.urgency), count: Number(u.count) })),
+      };
+    });
+  }
+
+  // AB#PAM-10, round 4 (FR-REC-02, NFR-PRF): the distinct values of each Recipients grid filter, read in SQL (every grant, closed
+  // grants included, as the grid's choices always were). Alert choices are the alert names of the grants' FAINs.
+  listRecipientGridChoices(): Record<'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'recipientState' | 'businessType' | 'alert', string[]> {
+    const distinct = (column: string): string[] =>
+      (this.db.prepare(`SELECT DISTINCT TRIM(${column}) AS v FROM grant_record`).all() as unknown as { v: string }[]).map((r) => String(r.v ?? ''));
+    const alert = this.alertTablesExist()
+      ? (this.db
+          .prepare(
+            `SELECT DISTINCT t.NAME AS v FROM GMPA_ALERT a
+               JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+               JOIN grant_record g ON g.fain = a.GRANT_FAIN`
+          )
+          .all() as unknown as { v: string }[]).map((r) => String(r.v ?? ''))
+      : [];
+    return {
+      portfolio: distinct('portfolio'),
+      region: distinct('region'),
+      grantProgram: distinct('grant_program'),
+      programOffice: distinct('program_office'),
+      recipientState: distinct('recipient_state'),
+      businessType: distinct('business_type'),
+      alert,
+    };
+  }
+
   // ST-003 AC5: assignments for every active grant of a recipient, grouped by FAIN.
   listRecipientAssignments(recipient: string): { fain: string; assignments: Assignment[] }[] {
     return this.listGrants()
@@ -3823,6 +4113,15 @@ export class ContactStore {
     textFilter('g.project_period_end', filters.projectEnd);
     textFilter('g.recipient_state', filters.recipientState);
     textFilter('g.business_type', filters.businessType);
+    // AB#PAM-10, criterion 2-3: the exact recipient name and UEI of Recipient Detail (bound parameters; trimmed like the grid).
+    if (filters.exactRecipient !== undefined) {
+      clauses.push('TRIM(g.recipient) = ?');
+      params.push(filters.exactRecipient.trim());
+    }
+    if (filters.exactUei !== undefined) {
+      clauses.push('TRIM(g.uei) = ?');
+      params.push(filters.exactUei.trim());
+    }
     // AB#ST-010, AC5 (Alert filter): a grant matches when one of its active alert types is selected.
     const alertWanted = filterValues(filters.alert).map((x) => x.toLowerCase());
     if (alertWanted.length > 0) {

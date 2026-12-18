@@ -21,8 +21,8 @@ import { MY_PAM_ACTIVITY_LIMIT, isRecordPagePath, recordUserActivity } from './u
 import { readMyPamActivity } from './myPamActivity';
 import { CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient } from './ContactsByRecipient';
 import { RecipientGrid } from './RecipientGridView';
-import { parseRecipientGridTab, recipientGridRows } from './recipientGrid';
-import type { RecipientGridFilters, RecipientGridTab } from './recipientGrid';
+import { daysFromExpiration, parseRecipientGridTab, recipientGridName } from './recipientGrid';
+import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from './recipientGrid';
 import { ContactsByContact } from './ContactsByContact';
 import { ReportsPage } from './ReportsPage';
 import { NotesReport } from './NotesReport';
@@ -57,7 +57,7 @@ import type { NccAlertFilters, NccAlertTab } from './nccAlerts';
 import { Sf425AlertsReport } from './Sf425AlertsReport';
 import { SF425_ALERT_NAMES, filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425FilterOptions, sf425StatusBreakdown } from './sf425Alerts';
 import type { Sf425AlertFilters, Sf425AlertsTab, Sf425TrendSeries } from './sf425Alerts';
-import { recipientMetrics } from './recipientMetrics';
+import { recipientMetricsFromAggregates } from './recipientMetrics';
 import { RecipientAlertsReport } from './RecipientAlertsReport';
 import { UEI_ALERT_TYPES, parseRecipientAlertsView, ueiAlertView } from './recipientAlerts';
 import type { RecipientAlertsView } from './recipientAlerts';
@@ -76,12 +76,14 @@ import { smtpMailer } from './mailer';
 import type { Mailer } from './mailer';
 import type { EmailContact } from './SendEmail';
 import { ContactStore,validateContact, validateRecipientContact } from './contactStore';
-import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters, RecipientGridGrant } from './contactStore';
+import type { ContactFilters, GrantFilters, GrantRow, GroupRecordKind, RecipientFilters, RecipientGridGrant, RecipientGridGroup } from './contactStore';
 import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, GRANTS_SAVED_FILTER_GRID } from './contactStore';
 import { GroupRecordPage } from './GroupRecordPage';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from './GrantDetailRightRail';
 import type { GrantRailData } from './GrantDetailRightRail';
-import { GrantHistorySection, RecipientDetailTabs, RecipientHistoryPage, grantHistoryView, recipientHistoryView } from './GrantHistory';
+import { GrantHistorySection, RecipientHistoryPage, grantHistoryView, recipientHistoryView } from './GrantHistory';
+import { RecipientContactsSection, RecipientDetailFrame, RecipientInformation } from './RecipientDetail';
+import type { RecipientSummary } from './RecipientDetail';
 import { paaRowsFor } from './postAwardAmendments';
 import { nccRowsFor } from './ncc';
 import { financialSummaryRows, parseFinancialFilter } from './financialSummary';
@@ -765,10 +767,9 @@ function assignmentAlertOptions(grants: AssignmentAlertGrant[]): Record<string, 
 }
 
 // AB#ST-024, FR-REC-02: the Recipients grid filters of a request (repeated parameters, see multiParam).
-// AB#ST-020, AC2 (08-09-recipients.md, FR-UI-07): the ALERT filter defaults to the UEI alerts ("UEI Expired, UEI Exp 30 Days,
-// UEI Exp 60 Days, ...") when the request has no Alert value, as on the Appian page. Clear Filters (no filter values) shows the default again.
+// AB#PAM-10, criterion 1: the ALERT filter starts empty when the request has no Alert value (the default is not applied);
+// the Alert filter is cleared by Clear Filters or by its clear icon.
 function recipientGridFiltersFrom(p: URLSearchParams): RecipientGridFilters {
-  const alert = multiParam(p, 'alert');
   return {
     portfolio: multiParam(p, 'portfolio'),
     region: multiParam(p, 'region'),
@@ -776,8 +777,29 @@ function recipientGridFiltersFrom(p: URLSearchParams): RecipientGridFilters {
     programOffice: multiParam(p, 'programOffice'),
     recipientState: multiParam(p, 'recipientState'),
     businessType: multiParam(p, 'businessType'),
-    alert: alert.length > 0 ? alert : [...UEI_ALERT_TYPES],
+    alert: multiParam(p, 'alert'),
   };
+}
+
+// AB#PAM-10, round 4 (FR-REC-02): one Recipients grid row from a grouped recipient read in SQL: the display name (the MSG-08 text
+// for a UEI without a name), the days to the UEI expiration and the alert text (alphabetical, comma-separated).
+function recipientGridRowOf(g: RecipientGridGroup, today: string): RecipientGridRow {
+  return {
+    name: recipientGridName(g.name, g.uei),
+    named: g.name !== '',
+    recipientState: g.recipientState,
+    businessType: g.businessType,
+    activeGrants: g.activeGrants,
+    closedGrants: g.closedGrants,
+    uei: g.uei,
+    daysFromExpiration: daysFromExpiration(g.expiration, today),
+    alert: [...g.alerts].sort((a, b) => a.localeCompare(b)).join(', '),
+  };
+}
+
+// AB#PAM-10, round 4 (FR-REC-02): the choices of each Recipients grid filter, read in SQL (distinct values, sorted here).
+function recipientGridChoices(store: ContactStore): Record<string, string[]> {
+  return Object.fromEntries(Object.entries(store.listRecipientGridChoices()).map(([k, list]) => [k, distinctSorted(list)]));
 }
 
 // AB#ST-024, FR-REC-02: the choices of each Recipients grid filter, from every grant (closed grants included).
@@ -2904,17 +2926,29 @@ export function createServer(
       if (req.method === 'GET' && url.pathname === '/recipients/export') {
         const user = currentUser(req);
         if (!user) return send(401, 'Sign in required.');
-        const recipients = store.listRecipients(recipientFiltersFrom(url.searchParams));
+        // AB#PAM-10, criterion 6: the export holds the rows the grid shows for its tab, search and filters (the same rows as the screen).
+        const tab = parseRecipientGridTab(url.searchParams.get('tab'));
+        const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
+        const filters = recipientGridFiltersFrom(url.searchParams);
+        const today = new Date().toISOString().slice(0, 10);
+        // AB#PAM-10, round 4 (NFR-PRF): the row count is read in SQL first; the rows are read only when the export is within the limit.
         const maxRows = readExportMaxRows();
-        if (recipients.length > maxRows) return send(422, exportTooLargePage(maxRows, '/recipients'));
+        const total = store.countRecipientGridGroups(filters, tab, keyword);
+        if (total > maxRows) return send(422, exportTooLargePage(maxRows, '/recipients'));
+        const recipients = store.listRecipientGridPage(filters, tab, keyword, { limit: total, offset: 0 }).map((g) => recipientGridRowOf(g, today));
         // AB#ST-025, criterion 6 (FR-MGT-05): the export is recorded as a user activity event.
         recordUserActivity(store.path, 'export', `Recipients grid: ${recipients.length} rows (Excel)`, user.email);
         const table: XlsxCell[][] = [
-          ['Recipient', 'Active Grants', ...GRANT_ROLES],
+          ['Recipient', 'State/Territory', 'Business Type', 'Active Grants', 'Closed Grants', 'UEI', 'Days from Expiration', 'Alert'],
           ...recipients.map((r) => [
-            r.name,
+            textOrDash(r.name),
+            textOrDash(r.recipientState),
+            textOrDash(r.businessType),
             r.activeGrants,
-            ...GRANT_ROLES.map((role) => (r.people[role].length === 0 ? EMPTY_VALUE : r.people[role].join(', '))),
+            r.closedGrants,
+            textOrDash(r.uei),
+            r.daysFromExpiration === null ? EMPTY_VALUE : r.daysFromExpiration,
+            textOrDash(r.alert),
           ]),
         ];
         sendWorkbook(res, 'Recipients', table);
@@ -2925,13 +2959,17 @@ export function createServer(
       // /recipients is the Recipients entry point (navigation); /recipient-grid serves the same grid.
       // Counts (BR-GEN-11): Active Grants = grants not CLOSED, Closed Grants = CLOSED grants.
       if (req.method === 'GET' && (url.pathname === '/recipients' || url.pathname === '/recipient-grid')) {
-        const all = store.listRecipientGridGrants();
         const filters = recipientGridFiltersFrom(url.searchParams);
         const tab = parseRecipientGridTab(url.searchParams.get('tab'));
         const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
-        const rows = recipientGridRows(all, filters, tab, keyword, new Date().toISOString().slice(0, 10));
+        const today = new Date().toISOString().slice(0, 10);
+        // AB#PAM-10, round 4 (NFR-PRF): the filters, search, tab, sort and paging run in SQL; only the rows of the page are read.
+        const total = store.countRecipientGridGroups(filters, tab, keyword);
         // AB#ST-013, FR-GRID-03: the grid pages 20 rows at a time by default; the tab links keep the filters and the search.
-        const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
+        const paging = gridPaging(url.searchParams, url.pathname, total, defaultPageSize('other'));
+        const rows = store
+          .listRecipientGridPage(filters, tab, keyword, { limit: paging.win.end - paging.win.start, offset: paging.win.start })
+          .map((g) => recipientGridRowOf(g, today));
         const tabBase = new URLSearchParams(url.searchParams);
         tabBase.delete('tab');
         tabBase.delete('page');
@@ -2942,21 +2980,17 @@ export function createServer(
           return `${url.pathname}?${p.toString()}`;
         };
         // AB#ST-023, criteria 1-2 (FR-REC-01): the Total Recipients and Average Grants tiles and the two donuts, from the recipients with
-        // active grants (recipientMetrics). Business type comes from each grant's record; the UEI status from its active alerts.
-        const businessTypeByGrant = new Map(all.map((g) => [g.id, g.businessType] as const));
-        const metrics = recipientMetrics(
-          store.listRecipients().filter((r) => r.activeGrants > 0),
-          grantAlertsByGrant(store),
-          businessTypeByGrant
-        );
+        // active grants. Both are counted in SQL (ContactStore.recipientMetricAggregates); no grant list is read for the page.
+        const metrics = recipientMetricsFromAggregates(store.recipientMetricAggregates());
         const page = renderToStaticMarkup(
           createElement(RecipientGrid, {
             rows,
+            total,
             tab,
             tabHref,
             filters,
             keyword,
-            options: recipientGridOptions(all),
+            options: recipientGridChoices(store),
             paging,
             path: url.pathname,
             metrics,
@@ -2966,34 +3000,92 @@ export function createServer(
       }
 
       // AB#ST-003, criterion 6 (FR-GEN-03): Recipient Detail. The recipient's grants (expanded) and its Assignments panel.
+      // AB#PAM-10, criteria 2-5 (FR-REC-03, FR-REC-04, FR-REC-05): Recipient Detail is its own page with the tabs Recipient Information
+      // (default), Contacts (?tab=contacts) and History (?tab=history). A recipient is its name and, when the link gives one, its UEI
+      // (criterion 5). Every read is limited to that recipient in SQL.
       if (req.method === 'GET' && url.pathname === '/recipient-detail') {
-        const name = (url.searchParams.get('name') ?? '').slice(0, 200);
-        const filters = { recipient: name, region: '', grantProgram: '', programOffice: '' };
-        const recipient = store.listRecipients(filters).find((r) => r.name === name);
-        if (!recipient) return send(404, 'Not found');
-        // AB#ST-027, criteria 1-2 (FR-REC-05): the Recipient History tab (?tab=history) is the recipient's event log, with the
-        // same filters as the Grant Detail History tab (FR-GDP-11). Read only.
-        if (url.searchParams.get('tab') === 'history') {
+        const name = (url.searchParams.get('name') ?? '').trim().slice(0, 200);
+        const uei = url.searchParams.has('uei') ? (url.searchParams.get('uei') ?? '').trim().slice(0, 100) : undefined;
+        const scope = { exactRecipient: name, exactUei: uei };
+        // AB#PAM-10, criterion 3 (NFR-PRF): the grant count and the first grant are read in SQL; no grant list is loaded for this page.
+        const grantSummary = store.recipientGrantSummary(name, uei);
+        if (grantSummary.count === 0 || grantSummary.firstGrantId === undefined) return send(404, 'Not found');
+        const tab = url.searchParams.get('tab');
+        // AB#ST-027, criteria 1-2 (FR-REC-05): the History tab is the recipient's event log, with the same filters as the Grant Detail
+        // History tab (FR-GDP-11). Read only.
+        if (tab === 'history') {
+          // AB#PAM-10, criterion 5 (FR-REC-05): only the events of this recipient's own grants (its name and UEI) are shown, so a
+          // recipient with the same name and another UEI keeps its history apart. Recipient-record events are kept only when
+          // the link names no UEI and the name is the recipient's own.
+          // The store reads the grant events of this name and UEI only (grants by SQL scope); recipient-record events need no UEI.
+          const recipientEvents = store.listRecipientActivity(name, uei).filter(
+            (e) => e.recordType === 'grant' || (e.recordType === 'recipient' && uei === undefined && e.recordId === name)
+          );
           const historyPage = renderToStaticMarkup(
             createElement(RecipientHistoryPage, {
               name,
-              view: recipientHistoryView(name, url.searchParams, store.listRecipientActivity(name)),
+              uei,
+              view: recipientHistoryView(name, url.searchParams, recipientEvents, uei),
             })
           );
           return send(200, contactsShell('Recipient Detail', historyPage));
         }
-        const page = renderToStaticMarkup(createElement(RecipientDetailTabs, { name, active: 'detail' })) +
-          renderToStaticMarkup(
-            createElement(ContactsByRecipient, {
-              recipients: [recipient],
-              filters,
-              options: recipientFilterOptions(store),
-              expanded: [name],
-              selected: name,
-              assignmentsByFain: store.listRecipientAssignments(name),
-              assignmentsByGrant: store.listAssignmentsByGrant(),
-            })
+        // AB#PAM-10, criterion 4 (FR-REC-04): the Contacts tab, read in SQL for this recipient only.
+        if (tab === 'contacts') {
+          const contactsPage = renderToStaticMarkup(
+            createElement(
+              RecipientDetailFrame,
+              { name, uei, active: 'contacts' },
+              createElement(RecipientContactsSection, { contacts: store.listRecipientContacts(name, uei) })
+            )
           );
+          return send(200, contactsShell('Recipient Detail', contactsPage));
+        }
+        // AB#PAM-10, criteria 2-3 (FR-REC-03): the Recipient Information tab. The summary card and UEI status come from the recipient's
+        // grant record; the related grants are one page read in SQL with the Status and Alert filters (no filter: every status).
+        const details = store.grantRecipientDetails(grantSummary.firstGrantId);
+        const summary: RecipientSummary = {
+          name,
+          uei: details.uei,
+          recipientState: details.recipientState,
+          businessType: details.businessType,
+          ein: details.ein,
+          ueiRegistrationStatus: details.ueiRegistrationStatus,
+          ueiExpirationDate: details.ueiExpirationDate,
+        };
+        const statusFilter = multiParam(url.searchParams, 'status').filter((s) => GRANT_STATUS_OPTIONS.includes(s));
+        const alertFilter = multiParam(url.searchParams, 'alert');
+        const filters: GrantFilters = { ...scope, status: statusFilter, alert: alertFilter };
+        const size = defaultPageSize('other');
+        const requestedOffset = (parsePage(url.searchParams.get('page')) - 1) * size;
+        let related = store.listGrantsPage(filters, { limit: size, offset: requestedOffset });
+        const paging = gridPaging(url.searchParams, url.pathname, related.total, size);
+        if (paging.win.start !== requestedOffset) {
+          related = store.listGrantsPage(filters, { limit: size, offset: paging.win.start });
+        }
+        const alertsByGrant = new Map<number, string[]>(related.rows.map((g) => [g.id, store.listActiveAlertNamesOfGrant(g.id)]));
+        // The Alert filter choices: the alerts of every grant of this recipient, read in SQL.
+        const alertOptions = distinctSorted(store.listRecipientAlertNames(name, uei));
+        const hiddenFields: Record<string, string> = uei === undefined ? { name } : { name, uei };
+        const page = renderToStaticMarkup(
+          createElement(
+            RecipientDetailFrame,
+            { name, uei, active: 'info' },
+            createElement(RecipientInformation, {
+              summary,
+              today: new Date().toISOString().slice(0, 10),
+              grants: related.rows,
+              total: related.total,
+              paging,
+              alertsByGrant,
+              statusFilter,
+              alertFilter,
+              alertOptions,
+              hiddenFields,
+              path: url.pathname,
+            })
+          )
+        );
         return send(200, contactsShell('Recipient Detail', page));
       }
 

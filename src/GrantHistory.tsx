@@ -117,8 +117,10 @@ export function grantHistoryView(grantId: number, p: URLSearchParams, all: Grant
 }
 
 // AB#ST-027, criteria 1-2 (FR-REC-05): the History tab of a recipient from its event log (Recipient Detail, ?tab=history).
-export function recipientHistoryView(recipient: string, p: URLSearchParams, all: GrantActivityEntry[]): HistoryTabView {
-  return historyTabView('/recipient-detail', { name: recipient, tab: 'history' }, 'Event log of this recipient', p, all);
+// AB#PAM-10, criterion 2 (FR-REC-03): the UEI, when the page has one, travels with the filter form so the tab keeps the recipient.
+export function recipientHistoryView(recipient: string, p: URLSearchParams, all: GrantActivityEntry[], uei?: string): HistoryTabView {
+  const hidden: Record<string, string> = uei === undefined ? { name: recipient, tab: 'history' } : { name: recipient, uei, tab: 'history' };
+  return historyTabView('/recipient-detail', hidden, 'Event log of this recipient', p, all);
 }
 
 // AB#ST-022, criteria 1-3: the History tab. The filter form is a GET form on the record's page (tab=history); Clear Filters
@@ -216,28 +218,33 @@ export function GrantHistorySection({ view }: { view: HistoryTabView }) {
   );
 }
 
-// AB#ST-027, criteria 1-2 (FR-REC-05): the Recipient Detail / History tab pair (the current tab is marked as the current page).
-export function RecipientDetailTabs({ name, active }: { name: string; active: 'detail' | 'history' }) {
-  const detail = recipientDetailHref(name);
-  const history = `${detail}&tab=history`;
+// AB#PAM-10, criterion 2 (FR-REC-03): the Recipient Detail tabs, Recipient Information, Contacts and History (the current tab is
+// marked as the current page). The links keep the recipient name and its UEI when the page has one.
+export type RecipientDetailTab = 'info' | 'contacts' | 'history';
+export function RecipientDetailTabs({ name, uei, active }: { name: string; uei?: string; active: RecipientDetailTab }) {
+  const base = recipientDetailHref(name, uei);
+  const tabs: { tab: RecipientDetailTab; label: string; href: string }[] = [
+    { tab: 'info', label: 'Recipient Information', href: base },
+    { tab: 'contacts', label: 'Contacts', href: `${base}&tab=contacts` },
+    { tab: 'history', label: 'History', href: `${base}&tab=history` },
+  ];
   return (
     <nav className="view-tabs" aria-label="Recipient Detail views">
-      <a href={detail} className={active === 'detail' ? 'active' : undefined} aria-current={active === 'detail' ? 'page' : undefined}>
-        Recipient Detail
-      </a>
-      <a href={history} className={active === 'history' ? 'active' : undefined} aria-current={active === 'history' ? 'page' : undefined}>
-        History
-      </a>
+      {tabs.map((t) => (
+        <a key={t.tab} href={t.href} className={active === t.tab ? 'active' : undefined} aria-current={active === t.tab ? 'page' : undefined}>
+          {t.label}
+        </a>
+      ))}
     </nav>
   );
 }
 
 // AB#ST-027, criteria 1-2 (FR-REC-05): the History tab page of a recipient.
-export function RecipientHistoryPage({ name, view }: { name: string; view: HistoryTabView }) {
+export function RecipientHistoryPage({ name, uei, view }: { name: string; uei?: string; view: HistoryTabView }) {
   return (
     <main className="recipients-page">
       <h1>Recipient Detail: {name}</h1>
-      <RecipientDetailTabs name={name} active="history" />
+      <RecipientDetailTabs name={name} uei={uei} active="history" />
       <GrantHistorySection view={view} />
     </main>
   );

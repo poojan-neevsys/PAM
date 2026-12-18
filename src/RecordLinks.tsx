@@ -30,8 +30,10 @@ export const grantDetailHref = (id: number): string => `/grants/${id}`;
 // Grant Detail for a FAIN when the grant id is not at hand; the server looks the grant up (/grant-detail).
 export const grantDetailByFainHref = (fain: string): string => `/grant-detail?fain=${encodeURIComponent(fain)}`;
 
-// Recipient Detail by the recipient name (criterion 6).
-export const recipientDetailHref = (name: string): string => `/recipient-detail?name=${encodeURIComponent(name)}`;
+// Recipient Detail by the recipient name (criterion 6). AB#PAM-10, criterion 5: a link that knows the UEI passes it too, so the
+// page shows only that recipient's grants (a name shared by two UEIs is two recipients). Without a UEI the name alone is used.
+export const recipientDetailHref = (name: string, uei?: string): string =>
+  `/recipient-detail?name=${encodeURIComponent(name)}${uei === undefined ? '' : `&uei=${encodeURIComponent(uei)}`}`;
 
 // Payment Request Detail by its numeric id (the path also accepts the Request ID).
 export const paymentRequestDetailHref = (id: number): string => `/payment-requests/${id}`;
