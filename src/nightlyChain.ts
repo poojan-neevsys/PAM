@@ -9,6 +9,8 @@ import type { JobFailure } from './jobFailureEmail';
 import { logEvent, scheduledJobMailer } from './opsMonitoring';
 import { loadUpstreamTableRows } from './upstreamGrantSource';
 import { ensureConfigItemSchema } from './configTables';
+import { isInactivityEmailsEnabled } from './featureFlags';
+import { deactivateInactiveAccounts, sendInactivityWarnings } from './inactivityWarning';
 
 // AB#ST-015 (FR-ALR-01, PF-09): the nightly load and alert refresh chain, run as `npm run nightly-chain`.
 // Assumption: the steps run in the order of NIGHTLY_CHAIN_STEPS, one pass per run. The times are Eastern time.
@@ -32,7 +34,7 @@ export interface NightlyChainStep {
   // The job itself. Every step of the chain has one.
   run?: (dbPath: string) => Promise<object> | object;
   // AB#ST-017, criterion 1: when true, the step still runs after an earlier step failed, because it does not depend on that
-  // step's data. Other steps are skipped once the chain has failed.
+  // step's data. Other (dependent) steps are skipped once a dependent step has failed (AB#PAM-10, criterion 1).
   independent?: boolean;
 }
 
@@ -163,12 +165,29 @@ function userLicenseRefreshJob(dbPath: string): object {
   return { licenseGroups: refreshUserLicenses(dbPath) };
 }
 
+// AB#PAM-10, criterion 1 (FR-JOB-01): the inactivity checks run in the chain at their Eastern times (05:00 deactivation, 05:15 warning,
+// the same work as inactivityWarningCli.ts). Each keeps its own switch: PAM_FEATURE_INACTIVITYEMAILS is read here, and the job's on or
+// off state is read by the chain (PAM_JOB_DISABLED or the Data load monitor). Off: nothing is sent or deactivated.
+async function inactivityDeactivationJob(dbPath: string): Promise<object> {
+  if (!isInactivityEmailsEnabled(process.env)) return { accountsDeactivated: 0 };
+  return { accountsDeactivated: await deactivateInactiveAccounts(dbPath) };
+}
+
+async function inactivityWarningJob(dbPath: string): Promise<object> {
+  if (!isInactivityEmailsEnabled(process.env)) return { warningsSent: 0 };
+  return { warningsSent: await sendInactivityWarnings(dbPath) };
+}
+
 // AB#FIX-02, criterion 3 (TR-JOB-01): the reference data load. The reference table is created with its defaults when it is
 // missing, then loaded through the staged full refresh.
 async function referenceDataRefresh(dbPath: string): Promise<object> {
   ensureConfigItemSchema(dbPath);
   return upstreamFullRefresh('REFERENCE_DATA')(dbPath);
 }
+
+// AB#PAM-10, criteria 2-3 (FR-JOB-06): the MPA mailbox poll. It is not a step of the nightly chain, but its runs are logged in the
+// same data sync log (UPV2_LOG_DATASYNC), so the Data load monitor lists it with the chain's jobs. Its scheduledAt is 'Interval'.
+export const MAILBOX_POLL_JOB: NightlyChainStep = { code: 'MPA_MAILBOX_POLL', name: 'MPA mailbox poll', scheduledAt: 'Interval' };
 
 // AB#ST-015, criterion 1: the chain in the order of PF-09.
 export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
@@ -198,6 +217,10 @@ export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
     scheduledAt: '03:00',
     run: (dbPath) => refreshNightlyAlerts(dbPath),
   },
+  // AB#PAM-10, criterion 1 (FR-JOB-01) and AB#ST-051 (TR-JOB-04): the inactivity checks at 5:00 and 5:15 AM ET. Independent: they read
+  // user sign-in data only, and a failure does not stop the usage capture or the 8:00 AM notifications.
+  { code: 'INACTIVITY_DEACTIVATION', name: 'Inactivity deactivation (45 days)', scheduledAt: '05:00', run: inactivityDeactivationJob, independent: true },
+  { code: 'INACTIVITY_WARNING', name: 'Inactivity warning (30 days)', scheduledAt: '05:15', run: inactivityWarningJob, independent: true },
   // AB#ST-017, criterion 1 (FR-JOB-03): usage capture 5:30-6:00 AM ET, then alert metrics at 6:15 AM ET.
   { code: 'USAGE_CAPTURE', name: 'Usage capture', scheduledAt: '05:30', run: usageCaptureJob, independent: true },
   // The job code is kept from the earlier single step so the logged history still matches.
@@ -265,10 +288,11 @@ export function scheduledInstants(steps: readonly NightlyChainStep[], chainStart
   });
 }
 
-// AB#ST-051, criterion 1 (TR-JOB-04): the instant of an "HH:MM" Eastern wall-clock time on the Eastern calendar day of `now`.
-export function easternInstantOnDay(now: Date, scheduledAt: string): Date {
+// AB#ST-051, criterion 1 (TR-JOB-04): the instant of an "HH:MM" Eastern wall-clock time on the Eastern calendar day of `now`,
+// or `dayOffset` Eastern calendar days later (AB#PAM-10, criterion 1: the calendar day is counted directly, not in elapsed hours).
+export function easternInstantOnDay(now: Date, scheduledAt: string, dayOffset = 0): Date {
   const [hours, minutes] = scheduledAt.split(':').map(Number);
-  const dayStart = Math.floor(easternWallClock(now) / DAY_MS) * DAY_MS;
+  const dayStart = Math.floor(easternWallClock(now) / DAY_MS) * DAY_MS + dayOffset * DAY_MS;
   return easternWallToInstant(dayStart + hours * HOUR_MS + minutes * MINUTE_MS);
 }
 
@@ -293,6 +317,8 @@ CREATE TABLE IF NOT EXISTS UPV2_LOG_DATASYNC (
   END_TIME TEXT NOT NULL
 );
 `);
+  // AB#PAM-10, criterion 3 (PF-04): the latest run of each job is found from this index, not by scanning the whole log.
+  db.exec('CREATE INDEX IF NOT EXISTS UPV2_LOG_DATASYNC_JOB_ID ON UPV2_LOG_DATASYNC (JOB_CODE, ID)');
 }
 
 export interface NightlyChainResult {
@@ -303,7 +329,8 @@ export interface NightlyChainResult {
   failedJob: string | null;
 }
 
-function writeLogRow(
+// AB#ST-015, criterion 2 / AB#PAM-10, criterion 3: writes one row of the data sync log (the Data load monitor's source).
+export function writeLogRow(
   dbPath: string,
   step: NightlyChainStep,
   success: boolean,
@@ -435,7 +462,13 @@ CREATE TABLE IF NOT EXISTS UPV2_JOB_LOCK (
 }
 
 // Takes the lock for the job code when it is free or expired. Returns true when this owner now holds it.
-function tryAcquireJobLock(dbPath: string, code: string, owner: string, nowMs: number): boolean {
+function tryAcquireJobLock(
+  dbPath: string,
+  code: string,
+  owner: string,
+  nowMs: number,
+  leaseMs: number = JOB_LOCK_LEASE_MS
+): boolean {
   const db = new DatabaseSync(dbPath);
   try {
     ensureJobLockSchema(db);
@@ -445,7 +478,7 @@ function tryAcquireJobLock(dbPath: string, code: string, owner: string, nowMs: n
          ON CONFLICT(JOB_CODE) DO UPDATE SET OWNER = excluded.OWNER, EXPIRES_AT = excluded.EXPIRES_AT
          WHERE UPV2_JOB_LOCK.EXPIRES_AT <= ?`
       )
-      .run(code, owner, nowMs + JOB_LOCK_LEASE_MS, nowMs);
+      .run(code, owner, nowMs + leaseMs, nowMs);
     return Number(result.changes) === 1;
   } finally {
     db.close();
@@ -484,6 +517,31 @@ function releaseJobLock(dbPath: string, code: string, owner: string): void {
   } finally {
     db.close();
   }
+}
+
+// AB#PAM-10, criterion 3: runs the task only when the job lock is free right now, across processes. The lock is taken with the same
+// atomic upsert as the chain's runs, and released after the task. Returns false, without running the task, when another run holds it
+// (the caller logs the skip). A lock left by a crashed run expires after leaseMs.
+export async function runIfJobFree(
+  dbPath: string,
+  code: string,
+  leaseMs: number,
+  task: () => Promise<void>
+): Promise<boolean> {
+  const owner = randomUUID();
+  let acquired = false;
+  try {
+    acquired = tryAcquireJobLock(dbPath, code, owner, Date.now(), leaseMs);
+  } catch (e) {
+    if (!isBusyError(e)) throw e;
+  }
+  if (!acquired) return false;
+  try {
+    await task();
+  } finally {
+    releaseJobLock(dbPath, code, owner);
+  }
+  return true;
 }
 
 // Runs the task while holding the job lock. The task runs only after the lock is taken, so it sees the job's current switch state.
@@ -548,6 +606,9 @@ export async function runNightlyChain(
 ): Promise<NightlyChainResult> {
   const completed: string[] = [];
   let failedJob: string | null = null;
+  // AB#PAM-10, criterion 1: set when a dependent (not independent) step fails. Only then are the later dependent steps skipped;
+  // a failed independent step is still reported (failedJob, exit code) but does not stop the steps that do not depend on it.
+  let dependentFailed = false;
   // AB#ST-054, criterion 1: a job switched off by an administrator does not run at its scheduled time.
   const switchedOn = options.switchedOn ?? ((code: string) => isJobOn(dbPath, code));
   // AB#ST-031, criterion 2: the failure email goes through the alerting mailer, so a failed send alerts the support team.
@@ -558,7 +619,7 @@ export async function runNightlyChain(
     const step = steps[index];
     // AB#ST-020, criterion 1 (FR-JOB-07): a switched-off job does not run at its scheduled time (and is not logged as a run).
     if (!switchedOn(step.code)) continue;
-    if (failedJob !== null && !step.independent) continue;
+    if (dependentFailed && !step.independent) continue;
     if (options.waitUntil && dueTimes) await options.waitUntil(dueTimes[index]);
     // AB#ST-020, criterion 4: the same job never overlaps itself (also with an admin re-run of it).
     // AB#ST-054, criterion 1 / ST-054-AC1: the switch is read again after the wait and after the lock is taken, so a job switched off
@@ -571,6 +632,7 @@ export async function runNightlyChain(
       completed.push(step.code);
     } else {
       if (failedJob === null) failedJob = step.code;
+      if (!step.independent) dependentFailed = true;
       // AB#ST-031, criterion 2: a sync (scheduled job) failure is logged as a structured error and alerts the support team below.
       logEvent('error', 'job.failed', { job: step.code });
       // AB#ST-031, criterion 1 (N-10): each failed scheduled job sends the "Job failure" email. A failed send does not change
@@ -681,7 +743,11 @@ function parseCounts(raw: string | null): Record<string, unknown> | null {
 
 // AB#ST-016, criterion 1 (FR-ADM-04): every job of the nightly chain with its latest run in UPV2_LOG_DATASYNC (start, end, success
 // flag and counts). The latest run is the row with the highest ID for the job code.
-export function readLastJobRuns(dbPath: string, steps: readonly NightlyChainStep[] = NIGHTLY_CHAIN_STEPS): NightlyJobStatus[] {
+// AB#PAM-10, criterion 3: the mailbox poll's runs are listed with the chain's jobs (the default list).
+export function readLastJobRuns(
+  dbPath: string,
+  steps: readonly NightlyChainStep[] = [...NIGHTLY_CHAIN_STEPS, MAILBOX_POLL_JOB]
+): NightlyJobStatus[] {
   const db = new DatabaseSync(dbPath);
   try {
     ensureDataSyncLogSchema(db);
@@ -689,7 +755,7 @@ export function readLastJobRuns(dbPath: string, steps: readonly NightlyChainStep
       .prepare(
         `SELECT l.JOB_CODE AS code, l.SUCCESS AS success, l.COUNTS AS counts, l.START_TIME AS startTime, l.END_TIME AS endTime
          FROM UPV2_LOG_DATASYNC l
-         WHERE l.ID = (SELECT MAX(x.ID) FROM UPV2_LOG_DATASYNC x WHERE x.JOB_CODE = l.JOB_CODE)`
+         WHERE l.ID IN (SELECT MAX(x.ID) FROM UPV2_LOG_DATASYNC x GROUP BY x.JOB_CODE)`
       )
       .all() as unknown as {
       code: string;

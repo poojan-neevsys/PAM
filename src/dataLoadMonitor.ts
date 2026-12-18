@@ -4,7 +4,7 @@
 
 import { htmlPage } from './layout';
 import { EMPTY_VALUE } from './emptyValue';
-import { nightlyJobStates, readLastJobRuns } from './nightlyChain';
+import { isNightlyJobCode, nightlyJobStates, readLastJobRuns } from './nightlyChain';
 import type { JobLastRun, NightlyJobStatus } from './nightlyChain';
 
 export const DATA_LOAD_MONITOR_PATH = '/admin/data-load';
@@ -61,13 +61,20 @@ export function dataLoadMonitorPage(dbPath: string, view: DataLoadMonitorView = 
     .map((job) => {
       const run = job.lastRun;
       const success = run === undefined ? EMPTY_VALUE : run.success ? 'Yes' : 'No';
+      // AB#PAM-10, criterion 3: the mailbox poll is listed for its runs only; it has no job switch and no re-run (it runs on its interval).
+      const nightly = isNightlyJobCode(job.code);
       const on = states.get(job.code) ?? false;
-      const stateText = on ? 'On' : 'Off';
+      const stateText = nightly ? (on ? 'On' : 'Off') : EMPTY_VALUE;
       const switchForm =
         `<form method="post" action="${DATA_LOAD_SWITCH_PATH}" aria-label="${on ? 'Turn off' : 'Turn on'} ${esc(job.name)}">` +
         `<input type="hidden" name="job" value="${esc(job.code)}">` +
         `<input type="hidden" name="state" value="${on ? 'off' : 'on'}">` +
         `<button type="submit">${on ? 'Turn off' : 'Turn on'}<span class="visually-hidden"> ${esc(job.name)}</span></button></form>`;
+      const actions = nightly
+        ? `${switchForm}<form method="post" action="${DATA_LOAD_RERUN_PATH}" aria-label="Re-run ${esc(job.name)}">` +
+          `<input type="hidden" name="job" value="${esc(job.code)}">` +
+          `<button type="submit">Re-run<span class="visually-hidden"> ${esc(job.name)}</span></button></form>`
+        : esc(EMPTY_VALUE);
       return (
         `<tr><th scope="row">${esc(job.name)}</th>` +
         `<td>${esc(job.scheduledAt)}</td>` +
@@ -76,9 +83,7 @@ export function dataLoadMonitorPage(dbPath: string, view: DataLoadMonitorView = 
         `<td>${esc(success)}</td>` +
         `<td>${esc(run === undefined ? EMPTY_VALUE : recordsOf(run))}</td>` +
         `<td>${esc(run === undefined ? EMPTY_VALUE : runTimeOf(run))}</td>` +
-        `<td>${switchForm}<form method="post" action="${DATA_LOAD_RERUN_PATH}" aria-label="Re-run ${esc(job.name)}">` +
-        `<input type="hidden" name="job" value="${esc(job.code)}">` +
-        `<button type="submit">Re-run<span class="visually-hidden"> ${esc(job.name)}</span></button></form></td></tr>`
+        `<td>${actions}</td></tr>`
       );
     })
     .join('');

@@ -35,6 +35,7 @@ import { loadRepoEnvFile } from './envFile';
 import { emailTemplatesPage } from './emailTemplateAdmin';
 import { dataLoadMonitorPage } from './dataLoadMonitor';
 import { JOB_SWITCHED_OFF, auditJobRerun, isJobOn, isNightlyJobCode, rerunNightlyJob, setJobSwitch } from './nightlyChain';
+import { isSchedulerEnabled, startPamScheduler } from './pamScheduler';
 import { parseUserMetricsTab, readUserMetrics, recordUserAccount, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from './userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from './alertMetrics';
 import { AssignmentAlertsReport } from './AssignmentAlertsReport';
@@ -4252,6 +4253,9 @@ if (require.main === module) {
     seedDemoData(dbPath);
     seedDemoGrantDetails(dbPath);
   }
+  // AB#PAM-10, criterion 1 and 4 (FR-JOB-01): PAM_SCHEDULER "true" runs PAM's jobs on schedule inside this process. Otherwise nothing
+  // runs on its own (the jobs stay available as their npm commands for an external scheduler).
+  if (isSchedulerEnabled(process.env)) startPamScheduler(dbPath, process.env);
   const port = Number(process.env.PORT ?? 3000);
   logEvent('info', 'server.started', { port });
   createServer(store).listen(port);
