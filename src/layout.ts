@@ -174,7 +174,7 @@ export const SESSION_WARNING_MS = 2 * 60 * 1000;
 // AB#ST-003, criterion 2 (NFR-SEC-03): the warning shown before sign-out. It takes focus, so keyboard users reach "Stay signed in".
 // Any activity (mouse, keyboard, touch, scroll) restarts the inactivity timer, also while the warning is shown, and dismisses it.
 // The browser reports activity to the server (POST /session/keep-alive, at most every 10 seconds), so the server-side limit
-// (server.ts, sessionExpired) follows the same idle time. If the server refuses the report, the browser goes to /sign-out.
+// (server.ts, the sessions table check) follows the same idle time. If the server refuses the report, the browser goes to /sign-out.
 const SESSION_TIMEOUT_SCRIPT = `(function(){
 var IDLE=${SESSION_IDLE_MS},WARN=${SESSION_WARNING_MS},PING=10000;
 var box=document.getElementById('session-warning'),count=document.getElementById('session-warning-count'),stay=document.getElementById('session-warning-stay');

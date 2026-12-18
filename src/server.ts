@@ -124,7 +124,7 @@ import type { UpdateRoutingValues } from './mpaUpdateRouting';
 import { issueReopenAck, verifyReopenAck } from './returnOfFundsAck';
 import { GrantProgramRoutingForm, PaymentReviewInboxes } from './PaymentReviewInboxes';
 import { MAX_INBOX_EMAIL_ROWS, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxGroups, saveGrantProgramInboxes } from './paymentReviewInbox';
-import { azurePrincipalOf, isAllowedEmailDomain, isAzureAuthOn, readAdminEmails, readAllowedEmailDomain, readDefaultGroups, readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError } from './signIn';
+import { azurePrincipalOf, endSession, isAllowedEmailDomain, isAzureAuthOn, readAdminEmails, readAllowedEmailDomain, readDefaultGroups, readSignInEvents, readSsoLoginUrl, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, ssoLoginUrlError, ssoRedirectLocation, startSession, supportMailboxError, touchSession } from './signIn';
 import type { AzurePrincipal, SignInResult } from './signIn';
 
 // AB#ST-065, criterion 6 (AC6): the in-app answer when a decision is made on a request that is already decided. The page
@@ -290,41 +290,16 @@ function currentGroups(req: http.IncomingMessage): Set<string> {
   return requestAccess.get(req)?.groups ?? new Set<string>();
 }
 
-// AB#ST-003, criteria 1-2 (NFR-SEC-03): the server ends an idle session as well, so the limit holds when the browser script does
-// not run. The time of each signed-in user's last request (or browser keep-alive) is kept here. A request after SESSION_IDLE_MS
-// without activity is refused until the user signs in again (/sign-in starts a new session). Assumption: sessions are tracked per
-// user (the trusted identity), not per browser, and are kept in memory (a restart starts them again).
-const sessionLastSeen = new Map<string, number>();
+// AB#ST-003, criteria 1-4 (NFR-SEC-03): sessions are kept in the sessions table only (signIn.ts), one session per signed-in user
+// (the trusted identity, keyed by the normalised email). touchSession runs on every signed-in request. A session idle for
+// SESSION_IDLE_MS is ended and the request is refused; the next request with a valid sign-in starts a new session.
 const sessionKey = (email: string) => email.trim().toLowerCase();
 
-// Returns true when the session has been idle for SESSION_IDLE_MS. Otherwise this request counts as activity.
-// An expired session stays expired until /sign-in, so it cannot be revived by a later request.
-function sessionExpired(email: string, now: number = Date.now()): boolean {
-  const key = sessionKey(email);
-  const last = sessionLastSeen.get(key);
-  if (last === undefined) {
-    sessionLastSeen.set(key, now);
-    return false;
-  }
-  if (now - last >= SESSION_IDLE_MS) return true;
-  sessionLastSeen.set(key, now);
-  return false;
-}
-
-// AB#ST-003, criterion 1: a successful sign-in starts a new session.
-function startSession(email: string, now: number = Date.now()): void {
-  sessionLastSeen.set(sessionKey(email), now);
-}
-
-// AB#FIX-08, criterion 3 (FR-MGT-06): with Azure sign-in on, a user's sign-in is recorded once. The first request of a sign-in may
-// be /sign-in or a protected page reached directly, so both record through here. The mark is cleared at sign-out (see /sign-out).
-const azureSignInsRecorded = new Set<string>();
-function recordSignInOutcome(dbPath: string, email: string, result: SignInResult): void {
-  if (isAzureAuthOn()) {
-    const key = sessionKey(email);
-    if (azureSignInsRecorded.has(key)) return;
-    azureSignInsRecorded.add(key);
-  }
+// AB#FIX-08, criterion 3 (FR-MGT-06): with Azure sign-in on, a user's sign-in is recorded once per session. The first request of a
+// session creates its row (touchSession returns undefined), and that request records the sign-in. Sign-out ends the session, so
+// the next sign-in is recorded again. Without Azure sign-in every sign-in is recorded (as before).
+function recordSignInOutcome(dbPath: string, email: string, result: SignInResult, newSession: boolean): void {
+  if (isAzureAuthOn() && !newSession) return;
   recordSignInEvent(dbPath, 'sign_in', result, email);
 }
 
@@ -1053,21 +1028,25 @@ export function createServer(
         // AB#ST-002, criterion 1 (BR-MET-02): the account and its license groups are recorded at each sign-in, for User Metrics.
         const active = hasActivePamAccount(req);
         recordUserAccount(store.path, user.email, [...currentGroups(req)], active);
+        // AB#ST-003, criteria 1-4: the sign-in creates the session row when it is missing (touchSession), then starts it afresh.
+        const newSession = touchSession(store.path, sessionKey(user.email), user.email) === undefined;
         if (!active) {
-          recordSignInOutcome(store.path, user.email, 'no_access');
+          recordSignInOutcome(store.path, user.email, 'no_access', newSession);
           return send(403, noAccessPage(readSupportMailbox()));
         }
-        recordSignInOutcome(store.path, user.email, 'success');
+        recordSignInOutcome(store.path, user.email, 'success', newSession);
         // AB#ST-003, criterion 1: a new sign-in starts a new idle session.
-        startSession(user.email);
+        startSession(store.path, sessionKey(user.email), user.email);
         return send(303, '', { Location: next });
       }
 
       if (req.method === 'GET' && url.pathname === '/sign-out') {
         const user = currentUser(req);
         recordSignInEvent(store.path, 'sign_out', 'success', user?.email ?? '');
-        // AB#FIX-08, criterion 3: the next Azure sign-in of this user is recorded again.
-        if (user) azureSignInsRecorded.delete(sessionKey(user.email));
+        // AB#ST-003, criteria 1-4 / AB#FIX-08, criterion 3: sign-out ends the session row. The next request with a valid sign-in
+        // starts a new session (and, with Azure sign-in, its sign-in is recorded again). /sign-out skips the idle check, so the
+        // redirect from an idle sign-out cannot loop back here.
+        if (user) endSession(store.path, sessionKey(user.email));
         // AB#FIX-08, criterion 5: with Azure sign-in on, sign out through the Container Apps sign-out address.
         if (isAzureAuthOn()) return send(303, '', { Location: '/.auth/logout?post_logout_redirect_uri=/' });
         const logoutUrl = readSsoLogoutUrl();
@@ -1090,17 +1069,25 @@ export function createServer(
           return send(401, 'Sign in required.');
         }
         const groups = currentGroups(req);
-        // AB#FIX-08, criterion 3: an Azure user who reaches a protected page directly has signed in too, so the sign-in is recorded
-        // here (once per sign-in, see recordSignInOutcome).
-        if (isAzureAuthOn()) recordSignInOutcome(store.path, user.email, hasActivePamAccount(req) ? 'success' : 'no_access');
-        // ST-001 AC2: a signed-in user without an active PAM account gets the "no access" page.
-        if (!hasActivePamAccount(req)) return send(403, noAccessPage(readSupportMailbox()));
-        // AB#ST-003, criteria 1-2 (NFR-SEC-03): a session idle for 15 minutes ends here. A page request goes to /sign-out (which
-        // records the sign-out); any other request is refused. This check does not depend on the browser script.
-        if (sessionExpired(user.email)) {
+        // AB#ST-003, criteria 1-4 (NFR-SEC-03): the session row is created when missing and its last activity is updated. previous is
+        // the last activity before this request (undefined for a new session).
+        const now = Date.now();
+        const previous = touchSession(store.path, sessionKey(user.email), user.email, now);
+        // AB#ST-003, criteria 1-2 (NFR-SEC-03): a session idle for 15 minutes ends here. The session row is removed, so the next
+        // request with a valid sign-in starts a new session. A page request goes to /sign-out (which records the sign-out); any
+        // other request is refused. This check does not depend on the browser script.
+        if (previous !== undefined && now - previous >= SESSION_IDLE_MS) {
+          endSession(store.path, sessionKey(user.email));
           if (req.method === 'GET' || req.method === 'HEAD') return send(302, '', { Location: '/sign-out' });
           return send(401, 'Your session has ended. Sign in again.');
         }
+        // AB#FIX-08, criterion 3: an Azure user who reaches a protected page directly has signed in too, so the sign-in is recorded
+        // here (once per session, see recordSignInOutcome).
+        if (isAzureAuthOn()) {
+          recordSignInOutcome(store.path, user.email, hasActivePamAccount(req) ? 'success' : 'no_access', previous === undefined);
+        }
+        // ST-001 AC2: a signed-in user without an active PAM account gets the "no access" page.
+        if (!hasActivePamAccount(req)) return send(403, noAccessPage(readSupportMailbox()));
         const allowed = allowedGroups(req.method ?? 'GET', url.pathname, url.search);
         // AB#ST-002, criterion 2 (NFR-SEC-02): ALL_USERS in a policy admits every active signed-in user, whatever their groups.
         // Any other entry needs that group.
