@@ -432,6 +432,35 @@ export function recordPaymentRequestReply(
   return emailId;
 }
 
+// AB#PAM-10, criterion 4: one attachment kept with a payment request (its metadata only; the content is not read here).
+export interface PaymentRequestAttachment {
+  id: number;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
+// AB#PAM-10, criterion 4: the attachments of a request, from the existing request-attachment link table, oldest first. Filtered by
+// the Request ID in SQL, and the file content (CONTENT) is not selected.
+export function readPaymentRequestAttachments(dbPath: string, requestRef: string): PaymentRequestAttachment[] {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(db);
+    return db
+      .prepare(
+        `SELECT a.ID AS id, a.FILE_NAME AS fileName, a.CONTENT_TYPE AS contentType, a.SIZE_BYTES AS sizeBytes
+         FROM PAM_WF_PAYMENT_REQUEST r
+         JOIN PAM_WF_PAYMENT_REQUEST_ATTACHMENT l ON l.REQUEST_ID = r.ID
+         JOIN PAM_EMAIL_RECEIVED_ATTACHMENT a ON a.ID = l.EMAIL_RECEIVED_ATTACHMENT_ID
+         WHERE r.REQUEST_REF = ?
+         ORDER BY a.ID`
+      )
+      .all(requestRef) as unknown as PaymentRequestAttachment[];
+  } finally {
+    db.close();
+  }
+}
+
 // The log of one routing email: full text, HTML part and attachments (AB#ST-010, criterion 1, NFR-AUD-02).
 function routingEmailLog(e: OutgoingEmail, testMode: boolean): PaymentRequestEmailLog {
   return {

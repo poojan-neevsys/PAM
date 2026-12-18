@@ -12,6 +12,7 @@ import {
 import type { StatusBannerTone } from './paymentRequestAlerts';
 import { EmailLink, EmailLinks } from './EmailLink';
 import { ValueLink, grantDetailHref, grantProgramHref, recipientDetailHref } from './RecordLinks';
+import type { PaymentRequestAttachment } from './mpaIntake';
 
 // AB#ST-021 (FR-MPA-12, BAN-01 to BAN-04): colours of the status banners (yellow, blue, red).
 const STATUS_BANNER_STYLE: Record<StatusBannerTone, { background: string; borderLeft: string }> = {
@@ -272,10 +273,37 @@ export function formatEtDate(value: string): string {
   return `${part('month')}/${part('day')}/${part('year')}`;
 }
 
+// AB#PAM-10, criterion 4: the attachments kept with the request (file name, type and size). The content is not shown here.
+export function PaymentRequestAttachmentList({ attachments }: { attachments: readonly PaymentRequestAttachment[] }) {
+  if (attachments.length === 0) return <p>No attachments.</p>;
+  return (
+    <div className="table-scroll">
+      <table aria-label="Attachments">
+        <thead>
+          <tr>
+            <th scope="col">File name</th>
+            <th scope="col">Type</th>
+            <th scope="col">Size</th>
+          </tr>
+        </thead>
+        <tbody>
+          {attachments.map((a) => (
+            <tr key={a.id}>
+              <td>{a.fileName}</td>
+              <td>{a.contentType}</td>
+              <td>{`${a.sizeBytes} bytes`}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function PaymentRequestDetail({
   row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
   requestReason = '', otherDetail = '', nowMs, returnOfFundsResponse = '',
-  decisionUser = '', decisionAt = '', rejectionReason = '', cancellationReason = '',
+  decisionUser = '', decisionAt = '', rejectionReason = '', cancellationReason = '', attachments = [],
 }: {
   row: PaymentQueueRow;
   grants: PaymentRequestGrantLine[];
@@ -305,6 +333,8 @@ export function PaymentRequestDetail({
   rejectionReason?: string;
   // AB#ST-019, criterion 3 (BAN-07): the Reason for Cancellation stored with the cancellation ('' when none).
   cancellationReason?: string;
+  // AB#PAM-10, criterion 4: the attachments of the request ([] when none).
+  attachments?: PaymentRequestAttachment[];
 }) {
   const base = `/payment-requests/${row.id}`;
   // AB#ST-025, criterion 1-5 (FR-MPA-15): alerts of the request, shown in the banner and on its related grant.
@@ -594,6 +624,12 @@ export function PaymentRequestDetail({
               <p>{NOT_AVAILABLE}</p>
             )}
           </section>
+
+          {/* AB#PAM-10, criterion 4: attachments of the request. */}
+          <section aria-labelledby="pr-attachments">
+            <h2 id="pr-attachments">Attachments</h2>
+            <PaymentRequestAttachmentList attachments={attachments} />
+          </section>
         </>
       )}
 
@@ -634,6 +670,9 @@ export function PaymentRequestDetail({
               </table>
             </div>
           )}
+          {/* AB#PAM-10, criterion 4: attachments of the request, also on the Emails tab. */}
+          <h3 id="pr-emails-attachments">Attachments</h3>
+          <PaymentRequestAttachmentList attachments={attachments} />
           {selectedEmail && (
             <section aria-labelledby="pr-email-view">
               <h3 id="pr-email-view">{selectedEmail.subject}</h3>

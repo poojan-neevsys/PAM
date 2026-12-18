@@ -4,6 +4,10 @@ import { processMpaIntakeMessage } from './mpaIntake';
 import type { MpaIntakeResult } from './mpaIntake';
 import { processMpaDecisionEmail } from './mpaDecision';
 import type { DecisionEmailResult } from './mpaDecision';
+import { parseEml } from './emlParser';
+
+// AB#PAM-10, criterion 1: each folder also reads .eml files (with their attachments). parseEml turns one into the same message
+// object the JSON files hold, so both go through the same intake or decision handling.
 
 // AB#ST-019, criterion 1 (FR-JOB-06): the MPA mailbox listener runs continuously and polls the mailbox at least every
 // 2 minutes. The mailbox is a folder of intake messages (one JSON document per email, the MpaIntakeMessage format of
@@ -14,6 +18,10 @@ import type { DecisionEmailResult } from './mpaDecision';
 // AB#ST-057, criterion 2 (TR-INT-03, BR-MPA-33): the decision mailbox is a second folder (PAM_MPA_DECISION_MAILBOX_DIR) that
 // holds the decision replies sent by reviewers. Each poll hands them to processMpaDecisionEmail, which records the decision
 // with source "Email".
+
+// AB#PAM-10, criterion 1 (security): the largest mailbox file (.json or .eml) that is read and parsed. Larger files are moved
+// to "failed" without being loaded. Assumption: 5 MB covers a PMS email with its attachments.
+export const MAX_MAILBOX_MESSAGE_BYTES = 5 * 1024 * 1024;
 
 // AB#ST-019, criterion 1: the longest allowed gap between two polls (2 minutes).
 export const MAX_MAILBOX_POLL_SECONDS = 120;
@@ -54,8 +62,8 @@ export interface MpaMailboxPollResult {
   failed: number;
 }
 
-// Reads the new *.json messages of one mailbox folder (in name order) and hands each one to handle. A message is claimed by
-// an atomic rename into "processing"; it is then moved to "processed" or, when it could not be read or handled, to "failed".
+// Reads the new *.json and *.eml messages of one mailbox folder (in name order) and hands each one to handle. A message is claimed
+// by an atomic rename into "processing"; it is then moved to "processed" or, when it could not be read or handled, to "failed".
 // Messages in "failed" are not retried. Files already claimed by another poll are skipped.
 async function pollMailboxFolderOnce(
   inbox: string,
@@ -69,7 +77,7 @@ async function pollMailboxFolderOnce(
   fs.mkdirSync(failedDir, { recursive: true });
   const files = fs
     .readdirSync(inbox, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.json'))
+    .filter((entry) => entry.isFile() && /\.(json|eml)$/i.test(entry.name))
     .map((entry) => entry.name)
     .sort();
   let processed = 0;
@@ -86,7 +94,13 @@ async function pollMailboxFolderOnce(
     }
     let ok = true;
     try {
-      const raw: unknown = JSON.parse(fs.readFileSync(claimed, 'utf8'));
+      // AB#PAM-10, criterion 1 (security): the size is checked before the file is read, so an oversized message is never
+      // loaded into memory. It throws into the failure path below and is moved to "failed".
+      if (fs.statSync(claimed).size > MAX_MAILBOX_MESSAGE_BYTES) throw new Error('MPA mailbox: the message is too large.');
+      // AB#PAM-10, criterion 1: an .eml file is parsed (headers, body and attachments); a .json file is read as before.
+      const raw: unknown = /\.eml$/i.test(name)
+        ? parseEml(fs.readFileSync(claimed))
+        : JSON.parse(fs.readFileSync(claimed, 'utf8'));
       await handle(raw);
     } catch {
       // Details of the message are not kept in the job log; the file is moved aside for a person to look at.

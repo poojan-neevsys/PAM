@@ -935,11 +935,23 @@ export function parseDecisionEmail(subject: string, body: string): ParsedDecisio
   return { action, requestRef: idMatch ? idMatch[0] : '', decisionKey };
 }
 
+// AB#PAM-10, criterion 3: why a decision email was ignored (refused). Set only when outcome is 'ignored'.
+export type DecisionRefusalReason =
+  | 'intake-off'
+  | 'sender-domain-not-allowed'
+  | 'no-request-id'
+  | 'unknown-request'
+  | 'decision-key-mismatch'
+  | 'request-not-visible'
+  | 'action-not-allowed'
+  | 'value-required';
+
 export interface DecisionEmailResult {
   // decided: the decision was recorded; already-submitted: N-05 was sent; ignored: nothing changed.
   outcome: 'decided' | 'already-submitted' | 'ignored';
   paymentRequestId: string | null;
   action: MpaDecisionAction | null;
+  refusal?: DecisionRefusalReason;
 }
 
 // AB#ST-022, criterion 2 (N-05): "A Decision Has Already Been Submitted", sent to the sender of the second decision.
@@ -1011,17 +1023,23 @@ export async function processMpaDecisionEmail(
   mailer: Mailer = smtpMailer,
   now: Date = new Date()
 ): Promise<DecisionEmailResult> {
-  const ignored: DecisionEmailResult = { outcome: 'ignored', paymentRequestId: null, action: null };
+  // AB#PAM-10, criterion 3: each ignored result carries the reason it was refused.
+  const ignoredFor = (refusal: DecisionRefusalReason): DecisionEmailResult => ({
+    outcome: 'ignored',
+    paymentRequestId: null,
+    action: null,
+    refusal,
+  });
   const email = parseMpaIntakeMessage(raw);
   // AB#ST-022, criterion 1 (BR-MPA-33): the intake switch and the allowed sender domain are checked before anything is read.
   const intake = readMpaIntakeSettings(env);
-  if (!intake.processing) return ignored;
+  if (!intake.processing) return ignoredFor('intake-off');
   const domain = senderDomain(email.from);
-  if (domain === null || !intake.allowedSenderDomains.includes(domain)) return ignored;
+  if (domain === null || !intake.allowedSenderDomains.includes(domain)) return ignoredFor('sender-domain-not-allowed');
 
   const body = email.textBody.trim() !== '' ? email.textBody : htmlBodyToText(email.htmlBody);
   const parsed = parseDecisionEmail(email.subject, body);
-  if (parsed.requestRef === '') return ignored;
+  if (parsed.requestRef === '') return ignoredFor('no-request-id');
   const sender = extractAddress(email.from);
 
   // AB#ST-022, criteria 1-2: the Decision Key must match the request. A decided request gets N-05 (BR-MPA-32).
@@ -1035,7 +1053,8 @@ export async function processMpaDecisionEmail(
          FROM PAM_WF_PAYMENT_REQUEST WHERE REQUEST_REF = ? ORDER BY ID LIMIT 1`
       )
       .get(parsed.requestRef) as unknown as { id: number; decisionKey: string; status: string } | undefined;
-    if (!row || row.decisionKey === '' || parsed.decisionKey !== row.decisionKey) return ignored;
+    if (!row) return ignoredFor('unknown-request');
+    if (row.decisionKey === '' || parsed.decisionKey !== row.decisionKey) return ignoredFor('decision-key-mismatch');
     if (isDecidedRequest({ status: row.status, decision: '' })) {
       // N-05 is built before the reply is stored, so a missing setting changes nothing.
       notice = buildAlreadySubmittedEmail(parsed.requestRef, sender, env);
@@ -1076,15 +1095,22 @@ export async function processMpaDecisionEmail(
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : '';
-    const refused = message === 'Payment request not found.' || message === 'Action not allowed.' || message === 'A value is required.';
+    const refusal: DecisionRefusalReason | undefined =
+      message === 'Payment request not found.'
+        ? 'request-not-visible'
+        : message === 'Action not allowed.'
+          ? 'action-not-allowed'
+          : message === 'A value is required.'
+            ? 'value-required'
+            : undefined;
     // AB#ST-022, criterion 2 (AC4, BR-MPA-32): after a refusal or a lock conflict from a parallel decision, the stored
     // state is re-read. A decided request gets N-05 (nothing changes); other refusals are ignored.
-    if (refused || isSqliteLockConflict(err)) {
+    if (refusal !== undefined || isSqliteLockConflict(err)) {
       if (isStoredRequestDecided(dbPath, parsed.requestRef)) {
         await mailer(buildAlreadySubmittedEmail(parsed.requestRef, sender, env));
         return { outcome: 'already-submitted', paymentRequestId: parsed.requestRef, action: null };
       }
-      if (refused) return ignored;
+      if (refusal !== undefined) return ignoredFor(refusal);
     }
     throw err;
   }

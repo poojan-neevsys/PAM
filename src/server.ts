@@ -95,7 +95,7 @@ import { isAssignmentEditEnabled, isContactEditEnabled, isUpstreamWritebackEnabl
 import { writebackWithRetry, unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
 import { EditGrantorAssignment, validateAssignmentChoices, CONFIRM_ASSIGNMENT_SCRIPT, ASSIGNMENT_SELECTION_SCRIPT } from './EditGrantorAssignment';
-import { htmlPage, homeShell, contactsShell, ADMINISTRATOR_GROUP, COMBINED_METRICS_GROUPS, FEATURE_MPA_ROUTING_GROUP, OGM_TECH_GROUP, PAM_CSS, PAYMENT_REVIEW_INBOX_VIEW_GROUPS, SESSION_IDLE_MS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
+import { htmlPage, homeShell, contactsShell, isProductionDeployment, ADMINISTRATOR_GROUP, COMBINED_METRICS_GROUPS, FEATURE_MPA_ROUTING_GROUP, OGM_TECH_GROUP, PAM_CSS, PAYMENT_REVIEW_INBOX_VIEW_GROUPS, SESSION_IDLE_MS, USER_ADMIN_GROUPS, USER_METRICS_GROUPS, setDataFreshnessSource, setNavContextSource } from './layout';
 import type { NavContext } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { HomePage, HOME_SCRIPT, sortOldestFirst } from './Home';
@@ -105,8 +105,11 @@ import type { QueueFilters, QueueSortKey } from './PaymentRequestsQueue';
 import { LOAD_MORE_STEP, Pager, clampLoadMoreShown, defaultPageSize, gridPaging, parseLoadMoreShown, parsePage, parsePageSize } from './Pager';
 import { PaymentRequestAlertCards, PaymentRequestDetail, formatAmountValue, parseDetailTab } from './PaymentRequestDetail';
 import type { PaymentRequestAlertCardItem } from './PaymentRequestDetail';
-import { DECISION_ALREADY_SUBMITTED_SUBJECT, DECISION_SOURCE_IN_APP, isAlreadySubmittedError, isPaymentRequestOwner, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
-import { extractAddress } from './mpaIntake';
+import { DECISION_ALREADY_SUBMITTED_SUBJECT, DECISION_SOURCE_IN_APP, isAlreadySubmittedError, isPaymentRequestOwner, processMpaDecisionEmail, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from './mpaDecision';
+import { extractAddress, processMpaIntakeMessage, readMpaIntakeSettings, readPaymentRequestAttachments } from './mpaIntake';
+import type { MpaIntakeMessage } from './mpaIntake';
+import { SIMULATE_FAILED_MESSAGE, SIMULATE_SCRIPT, SimulatePmsEmailPage, decisionResultText, intakeResultText, parseSimulatedEmail } from './SimulatePmsEmail';
+import type { SimulatePmsEmailPageProps, SimulationResult } from './SimulatePmsEmail';
 import { isDecidedRequest, PMT_REQ_TAGS, paymentRequestAlertList, RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, validateRejectReason, validateUpdateRequestValues, VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
 import type { UpdateRequestValues } from './paymentRequestAlerts';
 import { ApproveConfirmDialog } from './ApproveDialog';
@@ -474,6 +477,8 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   { method: 'POST', path: /^\/admin\/data-load\/rerun$/, groups: ACTION_ADMIN_GROUPS },
   // AB#ST-054, criterion 1 (TR-JOB-07): turning a job on or off from the Data load monitor is allowed for ADMINISTRATORS only.
   { method: 'POST', path: /^\/admin\/data-load\/switch$/, groups: ACTION_ADMIN_GROUPS },
+  // AB#PAM-10, criterion 5: running a simulated PMS email is allowed for ADMINISTRATORS only (and refused in Production by the handler).
+  { method: 'POST', path: /^\/admin\/simulate-email$/, groups: ACTION_ADMIN_GROUPS },
 ];
 
 // ST-012 (FR-MPA-04) and the assignment emails (ST-008 PF-02): a Payment Request Detail path carries either the
@@ -502,6 +507,8 @@ function allowedGroups(method: string, pathname: string, search = ''): string[] 
   if (isRead && pathname === '/admin/email-templates') return USER_ADMIN_GROUPS;
   // AB#ST-016, criterion 1 (FR-ADM-04): the Data load monitor is for administrators (read-only page here; the re-run is in ACTION_POLICY).
   if (isRead && pathname === '/admin/data-load') return USER_ADMIN_GROUPS;
+  // AB#PAM-10, criterion 5: the Simulate PMS email page is for administrators only (ADMINISTRATORS); its POST is in ACTION_POLICY.
+  if (isRead && pathname === '/admin/simulate-email') return ACTION_ADMIN_GROUPS;
   // AB#ST-007, criterion 3 (PERM-08, FR-MGT-07): Combined Metrics is visible to the metrics feature groups; the server refuses
   // every other user (403 from the check in onRequest).
   if (isRead && pathname === '/combined-metrics') return COMBINED_METRICS_GROUPS;
@@ -1199,6 +1206,53 @@ export function createServer(
         return send(303, '', { Location: '/admin/settings?notice=saved' });
       }
 
+      // AB#PAM-10, criteria 2-5 (FR-MPA-01, FR-MPA-13, PF-01, PF-03): the Simulate PMS email test page. ADMINISTRATORS only (allowedGroups
+      // and ACTION_POLICY) and refused in Production. A submitted email runs through the normal intake or decision handling, and the
+      // page shows the request created (with its status), or why the email was refused.
+      if (url.pathname === '/admin/simulate-email' && (req.method === 'GET' || req.method === 'POST')) {
+        if (isProductionDeployment()) return send(404, 'Not found');
+        const showSimulate = (props: SimulatePmsEmailPageProps, status = 200) =>
+          send(
+            status,
+            htmlPage(
+              'Simulate PMS email',
+              renderToStaticMarkup(createElement(SimulatePmsEmailPage, props)),
+              '/admin/simulate-email',
+              `<script>${SIMULATE_SCRIPT}</script>`
+            )
+          );
+        if (req.method === 'GET') {
+          return showSimulate({ kind: 'intake', values: { from: '', subject: '', body: '' }, errors: {} });
+        }
+        if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+        const parsed = parseSimulatedEmail(await readBody(req, 20_000));
+        const { input } = parsed;
+        if (!input) return showSimulate({ kind: parsed.kind, values: parsed.values, errors: parsed.errors }, 400);
+        // The To of the simulated email is this environment's MPA intake address, as the mail transport would deliver it.
+        const message: MpaIntakeMessage = {
+          from: input.from,
+          to: [readMpaIntakeSettings(process.env).intakeAddress],
+          subject: input.subject,
+          textBody: input.body,
+          attachments: input.attachment ? [input.attachment] : [],
+        };
+        let result: SimulationResult;
+        try {
+          if (input.kind === 'intake') {
+            const outcome = await processMpaIntakeMessage(store.path, message, process.env);
+            const status =
+              outcome.paymentRequestId === null ? '' : (store.getPaymentRequestWorkflow(outcome.paymentRequestId)?.status ?? '');
+            result = intakeResultText(outcome, status);
+          } else {
+            result = decisionResultText(await processMpaDecisionEmail(store.path, message, process.env));
+          }
+        } catch {
+          // The failure details are not shown to the user (and are not logged here: they may hold the email text).
+          return showSimulate({ kind: input.kind, values: parsed.values, errors: { form: SIMULATE_FAILED_MESSAGE } }, 500);
+        }
+        return showSimulate({ kind: input.kind, values: { from: '', subject: '', body: '' }, errors: {}, result });
+      }
+
       // ST-001 AC3 (FR-MGT-06): the User Logins grid, read from the recorded sign-in and sign-out events (ALL_USERS, see ALL_USERS_PAGES).
       if (req.method === 'GET' && url.pathname === '/user-logins') {
         return send(200, userLoginsPage(readSignInEvents(store.path)));
@@ -1605,6 +1659,8 @@ export function createServer(
             decisionAt: stamp.at,
             rejectionReason,
             cancellationReason,
+            // AB#PAM-10, criterion 4: the attachments kept with the request (shown on the detail page and the Emails tab).
+            attachments: readPaymentRequestAttachments(store.path, row.requestNumber),
           })
         );
         // ST-011 AC2: every action ends on this page, so it also tells open queues to refresh.
