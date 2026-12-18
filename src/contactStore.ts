@@ -295,6 +295,16 @@ export function grantRoleCode(role: string): string {
   return LONG_ROLE_CODES[role.trim()] ?? role;
 }
 
+// AB#PAM-10, criterion 7 (FR-CON-02): the role name the Assignments panel shows for a stored grant role code ("GMS" shows
+// "GMS Assignment", "PI/PD" shows "Grant PI/PD"). Other roles ("AO") and names already long stay as they are.
+export function grantRoleLabel(role: string): string {
+  const r = role.trim();
+  for (const [label, code] of Object.entries(LONG_ROLE_CODES)) {
+    if (code === r) return label;
+  }
+  return r;
+}
+
 export interface Assignment {
   role: string;
   name: string;
@@ -599,6 +609,8 @@ export interface RecipientFilters {
 
 export interface RecipientRow {
   name: string;
+  // AB#PAM-10, criterion 11 (FR-CON-02): the recipient's UEI, shown when the recipient has no name.
+  uei?: string;
   activeGrants: number;
   people: Record<GrantRole, string[]>;
   grants: GrantRow[];
@@ -3555,30 +3567,28 @@ export class ContactStore {
     scope: 'active' | 'all' = 'active',
     today: string = new Date().toISOString().slice(0, 10)
   ): ByContactResult {
+    // AB#PAM-10, criterion 4 (FR-CON-03): the active scope is filtered in SQL (same date rules as isActiveAssignment on the
+    // stored dates). The stored job title is shown, and the rows of one person (email, or name without email) become one row.
     const raw = this.db
       .prepare(
-        `SELECT a.name AS name, a.phone AS phone, a.email AS email, a.role AS jobTitle, a.source AS source,
+        `SELECT a.name AS name, a.phone AS phone, a.email AS email, a.role AS role, a.job_title AS storedJobTitle, a.source AS source,
                 a.end_date AS endDate, a.start_date AS startDate, g.recipient AS recipient, g.program_office AS programOffice,
                 g.portfolio AS portfolio, g.region AS region, g.grant_program AS grantProgram, g.status AS grantStatus
          FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
+         WHERE (? <> 'active' OR ((a.end_date = '' OR a.end_date >= ?) AND (a.start_date = '' OR a.start_date <= ?)))
          ORDER BY a.name, a.id`
       )
-      .all() as unknown as (Omit<ContactRow, 'contactType' | 'organization' | 'status' | 'statusColor'> & { endDate: string; startDate: string; grantStatus: string })[];
+      .all(scope, today, today) as unknown as {
+        name: string; phone: string; email: string; role: string; storedJobTitle: string; source: string; endDate: string;
+        startDate: string; recipient: string; programOffice: string; portfolio: string; region: string; grantProgram: string; grantStatus: string;
+      }[];
     const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
-    const seen = new Set<string>();
-    const rows: ContactRow[] = [];
-    for (const r of expandRoles(raw.map((x) => ({ ...x, role: x.jobTitle })))) {
-      r.jobTitle = r.role;
-      // Active: started (no start date or not after today) and not ended.
-      if (scope === 'active' && ((r.endDate !== '' && r.endDate < today) || (r.startDate !== '' && r.startDate > today))) {
-        continue;
-      }
-      const contactType: ContactType = RECIPIENT_ROLES.includes(r.jobTitle) ? 'Recipient' : 'Grantor';
+    const people = new Map<string, ContactRow>();
+    for (const r of expandRoles(raw)) {
+      const contactType: ContactType = RECIPIENT_ROLES.includes(r.role) ? 'Recipient' : 'Grantor';
       const organization = contactType === 'Recipient' ? r.recipient : r.programOffice;
       const status = assignmentStatus(r, r.grantStatus, today);
-      // ST-024: assignments with different statuses stay separate rows so each keeps its own status.
-      const key = [r.email === '' ? r.name : r.email, r.jobTitle, organization, r.source, status].join('|');
-      if (seen.has(key)) continue;
+      const jobTitle = String(r.storedJobTitle ?? '').trim();
       if (
         !(
           has(r.portfolio, filters.portfolio) &&
@@ -3593,14 +3603,13 @@ export class ContactStore {
       ) {
         continue;
       }
-      seen.add(key);
-      rows.push({
+      const row: ContactRow = {
         status,
         statusColor: ASSIGNMENT_STATUS_COLORS[status],
         name: r.name,
         phone: r.phone,
         email: r.email,
-        jobTitle: r.jobTitle,
+        jobTitle,
         contactType,
         organization,
         source: r.source,
@@ -3609,8 +3618,21 @@ export class ContactStore {
         grantProgram: r.grantProgram,
         programOffice: r.programOffice,
         recipient: r.recipient,
-      });
+      };
+      // AB#PAM-10, criterion 4 (FR-CON-03): one row per person (email, or name when no email); a recipient-side role makes
+      // the person a Recipient row. The first non-empty job title and phone of the person are kept.
+      const personKey = r.email.trim() === '' ? `name:${r.name}` : `email:${r.email}`;
+      const current = people.get(personKey);
+      if (current === undefined) {
+        people.set(personKey, row);
+      } else if (current.contactType === 'Grantor' && row.contactType === 'Recipient') {
+        people.set(personKey, { ...row, jobTitle: current.jobTitle || row.jobTitle, phone: current.phone || row.phone });
+      } else {
+        if (current.jobTitle === '') current.jobTitle = row.jobTitle;
+        if (current.phone === '') current.phone = row.phone;
+      }
     }
+    const rows: ContactRow[] = [...people.values()];
     const grantorContacts = rows.filter((c) => c.contactType === 'Grantor').length;
     const recipientRows = rows.filter((c) => c.contactType === 'Recipient');
     const recipients = new Set(recipientRows.map((c) => c.organization));

@@ -8,6 +8,9 @@ export interface WizardState {
   start: string;
   q: string;
   existing: boolean;
+  // AB#PAM-10, criterion 8: the separate First name and Last name; `name` is the full name (their join, or an existing contact's name).
+  firstName: string;
+  lastName: string;
   name: string;
   organization: string;
   jobTitle: string;
@@ -47,6 +50,8 @@ function Hidden({ state, origin, skip = [] }: { state: WizardState; origin: Wiza
       {h('q', state.q)}
       {h('existing', state.existing ? '1' : '')}
       {h('name', state.name)}
+      {h('firstName', state.firstName)}
+      {h('lastName', state.lastName)}
       {h('organization', state.organization)}
       {h('jobTitle', state.jobTitle)}
       {h('department', state.department)}
@@ -166,9 +171,10 @@ export function AddRecipientContact({
       {step === 2 && (
         <form method="post" action={ACTION} aria-label="New contact">
           <input type="hidden" name="step" value="2" />
-          <Hidden state={state} origin={origin} skip={['name', 'organization', 'jobTitle', 'department', 'email', 'phone', 'roles', 'portalAccess', 'comment']} />
+          <Hidden state={state} origin={origin} skip={['name', 'firstName', 'lastName', 'organization', 'jobTitle', 'department', 'email', 'phone', 'roles', 'portalAccess', 'comment']} />
           {errorList.length > 0 && <p role="alert">Fix the highlighted fields and continue.</p>}
-          <Field id="name" label="Full Name" value={state.name} errors={errors} required max={200} autoFocus />
+          <Field id="firstName" label="First name" value={state.firstName} errors={errors} required max={200} autoFocus />
+          <Field id="lastName" label="Last name" value={state.lastName} errors={errors} required max={200} />
           <Field id="organization" label="Organization (recipient name or UEI)" value={state.organization} errors={errors} required max={200} />
           <Field id="jobTitle" label="Job Title" value={state.jobTitle} errors={errors} max={200} />
           <Field id="department" label="Department" value={state.department} errors={errors} max={200} />
@@ -268,7 +274,8 @@ export function AddRecipientContact({
             <dd>{grantChoices.filter((g) => state.grants.includes(g.id)).map((g) => g.fain).join(', ')}</dd>
           </dl>
           <a href="/" role="button">Confirm</a>{' '}
-          <a href="/">Back to Contacts</a>
+          {/* AB#PAM-10, criterion 1 (FR-CON-01): Back to Contacts opens Contacts By Grant, not Grants. */}
+          <a href="/contacts-by-grant">Back to Contacts</a>
         </>
       )}
     </main>

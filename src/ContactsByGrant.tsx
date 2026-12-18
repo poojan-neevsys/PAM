@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react';
-import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, RECIPIENT_CONTACT_ROLES, filterValues, parseRoles, sortAssignments } from './contactStore';
+import { GRANT_ROLES, GRANT_STATUS_DEFAULTS, RECIPIENT_CONTACT_ROLES, filterValues, grantRoleLabel, parseRoles, sortAssignments } from './contactStore';
 import type { Assignment, FfrReportView, GrantContactRow, GrantFilters, GrantNoteRecord, GrantRole, GrantRow } from './contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from './featureFlags';
 import { EmailLink } from './EmailLink';
@@ -142,6 +142,12 @@ export interface ContactsByGrantProps {
   notesPaging?: GridPaging;
   // The render functions of the parts drawn by other modules.
   renderers?: GrantViewRenderers;
+  // AB#PAM-10, criterion 2 (FR-CON-01): the page the grid's links go to: '/grants' (Grants) or '/contacts-by-grant' (Contacts).
+  path?: string;
+  // AB#PAM-10, criteria 1-2 and 10: the Contacts By Grant page (its title, its view tabs, and no metric tiles or chart).
+  contactsView?: boolean;
+  // AB#PAM-10, criterion 7 (FR-GRID-01): the keyword the Assignments panel is searched by (pq).
+  panelKeyword?: string;
 }
 
 // AB#ST-016: the Grant Detail page is two columns (the content, then the right rail); the rail wraps below on narrow screens.
@@ -168,6 +174,9 @@ const FILTER_FIELDS: { name: keyof GrantFilters; label: string }[] = [
   { name: 'gmo', label: 'GMO' },
   { name: 'po', label: 'PO' },
   { name: 'pao', label: 'PAO' },
+  // AB#PAM-10, criterion 2 (FR-CON-01): the AO and PI/PD filters of the By Grant grid (their role columns).
+  { name: 'ao', label: 'AO' },
+  { name: 'pipd', label: 'PI/PD' },
   { name: 'noteTag', label: 'Note Tag' },
   { name: 'taskStatus', label: 'Task Status' },
   { name: 'alert', label: 'Alert' },
@@ -260,6 +269,9 @@ export interface GrantsGridProps {
   alertsByGrant?: Map<number, string[]>;
   // AB#ST-004, criterion 1 (BR-ALR-02): draws the Alerts cell (alert badges); the alert names as text when not given.
   renderAlerts?: (alerts: string[]) => ReactNode;
+  // AB#PAM-10, criterion 6 (FR-CON-01): the Contacts By Grant grid. Only the FAIN is a link, so the other cells are plain text
+  // (no row-cell links and no "show more" links); the row click still opens the Assignments panel.
+  plainCells?: boolean;
 }
 
 // AB#ST-017, FR-GRID-07 criterion 3: a role cell lists this many names; a longer list shows "show more".
@@ -318,7 +330,7 @@ function roleContactCellText(g: GrantRow, key: string, assignments: Assignment[]
 // show the same columns.
 export function GrantsGrid({
   caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {}, assignmentsByGrant = new Map<number, Assignment[]>(),
-  alertsByGrant = new Map<number, string[]>(), renderAlerts,
+  alertsByGrant = new Map<number, string[]>(), renderAlerts, plainCells = false,
 }: GrantsGridProps) {
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
   const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
@@ -358,7 +370,12 @@ export function GrantsGrid({
                 );
               }
               // AB#ST-017, criterion 3: a long list of names gets a "show more" link (the row's panel lists every name).
-              const hasMore = (GRANT_ROLES as readonly string[]).includes(c.key) && roleNames(g, c.key).length > ROLE_CELL_NAME_LIMIT;
+              const hasMore = !plainCells && (GRANT_ROLES as readonly string[]).includes(c.key) && roleNames(g, c.key).length > ROLE_CELL_NAME_LIMIT;
+              const cellText = (GRANT_ROLES as readonly string[]).includes(c.key)
+                ? roleContactCellText(g, c.key, assignmentsByGrant.get(g.id) ?? [])
+                : gridCellText(g, c.key, portfolios, alertsByGrant.get(g.id) ?? []);
+              // AB#PAM-10, criterion 6 (FR-CON-01): on Contacts By Grant the cell is plain text, not a link.
+              if (plainCells) return <td key={c.key}>{cellText}</td>;
               return (
                 <td key={c.key}>
                   <a
@@ -366,9 +383,7 @@ export function GrantsGrid({
                     tabIndex={-1}
                     style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}
                   >
-                    {(GRANT_ROLES as readonly string[]).includes(c.key)
-                      ? roleContactCellText(g, c.key, assignmentsByGrant.get(g.id) ?? [])
-                      : gridCellText(g, c.key, portfolios, alertsByGrant.get(g.id) ?? [])}
+                    {cellText}
                   </a>
                   {hasMore && (
                     <>
@@ -645,14 +660,37 @@ export function AssignmentsPanel({
   selectedUpdatedAt,
   closeHref,
   showActions = true,
+  searchAction,
+  listQuery = '',
+  panelKeyword = '',
+  plainCells = false,
 }: {
   selected: GrantRow;
   assignments: Assignment[];
   selectedUpdatedAt: string;
   closeHref: string;
+  // AB#PAM-10, criterion 6 (FR-CON-02): on the Contacts By Grant page the panel's names and emails are plain text (no links).
+  plainCells?: boolean;
   // AB#ST-012: Grant Detail shows these actions in its header instead, so the panel leaves them out there.
   showActions?: boolean;
+  // AB#PAM-10, criterion 7 (FR-GRID-01): the page the panel's keyword search goes to, the list's own query (kept by the search and
+  // the refresh), and the keyword applied. The panel has no search, refresh when searchAction is not given.
+  searchAction?: string;
+  listQuery?: string;
+  panelKeyword?: string;
 }) {
+  // AB#PAM-10, criterion 7: the panel keyword filters the panel's own rows (the grant's assignments).
+  const needle = panelKeyword.trim().toLowerCase();
+  const rows = needle === ''
+    ? assignments
+    : assignments.filter((a) => [a.name, a.phone, a.email, grantRoleLabel(a.role)].some((v) => (v ?? '').toLowerCase().includes(needle)));
+  // The panel's hidden fields: the list's query without the panel keyword.
+  const listParams = new URLSearchParams(listQuery.replace(/^\?/, ''));
+  listParams.delete('pq');
+  const hiddenFields = [...listParams.entries()];
+  const refreshParams = new URLSearchParams(listParams);
+  if (panelKeyword !== '') refreshParams.set('pq', panelKeyword);
+  const refreshQuery = refreshParams.toString();
   return (
     <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
       <CloseIconLink href={closeHref} />
@@ -661,14 +699,31 @@ export function AssignmentsPanel({
       {/* AB#ST-007, criterion 2: the Last Updated date of the grant record (yyyy-mm-dd). */}
       <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
       {showActions && <GrantActionLinks grant={selected} />}
-      <a
-        href={`/grants/${selected.id}/export`}
-        aria-label="Export assignments"
-        title="Export"
-      >
-        <span aria-hidden="true">&#x2B07;</span> Export
-      </a>
-      {/* AB#ST-022, AC1 (10-13 spec, From BY GRANT): the columns are Name, Phone, Email, Role. */}
+      {/* AB#PAM-10, criterion 7 (FR-GRID-01): the panel's own keyword search. */}
+      {searchAction !== undefined && (
+        <form method="get" action={searchAction} aria-label="Assignments search">
+          {hiddenFields.map(([k, v], i) => (
+            <input key={`${k}-${i}`} type="hidden" name={k} value={v} />
+          ))}
+          <FilterSearchBox id="assignments-pq" name="pq" value={panelKeyword} />
+        </form>
+      )}
+      <p>
+        <a
+          href={`/grants/${selected.id}/export`}
+          aria-label="Export assignments"
+          title="Export"
+        >
+          <span aria-hidden="true">&#x2B07;</span> Export
+        </a>
+        {searchAction !== undefined && (
+          <>
+            {' '}
+            <a href={`${searchAction}${refreshQuery === '' ? '' : `?${refreshQuery}`}`} aria-label="Refresh assignments" title="Refresh">Refresh</a>
+          </>
+        )}
+      </p>
+      {/* AB#ST-022, AC1 (10-13 spec, From BY GRANT): the columns are Name, Phone, Email, Role, Start Date and End Date. */}
       <table>
         <thead>
           <tr>
@@ -676,32 +731,40 @@ export function AssignmentsPanel({
             <th scope="col">Phone</th>
             <th scope="col">Email</th>
             <th scope="col">Role</th>
+            <th scope="col">Start Date</th>
+            <th scope="col">End Date</th>
           </tr>
         </thead>
         <tbody>
-          {assignments.map((a, i) => (
+          {rows.map((a, i) => (
             <tr key={i}>
-              <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+              <td>{a.name.trim() === '' ? EMPTY_VALUE : plainCells ? a.name : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
               <td>{orEmptyDash(a.phone)}</td>
-              <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
-              <td>{orEmptyDash(a.role)}</td>
+              <td>{a.email.trim() === '' ? EMPTY_VALUE : plainCells ? a.email : <EmailLink address={a.email} />}</td>
+              {/* AB#PAM-10, criterion 7 (FR-CON-02): role names as the panel labels them ("GMS Assignment", "Grant PI/PD"). */}
+              <td>{orEmptyDash(grantRoleLabel(a.role))}</td>
+              <td>{formatStoredDate(a.startDate) || EMPTY_VALUE}</td>
+              <td>{formatStoredDate(a.endDate) || EMPTY_VALUE}</td>
             </tr>
           ))}
         </tbody>
       </table>
       {/* MSG-07 / ST-009, criterion 1: an assignments grid with no rows shows "No items available". */}
-      {assignments.length === 0 && <NoItemsMessage />}
+      {rows.length === 0 && <NoItemsMessage />}
       {/* 10-13 spec: the item count sits bottom right. */}
-      {assignments.length > 0 && <p style={ITEM_COUNT_STYLE}><strong>{assignments.length}</strong> items</p>}
+      {rows.length > 0 && <p style={ITEM_COUNT_STYLE}><strong>{rows.length}</strong> items</p>}
     </aside>
   );
 }
+
+// AB#PAM-10, criterion 1-2 (FR-CON-01): the Contacts By Grant page. Its own route, separate from the Grants page (/grants).
+export const CONTACTS_BY_GRANT_PATH = '/contacts-by-grant';
 
 // AB#ST-021, criteria 1-2 (FR-UI-08): the Contacts views tabs, BY GRANT, BY RECIPIENT and BY CONTACT, drawn in place of the sidebar
 // links on every Contacts page. The tab of the current page is marked with aria-current.
 export function ContactsViewTabs({ current }: { current: 'grant' | 'recipient' | 'contact' }) {
   const tabs: { key: 'grant' | 'recipient' | 'contact'; label: string; href: string }[] = [
-    { key: 'grant', label: 'By Grant', href: '/grants' },
+    { key: 'grant', label: 'By Grant', href: CONTACTS_BY_GRANT_PATH },
     { key: 'recipient', label: 'By Recipient', href: '/contacts-by-recipient' },
     { key: 'contact', label: 'By Contact', href: '/contacts-by-contact' },
   ];
@@ -736,6 +799,8 @@ export function CloseIconLink({ href }: { href: string }) {
 // AB#PAM-10, round 2: the Grant Detail page header (title left, action links top right).
 const DETAIL_HEADER_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.5rem' } as const;
 const DETAIL_ACTIONS_STYLE = { marginLeft: 'auto', textAlign: 'right' } as const;
+// AB#PAM-10, criterion 8: the Contacts page header (title left, action buttons top right).
+const TOP_ACTIONS_STYLE = { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' } as const;
 
 // The action links of the selected grant (Add Recipient Contact, Edit Grantor Assignment, Send Email), each only when its
 // feature is on or it applies to the grant.
@@ -1171,10 +1236,13 @@ export function ContactsByGrant({
   notesTotal,
   notesPaging,
   renderers = {},
+  path = '/grants',
+  contactsView = false,
+  panelKeyword = '',
 }: ContactsByGrantProps) {
   const pagingBase = pageParams(paging);
   // Grant Detail keeps its grant in the path; the By Grant view keeps the selected grant in the grant parameter.
-  const basePath = detail && selected ? `/grants/${selected.id}` : '/grants';
+  const basePath = detail && selected ? `/grants/${selected.id}` : path;
   const gridGrantId = detail ? undefined : selected?.id;
   const tabBase: Record<string, string> = detail ? { tab } : {};
   // AB#ST-009, criterion 4: the obligation bucket of the grid is kept by every link and form of the By Grant view.
@@ -1183,7 +1251,7 @@ export function ContactsByGrant({
     ? { tab }
     : { ...obligationBase, ...(selected ? { grant: String(selected.id) } : {}) };
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
-  const rowHref = (id: number): string => (detail ? grantDetailHref(id) : `/grants${queryFor(filters, id, { ...pagingBase, ...obligationBase }, keyword)}`);
+  const rowHref = (id: number): string => (detail ? grantDetailHref(id) : `${path}${queryFor(filters, id, { ...pagingBase, ...obligationBase }, keyword)}`);
   const saveBack = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase }, keyword)}`;
   const saveAsHref = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase, saveFilter: '1' }, keyword)}`;
   const paymentAlertsNode = detail && selected && paymentRequestAlerts.length > 0 && renderers.paymentAlerts
@@ -1201,28 +1269,34 @@ export function ContactsByGrant({
             <GrantActionLinks grant={selected} />
           </div>
         </div>
+      ) : contactsView ? (
+        // AB#PAM-10, criterion 8: the action buttons sit at the top of the page (Add Recipient Contact at the top right).
+        <div style={TOP_ACTIONS_STYLE}>
+          <h1 style={{ margin: 0 }}>Contacts</h1>
+          {isContactEditEnabled() && <a className="btn" href="/recipient-contacts/new">Add Recipient Contact</a>}
+        </div>
       ) : (
         <h1>Grants</h1>
       )}
       {/* AB#ST-021, criterion 1 (FR-UI-08): on the Contacts By Grant page the BY GRANT, BY RECIPIENT and BY CONTACT tabs replace
-          the sidebar links. Grant Detail (detail) has no tabs. */}
-      {!detail && (
+          the sidebar links. The Grants page and Grant Detail (detail) have no tabs. */}
+      {!detail && contactsView && (
         <ContactsViewTabs current="grant" />
       )}
       {/* AB#ST-017, criterion 1 (FR-UI-06): order of the Grants page is the five metric tiles, the Grant Obligation Period Breakdown
-          card, then the All Grants card. */}
-      {!detail && metricTiles !== undefined && renderers.metricTiles ? (
+          card, then the All Grants card. The Contacts By Grant grid has no tiles or chart. */}
+      {!detail && !contactsView && metricTiles !== undefined && renderers.metricTiles ? (
         <>
           <p>The metrics below are based on active grants. Hover over the data visualizations to view tooltips containing labels and their associated values.</p>
           {renderers.metricTiles(metricTiles)}
         </>
       ) : null}
       {/* AB#ST-009, criteria 1-4 (FR-GRT-02): the stacked bar of active grants by obligation period; a segment filters the grid. */}
-      {!detail && obligationCounts !== undefined && renderers.obligationChart
+      {!detail && !contactsView && obligationCounts !== undefined && renderers.obligationChart
         ? renderers.obligationChart({
             counts: obligationCounts,
             selected: obligation,
-            hrefFor: (key) => `/grants${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`,
+            hrefFor: (key) => `${path}${queryFor(filters, undefined, key ? { obligation: key } : {}, keyword)}`,
           })
         : null}
       {/* AB#ST-017, criterion 1 (FR-UI-06): the All Grants card follows the obligation period card. */}
@@ -1256,6 +1330,7 @@ export function ContactsByGrant({
               assignmentsByGrant={assignmentsByGrant}
               alertsByGrant={alertsByGrant}
               renderAlerts={renderers.alerts}
+              plainCells={contactsView}
             />
             {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
             {paging && <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />}
@@ -1285,7 +1360,11 @@ export function ContactsByGrant({
               selected={selected}
               assignments={assignments}
               selectedUpdatedAt={selectedUpdatedAt}
-              closeHref={`/grants${queryFor(filters, undefined, { ...pagingBase, ...obligationBase }, keyword)}`}
+              closeHref={`${path}${queryFor(filters, undefined, { ...pagingBase, ...obligationBase }, keyword)}`}
+              searchAction={path}
+              listQuery={queryFor(filters, selected.id, { ...pagingBase, ...obligationBase }, keyword)}
+              panelKeyword={panelKeyword}
+              plainCells={contactsView}
             />
           </div>
         );
