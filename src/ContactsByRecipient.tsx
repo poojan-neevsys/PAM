@@ -1,9 +1,9 @@
 import { GRANT_ROLES, filterValues } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
-import { EmailLink } from './EmailLink';
-import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
-import { CloseIconLink, ContactsViewTabs, ITEM_COUNT_STYLE, MultiFilterSelect } from './ContactsByGrant';
-import { FilterIconButtons } from './gridControls';
+import { grantDetailHref, recipientDetailHref } from './RecordLinks';
+import { CloseIconLink, ContactsViewTabs, ITEM_COUNT_STYLE, MultiFilterSelect, assignmentRoleLabel } from './ContactsByGrant';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
+import { formatStoredDate } from './dataFreshness';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager, pageParams } from './Pager';
@@ -12,7 +12,8 @@ import { RecipientMetricsPanel } from './RecipientMetricsView';
 import type { RecipientMetricsData } from './recipientMetrics';
 
 export interface ContactsByRecipientProps {
-  recipients?: RecipientRow[];
+  // AB#PAM-10, criterion 11: each recipient carries its UEI (used by the "[No Recipient Name] for UEI" label).
+  recipients?: (RecipientRow & { uei?: string })[];
   // AB#ST-023, criteria 1-2 (FR-REC-01): the metric tiles and charts of the Recipients page. Without it no panel is shown.
   metrics?: RecipientMetricsData;
   filters?: RecipientFilters;
@@ -27,10 +28,43 @@ export interface ContactsByRecipientProps {
   paging?: GridPaging;
   // AB#FIX-05, criterion 3: the page the links of this view go to (the Contacts By Recipient page, or Recipient Detail's default).
   path?: string;
+  // AB#PAM-10, criterion 9: the keyword search of the grid (q), already applied to `recipients` by the server.
+  keyword?: string;
+  // AB#PAM-10, criterion 7: the keyword of the Assignments panel search (aq), already applied to `assignmentsByFain` by the server.
+  assignmentKeyword?: string;
+}
+
+// AB#PAM-10, criterion 9 (FR-GRID-01): keyword match over a recipient, its FAIN values and its contact names (case-insensitive;
+// an empty keyword matches every recipient).
+export function recipientMatchesKeyword(r: RecipientRow, keyword: string): boolean {
+  const needle = keyword.trim().toLowerCase();
+  if (needle === '') return true;
+  const names = [r.name, ...r.grants.map((g) => g.fain)];
+  for (const role of GRANT_ROLES) names.push(...r.people[role]);
+  return names.some((v) => (v ?? '').toLowerCase().includes(needle));
+}
+
+// AB#PAM-10, criterion 11: the name shown for a recipient. A recipient with no name shows "[No Recipient Name] for UEI {UEI}".
+export function recipientDisplayName(r: { name: string; uei?: string }): string {
+  return r.name.trim() === '' ? `[No Recipient Name] for UEI ${r.uei ?? ''}`.trimEnd() : r.name;
+}
+
+// AB#PAM-10, criterion 11: the UEI of a recipient row (empty when the row carries none).
+export function recipientUei(r: { uei?: string }): string {
+  return r.uei ?? '';
+}
+
+// AB#PAM-10, round 4 (criteria 5 and 11, correctness): the key that selects a recipient row (recipient_open= and expand=). A named
+// recipient is keyed by its name; a nameless recipient by its UEI, so its row always has a non-empty key.
+export const NAMELESS_RECIPIENT_KEY_PREFIX = 'UEI:';
+export function recipientSelectionKey(r: { name: string; uei?: string }): string {
+  return r.name.trim() !== '' ? r.name : `${NAMELESS_RECIPIENT_KEY_PREFIX}${recipientUei(r)}`;
 }
 
 // AB#FIX-05, criterion 3 (FR-CON-02): the Contacts By Recipient page. Its rows open the Assignments panel of the recipient.
 export const CONTACTS_BY_RECIPIENT_PATH = '/contacts-by-recipient';
+// AB#PAM-10, criterion 7: the Excel export of the open recipient's Assignments panel (the rows the panel shows).
+export const CONTACTS_BY_RECIPIENT_EXPORT_PATH = '/contacts-by-recipient/export';
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
 const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
@@ -62,10 +96,6 @@ function queryFor(filters: RecipientFilters, expanded: string[], selected?: stri
 // Key of one contact in one role: the same name in another role is another entry.
 const contactKey = (role: string, name: string): string => `${role}\u0000${name}`;
 
-// AB#FIX-05, criterion 3: the non-link text of a row on the Contacts By Recipient page is a link to the row's Assignments panel
-// (not a tab stop, as on the grants grid); the contact names keep their own links.
-const ROW_LINK_STYLE = { color: 'inherit', textDecoration: 'none' } as const;
-
 // AB#ST-003, criterion 1 / AB#ST-030, criterion 1: the email and phone of a contact.
 interface ContactInfo {
   email: string;
@@ -85,28 +115,21 @@ function contactEmailMap(grants: { id: number }[], assignmentsByGrant: Map<numbe
   return emails;
 }
 
-// AB#ST-003, criterion 1: every contact name opens its Contact Detail, identified by name and email (empty when none).
+// AB#PAM-10, criterion 6: a contact name is plain text (only FAIN and recipient name are links on this page).
 // AB#ST-030, criterion 1: the contact's email and phone are shown after the name (an en dash when not recorded).
-// openHref (AB#FIX-05, criterion 3): when given, the text after the name links to it.
-function ContactNameLink({ name, role, emails, openHref }: { name: string; role: string; emails: Map<string, ContactInfo>; openHref?: string }) {
+function ContactNameText({ name, role, emails }: { name: string; role: string; emails: Map<string, ContactInfo> }) {
   const info = emails.get(contactKey(role, name));
-  const detail = ` (${orEmptyDash(info?.email ?? '')}, ${orEmptyDash(info?.phone ?? '')})`;
-  return (
-    <>
-      <ContactLink name={name} email={info?.email ?? ''} role={role} />
-      {openHref === undefined ? detail : <a href={openHref} tabIndex={-1} style={ROW_LINK_STYLE}>{detail}</a>}
-    </>
-  );
+  return <>{`${name} (${orEmptyDash(info?.email ?? '')}, ${orEmptyDash(info?.phone ?? '')})`}</>;
 }
 
-// Comma-separated list of contact name links.
-function NameList({ names, role, emails, openHref }: { names: string[]; role: string; emails: Map<string, ContactInfo>; openHref?: string }) {
+// Comma-separated list of contact names.
+function NameList({ names, role, emails }: { names: string[]; role: string; emails: Map<string, ContactInfo> }) {
   return (
     <>
       {names.map((n, i) => (
         <span key={`${i}-${n}`}>
           {i > 0 ? ', ' : ''}
-          <ContactNameLink name={n} role={role} emails={emails} openHref={openHref} />
+          <ContactNameText name={n} role={role} emails={emails} />
         </span>
       ))}
     </>
@@ -114,21 +137,24 @@ function NameList({ names, role, emails, openHref }: { names: string[]; role: st
 }
 
 // ST-003 AC3: comma-separated alphabetical names; extra names behind "show more".
-function Names({ names, role, emails, openHref }: { names: string[]; role: string; emails: Map<string, ContactInfo>; openHref?: string }) {
+function Names({ names, role, emails }: { names: string[]; role: string; emails: Map<string, ContactInfo> }) {
   // AB#ST-008, criterion 1: no contact in this role shows an en dash.
-  if (names.length === 0) {
-    return openHref === undefined ? <>{EMPTY_VALUE}</> : <a href={openHref} tabIndex={-1} style={ROW_LINK_STYLE}>{EMPTY_VALUE}</a>;
-  }
-  if (names.length <= 1) return <NameList names={names} role={role} emails={emails} openHref={openHref} />;
+  if (names.length === 0) return <>{EMPTY_VALUE}</>;
+  if (names.length <= 1) return <NameList names={names} role={role} emails={emails} />;
   return (
     <>
-      <NameList names={names.slice(0, 1)} role={role} emails={emails} openHref={openHref} />,{' '}
+      <NameList names={names.slice(0, 1)} role={role} emails={emails} />,{' '}
       <details>
         <summary>show more</summary>
-        <NameList names={names.slice(1)} role={role} emails={emails} openHref={openHref} />
+        <NameList names={names.slice(1)} role={role} emails={emails} />
       </details>
     </>
   );
+}
+
+// AB#PAM-10, criterion 7: the Assignments panel's keyword match (name, role, phone or email).
+export function matchesAssignmentKeyword(a: Assignment, needle: string): boolean {
+  return [a.name, assignmentRoleLabel(a.role), a.phone, a.email].some((v) => (v ?? '').toLowerCase().includes(needle));
 }
 
 // ST-003 AC1-AC5: By Recipient view with expandable grant lines and Assignments panel.
@@ -143,13 +169,31 @@ export function ContactsByRecipient({
   paging,
   metrics,
   path = '/recipients',
+  keyword = '',
+  assignmentKeyword = '',
 }: ContactsByRecipientProps) {
   // AB#ST-013, FR-GRID-03: one page of the recipients (all of them without paging); links keep the page.
   const shownRecipients = paging ? recipients.slice(paging.win.start, paging.win.end) : recipients;
-  const base = pageParams(paging);
+  // AB#PAM-10, criterion 9: the keyword travels with every link of the grid (paging, panel, refresh).
+  const base: Record<string, string> = { ...pageParams(paging), ...(keyword === '' ? {} : { q: keyword }) };
   // AB#ST-003, criterion 1: grant ids of the selected recipient, so each FAIN in its Assignments panel opens Grant Detail.
   const grantIdByFain = new Map<string, number>();
-  for (const g of recipients.find((r) => r.name === selected)?.grants ?? []) grantIdByFain.set(g.fain, g.id);
+  for (const g of recipients.find((r) => recipientSelectionKey(r) === selected)?.grants ?? []) grantIdByFain.set(g.fain, g.id);
+
+  // AB#PAM-10, criterion 7: the panel's groups, filtered by the panel's own keyword search and sorted by FAIN.
+  const aqNeedle = assignmentKeyword.trim().toLowerCase();
+  const panelGroups = [...assignmentsByFain]
+    .sort((x, y) => x.fain.localeCompare(y.fain))
+    .map((grp) => ({
+      fain: grp.fain,
+      assignments: aqNeedle === '' ? grp.assignments : grp.assignments.filter((a) => matchesAssignmentKeyword(a, aqNeedle)),
+    }));
+  // The panel's own Refresh and Close links keep the grid's parameters and the panel's keyword.
+  const panelBase: Record<string, string> = assignmentKeyword === '' ? base : { ...base, aq: assignmentKeyword };
+  const panelHref = `${path}${queryFor(filters, expanded, selected, panelBase)}`;
+  // The panel's export keeps the panel's keyword search and the open recipient only.
+  const panelExportBase: Record<string, string> = assignmentKeyword === '' ? {} : { aq: assignmentKeyword };
+  const panelHiddenParams = Array.from(new URLSearchParams(panelHref.split('?')[1] ?? '').entries()).filter(([k]) => k !== 'aq');
 
   // The list of recipients: metric tiles, filters, grid and paging.
   const listBlock = (
@@ -161,6 +205,8 @@ export function ContactsByRecipient({
         {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): the filter boxes, and at the end of the first row the
             Export, Saved filters and Refresh icon buttons. */}
         <div style={FILTER_ROW_STYLE}>
+          {/* AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search of the grid. */}
+          <FilterSearchBox id="recipients-q" name="q" value={keyword} />
           {FILTER_FIELDS.map((f) => (
             <MultiFilterSelect
               key={f.name}
@@ -195,42 +241,35 @@ export function ContactsByRecipient({
           </tr>
         </thead>
         {shownRecipients.map((r) => {
-          const isOpen = expanded.includes(r.name);
-          const nextExpanded = isOpen ? expanded.filter((e) => e !== r.name) : [...expanded, r.name];
+          // AB#PAM-10, round 4 (criterion 5): the row's stable key (its name, or its UEI when nameless) selects and expands it.
+          const key = recipientSelectionKey(r);
+          const isOpen = expanded.includes(key);
+          const nextExpanded = isOpen ? expanded.filter((e) => e !== key) : [...expanded, key];
           const emails = contactEmailMap(r.grants, assignmentsByGrant);
-          // AB#FIX-05, criterion 3 (FR-CON-02): on the Contacts By Recipient page the row opens the recipient's Assignments panel,
-          // grouped by FAIN (?recipient_open=). The recipient name, the [+] control and each contact name keep their own links.
-          const openHref = path === CONTACTS_BY_RECIPIENT_PATH ? `${path}${queryFor(filters, expanded, r.name, base)}` : undefined;
+          // AB#PAM-10, criterion 5 / FR-CON-02: on the Contacts By Recipient page the clicked row opens the recipient's
+          // Assignments panel (grouped by FAIN, ?recipient_open=). Only the FAIN and the recipient name are links.
+          const openHref = path === CONTACTS_BY_RECIPIENT_PATH ? `${path}${queryFor(filters, expanded, key, base)}` : undefined;
+          const displayName = recipientDisplayName({ name: r.name, uei: recipientUei(r) });
           return (
-            <tbody key={r.name}>
+            <tbody key={key}>
               {/* AB#ST-012, criterion 1 (00-shared.md Side panel): the row carries the panel link, so Enter or Space opens the panel. */}
-              <tr aria-selected={selected === r.name} data-open-panel={openHref === undefined ? undefined : 'true'} data-open-href={openHref}>
+              <tr aria-selected={selected === key} data-open-panel={openHref === undefined ? undefined : 'true'} data-open-href={openHref}>
                 <th scope="row">
                   <a
                     href={`${path}${queryFor(filters, nextExpanded, selected, base)}`}
                     aria-expanded={isOpen}
-                    aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${r.name}`}
+                    aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${displayName}`}
                   >
                     {isOpen ? '[-]' : '[+]'}
                   </a>{' '}
-                  {/* AB#ST-003, criterion 6 / FR-GEN-03: the recipient name opens Recipient Detail. */}
-                  <a href={recipientDetailHref(r.name)}>{r.name}</a>
+                  {/* AB#ST-003, criterion 6 / FR-GEN-03: the recipient name opens Recipient Detail. AB#PAM-10, criterion 11: a
+                      recipient with no name shows the UEI label as text. */}
+                  {r.name.trim() === '' ? displayName : <a href={recipientDetailHref(r.name)}>{displayName}</a>}
                 </th>
-                <td>
-                  {openHref === undefined ? (
-                    r.activeGrants
-                  ) : (
-                    <a
-                      href={openHref}
-                      aria-label={`Open assignments of ${r.name}, ${r.activeGrants} active grants`}
-                    >
-                      {r.activeGrants}
-                    </a>
-                  )}
-                </td>
+                <td>{r.activeGrants}</td>
                 {GRANT_ROLES.map((role) => (
                   <td key={role}>
-                    <Names names={r.people[role]} role={role} emails={emails} openHref={openHref} />
+                    <Names names={r.people[role]} role={role} emails={emails} />
                   </td>
                 ))}
               </tr>
@@ -274,7 +313,18 @@ export function ContactsByRecipient({
       {isContactEditEnabled() && (
         <a href={`/recipient-contacts/new?recipient=${encodeURIComponent(selected)}`}>Add Recipient Contact</a>
       )}{' '}
-      <a href={`/send-email?recipient=${encodeURIComponent(selected)}`}>Send Email</a>
+      <a href={`/send-email?recipient=${encodeURIComponent(selected)}`}>Send Email</a>{' '}
+      {/* AB#PAM-10, criterion 7: the panel's own export, keyword search and refresh. */}
+      <a href={`${CONTACTS_BY_RECIPIENT_EXPORT_PATH}${queryFor({}, [], selected, panelExportBase)}`} aria-label="Export assignments" title="Export">
+        <span aria-hidden="true">&#x2B07;</span> Export
+      </a>
+      <form method="get" action={path} aria-label="Search assignments">
+        {panelHiddenParams.map(([k, v], i) => (
+          <input key={`${i}-${k}`} type="hidden" name={k} value={v} />
+        ))}
+        <FilterSearchBox id="assignments-q" name="aq" value={assignmentKeyword} />
+        <FilterIconButtons idPrefix="assignments" refreshHref={panelHref} />
+      </form>
       {/* AB#ST-022, AC1 (10-13 spec, From BY RECIPIENT): the columns are FAIN, Name, Phone, Email, Role; default sort FAIN ascending. */}
       <table>
         <thead>
@@ -284,27 +334,31 @@ export function ContactsByRecipient({
             <th scope="col">Phone</th>
             <th scope="col">Email</th>
             <th scope="col">Role</th>
+            {/* AB#PAM-10, criterion 7: the start and end dates of each assignment. */}
+            <th scope="col">Start Date</th>
+            <th scope="col">End Date</th>
           </tr>
         </thead>
         <tbody>
-          {[...assignmentsByFain]
-            .sort((x, y) => x.fain.localeCompare(y.fain))
-            .flatMap((grp) => grp.assignments.map((a, i) => (
-              <tr key={`${grp.fain}-${i}`}>
-                <td>{grantIdByFain.has(grp.fain) ? <a href={grantDetailHref(grantIdByFain.get(grp.fain) ?? 0)}>{grp.fain}</a> : orEmptyDash(grp.fain)}</td>
-                <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
-                <td>{orEmptyDash(a.phone)}</td>
-                <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
-                <td>{orEmptyDash(a.role)}</td>
-              </tr>
-            )))}
+          {panelGroups.flatMap((grp) => grp.assignments.map((a, i) => (
+            <tr key={`${grp.fain}-${i}`}>
+              <td>{grantIdByFain.has(grp.fain) ? <a href={grantDetailHref(grantIdByFain.get(grp.fain) ?? 0)}>{grp.fain}</a> : orEmptyDash(grp.fain)}</td>
+              {/* AB#PAM-10, criterion 6: names and emails are plain text in the panel. */}
+              <td>{a.name.trim() === '' ? EMPTY_VALUE : a.name}</td>
+              <td>{orEmptyDash(a.phone)}</td>
+              <td>{orEmptyDash(a.email)}</td>
+              <td>{orEmptyDash(assignmentRoleLabel(a.role))}</td>
+              <td>{formatStoredDate(a.startDate) || EMPTY_VALUE}</td>
+              <td>{formatStoredDate(a.endDate) || EMPTY_VALUE}</td>
+            </tr>
+          )))}
         </tbody>
       </table>
-      {assignmentsByFain.every((grp) => grp.assignments.length === 0) && <NoItemsMessage />}
+      {panelGroups.every((grp) => grp.assignments.length === 0) && <NoItemsMessage />}
       {/* 10-13 spec: the item count sits bottom right. */}
-      {assignmentsByFain.some((grp) => grp.assignments.length > 0) && (
+      {panelGroups.some((grp) => grp.assignments.length > 0) && (
         <p style={ITEM_COUNT_STYLE}>
-          <strong>{assignmentsByFain.reduce((n, grp) => n + grp.assignments.length, 0)}</strong> items
+          <strong>{panelGroups.reduce((n, grp) => n + grp.assignments.length, 0)}</strong> items
         </p>
       )}
     </aside>
@@ -312,7 +366,13 @@ export function ContactsByRecipient({
 
   return (
     <main className="recipients-page">
-      <h1>Contacts</h1>
+      {/* AB#PAM-10, criterion 8: the page title on the left, the action buttons at the top right. */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <h1 style={{ margin: 0 }}>Contacts</h1>
+        <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
+          {isContactEditEnabled() && <a href="/recipient-contacts/new">Add Recipient Contact</a>}
+        </div>
+      </div>
       {/* AB#ST-021, criterion 1 (FR-UI-08): the BY GRANT, BY RECIPIENT and BY CONTACT tabs, with BY RECIPIENT as the current tab.
           AB#FIX-05, criterion 3: the By Recipient tab is the Contacts By Recipient page, whatever page this view is drawn on. */}
       <ContactsViewTabs current="recipient" />

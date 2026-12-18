@@ -1,10 +1,9 @@
 import type { ByContactResult, ContactFilters } from './contactStore';
-import { EmailLink } from './EmailLink';
-import { ValueLink, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
-import { FilterIconButtons } from './gridControls';
+import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import type { GridPaging } from './Pager';
+import { isContactEditEnabled } from './featureFlags';
 
 export interface ContactsByContactProps {
   result?: ByContactResult;
@@ -12,6 +11,19 @@ export interface ContactsByContactProps {
   scope?: 'active' | 'all';
   // AB#ST-013, FR-GRID-03: the page of contact rows shown, with its paging controls. Without it every row is shown.
   paging?: GridPaging;
+  // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search (q); the server has already applied it to `result.rows`.
+  keyword?: string;
+}
+
+// AB#PAM-10, criterion 9 (FR-GRID-01): keyword match over a contact's name, email, phone, job title, organization and source
+// (case-insensitive, part of a value). An empty keyword matches every contact.
+export function contactMatchesKeyword(
+  c: { name: string; email: string; phone: string; jobTitle: string; organization: string; source: string },
+  keyword: string
+): boolean {
+  const needle = keyword.trim().toLowerCase();
+  if (needle === '') return true;
+  return [c.name, c.email, c.phone, c.jobTitle, c.organization, c.source].some((v) => (v ?? '').toLowerCase().includes(needle));
 }
 
 const TEXT_FILTERS: { name: keyof ContactFilters; label: string }[] = [
@@ -92,6 +104,7 @@ export function ContactsByContact({
   filters = {},
   scope = 'active',
   paging,
+  keyword = '',
 }: ContactsByContactProps) {
   // AB#ST-013, FR-GRID-03: one page of the contact rows (all of them without paging).
   const rows = paging ? result.rows.slice(paging.win.start, paging.win.end) : result.rows;
@@ -102,12 +115,21 @@ export function ContactsByContact({
     if (v !== '') exportParams.set(f.name, v);
   }
   if (filters.contactType) exportParams.set('contactType', filters.contactType);
+  // The Refresh link keeps the keyword as well (the export does not take it).
+  const refreshParams = new URLSearchParams(exportParams);
+  if (keyword.trim() !== '') refreshParams.set('q', keyword);
   return (
     <main>
-      <h1>Contacts - By Contact</h1>
+      {/* AB#PAM-10, criterion 8: the page title on the left, the action buttons at the top right. */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <h1 style={{ margin: 0 }}>Contacts - By Contact</h1>
+        <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
+          {isContactEditEnabled() && <a href="/recipient-contacts/new">Add Recipient Contact</a>}
+        </div>
+      </div>
       {/* AB#ST-021, criterion 1 (FR-UI-08): BY GRANT, BY RECIPIENT and BY CONTACT tabs replace the sidebar links. */}
       <nav className="view-tabs" aria-label="Contacts views">
-        <a href="/grants">By Grant</a>
+        <a href="/contacts-by-grant">By Grant</a>
         <a href="/contacts-by-recipient">By Recipient</a>
         <a href="/contacts-by-contact" className="active" aria-current="page">By Contact</a>
       </nav>
@@ -117,13 +139,15 @@ export function ContactsByContact({
           <h2 id="contacts-list-heading">Contacts List</h2>
           <form method="get" action="/contacts-by-contact" aria-label="Filters">
             {/* AB#ST-006, criterion 3 (FR-UI-02, 00-shared.md Filter bar): the Export, Saved filters and Refresh icon buttons at the end of the first row. */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+              {/* AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search of the grid. */}
+              <FilterSearchBox id="contacts-q" name="q" value={keyword} />
               <FilterIconButtons
                 idPrefix="contacts"
                 exportHref={`/contacts-by-contact/export?${exportParams.toString()}`}
                 exportLabel="Export contacts to Excel"
                 savedFiltersHref="/saved-filters"
-                refreshHref={`/contacts-by-contact?${exportParams.toString()}`}
+                refreshHref={`/contacts-by-contact?${refreshParams.toString()}`}
               />
             </div>
             <fieldset>
@@ -174,36 +198,14 @@ export function ContactsByContact({
             <tbody>
               {rows.map((c, i) => (
                 <tr key={i}>
-                  <td>
-                    {/* AB#ST-008, criterion 1: an empty name shows an en dash instead of a link. */}
-                    {c.name.trim() === '' ? (
-                      EMPTY_VALUE
-                    ) : (
-                      <a
-                        href={`/contact-detail?name=${encodeURIComponent(c.name)}&email=${encodeURIComponent(c.email)}${
-                          c.contactType === 'Grantor' ? '&type=grantor' : ''
-                        }`}
-                      >
-                        {c.name}
-                      </a>
-                    )}
-                  </td>
+                  {/* AB#PAM-10, criterion 6: only FAIN and recipient name are links on the Contacts grids; a contact's name, email
+                      and organization are plain text. */}
+                  <td>{c.name.trim() === '' ? EMPTY_VALUE : c.name}</td>
                   <td>{orEmptyDash(c.phone)}</td>
-                  <td>{c.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={c.email} />}</td>
+                  <td>{orEmptyDash(c.email)}</td>
                   <td>{orEmptyDash(c.jobTitle)}</td>
                   <td>{orEmptyDash(c.contactType)}</td>
-                  {/* AB#ST-003, criterion 6: a recipient contact's organization opens that Recipient Detail. A grantor contact's
-                      organization is its program office (listContacts), so it opens the Program Office record (FR-GEN-09) instead. */}
-                  <td>
-                    {c.organization.trim() === '' ? (
-                      EMPTY_VALUE
-                    ) : (
-                      <ValueLink
-                        href={c.contactType === 'Recipient' ? recipientDetailHref(c.organization) : programOfficeHref(c.organization)}
-                        value={c.organization}
-                      />
-                    )}
-                  </td>
+                  <td>{orEmptyDash(c.organization)}</td>
                   <td>{orEmptyDash(c.source)}</td>
                   <td>
                     <span aria-hidden="true" style={{ color: c.statusColor }}>●</span> {orEmptyDash(c.status)}

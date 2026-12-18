@@ -137,7 +137,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
   if (under('/grants')) return 'grants';
   if (path === '/recipients' || path === '/recipient-detail' || path === '/recipient-grid') return 'recipients';
   // AB#FIX-05, criterion 3: the Contacts By Recipient page is a Contacts view.
-  if (path === '/' || path === '/contacts-by-contact' || path === '/contacts-by-recipient' || path === '/contact-detail') return 'contacts';
+  if (path === '/' || path === '/contacts-by-grant' || path === '/contacts-by-contact' || path === '/contacts-by-recipient' || path === '/contact-detail') return 'contacts';
   if (path === '/send-email') return q.has('recipient') && !q.has('grant') ? 'recipients' : 'grants';
   if (under('/recipient-contacts')) {
     if (q.has('grant')) return 'grants';
@@ -278,7 +278,8 @@ export function topNav(fallbackPath: string): string {
   parts.push(navMenu('Home', homeItems));
   parts.push(navLink({ href: '/grants', label: 'Grants', on: section === 'grants' }));
   parts.push(navLink({ href: '/recipients', label: 'Recipients', on: section === 'recipients' }));
-  parts.push(navLink({ href: '/', label: 'Contacts', on: section === 'contacts' }));
+  // AB#PAM-10, criterion 1: the Contacts menu opens Contacts By Grant.
+  parts.push(navLink({ href: '/contacts-by-grant', label: 'Contacts', on: section === 'contacts' }));
   parts.push(reportsMenu(p));
   // AB#ST-021, criterion 1 (PERM-05): the Management tab is built only for users in an allowed group (OGM_TECH_USERS).
   const managementItems: NavItem[] = [];
