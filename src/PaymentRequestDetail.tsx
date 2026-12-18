@@ -101,7 +101,33 @@ export interface PaymentRequestAlertCardItem {
   href: string;
 }
 
+// AB#PAM-10, criterion 5 (FR-GDP-04): up to this many payment request alerts show one card each; more show as one card with a count
+// and a link to the Payment Requests Queue.
+export const PAYMENT_REQUEST_ALERT_CARD_LIMIT = 3;
+
 export function PaymentRequestAlertCards({ items }: { items: readonly PaymentRequestAlertCardItem[] }) {
+  if (items.length > PAYMENT_REQUEST_ALERT_CARD_LIMIT) {
+    const s = alertCardStyle(items[0]?.alert ?? '');
+    return (
+      <div
+        className="alert-card"
+        style={{
+          background: s.background,
+          borderLeft: `4px solid ${s.iconColor}`,
+          padding: '0.5rem 0.75rem',
+          marginBottom: '0.5rem',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.5rem',
+        }}
+      >
+        <span aria-hidden="true" data-icon={s.icon} style={{ color: s.iconColor }}>{ALERT_CARD_ICON[s.icon]}</span>
+        <span>
+          {items.length} Payment Request alerts <a href="/payment-requests">View Payment Requests</a>
+        </span>
+      </div>
+    );
+  }
   return (
     <>
       {items.map((item) => {

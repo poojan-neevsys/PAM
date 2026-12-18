@@ -304,6 +304,19 @@ export interface Assignment {
   endDate: string;
 }
 
+// AB#PAM-10, criterion 4 (FR-GDP-10): one upcoming or expired assignment of a grant, with its Status and Source.
+export interface GrantContactRow {
+  role: string;
+  name: string;
+  phone: string;
+  email: string;
+  startDate: string;
+  endDate: string;
+  status: AssignmentStatus;
+  statusColor: string;
+  source: string;
+}
+
 export interface GrantRow {
   id: number;
   fain: string;
@@ -733,6 +746,15 @@ export interface NonCompetingContinuationRecord {
 // AB#ST-016, criterion 3: a grant history event with the id of its sent email (0 when none).
 export interface GrantActivityEntry extends EventLogEntry {
   emailId: number;
+}
+
+// AB#PAM-10, criterion 1 (FR-GDP-02): one PAM note of a grant as stored (grant_note).
+export interface GrantNoteRecord {
+  id: number;
+  tag: string;
+  text: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 // AB#ST-016, criterion 3: one sent email as shown by the "View Email" page.
@@ -1668,6 +1690,72 @@ export class ContactStore {
       .map((r) => ({ ...r, emailId: Number(r.emailId ?? 0) }));
   }
 
+  // AB#PAM-10, criterion 1 (FR-GDP-02): the PAM notes of a grant (grant_note), newest first. One page is read in SQL (LIMIT and
+  // OFFSET), so a grant with many notes never loads them all. Values are bound parameters. Use countGrantNotes for the total.
+  // AB#PAM-10, round 3 (correctness): notes beyond the first page are reachable through the offset, not dropped.
+  listGrantNotes(grantId: number, limit: number, offset = 0): GrantNoteRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT id, tag, note AS text, created_by AS createdBy, created_at AS createdAt FROM grant_note WHERE grant_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?'
+      )
+      .all(grantId, Math.max(0, Math.trunc(limit)), Math.max(0, Math.trunc(offset))) as unknown as GrantNoteRecord[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      tag: String(r.tag ?? ''),
+      text: String(r.text ?? ''),
+      createdBy: String(r.createdBy ?? ''),
+      createdAt: String(r.createdAt ?? ''),
+    }));
+  }
+
+  // AB#PAM-10, round 3 (correctness): the number of PAM notes of a grant, so the notes pager can show the total.
+  countGrantNotes(grantId: number): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM grant_note WHERE grant_id = ?')
+      .get(grantId) as unknown as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  // AB#PAM-10, criterion 5 (FR-GDP-04, BR-MPA-70) / round 3 (performance): the payment request alert cards of one grant, read in SQL.
+  // Only the requests routed to one of the grant's document numbers are read. The links are the ones grantsForDocument uses: the
+  // grant's budgets, SF-425 reports, upstream documents and PMS lines, and the SF-425 / document alerts of its FAIN. A card is an
+  // undecided request whose due time is Overdue, Due Soon or Pending (needs-routing alone gives no card). Values are bound parameters.
+  listGrantPaymentRequestAlertCards(grantId: number, now: Date = new Date()): { id: number; requestNumber: string; tag: string }[] {
+    if (!this.hasTable('PAM_WF_PAYMENT_REQUEST') || !this.hasTable('grant_record')) return [];
+    const t = 'PAM_WF_PAYMENT_REQUEST';
+    const docSources: string[] = [];
+    const params: number[] = [];
+    for (const table of ['grant_document_budget', 'grant_ffr_report', 'grant_upstream_document', 'grant_pms_fco_line']) {
+      if (!this.hasTable(table)) continue;
+      docSources.push(`SELECT document_number AS d FROM ${table} WHERE grant_id = ?`);
+      params.push(grantId);
+    }
+    if (this.alertTablesExist()) {
+      docSources.push(
+        "SELECT a.SUBJECT_KEY AS d FROM GMPA_ALERT a JOIN grant_record g ON g.fain = a.GRANT_FAIN WHERE g.id = ? AND a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')"
+      );
+      params.push(grantId);
+    }
+    if (docSources.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT ID AS id, REQUEST_REF AS requestNumber, COALESCE(STATUS, '') AS status, ${this.blankIfMissing(t, 'DUE_AT')} AS dueAt
+           FROM ${t}
+          WHERE REQUEST_REF IS NOT NULL AND REQUEST_REF <> ''
+            AND TRIM(${this.blankIfMissing(t, 'ROUTED_DOCUMENT_NUMBER')}) <> ''
+            AND TRIM(${this.blankIfMissing(t, 'ROUTED_DOCUMENT_NUMBER')}) IN (SELECT d FROM (${docSources.join(' UNION ')}))
+          ORDER BY RECEIVED_AT DESC, ID DESC`
+      )
+      .all(...params) as unknown as { id: number; requestNumber: string; status: string; dueAt: string }[];
+    const cards: { id: number; requestNumber: string; tag: string }[] = [];
+    for (const r of rows) {
+      const tags = paymentRequestAlertTags({ status: String(r.status ?? ''), decision: '', dueAt: String(r.dueAt ?? '') }, now);
+      const tag = tags.find((x) => x === PMT_REQ_TAGS.overdue || x === PMT_REQ_TAGS.dueSoon || x === PMT_REQ_TAGS.pending);
+      if (tag !== undefined) cards.push({ id: Number(r.id), requestNumber: String(r.requestNumber), tag });
+    }
+    return cards;
+  }
+
   // AB#ST-016, criterion 3: one sent email (PAM_EMAIL_SENT) for the "View Email" page; undefined when no email has the id.
   getSentEmail(id: number): SentEmailDetail | undefined {
     if (!Number.isInteger(id) || id <= 0) return undefined;
@@ -2068,6 +2156,12 @@ export class ContactStore {
         since: String(r.raisedAt ?? '').trim().slice(0, 10),
       }))
       .sort((x, y) => x.grantId - y.grantId || x.alert.localeCompare(y.alert) || x.documentNumber.localeCompare(y.documentNumber));
+  }
+
+  // AB#PAM-10, round 2 (NFR-PRF): the distinct active alert names of one grant, read with the grant id bound in SQL (the
+  // Grant Detail right rail), so the page does not load every grant's alerts.
+  listActiveAlertNamesOfGrant(grantId: number): string[] {
+    return [...new Set(this.activeAlertRows([grantId]).map((a) => a.alert))];
   }
 
   // AB#FIX-02, criterion 1: the nightly refresh creates GMPA_ALERT and GMPA_ALERT_TYPE; reads return nothing until both exist.
@@ -3651,13 +3745,18 @@ export class ContactStore {
 
   // AB#ST-039, criterion 1 (TR-ARC-03): one page of the By Grant rows (SQL LIMIT and OFFSET, same order as listGrants), with the
   // total number of matching grants. Read in a read-only transaction.
-  listGrantsPage(filters: GrantFilters, page: GridPage): PagedRows<GrantRow> {
-    return this.readTransaction(() => ({ rows: this.grantRows(filters, undefined, page), total: this.grantCount(filters) }));
+  // AB#PAM-10, criterion 4 (FR-GDP-10) / round 2: exceptId leaves one grant out in SQL (the grant's own row is not one of its
+  // associations), so the total and the page both count only the other grants.
+  listGrantsPage(filters: GrantFilters, page: GridPage, exceptId?: number): PagedRows<GrantRow> {
+    return this.readTransaction(() => ({
+      rows: this.grantRows(filters, undefined, page, exceptId),
+      total: this.grantCount(filters, exceptId),
+    }));
   }
 
   // Number of grants matching the filters (the same filters as grantRows, without paging).
-  private grantCount(filters: GrantFilters): number {
-    const { where, params } = this.grantWhere(filters);
+  private grantCount(filters: GrantFilters, exceptId?: number): number {
+    const { where, params } = this.grantWhere(filters, undefined, exceptId);
     const row = this.db
       .prepare(`SELECT COUNT(*) AS n FROM grant_record g WHERE ${where}`)
       .get(...params) as unknown as { n: number } | undefined;
@@ -3667,12 +3766,16 @@ export class ContactStore {
   // AB#ST-015, criterion 1 (NFR-PRF-02): the grant filters are applied by the database (bound parameters, indexed where a
   // lookup applies), so a request reads only the grants that match, and only their own assignments, budgets and alerts.
   // Matching rules are the same as the in-memory ones they replace (filterMatches, the alert any-match, grantStatusValue).
-  private grantWhere(filters: GrantFilters, grantId?: number): { where: string; params: unknown[] } {
+  private grantWhere(filters: GrantFilters, grantId?: number, exceptId?: number): { where: string; params: unknown[] } {
     const clauses: string[] = [];
     const params: unknown[] = [];
     if (grantId !== undefined) {
       clauses.push('g.id = ?');
       params.push(grantId);
+    }
+    if (exceptId !== undefined) {
+      clauses.push('g.id <> ?');
+      params.push(exceptId);
     }
     // AB#ST-012, criterion 1: when no status filter is given, the page defaults apply (closed grants are left out). A
     // given status filter shows the grants of the selected statuses; an empty selection applies no status restriction.
@@ -3775,8 +3878,8 @@ export class ContactStore {
   }
 
   // Grant rows of the filters (or of one grant id), CLOSED grants left out by the status defaults.
-  private grantRows(filters: GrantFilters, grantId?: number, page?: GridPage): GrantRow[] {
-    const { where, params } = this.grantWhere(filters, grantId);
+  private grantRows(filters: GrantFilters, grantId?: number, page?: GridPage, exceptId?: number): GrantRow[] {
+    const { where, params } = this.grantWhere(filters, grantId, exceptId);
     // AB#ST-039, criterion 1 (TR-ARC-03): a page is limited in SQL (LIMIT and OFFSET) in the same order as the full list.
     const p = page === undefined ? undefined : normalizePage(page);
     const limitSql = p === undefined ? '' : ' LIMIT ? OFFSET ?';
@@ -3942,6 +4045,42 @@ export class ContactStore {
   // ST-025 criterion 1: assignments of a grant whose role is a primary assignment role.
   listPrimaryAssignments(grantId: number): Assignment[] {
     return this.listAssignments(grantId).filter((a) => isPrimaryAssignment(a.role));
+  }
+
+  // AB#PAM-10, criterion 4 (FR-GDP-10): the upcoming and expired assignments of a grant, with their Status (assignmentStatus) and
+  // Source. Active assignments are left out. SQL keeps only the rows that can be upcoming or expired (a start after today, an end
+  // before today, or a closed grant); the status is then read by assignmentStatus, as on the By Contact view. Parameterized.
+  listUpcomingExpiredAssignments(grantId: number, today: string = new Date().toISOString().slice(0, 10)): GrantContactRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT a.role AS role, a.name AS name, a.phone AS phone, a.email AS email, a.start_date AS startDate,
+                a.end_date AS endDate, a.source AS source, g.status AS grantStatus
+           FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
+          WHERE a.grant_id = ?
+            AND (UPPER(TRIM(g.status)) IN ('CLOSED', 'C')
+                 OR SUBSTR(a.start_date, 1, 10) > ?
+                 OR (a.end_date <> '' AND SUBSTR(a.end_date, 1, 10) < ?))
+          ORDER BY a.id`
+      )
+      .all(grantId, today, today) as unknown as {
+        role: string; name: string; phone: string; email: string; startDate: string; endDate: string; source: string; grantStatus: string;
+      }[];
+    return expandRoles(rows)
+      .map((r): GrantContactRow => {
+        const status = assignmentStatus(r, grantStatusValue(r.grantStatus), today);
+        return {
+          role: String(r.role),
+          name: String(r.name),
+          phone: String(r.phone ?? ''),
+          email: String(r.email ?? ''),
+          startDate: String(r.startDate ?? ''),
+          endDate: String(r.endDate ?? ''),
+          status,
+          statusColor: ASSIGNMENT_STATUS_COLORS[status],
+          source: String(r.source ?? ''),
+        };
+      })
+      .filter((r) => r.status !== 'Active');
   }
 
   // Persists the split for rows written without first/last name (e.g. seeded after construction).
