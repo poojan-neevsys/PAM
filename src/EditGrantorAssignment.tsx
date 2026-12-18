@@ -1,4 +1,9 @@
 import type { Assignment, GrantRow } from './contactStore';
+import { GRANTOR_ASSIGNMENT_ROLES } from './stores/assignmentModel';
+
+// AB#PAM-11, criterion 2 (N-03, AC2): only grants of this GS module can be reassigned here; the others are managed elsewhere.
+export const REASSIGNABLE_GS_MODULE = 'MGM';
+export const GRANT_NOT_REASSIGNABLE_TEXT = 'Only MGM grants can be reassigned here.';
 
 export interface EditGrantorAssignmentProps {
   grant: GrantRow;
@@ -57,6 +62,31 @@ all.addEventListener('change',function(){var i;for(i=0;i<rows.length;i++){rows[i
 for(var j=0;j<rows.length;j++){rows[j].addEventListener('change',sync);}
 sync();
 })();`;
+
+// AB#PAM-11, criteria 1-2 (N-03, AC1-AC2): the ticked grants of the Grants grid. The ticks are kept in sessionStorage under this key,
+// so they survive paging (every page reloads). The "View N selected" link shows the count and opens the bulk edit with the ticked
+// grants. A disabled checkbox (a grant that is not MGM) cannot be ticked. Built with DOM calls only, no raw HTML.
+export const GRANT_SELECTION_STORAGE_KEY = 'pam.grantSelection';
+export const GRANT_SELECTION_SCRIPT = `(function(){
+var KEY='${GRANT_SELECTION_STORAGE_KEY}',all=document.getElementById('select-all-grants'),link=document.getElementById('view-selected-grants');
+if(!link)return;
+var boxes=document.querySelectorAll('input[data-grant-select]'),ids={},i,j;
+try{var saved=JSON.parse(sessionStorage.getItem(KEY)||'[]');for(i=0;i<saved.length;i++)ids[String(saved[i])]=true;}catch(e){}
+function picked(){var out=[],k;for(k in ids){if(ids.hasOwnProperty(k))out.push(k);}return out;}
+function sync(){var list=picked(),enabled=0,on=0,b;
+try{sessionStorage.setItem(KEY,JSON.stringify(list.map(Number)));}catch(e){}
+for(b=0;b<boxes.length;b++){if(!boxes[b].disabled){enabled++;if(boxes[b].checked)on++;}}
+link.textContent='View '+list.length+' selected';
+link.setAttribute('href',list.length?'/grants/edit-assignments?grants='+list.join(','):'/grants/edit-assignments');
+if(all){all.checked=enabled>0&&on===enabled;all.indeterminate=on>0&&on<enabled;}}
+for(j=0;j<boxes.length;j++){var box=boxes[j];if(box.disabled)continue;box.checked=!!ids[box.value];
+box.addEventListener('change',(function(x){return function(){if(x.checked)ids[x.value]=true;else delete ids[x.value];sync();};})(box));}
+if(all)all.addEventListener('change',function(){for(var k=0;k<boxes.length;k++){var b=boxes[k];if(b.disabled)continue;b.checked=all.checked;if(all.checked)ids[b.value]=true;else delete ids[b.value];}sync();});
+sync();
+})();`;
+
+// AB#PAM-11, criterion 3 (N-03, AC3): clears the saved ticks once the bulk edit has been saved.
+export const CLEAR_GRANT_SELECTION_SCRIPT = `try{sessionStorage.removeItem('${GRANT_SELECTION_STORAGE_KEY}');}catch(e){}`;
 
 // ST-038 (VAL-19, VAL-20, VAL-21): server-side checks; messages are keyed "<id>.<field>".
 export function validateAssignmentChoices(
@@ -151,6 +181,80 @@ export function EditGrantorAssignment({ grant, assignments, errors = {}, saved =
         <button type="button" id="confirm-assignment-save">Save</button>
       </dialog>
       <a href={`/grants?grant=${grant.id}`}>Back to assignments</a>
+    </main>
+  );
+}
+
+// AB#PAM-11, criteria 1-3 (N-03, AC1-AC3): the values of one grant's new assignment, by grant id (redisplayed after a validation error).
+export interface BulkGrantorAssignmentValues {
+  role: string;
+  name: string;
+  phone: string;
+  email: string;
+  startDate: string;
+}
+
+export interface BulkEditGrantorAssignmentProps {
+  grants: GrantRow[];
+  errors?: Record<string, string>;
+  saved?: boolean;
+  values?: Record<string, BulkGrantorAssignmentValues>;
+}
+
+// AB#PAM-11, criteria 1-3 (N-03, AC3): one new grantor assignment with a start date for each ticked grant. Errors are keyed
+// "<grantId>.<field>" (role, name, phone, email, start); "form" holds a form-level message. The server validates again on save.
+export function BulkEditGrantorAssignment({ grants, errors = {}, saved = false, values = {} }: BulkEditGrantorAssignmentProps) {
+  const hasFieldErrors = Object.keys(errors).some((k) => k !== 'form');
+  return (
+    <main>
+      <h1>Edit Grantor Assignment</h1>
+      {saved && <p role="status">Grantor assignment saved.</p>}
+      {errors.form && <p role="alert">{errors.form}</p>}
+      {hasFieldErrors && <p role="alert">Fix the highlighted fields and save again.</p>}
+      {grants.length === 0 && !saved && (
+        <p>No MGM grants are selected. Tick MGM grants on the Grants page, then select View selected.</p>
+      )}
+      {grants.length > 0 && (
+        <form method="post" action="/grants/edit-assignments" id="edit-grantor-assignments">
+          <p>{grants.length === 1 ? '1 grant selected' : `${grants.length} grants selected`}</p>
+          {grants.map((g) => {
+            const v: BulkGrantorAssignmentValues = values[String(g.id)] ?? {
+              role: 'GMS', name: '', phone: '', email: '', startDate: '',
+            };
+            const f = (k: string) => `g${g.id}-${k}`;
+            const fe = (k: string) => errors[`${g.id}.${k}`];
+            const fieldErr = (k: string) => (fe(k) ? <p id={`e-${f(k)}`} role="alert">{fe(k)}</p> : null);
+            const aria = (k: string) => ({ 'aria-invalid': fe(k) ? true : undefined, 'aria-describedby': fe(k) ? `e-${f(k)}` : undefined });
+            return (
+              <fieldset key={g.id}>
+                <legend>{`FAIN ${g.fain}`}</legend>
+                <input type="hidden" name="grant" value={g.id} />
+                <p><label htmlFor={f('role')}>Role</label>{' '}
+                  <select id={f('role')} name={`role-${g.id}`} defaultValue={v.role} {...aria('role')}>
+                    {GRANTOR_ASSIGNMENT_ROLES.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select></p>
+                {fieldErr('role')}
+                <p><label htmlFor={f('name')}>Name</label>{' '}
+                  <input id={f('name')} name={`name-${g.id}`} maxLength={200} defaultValue={v.name} {...aria('name')} /></p>
+                {fieldErr('name')}
+                <p><label htmlFor={f('phone')}>Phone</label>{' '}
+                  <input id={f('phone')} name={`phone-${g.id}`} type="tel" maxLength={30} defaultValue={v.phone} {...aria('phone')} /></p>
+                {fieldErr('phone')}
+                <p><label htmlFor={f('email')}>Email</label>{' '}
+                  <input id={f('email')} name={`email-${g.id}`} maxLength={254} defaultValue={v.email} {...aria('email')} /></p>
+                {fieldErr('email')}
+                <p><label htmlFor={f('start')}>Start Date (yyyy-mm-dd)</label>{' '}
+                  <input id={f('start')} name={`start-${g.id}`} maxLength={10} defaultValue={v.startDate} {...aria('start')} /></p>
+                {fieldErr('start')}
+              </fieldset>
+            );
+          })}
+          <button type="submit">Save</button>
+        </form>
+      )}
+      <a href="/grants">Back to grants</a>
     </main>
   );
 }

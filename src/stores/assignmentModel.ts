@@ -10,6 +10,10 @@ const ROLE_SORT_RANK: ReadonlyMap<string, number> = new Map([
   ['PI/PD', 6],
 ]);
 
+// AB#PAM-11, criterion 2 (N-03, AC3): the grantor roles a grant's assignment can take when it is added on the bulk Edit Grantor
+// Assignment form. The same list is used to read grantor assignments (AssignmentStore.listGrantorAssignments).
+export const GRANTOR_ASSIGNMENT_ROLES: readonly string[] = ['GMS', 'GMO', 'PO', 'PAO'];
+
 export function roleSortOrder(role: string): number {
   return ROLE_SORT_RANK.get(role) ?? 7;
 }

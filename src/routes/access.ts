@@ -237,6 +237,10 @@ const ACTION_POLICY: Array<{ method: string; path: RegExp; groups: string[] }> =
   // pam.feature.assignmentEdit is off and for grants that are not MGM grants.
   { method: 'GET', path: /^\/grants\/\d+\/edit-assignment$/, groups: ['ALL_USERS'] },
   { method: 'POST', path: /^\/grants\/\d+\/edit-assignment$/, groups: ['ALL_USERS'] },
+  // AB#PAM-11, criteria 1-3 (N-03, FR-GDP-09): Edit Grantor Assignment for the ticked MGM grants (GET shows, POST saves); ALL_USERS,
+  // refused by the handler while pam.feature.assignmentEdit is off and for grants that are not MGM.
+  { method: 'GET', path: /^\/grants\/edit-assignments$/, groups: ['ALL_USERS'] },
+  { method: 'POST', path: /^\/grants\/edit-assignments$/, groups: ['ALL_USERS'] },
   // ST-015 (FR-GRID-05): saving the Grants grid columns is open to ALL_USERS (each user saves their own choice).
   { method: 'POST', path: /^\/grants\/columns$/, groups: ['ALL_USERS'] },
   // AB#ST-017, criterion 7 (FR-FLT-05): saving the Financial Summary's Active / All choice (ALL_USERS; the user's own choice).

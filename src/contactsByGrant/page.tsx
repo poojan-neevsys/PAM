@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Assignment } from '../contactStore';
-import { isContactEditEnabled } from '../featureFlags';
+import { isAssignmentEditEnabled, isContactEditEnabled } from '../featureFlags';
 import { grantDetailHref } from '../RecordLinks';
 import { formatStoredDate } from '../dataFreshness';
 import { orEmptyDash } from '../emptyValue';
@@ -147,6 +147,12 @@ export function ContactsByGrant({
             />
             {saveOpen && <SaveFilterDialog returnTo={saveBack} notice={filterNotice} />}
             {filterNotice === 'saved' && <p role="status">Filter saved.</p>}
+            {/* AB#PAM-11, criterion 1 (N-03, AC1): the count of the ticked grants (kept while paging); opens the bulk Edit Grantor Assignment. */}
+            {isAssignmentEditEnabled() && (
+              <p>
+                <a id="view-selected-grants" className="btn btn-secondary" href="/grants/edit-assignments">View 0 selected</a>
+              </p>
+            )}
             <GrantsGrid
               caption="Grants"
               grants={shown}
