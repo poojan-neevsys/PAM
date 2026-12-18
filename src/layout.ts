@@ -144,7 +144,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
     if (q.has('recipient')) return 'recipients';
     return 'contacts';
   }
-  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/user-metrics', '/combined-metrics', '/admin/users', '/admin/settings', '/admin/email-templates', '/admin/data-load'].includes(path)) return 'management';
+  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/user-metrics', '/combined-metrics', '/admin/users', '/admin/settings', '/admin/email-templates', '/admin/data-load', '/admin/simulate-email'].includes(path)) return 'management';
   return undefined;
 }
 
@@ -320,6 +320,10 @@ export function topNav(fallbackPath: string): string {
   // AB#ST-015, criterion 1 (FR-ADM-03): Email templates has its own group list (EMAIL_TEMPLATES_GROUPS).
   if (EMAIL_TEMPLATES_GROUPS.some((g) => groups.has(g))) {
     adminItems.push({ href: '/admin/email-templates', label: 'Email templates', on: p === '/admin/email-templates' });
+  }
+  // AB#PAM-10, criterion 5: the Simulate PMS email test page is listed for administrators only, and never in Production.
+  if (groups.has(ADMINISTRATOR_GROUP) && !isProductionDeployment()) {
+    adminItems.push({ href: '/admin/simulate-email', label: 'Simulate PMS email', on: p === '/admin/simulate-email' });
   }
   if (adminItems.length > 0) {
     parts.push(navMenu('Administration', adminItems));
