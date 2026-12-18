@@ -2010,25 +2010,41 @@ export class ContactStore {
   }
 
   // AB#FIX-02, criterion 1 (FR-ALR-01, TR-DAT-08): the active alerts, read from GMPA_ALERT joined to GMPA_ALERT_TYPE (the rows the
-  // nightly alert refresh writes). The alert is the type name (as sf425ReportTiles reads it). A grant holds the grant-level alerts
-  // on its FAIN (documentNumber ''), and the SF-425 and document alerts on its document numbers (grant budgets and SF-425 reports).
-  // APPLICATION alerts are left to applicationAlerts. Active: the refresh deletes an alert it no longer calculates (see
-  // nightlyAlertRefresh.ts, the cleared alerts), so every stored row is active. since is the day raised (yyyy-mm-dd, empty when
-  // unknown). grantIds limits the result when given. Empty until the refresh has created the tables. Parameterized; the ids are bound values.
+  // nightly alert refresh writes). The alert is the type name (as sf425ReportTiles reads it). A grant holds every active alert whose
+  // GRANT_FAIN is its FAIN (AB#P-06, criterion 8): the grant-level rows (documentNumber ''), whatever their subject kind, and the
+  // SF-425 and document alerts on its document numbers (grant budgets and SF-425 reports).
+  // Active: the refresh deletes an alert it no longer calculates (see nightlyAlertRefresh.ts, the cleared alerts), so every stored row
+  // is active. since is the day raised (yyyy-mm-dd, empty when unknown). grantIds limits the result when given. Empty until the
+  // refresh has created the tables. Parameterized; the ids are bound values.
   private activeAlertRows(grantIds?: number[]): { grantId: number; alert: string; documentNumber: string; since: string }[] {
     if (!this.alertTablesExist()) return [];
     const ids = grantIds === undefined ? undefined : [...new Set(grantIds)].filter((id) => Number.isInteger(id));
     if (ids !== undefined && ids.length === 0) return [];
     const params: number[] = ids ?? [];
     const scope = (column: string) => (ids === undefined ? '' : ` AND ${column} IN (${ids.map(() => '?').join(', ')})`);
+    // AB#P-06, criterion 8: a document alert of the refresh with a composite subject key ("<FAIN> <document number>", the drawdown
+    // rules) is read by the document query below, not as a grant-level row, so each one is listed once with its document number.
     const byFain = this.db
       .prepare(
         `SELECT g.id AS grantId, t.NAME AS alert, '' AS documentNumber, a.RAISED_AT AS raisedAt
          FROM GMPA_ALERT a
          JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
          JOIN grant_record g ON g.fain = a.GRANT_FAIN
-         WHERE a.SUBJECT_KIND NOT IN ('SF425', 'DOCUMENT', 'APPLICATION')${scope('g.id')}
+         WHERE NOT (a.SUBJECT_KIND = 'DOCUMENT' AND SUBSTR(a.SUBJECT_KEY, 1, LENGTH(a.GRANT_FAIN) + 1) = a.GRANT_FAIN || ' ')${scope('g.id')}
          ORDER BY a.ID`
+      )
+      .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
+    // AB#P-06, criterion 8 (FR-ALR-01): a document alert stored with the subject key "<FAIN> <document number>" and its FAIN is
+    // read against the grant of that FAIN and its document number (the grant's budget documents), so the alert shows on the grant,
+    // its Grants Alerts column, Home and its document lines, and the document number is kept with it.
+    const byFainDocument = this.db
+      .prepare(
+        `SELECT DISTINCT g.id AS grantId, t.NAME AS alert, TRIM(d.document_number) AS documentNumber, a.RAISED_AT AS raisedAt
+         FROM GMPA_ALERT a
+         JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         JOIN grant_record g ON g.fain = a.GRANT_FAIN
+         JOIN grant_document_budget d ON d.grant_id = g.id AND a.SUBJECT_KEY = g.fain || ' ' || TRIM(d.document_number)
+         WHERE a.SUBJECT_KIND = 'DOCUMENT' AND a.GRANT_FAIN IS NOT NULL${scope('g.id')}`
       )
       .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
     const byDocument = this.db
@@ -2044,7 +2060,7 @@ export class ContactStore {
          ORDER BY a.ID`
       )
       .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
-    return [...byFain, ...byDocument]
+    return [...byFain, ...byDocument, ...byFainDocument]
       .map((r) => ({
         grantId: Number(r.grantId),
         alert: String(r.alert),
@@ -2931,10 +2947,11 @@ export class ContactStore {
       'uei 120 / 60 / 30 day reminder': (a) => a === 'uei exp 120 days' || a === 'uei exp 60 days' || a === 'uei exp 30 days',
       // ST-032 / TPL-03: offered by the SF-425 delinquent alerts (14+ days included).
       'sf-425 submission overdue': (a) => a === 'sf-425 delinquent' || a === 'sf-425 delinquent 14+ days',
-      // ST-033 / TPL-04: offered by the no drawdown alerts (No Draw 90 / 120 / 180+ Days).
+      // ST-033 / TPL-04: offered by the no drawdown alerts (No Draw 90 / 120 / 180+ Days, and the "No Drawdown" names the nightly
+      // refresh stores). AB#P-06, criterion 9: any active No Drawdown alert of the grant offers the template.
       'no drawdown': (a) => a.startsWith('no draw'),
-      // ST-034 / TPL-05: offered by the full drawdown alert.
-      'full drawdown': (a) => a === 'full draw 120 days',
+      // ST-034 / TPL-05: offered by the full drawdown alert (catalogue name, or the name the nightly refresh stores).
+      'full drawdown': (a) => a === 'full draw 120 days' || a === 'full drawdown 120 days',
     };
     return rows
       .filter((t) => {
