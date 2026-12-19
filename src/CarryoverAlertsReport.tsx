@@ -20,15 +20,12 @@ const FILTER_ROW_2 = ['GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO'] as const;
 
 const FILTER_STYLE = { margin: 0 } as const;
 
-// Distinct, non-empty values of a list, sorted, for the choices of a filter box.
-const choicesOf = (values: readonly string[]): string[] =>
-  [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
-
 export interface CarryoverAlertsReportProps {
   // The rows of the grid (the filters and the keyword applied).
   rows: CarryoverAlertRow[];
-  // The rows the filter boxes take their choices from (every Carryover row, so a choice stays listed once picked); defaults to rows.
-  choiceRows?: CarryoverAlertRow[];
+  // AB#PAM-10, FR-FLT-01 (AC2): the choices of each filter box, from the reference lists and people (see reportChoices), keyed by
+  // the box label (Portfolio, Region, Grant Program, Program Office, Recipient, GMM/MGM, GMS, GMO, PO, PAO, Alert).
+  options?: Record<string, string[]>;
   // The selected value of each filter box; a box with no value shows Any (the ALERT box shows Carryover Available).
   filters?: CarryoverFilters;
   tile: CarryoverTile;
@@ -42,22 +39,9 @@ export interface CarryoverAlertsReportProps {
 // AB#ST-024, criterion 1 (FR-UI-10): the Carryover report. Two columns: the "All Carryovers" card (about 73%) holds the filters and
 // the grid; the "Carryover Alerts" card (about 26%) holds the one full-width tile. Read-only; the values are rendered as React text (escaped).
 // AB#PAM-10, FR-FLT-01 (AC2, AC3): the filter boxes' values are applied to the rows by the route (filterCarryoverRows).
-export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, paging, controls }: CarryoverAlertsReportProps) {
+export function CarryoverAlertsReport({ rows, options = {}, filters = {}, tile, paging, controls }: CarryoverAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
-  const src = choiceRows ?? rows;
-  const choices: Record<(typeof FILTER_ROW_1 | typeof FILTER_ROW_2)[number] | 'Alert', string[]> = {
-    Portfolio: choicesOf(src.map((r) => r.portfolio)),
-    Region: choicesOf(src.map((r) => r.region)),
-    'Grant Program': choicesOf(src.map((r) => r.grantProgram)),
-    'Program Office': choicesOf(src.map((r) => r.programOffice)),
-    Recipient: choicesOf(src.map((r) => r.recipient)),
-    'GMM/MGM': choicesOf(src.map((r) => r.gsModule)),
-    GMS: choicesOf(src.flatMap((r) => r.people.GMS)),
-    GMO: choicesOf(src.flatMap((r) => r.people.GMO)),
-    PO: choicesOf(src.flatMap((r) => r.people.PO)),
-    PAO: choicesOf(src.flatMap((r) => r.people.PAO)),
-    Alert: [CARRYOVER_ALERT],
-  };
+  // The filter box of each label, by the key of its filter (the same keys as the choices of reportChoices).
   const keyOf: Record<string, CarryoverFilterKey> = {
     Portfolio: 'portfolio', Region: 'region', 'Grant Program': 'grantProgram', 'Program Office': 'programOffice',
     Recipient: 'recipient', 'GMM/MGM': 'gsModule', GMS: 'gms', GMO: 'gmo', PO: 'po', PAO: 'pao', Alert: 'alert',
@@ -74,7 +58,7 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, pa
           defaultValue={selected ?? (label === 'Alert' ? CARRYOVER_ALERT : '')}
         >
           <option value="">Any</option>
-          {choices[label as keyof typeof choices].map((c) => (
+          {(options[keyOf[label]] ?? []).map((c) => (
             <option key={c} value={c}>{c}</option>
           ))}
         </select>

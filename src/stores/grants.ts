@@ -558,7 +558,7 @@ export class GrantStore extends EmailStore {
   // AB#PAM-10, FR-GRID-01 / FR-RPT-01 (Notes report): the keyword condition on the grant notes, in SQL. A note matches when one of
   // its shown values contains the keyword (case-insensitive): the FAIN, recipient, tag, text, author, day, or a name of the grant's
   // assignments. The keyword is bound as a parameter ('!' is the LIKE escape character). An empty keyword matches every note.
-  protected grantNoteWhere(keyword: string): { where: string; params: unknown[] } {
+  protected grantNoteKeywordWhere(keyword: string): { where: string; params: unknown[] } {
     const term = keyword.trim().toLowerCase();
     if (term === '') return { where: '1 = 1', params: [] };
     const like = `%${term.replace(/[!%_]/g, (m) => `!${m}`)}%`;
@@ -576,23 +576,82 @@ export class GrantStore extends EmailStore {
     };
   }
 
-  // AB#PAM-10, FR-GRID-03 / FR-FLT-01 (Notes report): the number of grant notes that match the keyword (one count query in SQL).
-  countGrantNoteRows(keyword: string): number {
-    const { where, params } = this.grantNoteWhere(keyword);
+  // AB#PAM-10, FR-FLT-01 (Notes report, AC1, AC3): the keyword and the filter boxes, ANDed, as one SQL condition on the grant notes.
+  // Each box matches when the note holds one of the selected values (trimmed, case-insensitive); a date range is inclusive of both
+  // days (yyyy-mm-dd; a blank bound is open). The people boxes match the grant's assignments of that role (by name).
+  protected grantNoteWhere(keyword: string, filters: GrantNoteFilters = {}): { where: string; params: unknown[] } {
+    const keywordPart = this.grantNoteKeywordWhere(keyword);
+    const clauses: string[] = [keywordPart.where];
+    const params: unknown[] = [...keywordPart.params];
+    const valuesOf = (values: string[] | undefined): string[] =>
+      (values ?? []).map((v) => v.trim().toLowerCase()).filter((v) => v !== '');
+    const inList = (column: string, values: string[] | undefined): void => {
+      const wanted = valuesOf(values);
+      if (wanted.length === 0) return;
+      clauses.push(`LOWER(TRIM(${column})) IN (${wanted.map(() => '?').join(', ')})`);
+      params.push(...wanted);
+    };
+    const dayRange = (column: string, from: string | undefined, to: string | undefined): void => {
+      const start = noteIsoDay(from);
+      const end = noteIsoDay(to);
+      if (start !== '') {
+        clauses.push(`SUBSTR(TRIM(${column}), 1, 10) >= ?`);
+        params.push(start);
+      }
+      if (end !== '') {
+        clauses.push(`SUBSTR(TRIM(${column}), 1, 10) <= ?`);
+        params.push(end);
+      }
+    };
+    inList('n.tag', filters.tag);
+    inList('n.created_by', filters.createdBy);
+    dayRange('n.created_at', filters.createdFrom, filters.createdTo);
+    dayRange('n.task_due_date', filters.dueFrom, filters.dueTo);
+    inList('n.task_status', filters.taskStatus);
+    inList('g.recipient', filters.recipient);
+    const roles: [GrantRole, string[] | undefined][] = [['GMS', filters.gms], ['GMO', filters.gmo], ['PO', filters.po], ['PAO', filters.pao]];
+    for (const [role, names] of roles) {
+      const wanted = valuesOf(names);
+      if (wanted.length === 0) continue;
+      clauses.push(
+        `EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND INSTR(',' || REPLACE(a.role, ' ', '') || ',', ?) > 0 AND LOWER(TRIM(a.name)) IN (${wanted.map(() => '?').join(', ')}))`
+      );
+      params.push(`,${role},`, ...wanted);
+    }
+    return { where: clauses.join(' AND '), params };
+  }
+
+  // AB#PAM-10, FR-GRID-03 / FR-FLT-01 (Notes report): the number of grant notes that match the keyword and the filters (one count query).
+  countGrantNoteRows(keyword: string, filters: GrantNoteFilters = {}): number {
+    const { where, params } = this.grantNoteWhere(keyword, filters);
     const row = this.db
       .prepare(`SELECT COUNT(*) AS n FROM grant_note n JOIN grant_record g ON g.id = n.grant_id WHERE ${where}`)
       .get(...params) as unknown as { n: number } | undefined;
     return Number(row?.n ?? 0);
   }
 
+  // AB#PAM-11, FR-FLT-01 (Notes report, AC2): the distinct note tags and note authors of the notes, the choices of the NOTE TAG and
+  // NOTE CREATED BY boxes (read in SQL, so they do not depend on the grid rows).
+  listGrantNoteTags(): string[] {
+    return (this.db
+      .prepare("SELECT DISTINCT TRIM(tag) AS v FROM grant_note WHERE TRIM(tag) <> '' ORDER BY TRIM(tag)")
+      .all() as unknown as { v: string }[]).map((r) => String(r.v));
+  }
+
+  listGrantNoteCreators(): string[] {
+    return (this.db
+      .prepare("SELECT DISTINCT TRIM(created_by) AS v FROM grant_note WHERE TRIM(created_by) <> '' ORDER BY TRIM(created_by)")
+      .all() as unknown as { v: string }[]).map((r) => String(r.v));
+  }
+
   // AB#PAM-10, FR-RPT-01 / FR-EXP-01 (Notes report): one page of the grant notes that match the keyword, in FAIN order (SQL LIMIT and
   // OFFSET). Each note carries its grant's people by role code, read for the grants of the page only (roles expanded as in grantRows).
-  listGrantNoteRows(keyword: string, page: { limit: number; offset: number }): GrantNoteRow[] {
-    const { where, params } = this.grantNoteWhere(keyword);
+  listGrantNoteRows(keyword: string, page: { limit: number; offset: number }, filters: GrantNoteFilters = {}): GrantNoteRow[] {
+    const { where, params } = this.grantNoteWhere(keyword, filters);
     const notes = this.db
       .prepare(
         `SELECT n.grant_id AS grantId, g.fain AS fain, g.recipient AS recipient, n.tag AS tag, n.note AS text,
-                n.created_by AS createdBy, n.created_at AS createdAt
+                n.created_by AS createdBy, n.created_at AS createdAt, n.task_due_date AS taskDue, n.task_status AS taskStatus
            FROM grant_note n JOIN grant_record g ON g.id = n.grant_id
           WHERE ${where} ORDER BY g.fain, n.id LIMIT ? OFFSET ?`
       )
@@ -635,5 +694,33 @@ export interface GrantNoteRow {
   createdBy: string;
   // The note's creation time (ISO text, as stored).
   createdAt: string;
+  // AB#PAM-10, FR-RPT-01 (AC3): the note's task due day (yyyy-mm-dd, empty when none) and task status (empty when none).
+  taskDue: string;
+  taskStatus: string;
   people: Record<GrantRole, string[]>;
+}
+
+// AB#PAM-10, FR-FLT-01 (Notes report): the filter boxes of the Notes grid. Values inside one box combine with OR; the boxes with AND.
+// The dates are yyyy-mm-dd bounds (inclusive), blank when open.
+export interface GrantNoteFilters {
+  tag?: string[];
+  createdBy?: string[];
+  createdFrom?: string;
+  createdTo?: string;
+  dueFrom?: string;
+  dueTo?: string;
+  taskStatus?: string[];
+  recipient?: string[];
+  gms?: string[];
+  gmo?: string[];
+  po?: string[];
+  pao?: string[];
+}
+
+// A yyyy-mm-dd bound of a note filter, or '' when it is missing or not a real calendar day.
+function noteIsoDay(v: string | undefined): string {
+  const s = (v ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s ? s : '';
 }

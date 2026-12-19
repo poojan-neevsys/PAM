@@ -112,6 +112,12 @@ export class StoreCore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS grant_note (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, note TEXT NOT NULL, tag TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
     );
+    // AB#PAM-10, FR-RPT-01 (Notes report, AC3): a note's task, when it has one (the Task Due and Task Status columns and the Note Due Date
+    // and Task Status filters). Added for existing databases; empty when the note has no task.
+    this.addMissingColumns('grant_note', [
+      ['task_due_date', "TEXT NOT NULL DEFAULT ''"],
+      ['task_status', "TEXT NOT NULL DEFAULT ''"],
+    ]);
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS payment_request (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, request_number TEXT NOT NULL, alert TEXT NOT NULL DEFAULT '', received_date TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL DEFAULT '')"
     );

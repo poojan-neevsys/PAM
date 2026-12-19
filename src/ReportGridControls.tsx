@@ -41,6 +41,33 @@ export const NO_REPORT_CONTROLS: ReportControls = {
   saveAsHref: '',
 };
 
+// AB#PAM-10, FR-FLT-01 (AC5): a from/to date range box of a report (both days inclusive; a blank bound is open). The inputs are
+// labelled From and To inside the box, whose legend names the range (for example "Decision On"). Shared by every report with a range.
+export function ReportDateRange({ idPrefix, legend, fromName, toName, from, to }: {
+  // The prefix of the input ids (idPrefix-from, idPrefix-to).
+  idPrefix: string;
+  // The range's name, shown as the box's legend.
+  legend: string;
+  // The request names of the two bounds.
+  fromName: string;
+  toName: string;
+  // The selected bounds (yyyy-mm-dd, or blank).
+  from: string;
+  to: string;
+}) {
+  return (
+    <fieldset style={DATE_RANGE_STYLE}>
+      <legend>{legend}</legend>
+      <label htmlFor={`${idPrefix}-from`}>From</label>
+      <input id={`${idPrefix}-from`} type="date" name={fromName} defaultValue={from} />
+      <label htmlFor={`${idPrefix}-to`}>To</label>
+      <input id={`${idPrefix}-to`} type="date" name={toName} defaultValue={to} />
+    </fieldset>
+  );
+}
+
+const DATE_RANGE_STYLE = { border: 0, padding: 0, margin: 0, display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } as const;
+
 // The filter row: the search box, the filter boxes, then the icon buttons at the end (as on the Grants grid).
 const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
 

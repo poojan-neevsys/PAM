@@ -25,8 +25,8 @@ export interface NccAlertsReportProps {
   // The link of each tab (keeps the filters).
   tabHref: (tab: NccAlertTab) => string;
   filters: NccAlertFilters;
-  // The choices of each filter.
-  options: { alert: string[]; substatus: string[]; status: string[] };
+  // The choices of each filter box, from the reference lists and people (see reportChoices); Substatus and Status are the report's own.
+  options: Record<string, string[]>;
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
@@ -60,8 +60,9 @@ export function NccAlertsReport({
           </a>
         ))}
       </nav>
-      {/* AB#ST-027, criterion 1: three filter rows. The Status filter is shown on the All tab only (AB#ST-007, criterion 3). */}
-      {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls; the three filter rows are its boxes. */}
+      {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls; the filter boxes are its children. */}
+      {/* AB#PAM-10, FR-FLT-01 (AC1): the boxes in the order of the screen 18: Portfolio, Region, Grant Program, Program Office, Recipient,
+          GMM/MGM, Substatus, GMS, GMO, PO, PAO, Alert. The Status box is on the All tab only (AB#ST-007, criterion 3). */}
       <ReportFilterForm
         gridKey={REPORT_GRIDS.ncc.key}
         gridName={REPORT_GRIDS.ncc.name}
@@ -70,17 +71,21 @@ export function NccAlertsReport({
         clearHref={`${path}?tab=${tab}`}
         controls={controls}
       >
-        <div role="group" aria-label="Filter row 1" style={FILTER_ROW_STYLE}>
-          <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
-        </div>
-        <div role="group" aria-label="Filter row 2" style={FILTER_ROW_STYLE}>
-          <MultiFilterSelect name="substatus" label="Substatus" selected={filters.substatus} options={options.substatus} />
-        </div>
-        <div role="group" aria-label="Filter row 3" style={FILTER_ROW_STYLE}>
-          {tab === 'all' && (
-            <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
-          )}
-        </div>
+        <MultiFilterSelect name="portfolio" label="Portfolio" selected={filters.portfolio ?? []} options={options.portfolio ?? []} />
+        <MultiFilterSelect name="region" label="Region" selected={filters.region ?? []} options={options.region ?? []} />
+        <MultiFilterSelect name="grantProgram" label="Grant Program" selected={filters.grantProgram ?? []} options={options.grantProgram ?? []} />
+        <MultiFilterSelect name="programOffice" label="Program Office" selected={filters.programOffice ?? []} options={options.programOffice ?? []} />
+        <MultiFilterSelect name="recipient" label="Recipient" selected={filters.recipient ?? []} options={options.recipient ?? []} />
+        <MultiFilterSelect name="gsModule" label="GMM/MGM" selected={filters.gsModule ?? []} options={options.gsModule ?? []} />
+        <MultiFilterSelect name="substatus" label="Substatus" selected={filters.substatus} options={options.substatus ?? []} />
+        <MultiFilterSelect name="gms" label="GMS" selected={filters.gms ?? []} options={options.gms ?? []} />
+        <MultiFilterSelect name="gmo" label="GMO" selected={filters.gmo ?? []} options={options.gmo ?? []} />
+        <MultiFilterSelect name="po" label="PO" selected={filters.po ?? []} options={options.po ?? []} />
+        <MultiFilterSelect name="pao" label="PAO" selected={filters.pao ?? []} options={options.pao ?? []} />
+        <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert ?? []} />
+        {tab === 'all' && (
+          <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status ?? []} />
+        )}
       </ReportFilterForm>
       {/* AB#ST-007, criteria 2-3: one row per NCC, with the listed columns; Status only on the All tab. */}
       <table>
@@ -147,6 +152,3 @@ export function NccAlertsReport({
     </main>
   );
 }
-
-// AB#ST-027, criterion 1: each filter row sits on its own line of the filter form.
-const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap' as const, alignItems: 'flex-end', gap: 16, width: '100%' };

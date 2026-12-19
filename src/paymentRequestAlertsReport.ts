@@ -24,13 +24,16 @@ export const PR_ALERT_DECISIONS: readonly string[] = ['Approved', 'Rejected', 'C
 
 // AB#ST-009, criterion 3 (filters): values inside one filter combine with OR, different filters with AND. Decision, Decision By
 // and Decision On apply to the All tab only. Decision On is an inclusive YYYY-MM-DD range ('' = no bound).
+// AB#PAM-10, FR-FLT-01 (AC1, AC5): the boxes of the screen 20 in its order (Portfolio, Region, Grant Program, Program Office, Recipient,
+// GMM/MGM, GMS, GMO, Alert); the archive (All tab) adds Decision, Decision By and the Decision On from/to range.
 export interface PaymentRequestAlertFilters {
   portfolio: string[];
   region: string[];
   grantProgram: string[];
   programOffice: string[];
+  recipient?: string[];
   gsModule: string[];
-  status: string[];
+  status?: string[];
   gms: string[];
   gmo: string[];
   alert: string[];
@@ -159,7 +162,8 @@ export function filterPaymentRequestAlertRows(
   const grantProgram = pick(f.grantProgram);
   const programOffice = pick(f.programOffice);
   const gsModule = pick(f.gsModule);
-  const status = pick(f.status);
+  const recipient = pick(f.recipient ?? []);
+  const status = pick(f.status ?? []);
   const gms = pick(f.gms);
   const gmo = pick(f.gmo);
   const alert = pick(f.alert);
@@ -179,6 +183,7 @@ export function filterPaymentRequestAlertRows(
       anyOf(region, [r.region]) &&
       anyOf(grantProgram, [r.grantProgram]) &&
       anyOf(programOffice, [r.programOffice]) &&
+      anyOf(recipient, r.recipients) &&
       anyOf(gsModule, [r.gsModule]) &&
       anyOf(status, [r.status]) &&
       anyOf(gms, r.gms) &&

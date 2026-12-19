@@ -32,15 +32,16 @@ import { PR_ALERT_DECISIONS, dateFilterValue, filterPaymentRequestAlertRows, par
 import type { PaymentRequestAlertFilters, PaymentRequestAlertRow, PaymentRequestAlertsTab } from '../paymentRequestAlertsReport';
 import { formatEtDateTime } from '../PaymentRequestsQueue';
 import type { ChartItem } from '../AlertCharts';
-import type { ContactStore, RecipientGridGrant } from '../contactStore';
+import type { ContactStore, GrantFilters } from '../contactStore';
 import { GRANT_NOTE_TYPE } from '../stores/grants';
-import type { GrantNoteRow } from '../stores/grants';
+import type { GrantNoteFilters, GrantNoteRow } from '../stores/grants';
 import { isAssignmentEditEnabled } from '../featureFlags';
 import { htmlPage } from '../layout';
 import { Pager, defaultPageSize, gridPaging } from '../Pager';
 import { currentGroups, currentUser } from './access';
 import { NEXT, RouteContext, distinctSorted, exportTooLargePage, multiParam, sendWorkbook, textOrDash } from './context';
-import { grantAlertsByGrant, reportFilterLists } from './grantHelpers';
+import { grantAlertsByGrant, isoDateParam, peopleChoices, reportChoices, reportFilterLists } from './grantHelpers';
+import { peopleFilterName } from '../stores/grantModel';
 import { REFERENCE_LIST, readReferenceList } from '../configTables';
 import { recipientGridFiltersFrom } from './recipients';
 import { REPORT_GRIDS, reportBackHref, reportExportHref, reportKeywordFrom, reportRowMatches, reportSavedFilterGridId, reportSavedHref } from '../reportGrid';
@@ -75,39 +76,24 @@ function assignmentAlertFiltersFrom(p: URLSearchParams): AssignmentAlertFilters 
   };
 }
 
-// AB#ST-001, FR-RPT-01: the choices of each Assignment Alerts filter, from the grants of the tab.
-// AB#PAM-11, criteria 2, 4 (AC2, AC4): Region, Grant Program, Program Office, GMM/MGM and Alert come from the reference lists.
-function assignmentAlertOptions(grants: AssignmentAlertGrant[], lists: ReturnType<typeof reportFilterLists>): Record<string, string[]> {
-  const values = (pick: (g: AssignmentAlertGrant) => string[]) => distinctSorted(grants.flatMap(pick));
+// AB#PAM-10, FR-FLT-01 (UEI Alerts, AC2): the choices of each UEI report filter. Portfolio, Region, Grant Program, Program Office and
+// Alert come from the reference lists; State/Territory comes from the state reference list (states.csv). Business Type has no reference
+// list, so its values are the distinct values stored on the grants (read in SQL, not from the grid rows).
+function recipientGridOptions(store: ContactStore): Record<string, string[]> {
+  const lists = reportFilterLists(store);
   return {
+    portfolio: lists.portfolio,
     region: lists.region,
     grantProgram: lists.grantProgram,
     programOffice: lists.programOffice,
-    recipient: values((g) => [g.recipient]),
-    gsModule: lists.gsModule,
-    gms: values((g) => g.people.GMS),
-    gmo: values((g) => g.people.GMO),
-    po: values((g) => g.people.PO),
-    pao: values((g) => g.people.PAO),
+    recipientState: readReferenceList(store.path, REFERENCE_LIST.stateTerritory),
+    businessType: distinctSorted(store.listGrantFilterValues('businessType')),
     alert: lists.alert,
   };
 }
 
-// AB#ST-024, FR-REC-02: the choices of each Recipients grid filter, from every grant (closed grants included).
-function recipientGridOptions(grants: RecipientGridGrant[]): Record<string, string[]> {
-  const values = (pick: (g: RecipientGridGrant) => string[]) => distinctSorted(grants.flatMap(pick));
-  return {
-    portfolio: values((g) => [g.portfolio]),
-    region: values((g) => [g.region]),
-    grantProgram: values((g) => [g.grantProgram]),
-    programOffice: values((g) => [g.programOffice]),
-    recipientState: values((g) => [g.recipientState]),
-    businessType: values((g) => [g.businessType]),
-    alert: values((g) => g.alerts),
-  };
-}
-
-// AB#PAM-11, criteria 2, 4 (AC2, AC4): the SF-425 report's choices that come from the reference lists (the other choices are the rows').
+// AB#PAM-11, criteria 2, 4 (AC2, AC4): the SF-425 report's choices that come from the reference lists and the people (the Status
+// choices are the rows').
 function sf425ReferenceOptions(store: ContactStore): Record<string, string[]> {
   const lists = reportFilterLists(store);
   return {
@@ -117,6 +103,59 @@ function sf425ReferenceOptions(store: ContactStore): Record<string, string[]> {
     programOffice: lists.programOffice,
     gsModule: lists.gsModule,
     alert: lists.alert,
+    // AB#PAM-10, FR-FLT-01 (AC2): the SF-425 frequency choices (sf425-frequencies.csv) and the people "Name (email)" labels.
+    frequency: readReferenceList(store.path, REFERENCE_LIST.sf425Frequency),
+    ...peopleChoices(store).options,
+  };
+}
+
+// AB#PAM-10, FR-FLT-01 (AC3): the grant-level boxes of a report (Portfolio to PAO). They are applied to the grants in SQL (listGrants),
+// so the report reads only the grants that match. A blank box applies no restriction.
+interface GrantLevelBoxes {
+  portfolio?: string[];
+  region?: string[];
+  grantProgram?: string[];
+  programOffice?: string[];
+  recipient?: string[];
+  gsModule?: string[];
+  gms?: string[];
+  gmo?: string[];
+  po?: string[];
+  pao?: string[];
+}
+const GRANT_LEVEL_KEYS: readonly (keyof GrantLevelBoxes)[] = [
+  'portfolio', 'region', 'grantProgram', 'programOffice', 'recipient', 'gsModule', 'gms', 'gmo', 'po', 'pao',
+];
+function grantLevelFilters(f: GrantLevelBoxes): GrantFilters {
+  return {
+    portfolio: f.portfolio ?? [], region: f.region ?? [], grantProgram: f.grantProgram ?? [], programOffice: f.programOffice ?? [],
+    recipient: f.recipient ?? [], gsModule: f.gsModule ?? [], gms: f.gms ?? [], gmo: f.gmo ?? [], po: f.po ?? [], pao: f.pao ?? [],
+  };
+}
+const hasGrantLevelBox = (f: GrantLevelBoxes): boolean => GRANT_LEVEL_KEYS.some((k) => (f[k] ?? []).length > 0);
+
+// AB#PAM-10, FR-FLT-04 (AC6): a people box holds "Name (email)" labels, and the rows hold the names; the people values are matched by name.
+function namedPeopleFilters<T extends { gms?: string[]; gmo?: string[]; po?: string[]; pao?: string[] }>(f: T): T {
+  const names = (v: string[] | undefined) => v?.map((x) => peopleFilterName(x));
+  return { ...f, gms: names(f.gms), gmo: names(f.gmo), po: names(f.po), pao: names(f.pao) };
+}
+
+// AB#PAM-10, FR-FLT-01 (Notes report, AC1, AC3): the Notes filter boxes of a request, in the order of the screen 19. The two date
+// ranges are inclusive yyyy-mm-dd bounds (isoDateParam: a value that is not a real day is left out).
+function noteFiltersFrom(p: URLSearchParams): GrantNoteFilters {
+  return {
+    tag: multiParam(p, 'tag'),
+    createdBy: multiParam(p, 'createdBy'),
+    createdFrom: isoDateParam(p.get('createdFrom')),
+    createdTo: isoDateParam(p.get('createdTo')),
+    dueFrom: isoDateParam(p.get('dueFrom')),
+    dueTo: isoDateParam(p.get('dueTo')),
+    taskStatus: multiParam(p, 'taskStatus'),
+    recipient: multiParam(p, 'recipient'),
+    gms: multiParam(p, 'gms'),
+    gmo: multiParam(p, 'gmo'),
+    po: multiParam(p, 'po'),
+    pao: multiParam(p, 'pao'),
   };
 }
 
@@ -264,9 +303,14 @@ function noteCells(r: NoteRow): XlsxCell[] {
 }
 
 // AB#PAM-10, FR-RPT-01: a grant note as the Notes grid shows it. The day is M/D/YYYY; a note has no task, so the task columns are empty.
+// The M/D/YYYY day of a stored yyyy-mm-dd (or ISO) value; '' when it does not start with a day.
+function shortDay(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : '';
+}
+
 function noteRowFrom(n: GrantNoteRow): NoteRow {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(n.createdAt.trim());
-  const day = m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : '';
+  const day = shortDay(n.createdAt);
   return {
     fain: n.fain,
     recipient: n.recipient,
@@ -274,10 +318,11 @@ function noteRowFrom(n: GrantNoteRow): NoteRow {
     type: GRANT_NOTE_TYPE,
     date: day,
     text: n.text,
-    taskDue: null,
+    // AB#PAM-10, FR-RPT-01 (AC3): the note's task due day and status (blank when the note has no task).
+    taskDue: shortDay(n.taskDue) || null,
     createdBy: n.createdBy,
     createdOn: day,
-    taskStatus: '',
+    taskStatus: n.taskStatus,
     gms: n.people.GMS.join(', '),
     gmo: n.people.GMO.join(', '),
     po: n.people.PO.join(', '),
@@ -337,7 +382,14 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const filters = assignmentAlertFiltersFrom(url.searchParams);
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
-    const rows = assignmentAlertRows(scope, filters).filter((g) => reportRowMatches(assignmentCells(g), keyword));
+    // AB#PAM-10, FR-FLT-01 (AC3): the grant-level boxes narrow the grants in SQL first; the people boxes hold "Name (email)" labels and
+    // are matched by name.
+    const narrowScope: AssignmentAlertGrant[] = hasGrantLevelBox(filters)
+      ? store
+        .listGrants({ ...grantLevelFilters(filters), ...(tab === 'all' ? { status: [] } : {}) })
+        .map((g) => ({ ...g, alerts: alertsByGrant.get(g.id) ?? [] }))
+      : scope;
+    const rows = assignmentAlertRows(narrowScope, namedPeopleFilters(filters)).filter((g) => reportRowMatches(assignmentCells(g), keyword));
     if (url.searchParams.get('export') === '1') return sendReportExport(ctx, REPORT_GRIDS.assignment, ASSIGNMENT_HEADERS, rows, assignmentCells);
     // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
     const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
@@ -357,7 +409,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         tab,
         tabHref,
         filters,
-        options: assignmentAlertOptions(scope, reportFilterLists(store)),
+        // AB#PAM-10, FR-FLT-01 (AC2): every box lists its values from the reference lists and people (not from the grid rows).
+        options: reportChoices(store),
         paging,
         path: url.pathname,
         // AB#FIX-07, criterion 1: the Edit Assignment action is shown only while pam.feature.assignmentEdit is on.
@@ -375,23 +428,39 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const defaultHref = reportDefaultHref(store, user, REPORT_GRIDS.carryover, url);
     if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
     const today = new Date().toISOString().slice(0, 10);
-    const allRows = carryoverAlertRows(
-      store.listGrants({}),
-      grantAlertsByGrant(store),
-      (grantId) => store.listFinancialLines(grantId),
-      today,
-      store.grantPortfolios()
-    );
-    // AB#PAM-10, FR-FLT-01 (AC2, AC3): the filter boxes narrow the rows, then the keyword search; the export holds the same rows (before paging).
+    const alertsByGrant = grantAlertsByGrant(store);
+    const linesOf = (grantId: number) => store.listFinancialLines(grantId);
+    const portfolios = store.grantPortfolios();
+    const allRows = carryoverAlertRows(store.listGrants({}), alertsByGrant, linesOf, today, portfolios);
+    // AB#PAM-10, FR-FLT-01 (AC2, AC3): the filter boxes of the screen 15 (one value each). The grant-level boxes narrow the grants in
+    // SQL (listGrants), so only the matching grants are read; the Alert box and the keyword search narrow the rows.
     const filters = carryoverFiltersFrom(url.searchParams);
     const keyword = reportKeywordFrom(url.searchParams);
-    const rows = filterCarryoverRows(allRows, filters).filter((r) => reportRowMatches(carryoverCells(r), keyword));
+    const boxValues = (v: string | undefined): string[] => (v === undefined ? [] : [v]);
+    const grantBoxes: GrantLevelBoxes = namedPeopleFilters({
+      portfolio: boxValues(filters.portfolio),
+      region: boxValues(filters.region),
+      grantProgram: boxValues(filters.grantProgram),
+      programOffice: boxValues(filters.programOffice),
+      recipient: boxValues(filters.recipient),
+      gsModule: boxValues(filters.gsModule),
+      gms: boxValues(filters.gms),
+      gmo: boxValues(filters.gmo),
+      po: boxValues(filters.po),
+      pao: boxValues(filters.pao),
+    });
+    const narrowRows = hasGrantLevelBox(grantBoxes)
+      ? carryoverAlertRows(store.listGrants(grantLevelFilters(grantBoxes)), alertsByGrant, linesOf, today, portfolios)
+      : allRows;
+    const rows = filterCarryoverRows(narrowRows, { alert: filters.alert })
+      .filter((r) => reportRowMatches(carryoverCells(r), keyword));
     if (url.searchParams.get('export') === '1') return sendReportExport(ctx, REPORT_GRIDS.carryover, CARRYOVER_HEADERS, rows, carryoverCells);
     const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
     const page = renderToStaticMarkup(
       createElement(CarryoverAlertsReport, {
         rows,
-        choiceRows: allRows,
+        // AB#PAM-10, FR-FLT-01 (AC2): the choices come from the reference lists and people, not from the rows.
+        options: reportChoices(store),
         filters,
         tile: carryoverTile(allRows, store.listActiveGrantAlerts(), today),
         totals: carryoverTotals(allRows),
@@ -430,14 +499,28 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const linesOf = (grantId: number) => store.listFinancialLines(grantId);
     // An explicit empty status (status: []) keeps every status, closed grants included (the All tab).
     const scope = store.listGrants(tab === 'all' ? { status: [] } : {});
-    const allRows = drawdownAlertRows(scope, linesOf, tab);
+    const allRows = drawdownAlertRows(scope, linesOf, tab, store.grantPortfolios());
+    // AB#PAM-10, FR-FLT-01 (AC3): the filter boxes narrow the rows (the people boxes match the names in their "Name (email)" values).
     const filters: DrawdownAlertFilters = {
+      portfolio: multiParam(url.searchParams, 'portfolio'),
+      region: multiParam(url.searchParams, 'region'),
+      grantProgram: multiParam(url.searchParams, 'grantProgram'),
+      programOffice: multiParam(url.searchParams, 'programOffice'),
+      recipient: multiParam(url.searchParams, 'recipient'),
+      gsModule: multiParam(url.searchParams, 'gsModule'),
+      gms: multiParam(url.searchParams, 'gms'),
+      gmo: multiParam(url.searchParams, 'gmo'),
       po: multiParam(url.searchParams, 'po'),
       pao: multiParam(url.searchParams, 'pao'),
+      alert: multiParam(url.searchParams, 'alert'),
     };
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
-    const rows = filterDrawdownRows(allRows, filters).filter((r) => reportRowMatches(drawdownCells(r), keyword));
+    // AB#PAM-10, FR-FLT-01 (AC3): the grant-level boxes narrow the grants in SQL first; the rows are then built from those grants only.
+    const narrowRows = hasGrantLevelBox(filters)
+      ? drawdownAlertRows(store.listGrants({ ...grantLevelFilters(filters), ...(tab === 'all' ? { status: [] } : {}) }), linesOf, tab, store.grantPortfolios())
+      : allRows;
+    const rows = filterDrawdownRows(narrowRows, namedPeopleFilters(filters)).filter((r) => reportRowMatches(drawdownCells(r), keyword));
     if (url.searchParams.get('export') === '1') return sendReportExport(ctx, REPORT_GRIDS.drawdown, DRAWDOWN_HEADERS, rows, drawdownCells);
     // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
     const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
@@ -458,10 +541,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         tabHref,
         filters,
         controls: reportControls(store, user, REPORT_GRIDS.drawdown, url),
-        options: {
-          po: distinctSorted(allRows.flatMap((r) => r.people.PO)),
-          pao: distinctSorted(allRows.flatMap((r) => r.people.PAO)),
-        },
+        // AB#PAM-10, FR-FLT-01 (AC2): every choice comes from the reference lists and people, so each box lists its values.
+        options: reportChoices(store),
         paging,
         path: url.pathname,
       })
@@ -541,9 +622,10 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         filters: { ...filters, substatus: substatusShown },
         controls: reportControls(store, user, REPORT_GRIDS.amendment, url),
         options: {
-          paaType: distinctSorted(allRows.map((r) => r.paaType)),
+          // AB#PAM-10, FR-FLT-01 (AC2): the PAA types and statuses stored on the amendments (read in SQL, not from the grid rows).
+          paaType: store.listPaaTypes(),
           substatus: [...PAA_SUBSTATUSES],
-          status: distinctSorted(allRows.map((r) => r.status)),
+          status: store.listPaaStatuses(),
           // AB#PAM-11, criterion 4 (AC4): every alert type, from the reference list.
           alert: reportFilterLists(store).alert,
         },
@@ -567,16 +649,37 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const allRows = nccAlertRows(
       store.listGrants({ status: [] }),
       (grantId) => store.listNonCompetingContinuations(grantId),
-      today
+      today,
+      store.grantPortfolios()
     );
+    // AB#PAM-10, FR-FLT-01 (AC1, AC3): the filter boxes of the screen 18 (see NccAlertFilters).
     const filters: NccAlertFilters = {
-      alert: multiParam(url.searchParams, 'alert'),
+      portfolio: multiParam(url.searchParams, 'portfolio'),
+      region: multiParam(url.searchParams, 'region'),
+      grantProgram: multiParam(url.searchParams, 'grantProgram'),
+      programOffice: multiParam(url.searchParams, 'programOffice'),
+      recipient: multiParam(url.searchParams, 'recipient'),
+      gsModule: multiParam(url.searchParams, 'gsModule'),
       substatus: multiParam(url.searchParams, 'substatus'),
+      gms: multiParam(url.searchParams, 'gms'),
+      gmo: multiParam(url.searchParams, 'gmo'),
+      po: multiParam(url.searchParams, 'po'),
+      pao: multiParam(url.searchParams, 'pao'),
+      alert: multiParam(url.searchParams, 'alert'),
       status: tab === 'all' ? multiParam(url.searchParams, 'status') : [],
     };
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
-    const rows = filterNccAlertRows(allRows, tab, filters).filter((r) => reportRowMatches(nccCells(r, tab === 'all'), keyword));
+    // AB#PAM-10, FR-FLT-01 (AC3): the grant-level boxes narrow the grants in SQL first; the rows are then built from those grants only.
+    const narrowRows = hasGrantLevelBox(filters)
+      ? nccAlertRows(
+        store.listGrants({ ...grantLevelFilters(filters), status: [] }),
+        (grantId) => store.listNonCompetingContinuations(grantId),
+        today,
+        store.grantPortfolios()
+      )
+      : allRows;
+    const rows = filterNccAlertRows(narrowRows, tab, namedPeopleFilters(filters)).filter((r) => reportRowMatches(nccCells(r, tab === 'all'), keyword));
     if (url.searchParams.get('export') === '1') {
       return sendReportExport(ctx, REPORT_GRIDS.ncc, NCC_HEADERS(tab === 'all'), rows, (r) => nccCells(r, tab === 'all'));
     }
@@ -620,10 +723,11 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         filters,
         controls: reportControls(store, user, REPORT_GRIDS.ncc, url),
         options: {
-          // AB#PAM-11, criterion 4 (AC4): every alert type, from the reference list.
-          alert: reportFilterLists(store).alert,
+          // AB#PAM-10, FR-FLT-01 (AC2): the reference choices (every alert type, portfolios, people); Substatus is the report's own list.
+          ...reportChoices(store),
           substatus: [...NCC_SUBSTATUSES],
-          status: distinctSorted(allRows.map((r) => r.status)),
+          // AB#PAM-10, FR-FLT-01 (AC2): the NCC statuses stored on the continuations (read in SQL, not from the grid rows).
+          status: store.listNccStatuses(),
         },
         paging,
         path: url.pathname,
@@ -659,7 +763,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       po: multiParam(url.searchParams, 'po'),
       pao: multiParam(url.searchParams, 'pao'),
     };
-    const rows = filterSf425AlertRows(allRows, tab, filters);
+    // AB#PAM-10, FR-FLT-01 (AC3): the people boxes hold "Name (email)" labels; the rows are matched by name.
+    const rows = filterSf425AlertRows(allRows, tab, namedPeopleFilters(filters));
     // AB#PAM-10, FR-EXP-01: the export holds the rows the grid shows for its tab, search and filters (before paging).
     if (url.searchParams.get('export') === '1') return sendReportExport(ctx, REPORT_GRIDS.sf425, SF425_HEADERS, rows, sf425Cells);
     // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
@@ -728,8 +833,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         trend: view.trend,
         rows: viewRows,
         filters,
-        // AB#PAM-11, criterion 4 (AC4): every alert type, from the reference list.
-        options: { ...recipientGridOptions(grants), alert: reportFilterLists(store).alert },
+        // AB#PAM-10, FR-FLT-01 (AC2): every choice of the UEI boxes (reference lists, and the grant values in SQL).
+        options: recipientGridOptions(store),
         paging,
         path: url.pathname,
         viewHref: (v: RecipientAlertsView) => (v === 'new' ? `${url.pathname}?view=new` : url.pathname),
@@ -755,11 +860,13 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       (requestNumber) => store.getPaymentRequestWorkflow(requestNumber)?.status ?? '',
       nowMs
     );
+    // AB#PAM-10, FR-FLT-01 (AC1, AC3): the filter boxes of the screen 20 (Recipient added); the archive's boxes apply on the All tab.
     const filters: PaymentRequestAlertFilters = {
       portfolio: multiParam(url.searchParams, 'portfolio'),
       region: multiParam(url.searchParams, 'region'),
       grantProgram: multiParam(url.searchParams, 'grantProgram'),
       programOffice: multiParam(url.searchParams, 'programOffice'),
+      recipient: multiParam(url.searchParams, 'recipient'),
       gsModule: multiParam(url.searchParams, 'gsModule'),
       status: multiParam(url.searchParams, 'status'),
       gms: multiParam(url.searchParams, 'gms'),
@@ -775,7 +882,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
     const archive = tab === 'all';
-    const rows = filterPaymentRequestAlertRows(allRows, tab, filters).filter((r) => reportRowMatches(paymentCells(r, archive), keyword));
+    const rows = filterPaymentRequestAlertRows(allRows, tab, namedPeopleFilters(filters)).filter((r) => reportRowMatches(paymentCells(r, archive), keyword));
     if (url.searchParams.get('export') === '1') {
       return sendReportExport(ctx, REPORT_GRIDS.paymentRequests, PAYMENT_HEADERS(archive), rows, (r) => paymentCells(r, archive));
     }
@@ -801,7 +908,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const selectedIn = (values: string[], label: string) =>
       values.some((v) => v.trim().toLowerCase() === label.toLowerCase());
     const statusChart: ChartItem[] = paymentRequestStatusBreakdown(tabRows).map((item) => {
-      const selected = selectedIn(filters.status, item.label);
+      const selected = selectedIn(filters.status ?? [], item.label);
       return { label: item.label, value: item.value, href: chartHref('status', item.label, selected, tab), selected };
     });
     const decisionChart: ChartItem[] = paymentRequestDecisionBreakdown(allRows).map((item) => {
@@ -819,14 +926,12 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         tabHref,
         filters,
         options: {
-          // AB#PAM-11, criteria 2, 4 (AC2, AC4): the reference lists, so the choices show even when the report has no rows.
-          ...reportFilterLists(store),
-          // AB#PAM-11, criterion 2 (AC2): the Status choices are the payment request status reference list (payment-request-status).
+          // AB#PAM-10, FR-FLT-01 (AC2): the reference lists, Recipient and the people, so the choices show even when the report has no rows.
+          ...reportChoices(store),
           status: readReferenceList(store.path, REFERENCE_LIST.paymentRequestStatus),
-          gms: distinctSorted(allRows.flatMap((r) => r.gms)),
-          gmo: distinctSorted(allRows.flatMap((r) => r.gmo)),
           decision: [...PR_ALERT_DECISIONS],
-          decisionBy: distinctSorted(allRows.map((r) => r.decisionBy)),
+          // AB#PAM-10, FR-FLT-01 (AC2): the Decision By values stored on the requests (read in SQL, not from the grid rows).
+          decisionBy: store.listPaymentDecisionUsers(),
         },
         paging,
         path: url.pathname,
@@ -844,19 +949,33 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const defaultHref = reportDefaultHref(store, user, REPORT_GRIDS.notes, url);
     if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
     const keyword = reportKeywordFrom(url.searchParams);
+    // AB#PAM-10, FR-FLT-01 (AC1, AC3): the Notes filter boxes narrow the notes in SQL, with the keyword. The people boxes hold
+    // "Name (email)" labels; the query matches their names (namedPeopleFilters).
+    const filters = noteFiltersFrom(url.searchParams);
+    const sqlFilters = namedPeopleFilters(filters);
     if (url.searchParams.get('export') === '1') {
-      const exported = store.listGrantNoteRows(keyword, { limit: readExportMaxRows() + 1, offset: 0 }).map(noteRowFrom);
+      const exported = store.listGrantNoteRows(keyword, { limit: readExportMaxRows() + 1, offset: 0 }, sqlFilters).map(noteRowFrom);
       return sendReportExport(ctx, REPORT_GRIDS.notes, NOTES_HEADERS, exported, noteCells);
     }
-    const total = store.countGrantNoteRows(keyword);
+    const total = store.countGrantNoteRows(keyword, sqlFilters);
     const paging = gridPaging(url.searchParams, url.pathname, total, defaultPageSize('other'));
-    const rows = store.listGrantNoteRows(keyword, { limit: paging.pageSize, offset: paging.win.start }).map(noteRowFrom);
+    const rows = store.listGrantNoteRows(keyword, { limit: paging.pageSize, offset: paging.win.start }, sqlFilters).map(noteRowFrom);
     const page = renderToStaticMarkup(
       createElement(NotesReport, {
         rows,
         total,
         paging,
         controls: reportControls(store, user, REPORT_GRIDS.notes, url),
+        filters,
+        options: {
+          // AB#PAM-10, FR-FLT-01 (AC2): the choices of each box. Task Status is the reference list; the people, the recipients and the
+          // Note Tag and Note Created By values are read in SQL (not from the grid rows).
+          ...reportChoices(store),
+          tag: store.listGrantNoteTags(),
+          createdBy: store.listGrantNoteCreators(),
+          taskStatus: readReferenceList(store.path, REFERENCE_LIST.taskStatus),
+        },
+        path: url.pathname,
       })
     );
     return send(200, htmlPage('Notes', page, '/reports/notes'));

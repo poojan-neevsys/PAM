@@ -245,6 +245,15 @@ export class PaymentStore extends RecipientStore {
       .all(...sources.map(() => documentNumber)) as unknown as PaymentGrantRef[];
   }
 
+  // AB#PAM-10, FR-FLT-01 (Payment Requests Archive, AC2): the distinct Decision By values (DECISION_USER) of the requests, the choices of
+  // the Decision By box. Read in SQL, so the box lists its values even when the grid is empty.
+  listPaymentDecisionUsers(): string[] {
+    if (!this.hasTable('PAM_WF_PAYMENT_REQUEST')) return [];
+    return (this.db
+      .prepare("SELECT DISTINCT TRIM(DECISION_USER) AS v FROM PAM_WF_PAYMENT_REQUEST WHERE TRIM(COALESCE(DECISION_USER, '')) <> '' ORDER BY TRIM(DECISION_USER)")
+      .all() as unknown as { v: string }[]).map((r) => String(r.v));
+  }
+
   // ST-012 (FR-MPA-04): grant lines of one Request ID, limited to grants assigned to the user (same scope as the queue).
   // Owner emails are the GMS and GMO assignments of each grant.
   listPaymentRequestGrants(userEmail: string, requestNumber: string): PaymentRequestGrantLine[] {

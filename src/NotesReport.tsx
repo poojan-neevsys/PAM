@@ -1,10 +1,12 @@
+import { MultiFilterSelect } from './ContactsByGrant';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { FainLink } from './RecordLinks';
-import { ReportFilterForm } from './ReportGridControls';
+import { ReportDateRange, ReportFilterForm } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
+import type { GrantNoteFilters } from './stores/grants';
 
 // AB#ST-028, criterion 1 (spec 19-reports-notes.md): one note as shown in the Notes cell.
 export interface NoteRow {
@@ -32,6 +34,11 @@ export interface NotesReportProps {
   paging?: GridPaging;
   // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
   controls?: ReportControls;
+  // AB#PAM-10, FR-FLT-01 (AC1, AC3): the selected value of each filter box, and the choices of each box (reference lists and people).
+  filters?: GrantNoteFilters;
+  options?: Record<string, string[]>;
+  // The report's path (the filter form submits to it); defaults to the Notes report.
+  path?: string;
 }
 
 const GRID_HEADERS = [
@@ -55,20 +62,47 @@ export function NoteCell({ note }: { note: NoteRow }) {
 
 // AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report. The page title "Notes" and one centred
 // "All Notes" card. Read-only; the values are rendered as React text (escaped).
-export function NotesReport({ rows, total, paging, controls }: NotesReportProps) {
+export function NotesReport({ rows, total, paging, controls, filters = {}, options = {}, path = REPORT_GRIDS.notes.path }: NotesReportProps) {
   return (
     <main>
       <h1>Notes</h1>
       <section className="card notes-report" aria-labelledby="notes-grid-h">
         <h2 id="notes-grid-h">All Notes</h2>
         {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+        {/* AB#PAM-10, FR-FLT-01 (AC1, AC3): the filter boxes in the order of the screen 19: Note Tag, Note Created By, Note Created On
+            (range), Note Due Date (range), Task Status, then Recipient, GMS, GMO, PO, PAO. */}
         <ReportFilterForm
           gridKey={REPORT_GRIDS.notes.key}
           gridName={REPORT_GRIDS.notes.name}
-          path={REPORT_GRIDS.notes.path}
-          clearHref={REPORT_GRIDS.notes.path}
+          path={path}
+          clearHref={path}
           controls={controls}
-        />
+        >
+          <MultiFilterSelect name="tag" label="Note Tag" selected={filters.tag ?? []} options={options.tag ?? []} />
+          <MultiFilterSelect name="createdBy" label="Note Created By" selected={filters.createdBy ?? []} options={options.createdBy ?? []} />
+          <ReportDateRange
+            idPrefix="notes-created-on"
+            legend="Note Created On"
+            fromName="createdFrom"
+            toName="createdTo"
+            from={filters.createdFrom ?? ''}
+            to={filters.createdTo ?? ''}
+          />
+          <ReportDateRange
+            idPrefix="notes-due-date"
+            legend="Note Due Date"
+            fromName="dueFrom"
+            toName="dueTo"
+            from={filters.dueFrom ?? ''}
+            to={filters.dueTo ?? ''}
+          />
+          <MultiFilterSelect name="taskStatus" label="Task Status" selected={filters.taskStatus ?? []} options={options.taskStatus ?? []} />
+          <MultiFilterSelect name="recipient" label="Recipient" selected={filters.recipient ?? []} options={options.recipient ?? []} />
+          <MultiFilterSelect name="gms" label="GMS" selected={filters.gms ?? []} options={options.gms ?? []} />
+          <MultiFilterSelect name="gmo" label="GMO" selected={filters.gmo ?? []} options={options.gmo ?? []} />
+          <MultiFilterSelect name="po" label="PO" selected={filters.po ?? []} options={options.po ?? []} />
+          <MultiFilterSelect name="pao" label="PAO" selected={filters.pao ?? []} options={options.pao ?? []} />
+        </ReportFilterForm>
         {rows.length === 0 ? (
           <p className="grid-empty" role="status">No items available</p>
         ) : (

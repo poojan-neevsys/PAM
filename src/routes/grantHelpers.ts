@@ -208,6 +208,18 @@ export function reportFilterLists(store: ContactStore): Record<'region' | 'grant
   };
 }
 
+// AB#PAM-10, FR-FLT-01 (AC2): the choices of every report filter box, read once per request from the reference lists (Portfolio,
+// Region, Grant Program, Program Office, GMM/MGM, Alert), the grant recipients and the people roles (GMS, GMO, PO, PAO, AO, PI/PD).
+// The choices come from the reference tables and the people table, not from the report rows, so a box lists its values even when
+// the grid is empty. People values are "Name (email)" labels; the filters match their names (peopleFilterName).
+export function reportChoices(store: ContactStore): Record<string, string[]> {
+  return {
+    ...reportFilterLists(store),
+    recipient: store.listGrantRecipients(),
+    ...peopleChoices(store).options,
+  };
+}
+
 export function queueFilterOptions(
   store: ContactStore,
   picked: { region: string[]; programOffice: string[] }

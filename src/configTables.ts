@@ -162,6 +162,12 @@ export const REFERENCE_LIST = {
   grantProgramOffice: 'grant-program-office',
   paymentRequestStatus: 'payment-request-status',
   paymentRequestType: 'payment-request-type',
+  // AB#PAM-10, FR-RPT-01 (Notes report, AC2): the Task Status choices (task-status.csv).
+  taskStatus: 'task-status',
+  // AB#PAM-10, FR-FLT-01 (SF-425 Alerts, AC2): the SF-425 reporting frequency choices (sf425-frequencies.csv).
+  sf425Frequency: 'sf425-frequency',
+  // AB#PAM-10, FR-FLT-01 (UEI Alerts, AC2): the State/Territory choices (states.csv): the stored state codes.
+  stateTerritory: 'state-territory',
 } as const;
 
 // AB#PAM-11, criterion 1 (N-02): the values of several reference lists in one read (in the configured order, by list name).

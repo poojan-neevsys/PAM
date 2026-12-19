@@ -28,8 +28,8 @@ export interface DrawdownAlertsReportProps {
   // The link of each tab (keeps the filters).
   tabHref: (tab: DrawdownTab) => string;
   filters: DrawdownAlertFilters;
-  // The choices of each filter (PO and PAO).
-  options: { po: string[]; pao: string[] };
+  // The choices of each filter box, from the reference lists and people (see reportChoices).
+  options: Record<string, string[]>;
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
@@ -59,8 +59,8 @@ export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, optio
               </a>
             ))}
           </nav>
-          {/* AB#ST-005, criterion 2: the filters include PO and PAO. */}
           {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+          {/* AB#PAM-10, FR-FLT-01 (AC1): the filter boxes in the order of the screen 17 (Portfolio ... PAO, then Alert). */}
           <ReportFilterForm
             gridKey={REPORT_GRIDS.drawdown.key}
             gridName={REPORT_GRIDS.drawdown.name}
@@ -69,8 +69,17 @@ export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, optio
             clearHref={`${path}?tab=${tab}`}
             controls={controls}
           >
-            <MultiFilterSelect name="po" label="PO" selected={filters.po} options={options.po} />
-            <MultiFilterSelect name="pao" label="PAO" selected={filters.pao} options={options.pao} />
+            <MultiFilterSelect name="portfolio" label="Portfolio" selected={filters.portfolio ?? []} options={options.portfolio ?? []} />
+            <MultiFilterSelect name="region" label="Region" selected={filters.region ?? []} options={options.region ?? []} />
+            <MultiFilterSelect name="grantProgram" label="Grant Program" selected={filters.grantProgram ?? []} options={options.grantProgram ?? []} />
+            <MultiFilterSelect name="programOffice" label="Program Office" selected={filters.programOffice ?? []} options={options.programOffice ?? []} />
+            <MultiFilterSelect name="recipient" label="Recipient" selected={filters.recipient ?? []} options={options.recipient ?? []} />
+            <MultiFilterSelect name="gsModule" label="GMM/MGM" selected={filters.gsModule ?? []} options={options.gsModule ?? []} />
+            <MultiFilterSelect name="gms" label="GMS" selected={filters.gms ?? []} options={options.gms ?? []} />
+            <MultiFilterSelect name="gmo" label="GMO" selected={filters.gmo ?? []} options={options.gmo ?? []} />
+            <MultiFilterSelect name="po" label="PO" selected={filters.po} options={options.po ?? []} />
+            <MultiFilterSelect name="pao" label="PAO" selected={filters.pao} options={options.pao ?? []} />
+            <MultiFilterSelect name="alert" label="Alert" selected={filters.alert ?? []} options={options.alert ?? []} />
           </ReportFilterForm>
           {/* AB#ST-005, criterion 2: one row per document number, with the listed columns. */}
           <table>

@@ -39,6 +39,14 @@ export function reportRowMatches(cells: XlsxCell[], keyword: string): boolean {
   return cells.some((c) => (typeof c === 'object' ? c.date : String(c)).toLowerCase().includes(needle));
 }
 
+// AB#PAM-10, FR-FLT-01 (AC3, criterion 3): one filter box matches a row when the row holds one of the selected values (case-insensitive);
+// a box with no value selected matches every row. Each report ANDs its boxes, so combined filters narrow together.
+export function reportFilterMatches(rowValues: readonly string[], selected: readonly string[]): boolean {
+  const wanted = selected.map((v) => v.trim().toLowerCase()).filter((v) => v !== '');
+  if (wanted.length === 0) return true;
+  return rowValues.some((v) => wanted.includes(v.trim().toLowerCase()));
+}
+
 // The request's parameters without the paging and save controls (the link of the page itself).
 function filterParams(p: URLSearchParams): URLSearchParams {
   const out = new URLSearchParams(p);

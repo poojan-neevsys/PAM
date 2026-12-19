@@ -1,7 +1,7 @@
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
-import { ReportFilterForm } from './ReportGridControls';
+import { ReportDateRange, ReportFilterForm } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
@@ -26,20 +26,8 @@ export interface PaymentRequestAlertsReportProps {
   // The link of each tab (keeps the filters).
   tabHref: (tab: PaymentRequestAlertsTab) => string;
   filters: PaymentRequestAlertFilters;
-  // The choices of each filter.
-  options: {
-    portfolio: string[];
-    region: string[];
-    grantProgram: string[];
-    programOffice: string[];
-    gsModule: string[];
-    status: string[];
-    gms: string[];
-    gmo: string[];
-    alert: string[];
-    decision: string[];
-    decisionBy: string[];
-  };
+  // The choices of each filter box, from the reference lists and people (see reportChoices); Decision and Decision By are the archive's own.
+  options: Record<string, string[]>;
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
@@ -90,8 +78,9 @@ export function PaymentRequestAlertsReport({
           </a>
         ))}
       </nav>
-      {/* AB#ST-009, criterion 3: the Decision, Decision By and Decision On filters are shown on the All tab only. */}
       {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+      {/* AB#PAM-10, FR-FLT-01 (AC1): the boxes in the order of the screen 20. The archive (All tab) adds Decision, Decision By and the
+          Decision On range (AC5, from and to dates). */}
       <ReportFilterForm
         gridKey={REPORT_GRIDS.paymentRequests.key}
         gridName={REPORT_GRIDS.paymentRequests.name}
@@ -100,27 +89,27 @@ export function PaymentRequestAlertsReport({
         clearHref={`${path}?tab=${tab}`}
         controls={controls}
       >
-        <MultiFilterSelect name="portfolio" label="Portfolio" selected={filters.portfolio} options={options.portfolio} />
-        <MultiFilterSelect name="region" label="Region" selected={filters.region} options={options.region} />
-        <MultiFilterSelect name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options.grantProgram} />
-        <MultiFilterSelect name="programOffice" label="Program Office" selected={filters.programOffice} options={options.programOffice} />
-        <MultiFilterSelect name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options.gsModule} />
-        <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
-        <MultiFilterSelect name="gms" label="GMS" selected={filters.gms} options={options.gms} />
-        <MultiFilterSelect name="gmo" label="GMO" selected={filters.gmo} options={options.gmo} />
-        <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
+        <MultiFilterSelect name="portfolio" label="Portfolio" selected={filters.portfolio} options={options.portfolio ?? []} />
+        <MultiFilterSelect name="region" label="Region" selected={filters.region} options={options.region ?? []} />
+        <MultiFilterSelect name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options.grantProgram ?? []} />
+        <MultiFilterSelect name="programOffice" label="Program Office" selected={filters.programOffice} options={options.programOffice ?? []} />
+        <MultiFilterSelect name="recipient" label="Recipient" selected={filters.recipient ?? []} options={options.recipient ?? []} />
+        <MultiFilterSelect name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options.gsModule ?? []} />
+        <MultiFilterSelect name="gms" label="GMS" selected={filters.gms} options={options.gms ?? []} />
+        <MultiFilterSelect name="gmo" label="GMO" selected={filters.gmo} options={options.gmo ?? []} />
+        <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert ?? []} />
         {archive && (
           <>
-            <MultiFilterSelect name="decision" label="Decision" selected={filters.decision} options={options.decision} />
-            <MultiFilterSelect name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options.decisionBy} />
-            <p>
-              <label htmlFor="pr-alerts-decision-on-from">Decision On From</label>{' '}
-              <input id="pr-alerts-decision-on-from" type="date" name="decisionOnFrom" defaultValue={filters.decisionOnFrom} />
-            </p>
-            <p>
-              <label htmlFor="pr-alerts-decision-on-to">Decision On To</label>{' '}
-              <input id="pr-alerts-decision-on-to" type="date" name="decisionOnTo" defaultValue={filters.decisionOnTo} />
-            </p>
+            <MultiFilterSelect name="decision" label="Decision" selected={filters.decision} options={options.decision ?? []} />
+            <MultiFilterSelect name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options.decisionBy ?? []} />
+            <ReportDateRange
+              idPrefix="pr-alerts-decision-on"
+              legend="Decision On"
+              fromName="decisionOnFrom"
+              toName="decisionOnTo"
+              from={filters.decisionOnFrom}
+              to={filters.decisionOnTo}
+            />
           </>
         )}
       </ReportFilterForm>

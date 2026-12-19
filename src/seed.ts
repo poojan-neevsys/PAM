@@ -752,6 +752,14 @@ export function seedReferenceLists(path: string): void {
   // AB#PAM-11, criterion 1 (AC1): the grant status list is the PMS status names in docs/reference (pms-statuses.csv).
   addReferenceRows(path, REFERENCE_LIST.grantStatus, named('pms-statuses.csv'));
   addReferenceRows(path, REFERENCE_LIST.budgetPeriod, named('obligation-period-buckets.csv'));
+  // AB#PAM-10, FR-FLT-01 (UEI Alerts, AC2): the State/Territory choices are the state codes stored on the grants (recipient_state).
+  addReferenceRows(
+    path,
+    REFERENCE_LIST.stateTerritory,
+    readLovCsv('states.csv')
+      .filter((r) => (r.code ?? '') !== '')
+      .map((r, i) => ({ key: r.code, value: r.code, sortOrder: i + 1 }))
+  );
   const alertRows = readLovCsv('alert-types.csv').filter((r) => (r.name ?? '') !== '');
   const alerts = [
     ...alertRows.map((r, i) => ({ key: r.name, area: r.type ?? '', sortOrder: i + 1 })),
@@ -761,6 +769,10 @@ export function seedReferenceLists(path: string): void {
   addReferenceRows(path, REFERENCE_LIST.alertTypeArea, alerts.map((a) => ({ key: a.key, value: a.area, sortOrder: a.sortOrder })));
   addReferenceRows(path, REFERENCE_LIST.paymentRequestStatus, named('payment-request-statuses.csv'));
   addReferenceRows(path, REFERENCE_LIST.paymentRequestType, named('payment-request-reasons.csv'));
+  // AB#PAM-10, FR-RPT-01 (Notes report, AC2): the Task Status choices.
+  addReferenceRows(path, REFERENCE_LIST.taskStatus, named('task-status.csv'));
+  // AB#PAM-10, FR-FLT-01 (SF-425 Alerts, AC2): the SF-425 frequency choices.
+  addReferenceRows(path, REFERENCE_LIST.sf425Frequency, named('sf425-frequencies.csv'));
 }
 
 // True when grant_record and grant_assignment both have no rows.

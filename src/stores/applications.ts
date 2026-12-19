@@ -67,4 +67,24 @@ export class ApplicationStore extends SavedFilterStore {
       };
     });
   }
+
+  // AB#PAM-10, FR-FLT-01 (Amendment and NCC reports, AC2): the distinct PAA types, PAA statuses and NCC statuses stored on the
+  // applications, the choices of their filter boxes. Read in SQL, so the boxes list their values even when the grid is empty.
+  listPaaTypes(): string[] {
+    return (this.db
+      .prepare("SELECT DISTINCT TRIM(paa_type) AS v FROM grant_paa WHERE TRIM(paa_type) <> '' ORDER BY TRIM(paa_type)")
+      .all() as unknown as { v: string }[]).map((r) => String(r.v));
+  }
+
+  listPaaStatuses(): string[] {
+    return (this.db
+      .prepare("SELECT DISTINCT TRIM(status) AS v FROM grant_paa WHERE TRIM(status) <> '' ORDER BY TRIM(status)")
+      .all() as unknown as { v: string }[]).map((r) => String(r.v));
+  }
+
+  listNccStatuses(): string[] {
+    return (this.db
+      .prepare("SELECT DISTINCT TRIM(status) AS v FROM grant_ncc WHERE TRIM(status) <> '' ORDER BY TRIM(status)")
+      .all() as unknown as { v: string }[]).map((r) => String(r.v));
+  }
 }
