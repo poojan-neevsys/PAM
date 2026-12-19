@@ -115,6 +115,19 @@ export async function rerunNightlyJob(dbPath: string, code: string, clock: () =>
     if (!isJobOn(dbPath, code)) throw new Error(JOB_SWITCHED_OFF);
     return runStepAndLog(dbPath, step, clock);
   });
+  // AB#PAM-12, criterion 4 (N-10): a failed re-run sends the same "Job failure" email to JOB_ALERT_RECEIVERS as a failed scheduled run.
+  // A failed send does not change the result of the re-run.
+  if (!outcome.success) {
+    try {
+      await sendJobFailureEmail(
+        { code: step.code, name: step.name, failedAt: outcome.endedAt, error: outcome.error },
+        process.env,
+        scheduledJobMailer
+      );
+    } catch {
+      // Mail details are not shown to the administrator.
+    }
+  }
   return outcome.success;
 }
 

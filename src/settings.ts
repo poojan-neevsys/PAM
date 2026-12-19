@@ -124,6 +124,16 @@ export const SETTINGS: readonly SettingDef[] = [
     required: true,
     current: (env) => String(isTestModeEnabled(env)),
   },
+  // AB#PAM-12, criterion 2 and AB#ST-031 (N-10): the job failure receivers. A saved list is read by the failure email at send time
+  // (jobFailureEmail.ts readJobAlertReceivers), so the change applies at once. Not required: an empty list sends nothing.
+  {
+    key: 'pam.job.alertReceivers',
+    label: 'Job failure alert receivers',
+    envName: 'JOB_ALERT_RECEIVERS',
+    kind: 'addresses',
+    required: false,
+    current: (env) => (env.JOB_ALERT_RECEIVERS ?? '').trim(),
+  },
 ];
 
 const EMAIL_PATTERN = /^[^\s@<>"'`,;]+@[^\s@<>"'`,;]+\.[^\s@<>"'`,;]+$/;

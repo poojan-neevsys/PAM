@@ -344,10 +344,11 @@ export function allowedGroups(method: string, pathname: string, search = ''): st
   if (isRead && pathname === '/alert-metrics') return [OGM_TECH_GROUP];
   // AB#PAM-11, criteria 1-2 (FR-MGT-01): Dashboard Metrics is shown only to the super users (OGM Tech users, the Management group).
   if (isRead && pathname === '/dashboard-metrics') return [OGM_TECH_GROUP];
-  // AB#ST-021, criteria 1-2 (PERM-05): the User Logins page is OGM_TECH_USERS only; the server refuses other users (403 from the
-  // check in onRequest) even when requested directly. Grant Programs, Program Offices and Portfolios are in ALL_USERS_PAGES below (AB#PAM-12, criterion 4).
+  // AB#ST-021, criteria 1-2 (PERM-05) and AB#PAM-12, criterion 1: the User Logins page (inside User Metrics) is for administrators only
+  // (USER_ADMIN_GROUPS); the server refuses other users (403 from the check in onRequest) even when requested directly. Grant Programs,
+  // Program Offices and Portfolios are in ALL_USERS_PAGES below (AB#PAM-12, criterion 4).
   if (isRead && pathname === '/user-logins') {
-    return [OGM_TECH_GROUP];
+    return USER_ADMIN_GROUPS;
   }
   // AB#ST-002, criterion 1 (FR-MGT-02) / AB#PAM-12, criterion 2: User Metrics is listed in Management for OGM Tech users only.
   if (isRead && pathname === '/user-metrics') return USER_METRICS_GROUPS;
