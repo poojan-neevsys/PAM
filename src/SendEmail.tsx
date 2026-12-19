@@ -58,8 +58,9 @@ export function isValidAddress(a: string): boolean {
 
 // ST-009 AC6: placeholders are replaced with values of the record and the sender.
 // Assumption: {{GrantNumber}}, {{Recipient}}, {{SenderName}} and {{SenderEmail}} are the supported placeholders.
+// AB#PAM-12, criterion 2: an unknown placeholder is removed (empty), so no {placeholder} text reaches the sent email.
 export function fillPlaceholders(text: string, values: Record<string, string>): string {
-  return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k: string) => (k in values ? values[k] : m));
+  return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k: string) => (Object.prototype.hasOwnProperty.call(values, k) ? values[k] : ''));
 }
 
 // ST-026 / BR-EML-01: values for the ###Placeholder### tokens of an email template.
@@ -109,7 +110,8 @@ export function convertEmailTemplateToEmailText(text: string, c: TemplateContext
       ...items.map((i) => `${i.awardNumber} | ${i.reportingPeriod} | ${i.reportingFrequency} | ${i.dueDate}`),
     ].join('\n'),
   };
-  return text.replace(/###(\w+)###/g, (m, k: string) => (k in values ? values[k] : m));
+  // AB#PAM-12, criterion 2: unknown ###tokens### resolve to empty text, so no template token is left in Subject or Message.
+  return text.replace(/###(\w+)###/g, (_m, k: string) => (Object.prototype.hasOwnProperty.call(values, k) ? values[k] : ''));
 }
 
 // ST-009 AC6: rich-text body is kept as HTML but reduced to a small formatting whitelist without attributes.
@@ -246,7 +248,8 @@ export function SendEmail(p: SendEmailProps) {
             {p.templates.map((t) => (
               <option key={t.id} value={String(t.id)}>{t.name}</option>
             ))}
-            <option value="custom">Custom Email</option>
+            {/* AB#PAM-12, criterion 3: Custom Blank leaves Subject and Message empty (the form posts template=custom). */}
+            <option value="custom">Custom Blank</option>
           </select>
         </p>
         <button type="submit" className="btn-secondary">Apply template</button>
