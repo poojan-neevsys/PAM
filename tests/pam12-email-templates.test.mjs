@@ -45,7 +45,7 @@ test('Custom Blank is an editable form state with empty Subject and Message', ()
   };
   const markup = renderToStaticMarkup(React.createElement(SendEmail, props));
 
-  assert.match(markup, /<option value="custom">Custom Blank<\/option>/);
+  assert.match(markup, /<option value="custom"[^>]*>Custom Blank<\/option>/);
   assert.match(markup, /id="email-subject"[^>]*value=""/);
   assert.match(markup, /id="email-body-editor"[^>]*contenteditable="true"/);
   assert.doesNotMatch(markup, /id="email-body-editor"[^>]*>[^<]+/);
