@@ -5,6 +5,7 @@ import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import { CARRYOVER_ALERT, carryoverFilterName } from './carryoverAlerts';
+import { carryoverTotals } from './carryoverAlerts';
 import type { CarryoverAlertRow, CarryoverFilterKey, CarryoverFilters, CarryoverTile, CarryoverTotals } from './carryoverAlerts';
 import { TREND_DAYS_DEFAULT } from './metricTrends';
 import { ReportFilterForm } from './ReportGridControls';
@@ -32,8 +33,8 @@ export interface CarryoverAlertsReportProps {
   // The selected value of each filter box; a box with no value shows Any (the ALERT box shows Carryover Available).
   filters?: CarryoverFilters;
   tile: CarryoverTile;
-  // The Remaining Amount total is not shown in the spec layout; the data shape is kept for the page loader.
-  totals: CarryoverTotals;
+  // AB#PAM-12, criterion 2 (AC2): the totals of the rows (the current filters). When not given, they are taken from the rows.
+  totals?: CarryoverTotals;
   paging: GridPaging;
   // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
   controls: ReportControls;
@@ -42,8 +43,10 @@ export interface CarryoverAlertsReportProps {
 // AB#ST-024, criterion 1 (FR-UI-10): the Carryover report. Two columns: the "All Carryovers" card (about 73%) holds the filters and
 // the grid; the "Carryover Alerts" card (about 26%) holds the one full-width tile. Read-only; the values are rendered as React text (escaped).
 // AB#PAM-10, FR-FLT-01 (AC2, AC3): the filter boxes' values are applied to the rows by the route (filterCarryoverRows).
-export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, paging, controls }: CarryoverAlertsReportProps) {
+export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, totals, paging, controls }: CarryoverAlertsReportProps) {
   const shown = rows.slice(paging.win.start, paging.win.end);
+  // AB#PAM-12, criterion 2 (AC2): the Total Remaining Amount is the sum over every row of the current filters (not only this page).
+  const remainingTotal = (totals ?? carryoverTotals(rows)).remaining;
   const src = choiceRows ?? rows;
   const choices: Record<(typeof FILTER_ROW_1 | typeof FILTER_ROW_2)[number] | 'Alert', string[]> = {
     Portfolio: choicesOf(src.map((r) => r.portfolio)),
@@ -156,6 +159,11 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, pa
             <span className="tile-label">{TILE_LABEL}</span>{' '}
             <strong className="tile-count">{tile.today}</strong>
             <MetricTrendLine today={tile.today} earlier={tile.earlier} days={TREND_DAYS_DEFAULT} />
+          </li>
+          {/* AB#PAM-12, criterion 2 (AC2): the total remaining amount for the current filters. */}
+          <li>
+            <span className="tile-label">Total Remaining Amount</span>{' '}
+            <strong className="tile-count">{formatUsd(remainingTotal)}</strong>
           </li>
         </ul>
       </section>

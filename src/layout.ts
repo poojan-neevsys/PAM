@@ -227,18 +227,19 @@ function navMenu(label: string, items: NavItem[]): string {
 
 // AB#ST-001, FR-RPT (Reports menu items, in this order). An item with no href has no page yet and is shown disabled.
 // AB#FIX-04, criterion 1: every report whose page exists has its link. AB#FIX-06, criterion 1: SF-425 Alerts opens its own report page.
-export const REPORT_MENU_ITEMS: { label: string; href?: string }[] = [
-  { label: 'Amendment Alerts', href: '/reports/amendment-alerts' },
-  { label: 'Assignment Alerts', href: '/reports/assignment-alerts' },
-  { label: 'Carryover Alerts', href: '/reports/carryover-alerts' },
-  { label: 'Closeout Alerts', href: '/reports/closeout-alerts' },
-  { label: 'Drawdown Alerts', href: '/reports/drawdown-alerts' },
-  { label: 'NCC Alerts', href: '/reports/ncc-alerts' },
+// AB#PAM-12, criterion 3 (FR-RPT): every item has a one-line description, shown on the Reports landing page (/reports).
+export const REPORT_MENU_ITEMS: { label: string; href?: string; description?: string }[] = [
+  { label: 'Amendment Alerts', href: '/reports/amendment-alerts', description: 'Post-award amendments (PAA) with an alert, by substatus and status.' },
+  { label: 'Assignment Alerts', href: '/reports/assignment-alerts', description: 'Grants with an assignment alert, such as a missing GMO, GMS, PO or PAO.' },
+  { label: 'Carryover Alerts', href: '/reports/carryover-alerts', description: 'Grants with carryover available, with their remaining amount.' },
+  { label: 'Closeout Alerts', href: '/reports/closeout-alerts', description: 'Grants ready for closeout, in a closeout period or past due.' },
+  { label: 'Drawdown Alerts', href: '/reports/drawdown-alerts', description: 'Document numbers with a no drawdown or full drawdown alert.' },
+  { label: 'NCC Alerts', href: '/reports/ncc-alerts', description: 'Non-competing continuations with an alert, by substatus and status.' },
   // AB#ST-028, criterion 1 (FR-UI-14): the Notes report (19-reports-notes.md).
-  { label: 'Notes', href: '/reports/notes' },
-  { label: 'Payment Request Alerts', href: '/reports/payment-request-alerts' },
-  { label: 'Recipient Alerts', href: '/reports/recipient-alerts' },
-  { label: 'SF-425 Alerts', href: '/reports/sf425-alerts' },
+  { label: 'Notes', href: '/reports/notes', description: 'Grant notes, searched by keyword.' },
+  { label: 'Payment Request Alerts', href: '/reports/payment-request-alerts', description: 'Payment requests with an alert, by status and decision.' },
+  { label: 'Recipient Alerts', href: '/reports/recipient-alerts', description: 'Recipients with a UEI alert or a new recipient alert.' },
+  { label: 'SF-425 Alerts', href: '/reports/sf425-alerts', description: 'SF-425 reports with an SF-425 alert, with the alert tiles and review trend.' },
 ];
 
 // AB#ST-002, criterion 1 (FR-RPT): Reports is a menu. `path` is the request path, used to mark the open report.
