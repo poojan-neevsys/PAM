@@ -20,7 +20,7 @@ const FEATURE_MPA_ROUTING_GROUP = 'FEATURE_MPA_ROUTING';
 const COMBINED_METRICS_ALERTS_GROUP = 'FEATURE_METRICS_ALERTS';
 const COMBINED_METRICS_USERS_GROUP = 'FEATURE_METRICS_USERS';
 const USER_ADMIN_GROUPS: string[] = [ADMINISTRATOR_GROUP, USER_MANAGEMENT_GROUP];
-const USER_METRICS_GROUPS: string[] = [ADMINISTRATOR_GROUP];
+const USER_METRICS_GROUPS: string[] = [OGM_TECH_GROUP];
 const PAYMENT_REVIEW_INBOX_VIEW_GROUPS: string[] = [OGM_TECH_GROUP, FEATURE_MPA_ROUTING_GROUP];
 const COMBINED_METRICS_GROUPS: string[] = [OGM_TECH_GROUP, COMBINED_METRICS_ALERTS_GROUP, COMBINED_METRICS_USERS_GROUP];
 function userAdminModule(): typeof UserAdmin {
@@ -203,6 +203,11 @@ const ALL_USERS_PAGES: RegExp[] = [
   // AB#FIX-05, criterion 3 (FR-CON-02): the Contacts By Recipient page (read-only, ALL_USERS).
   /^\/contacts-by-recipient$/,
   /^\/contact-detail$/,
+  // AB#PAM-12, criterion 4 (FR-GEN-09): the Grant Program, Program Office and Portfolio record pages open for every user who can see
+  // the grids that link to them (RecordLinks.tsx), so they are read-only ALL_USERS pages like the grids.
+  /^\/grant-programs$/,
+  /^\/program-offices$/,
+  /^\/portfolios$/,
   // AB#ST-028, criterion 1 (PERM-25): the Reports page lists every report with no row-level restriction (ALL_USERS).
   /^\/reports$/,
   // AB#ST-001, FR-RPT-01: the Assignment Alerts report (read-only page; its Edit Assignment action has its own policy).
@@ -339,12 +344,12 @@ export function allowedGroups(method: string, pathname: string, search = ''): st
   if (isRead && pathname === '/alert-metrics') return [OGM_TECH_GROUP];
   // AB#PAM-11, criteria 1-2 (FR-MGT-01): Dashboard Metrics is shown only to the super users (OGM Tech users, the Management group).
   if (isRead && pathname === '/dashboard-metrics') return [OGM_TECH_GROUP];
-  // AB#ST-021, criteria 1-2 (PERM-05): the Management pages (Grant Programs, Program Offices, Portfolios, User Logins) are
-  // OGM_TECH_USERS only; the server refuses other users (403 from the check in onRequest) even when requested directly.
-  if (isRead && (pathname === '/grant-programs' || pathname === '/program-offices' || pathname === '/portfolios' || pathname === '/user-logins')) {
+  // AB#ST-021, criteria 1-2 (PERM-05): the User Logins page is OGM_TECH_USERS only; the server refuses other users (403 from the
+  // check in onRequest) even when requested directly. Grant Programs, Program Offices and Portfolios are in ALL_USERS_PAGES below (AB#PAM-12, criterion 4).
+  if (isRead && pathname === '/user-logins') {
     return [OGM_TECH_GROUP];
   }
-  // AB#ST-002, criterion 1 (FR-MGT-02): User Metrics is for administrators only (read-only page).
+  // AB#ST-002, criterion 1 (FR-MGT-02) / AB#PAM-12, criterion 2: User Metrics is listed in Management for OGM Tech users only.
   if (isRead && pathname === '/user-metrics') return USER_METRICS_GROUPS;
   // AB#ST-013, criterion 1 (FR-ADM-01): User Administration is for administrators (read-only page here; changes are in ACTION_POLICY).
   if (isRead && pathname === '/admin/users') return USER_ADMIN_GROUPS;

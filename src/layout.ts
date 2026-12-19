@@ -80,9 +80,10 @@ export const FEATURE_MPA_ROUTING_GROUP = 'FEATURE_MPA_ROUTING';
 export const PAYMENT_REVIEW_INBOX_VIEW_GROUPS: string[] = [OGM_TECH_GROUP, FEATURE_MPA_ROUTING_GROUP];
 // AB#ST-021, criterion 2 (PERM-05): every Management page is OGM_TECH_USERS only, so the route policy (server.ts) refuses
 // other groups even when a page is requested directly. The groups below are the Management groups.
-// AB#ST-023, criteria 1-2 (PERM-07, PERM-22): User Metrics page and its grids are for ADMINISTRATORS only (route policy in server.ts).
+// AB#ST-023, criteria 1-2 (PERM-07, PERM-22): the administrator group (route policy in server.ts).
+// AB#PAM-12, criterion 2 (FR-MGT-01): User Metrics is listed in Management for OGM_TECH_USERS only, so its page is for that group.
 export const ADMINISTRATOR_GROUP = 'ADMINISTRATORS';
-export const USER_METRICS_GROUPS: string[] = [ADMINISTRATOR_GROUP];
+export const USER_METRICS_GROUPS: string[] = [OGM_TECH_GROUP];
 // AB#ST-025, criteria 1-2 (PERM-10): User management, Settings and the Data load monitor (job monitor) are visible to
 // ADMINISTRATORS / USER_MANAGEMENT. AB#ST-013 (FR-ADM-01): User Administration (create, deactivate, reactivate, groups) is
 // for the same groups; the admin pages share this list (route policy in server.ts).
@@ -222,7 +223,8 @@ function navLink(item: NavItem): string {
 function navMenu(label: string, items: NavItem[]): string {
   const on = items.some((i) => i.on);
   const links = items.map((i) => `<a href="${i.href}"${i.on ? ' aria-current="page"' : ''}>${i.label}</a>`).join('');
-  return `<details class="nav-menu"><summary${on ? ' class="active"' : ''}>${label}</summary><div class="menu">${links}</div></details>`;
+  // The active marker sits on the <details> element so the <summary> keeps its plain label (AB#PAM-12, criterion 1).
+  return `<details class="nav-menu${on ? ' active' : ''}"><summary>${label}</summary><div class="menu">${links}</div></details>`;
 }
 
 // AB#ST-001, FR-RPT (Reports menu items, in this order). An item with no href has no page yet and is shown disabled.
@@ -250,7 +252,7 @@ function reportsMenu(path: string): string {
       ? `<span aria-disabled="true">${i.label}</span>`
       : `<a href="${i.href}"${i.href === path ? ' aria-current="page"' : ''}>${i.label}</a>`
   ).join('');
-  return `<details class="nav-menu"><summary${on ? ' class="active"' : ''}>Reports</summary><div class="menu">${items}</div></details>`;
+  return `<details class="nav-menu${on ? ' active' : ''}"><summary>Reports</summary><div class="menu">${items}</div></details>`;
 }
 
 // AB#ST-001, criterion 1 (FR-UI-01): initials of the signed-in user for the avatar (escaped).
@@ -282,60 +284,38 @@ export function topNav(fallbackPath: string): string {
   // AB#PAM-10, criterion 1: the Contacts menu opens Contacts By Grant.
   parts.push(navLink({ href: '/contacts-by-grant', label: 'Contacts', on: section === 'contacts' }));
   parts.push(reportsMenu(p));
-  // AB#ST-021, criterion 1 (PERM-05): the Management tab is built only for users in an allowed group (OGM_TECH_USERS).
+  // AB#PAM-12, criterion 2 (FR-MGT-01): the Management menu is shown only to OGM_TECH_USERS (MANAGEMENT_GROUPS). It lists Alert
+  // Metrics, User Metrics, Dashboard Metrics (super users only) and Payment Review Inboxes. There is no separate User Metrics tab.
   const managementItems: NavItem[] = [];
   if (MANAGEMENT_GROUPS.some((g) => groups.has(g))) {
-    managementItems.push(
-      { href: '/grant-programs', label: 'Grant Programs', on: p === '/grant-programs' },
-      { href: '/program-offices', label: 'Program Offices', on: p === '/program-offices' },
-      { href: '/portfolios', label: 'Portfolios', on: p === '/portfolios' },
-      { href: '/user-logins', label: 'User Logins', on: p === '/user-logins' }
-    );
-  }
-  // AB#ST-001, criterion 1 (FR-MGT-01): Alert Metrics has its own OGM Tech check, independent of the general Management items.
-  if (groups.has(OGM_TECH_GROUP)) {
-    // AB#PAM-11, criteria 1-2 (FR-MGT-01): Dashboard Metrics is listed in Management only for the super users (OGM Tech, the route policy).
-    managementItems.push({ href: '/dashboard-metrics', label: 'Dashboard Metrics', on: p === '/dashboard-metrics' });
     managementItems.push({ href: '/alert-metrics', label: 'Alert Metrics', on: p === '/alert-metrics' });
-  }
-  // AB#ST-007, criterion 1 (PERM-08) / AB#FIX-04, criterion 3: Combined Metrics for the metrics feature groups.
-  if (COMBINED_METRICS_GROUPS.some((g) => groups.has(g))) {
-    managementItems.push({ href: '/combined-metrics', label: 'Combined Metrics', on: p === '/combined-metrics' });
-  }
-  // AB#FIX-04, criterion 2 (FR-MGT-08): Payment Review Inboxes for the users the route policy lets open it.
-  if (PAYMENT_REVIEW_INBOX_VIEW_GROUPS.some((g) => groups.has(g))) {
+    managementItems.push({ href: '/user-metrics', label: 'User Metrics', on: p === '/user-metrics' });
+    // AB#PAM-11, criteria 1-2 (FR-MGT-01): Dashboard Metrics is listed only for the super users (OGM Tech, the route policy).
+    if (groups.has(OGM_TECH_GROUP)) {
+      managementItems.push({ href: '/dashboard-metrics', label: 'Dashboard Metrics', on: p === '/dashboard-metrics' });
+    }
+    // AB#FIX-04, criterion 2 (FR-MGT-08): Payment Review Inboxes.
     managementItems.push({ href: '/payment-review-inboxes', label: 'Payment Review Inboxes', on: p === '/payment-review-inboxes' });
-  }
-  // AB#ST-021, criterion 1 (PERM-05): the Management tab lists only the items the user may open. The OGM_TECH_USERS pages are
-  // still listed only for that group (above); a user with no item here does not see the tab.
-  if (managementItems.length > 0) {
     parts.push(navMenu('Management', managementItems));
   }
-  // AB#ST-025, criteria 1-2 (PERM-10) / AB#ST-013, criterion 1 (FR-ADM-01): the administration pages are listed in their own
-  // menu for ADMINISTRATORS / USER_MANAGEMENT, not in the OGM_TECH_USERS Management tab (PERM-05).
+  // AB#PAM-12, criterion 3: the Administration menu holds Email Templates, Admin Settings, Data load monitor and User access. It is
+  // shown to the admin page groups (USER_ADMIN_GROUPS: ADMINISTRATORS and USER_MANAGEMENT, the same groups as the route policy).
   const adminItems: NavItem[] = [];
   if (USER_ADMIN_GROUPS.some((g) => groups.has(g))) {
-    adminItems.push({ href: '/admin/users', label: 'User Administration', on: p === '/admin/users' });
-    // AB#ST-014, criterion 1 (FR-ADM-02): Settings.
-    adminItems.push({ href: '/admin/settings', label: 'Settings', on: p === '/admin/settings' });
+    // AB#ST-015, criterion 1 (FR-ADM-03): Email Templates.
+    adminItems.push({ href: '/admin/email-templates', label: 'Email Templates', on: p === '/admin/email-templates' });
+    // AB#ST-014, criterion 1 (FR-ADM-02): Admin Settings.
+    adminItems.push({ href: '/admin/settings', label: 'Admin Settings', on: p === '/admin/settings' });
     // AB#ST-016, criterion 1 (FR-ADM-04): Data load monitor (job monitor).
     adminItems.push({ href: '/admin/data-load', label: 'Data load monitor', on: p === '/admin/data-load' });
-  }
-  // AB#ST-015, criterion 1 (FR-ADM-03): Email templates has its own group list (EMAIL_TEMPLATES_GROUPS).
-  if (EMAIL_TEMPLATES_GROUPS.some((g) => groups.has(g))) {
-    adminItems.push({ href: '/admin/email-templates', label: 'Email templates', on: p === '/admin/email-templates' });
-  }
-  // AB#PAM-10, criterion 5: the Simulate PMS email test page is listed for administrators only, and never in Production.
-  if (groups.has(ADMINISTRATOR_GROUP) && !isProductionDeployment()) {
-    adminItems.push({ href: '/admin/simulate-email', label: 'Simulate PMS email', on: p === '/admin/simulate-email' });
-  }
-  if (adminItems.length > 0) {
+    // AB#ST-013, criterion 1 (FR-ADM-01): User access (User Administration).
+    adminItems.push({ href: '/admin/users', label: 'User access', on: p === '/admin/users' });
+    // AB#PAM-10, criterion 5: the Simulate PMS email test page is listed for administrators only, and never in Production.
+    // (its POST is for ADMINISTRATORS only, so the link is not shown to USER_MANAGEMENT members.)
+    if (groups.has(ADMINISTRATOR_GROUP) && !isProductionDeployment()) {
+      adminItems.push({ href: '/admin/simulate-email', label: 'Simulate PMS email', on: p === '/admin/simulate-email' });
+    }
     parts.push(navMenu('Administration', adminItems));
-  }
-  // AB#ST-023, criterion 1 (PERM-07, PERM-22): User Metrics is shown to administrators (USER_METRICS_GROUPS) as its own top
-  // navigation item, outside the Management menu, which stays OGM_TECH_USERS only (PERM-05). The server checks the same groups.
-  if (USER_METRICS_GROUPS.some((g) => groups.has(g))) {
-    parts.push(navLink({ href: '/user-metrics', label: 'User Metrics', on: p === '/user-metrics' }));
   }
   // AB#ST-001, criterion 1 (FR-UI-01): the user avatar (initials) opens the user menu: name, Settings, Sign out.
   if (ctx.userName !== '') {
@@ -445,6 +425,8 @@ export const PAM_CSS = `
 .topnav summary::after{content:"";display:inline-block;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:4px solid #fff}
 .topnav details[open]>summary::after{border-top:0;border-bottom:4px solid #fff}
 .topnav summary.active{font-weight:700;border-bottom-color:#fff}
+/* AB#PAM-12, criterion 1: the open section is marked on its menu element (details.active), so the summary text stays plain. */
+.topnav details.active>summary{font-weight:700;border-bottom-color:#fff}
 .topnav .menu{position:absolute;top:100%;left:0;z-index:10;min-width:160px;display:flex;flex-direction:column;background:var(--brand);border-radius:0;box-shadow:0 2px 6px rgba(0,0,0,.25);padding:0}
 .topnav .menu a,.topnav .menu span{color:#fff;font-size:10px;text-transform:uppercase;padding:12px;white-space:nowrap;display:block;height:auto;border-bottom:0}
 .topnav .menu a[aria-current=page]{font-weight:700;text-decoration:none}
