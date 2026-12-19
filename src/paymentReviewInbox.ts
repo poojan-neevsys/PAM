@@ -174,38 +174,95 @@ export function readPaymentReviewInboxes(dbPath: string): PaymentReviewInbox[] {
   });
 }
 
-// AB#ST-008, criteria 1 and 4 (FR-MGT-08): the All Payment Review Inboxes grid. One group per grant program with an active
-// inbox, in program order; Last Updated By and On come from the newest change logged for any inbox of that program.
-export function readPaymentReviewInboxGroups(dbPath: string): PaymentReviewInboxGroup[] {
+// AB#P-12b, criteria 1 and 4 (FR-GRID-03): the All Payment Review Inboxes grid is paged in SQL. The keyword is matched in
+// SQL against the grant program and the emails; programs are sorted and counted in SQL, and only the programs of one page
+// are read. The whole table is never loaded.
+export const INBOX_GRID_MAX_PAGE_SIZE = 100;
+
+// Escapes LIKE wildcards so a keyword is matched as text.
+function likeContains(query: string): string {
+  return `%${query.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+}
+
+// The active grant programs matching the keyword (all, when it is empty). Parameters: keyword, pattern, pattern.
+const MATCHED_PROGRAMS_SQL = `SELECT grant_program FROM payment_review_inbox WHERE active = 1
+    AND (? = '' OR grant_program LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')
+    GROUP BY grant_program`;
+
+// AB#P-12b, criterion 4: the number of grant programs in the grid for a keyword (drives the paging).
+export function countPaymentReviewInboxGroups(dbPath: string, query = ''): number {
+  const keyword = query.trim().slice(0, 100);
+  const pattern = likeContains(keyword);
   return inTransaction(dbPath, (db) => {
-    const rows = db
-      .prepare('SELECT grant_program AS grantProgram, email FROM payment_review_inbox WHERE active = 1 ORDER BY grant_program, email')
-      .all() as unknown as { grantProgram: string; email: string }[];
-    // The log is read oldest first, so the last entry kept for a program is its newest change.
-    const changes = db
-      .prepare(
-        'SELECT i.grant_program AS grantProgram, l.actor_name AS actorName, l.changed_at AS changedAt FROM payment_review_inbox_log l JOIN payment_review_inbox i ON i.id = l.inbox_id ORDER BY l.id'
-      )
-      .all() as unknown as { grantProgram: string; actorName: string; changedAt: string }[];
-    const lastChange = new Map<string, { actorName: string; changedAt: string }>();
-    for (const c of changes) lastChange.set(c.grantProgram, { actorName: c.actorName, changedAt: c.changedAt });
-    const groups = new Map<string, PaymentReviewInboxGroup>();
-    for (const r of rows) {
-      const group = groups.get(r.grantProgram) ?? { grantProgram: r.grantProgram, emails: [], lastUpdatedBy: '', lastUpdatedAt: '' };
-      group.emails.push(r.email);
-      const last = lastChange.get(r.grantProgram);
-      if (last) {
-        group.lastUpdatedBy = last.actorName;
-        group.lastUpdatedAt = last.changedAt.slice(0, 10);
-      }
-      groups.set(r.grantProgram, group);
-    }
-    return [...groups.values()];
+    const row = db
+      .prepare(`SELECT COUNT(*) AS n FROM (${MATCHED_PROGRAMS_SQL})`)
+      .get(keyword, pattern, pattern) as unknown as { n: number };
+    return Number(row.n);
   });
 }
 
+// Groups (one per grant program) for the given programs, in program and email order. Last Updated By and On come from
+// the newest change logged for any inbox of that program. At most one page of programs is passed in.
+function readGroupsForPrograms(db: DatabaseSync, programs: string[]): PaymentReviewInboxGroup[] {
+  if (programs.length === 0) return [];
+  const marks = programs.map(() => '?').join(', ');
+  const rows = db
+    .prepare(
+      `SELECT grant_program AS grantProgram, email FROM payment_review_inbox WHERE active = 1
+       AND grant_program IN (${marks}) ORDER BY grant_program, email`
+    )
+    .all(...programs) as unknown as { grantProgram: string; email: string }[];
+  // The newest log entry (highest id) of each program.
+  const changes = db
+    .prepare(
+      `SELECT i.grant_program AS grantProgram, l.actor_name AS actorName, l.changed_at AS changedAt
+       FROM payment_review_inbox_log l JOIN payment_review_inbox i ON i.id = l.inbox_id
+       WHERE l.id IN (
+         SELECT MAX(l2.id) FROM payment_review_inbox_log l2 JOIN payment_review_inbox i2 ON i2.id = l2.inbox_id
+         WHERE i2.grant_program IN (${marks}) GROUP BY i2.grant_program
+       )`
+    )
+    .all(...programs) as unknown as { grantProgram: string; actorName: string; changedAt: string }[];
+  const lastChange = new Map<string, { actorName: string; changedAt: string }>();
+  for (const c of changes) lastChange.set(c.grantProgram, { actorName: c.actorName, changedAt: c.changedAt });
+  const groups = new Map<string, PaymentReviewInboxGroup>();
+  for (const r of rows) {
+    const group = groups.get(r.grantProgram) ?? { grantProgram: r.grantProgram, emails: [], lastUpdatedBy: '', lastUpdatedAt: '' };
+    group.emails.push(r.email);
+    const last = lastChange.get(r.grantProgram);
+    if (last) {
+      group.lastUpdatedBy = last.actorName;
+      group.lastUpdatedAt = last.changedAt.slice(0, 10);
+    }
+    groups.set(r.grantProgram, group);
+  }
+  return [...groups.values()];
+}
+
+// AB#P-12b, criteria 1 and 4: one page of the All Payment Review Inboxes grid (start = zero-based first program, size rows).
+export function readPaymentReviewInboxGroups(dbPath: string, query = '', start = 0, size = 20): PaymentReviewInboxGroup[] {
+  const keyword = query.trim().slice(0, 100);
+  const pattern = likeContains(keyword);
+  const limit = Math.min(Math.max(1, Math.floor(size)), INBOX_GRID_MAX_PAGE_SIZE);
+  const offset = Math.max(0, Math.floor(start));
+  return inTransaction(dbPath, (db) => {
+    const programs = (
+      db
+        .prepare(`${MATCHED_PROGRAMS_SQL} ORDER BY grant_program LIMIT ? OFFSET ?`)
+        .all(keyword, pattern, pattern, limit, offset) as unknown as { grant_program: string }[]
+    ).map((r) => r.grant_program);
+    return readGroupsForPrograms(db, programs);
+  });
+}
+
+// AB#P-12b, criterion 2: the one grant program group the Update Inbox Address form shows (undefined when it has no active inbox).
+export function readPaymentReviewInboxGroup(dbPath: string, grantProgram: string): PaymentReviewInboxGroup | undefined {
+  if (grantProgram.trim() === '') return undefined;
+  return inTransaction(dbPath, (db) => readGroupsForPrograms(db, [grantProgram])[0]);
+}
+
 // AB#ST-031, criterion 3 (BR-MPA-80): grant programs with no active inbox, in name order. These are the only
-// programs the Add pop-up lists.
+// programs the Add pop-up lists. The filter is done in SQL.
 function eligibleGrantPrograms(db: DatabaseSync): string[] {
   const hasGrantRecord = !!db
     .prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'grant_record'")
@@ -213,17 +270,13 @@ function eligibleGrantPrograms(db: DatabaseSync): string[] {
   if (!hasGrantRecord) return [];
   const programs = db
     .prepare(
-      "SELECT DISTINCT grant_program AS p FROM grant_record WHERE grant_program IS NOT NULL AND TRIM(grant_program) <> '' ORDER BY grant_program"
+      `SELECT DISTINCT g.grant_program AS p FROM grant_record g
+       WHERE g.grant_program IS NOT NULL AND TRIM(g.grant_program) <> ''
+       AND NOT EXISTS (SELECT 1 FROM payment_review_inbox i WHERE i.grant_program = g.grant_program AND i.active = 1)
+       ORDER BY g.grant_program`
     )
     .all() as unknown as { p: string }[];
-  const active = new Set(
-    (
-      db.prepare('SELECT DISTINCT grant_program AS p FROM payment_review_inbox WHERE active = 1').all() as unknown as {
-        p: string;
-      }[]
-    ).map((r) => r.p)
-  );
-  return programs.map((r) => r.p).filter((p) => !active.has(p));
+  return programs.map((r) => r.p);
 }
 
 export function listAddableGrantPrograms(dbPath: string): string[] {

@@ -2,7 +2,18 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FEATURE_MPA_ROUTING_GROUP, homeShell } from '../layout';
 import { GrantProgramRoutingForm, PaymentReviewInboxes } from '../PaymentReviewInboxes';
-import { MAX_INBOX_EMAIL_ROWS, listAddableGrantPrograms, readInboxEmailDomain, readPaymentReviewInboxGroups, saveGrantProgramInboxes } from '../paymentReviewInbox';
+import { defaultPageSize, gridPaging } from '../Pager';
+import type { GridPaging } from '../Pager';
+import {
+  MAX_INBOX_EMAIL_ROWS,
+  countPaymentReviewInboxGroups,
+  listAddableGrantPrograms,
+  readPaymentReviewInboxGroup,
+  readPaymentReviewInboxGroups,
+  saveGrantProgramInboxes,
+} from '../paymentReviewInbox';
+import type { PaymentReviewInboxGroup } from '../paymentReviewInbox';
+import { readAllowedEmailDomain } from '../signIn';
 import { currentGroups, currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, readBody } from './context';
 
@@ -12,10 +23,13 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
   // email and domain). The list is the All Payment Review Inboxes grid; ?add=1 opens Add Grant Program Routing and
   // ?edit=<grant program> opens Update Grant Program Routing.
   type InboxFormState = { mode: 'add' | 'edit'; program: string; emails: string[]; errors: Record<string, string> };
+  // AB#P-12b, criterion 4 (FR-GRID-03): one page of the grid, with its paging and the total number of programs.
+  type GridView = { query: string; paging: GridPaging; total: number; groups: PaymentReviewInboxGroup[] };
 
-  const inboxesPage = (notice: string, form?: InboxFormState, canChange = true) => {
+  // AB#P-12b, criterion 4: the owner emails must be in PAM_ALLOWED_EMAIL_DOMAIN (the same setting sign-in uses).
+  const inboxesPage = (notice: string, form?: InboxFormState, canChange = true, grid?: GridView) => {
     if (form) {
-      const title = form.mode === 'add' ? 'Add Grant Program Routing' : 'Update Grant Program Routing';
+      const title = form.mode === 'add' ? 'Add Inbox' : 'Update Inbox Address';
       return homeShell(
         title,
         renderToStaticMarkup(
@@ -25,7 +39,7 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
             program: form.program,
             emails: form.emails,
             errors: form.errors,
-            domain: readInboxEmailDomain(),
+            domain: readAllowedEmailDomain(),
           })
         ),
         ''
@@ -33,7 +47,16 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
     }
     return homeShell(
       'Payment Review Inboxes',
-      renderToStaticMarkup(createElement(PaymentReviewInboxes, { groups: readPaymentReviewInboxGroups(store.path), notice, canChange })),
+      renderToStaticMarkup(
+        createElement(PaymentReviewInboxes, {
+          groups: grid?.groups ?? [],
+          notice,
+          canChange,
+          query: grid?.query ?? '',
+          paging: grid?.paging,
+          total: grid?.total,
+        })
+      ),
       ''
     );
   };
@@ -47,14 +70,22 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
     }
     const editProgram = (url.searchParams.get('edit') ?? '').slice(0, 200);
     if (editProgram !== '') {
-      const group = readPaymentReviewInboxGroups(store.path).find((g) => g.grantProgram === editProgram);
+      const group = readPaymentReviewInboxGroup(store.path, editProgram);
       if (!group) return send(404, 'Not found');
       return send(200, inboxesPage('', { mode: 'edit', program: group.grantProgram, emails: group.emails, errors: {} }));
     }
     const notice = url.searchParams.get('notice');
     const statusNotice = notice === 'saved' ? 'Grant Program Routing saved.' : '';
+    // AB#P-12b, criterion 1 and keyword search: the grid is filtered, counted and paged in SQL (q, page, size).
+    const query = (url.searchParams.get('q') ?? '').slice(0, 100);
+    const total = countPaymentReviewInboxGroups(store.path, query);
+    const paging = gridPaging(url.searchParams, '/payment-review-inboxes', total, defaultPageSize('other'));
+    const groups = readPaymentReviewInboxGroups(store.path, query, paging.win.start, paging.pageSize);
     // AB#ST-024, criterion 1: the grid is shown to viewers; the Add and Update controls only to FEATURE_MPA_ROUTING.
-    return send(200, inboxesPage(statusNotice, undefined, currentGroups(req).has(FEATURE_MPA_ROUTING_GROUP)));
+    return send(
+      200,
+      inboxesPage(statusNotice, undefined, currentGroups(req).has(FEATURE_MPA_ROUTING_GROUP), { query, paging, total, groups })
+    );
   }
 
   // The former standalone Add page now opens the Add Grant Program Routing form.
@@ -99,7 +130,7 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
       return showForm(kept.length > 0 ? kept : rows);
     }
     if (step !== 'save') return send(400, 'Bad request');
-    const result = saveGrantProgramInboxes(store.path, mode, { grantProgram: program, emails: rows }, { name: user.name, email: user.email }, readInboxEmailDomain(), new Date());
+    const result = saveGrantProgramInboxes(store.path, mode, { grantProgram: program, emails: rows }, { name: user.name, email: user.email }, readAllowedEmailDomain(), new Date());
     if (!result.ok) return showForm(rows, result.errors, 400);
     return send(303, '', { Location: '/payment-review-inboxes?notice=saved' });
   }
