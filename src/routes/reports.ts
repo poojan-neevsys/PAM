@@ -1,9 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ReportsPage } from '../ReportsPage';
+import { ReportsLandingPage } from '../ReportsPage';
 import { NotesReport } from '../NotesReport';
 import type { NoteRow } from '../NotesReport';
-import { alertMetricRange, alertMetricSeries, readAlertMetricRows } from '../alertMetrics';
+import { readAlertMetricRows } from '../alertMetrics';
 import { AssignmentAlertsReport } from '../AssignmentAlertsReport';
 import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from '../assignmentAlerts';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab } from '../assignmentAlerts';
@@ -21,8 +21,8 @@ import { NccAlertsReport } from '../NccAlertsReport';
 import { NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from '../nccAlerts';
 import type { NccAlertFilters, NccAlertTab } from '../nccAlerts';
 import { Sf425AlertsReport } from '../Sf425AlertsReport';
-import { SF425_ALERT_NAMES, filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425FilterOptions, sf425StatusBreakdown } from '../sf425Alerts';
-import type { Sf425AlertFilters, Sf425AlertsTab, Sf425TrendSeries } from '../sf425Alerts';
+import { filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425FilterOptions, sf425ReviewTrend, sf425StatusBreakdown, sf425TrendRange } from '../sf425Alerts';
+import type { Sf425AlertFilters, Sf425AlertsTab } from '../sf425Alerts';
 import { RecipientAlertsReport } from '../RecipientAlertsReport';
 import { UEI_ALERT_TYPES, parseRecipientAlertsView, ueiAlertView } from '../recipientAlerts';
 import type { RecipientAlertsView, UeiAlertRow } from '../recipientAlerts';
@@ -36,8 +36,8 @@ import type { ContactStore, RecipientGridGrant } from '../contactStore';
 import { GRANT_NOTE_TYPE } from '../stores/grants';
 import type { GrantNoteRow } from '../stores/grants';
 import { isAssignmentEditEnabled } from '../featureFlags';
-import { htmlPage } from '../layout';
-import { Pager, defaultPageSize, gridPaging } from '../Pager';
+import { REPORT_MENU_ITEMS, htmlPage } from '../layout';
+import { defaultPageSize, gridPaging } from '../Pager';
 import { currentGroups, currentUser } from './access';
 import { NEXT, RouteContext, distinctSorted, exportTooLargePage, multiParam, sendWorkbook, textOrDash } from './context';
 import { grantAlertsByGrant, reportFilterLists } from './grantHelpers';
@@ -302,21 +302,10 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
   // AB#ST-028, criterion 1 (PERM-25): Reports (read-only). Every SF-425 report of every grant is listed, with no
   // row-level restriction by portfolio or assignment. The group check is in ALL_USERS_PAGES (ALL_USERS).
   // AB#P-01, criterion 3 (FR-GRID-03): the Reports page pages its rows in SQL (LIMIT and OFFSET) and shows the total count.
+  // AB#PAM-12, criterion 3 (FR-RPT): the Reports landing page lists every report (name, description and link) from REPORT_MENU_ITEMS.
+  // No report is run and no table is read here, so the page loads fast at production volume.
   if (req.method === 'GET' && url.pathname === '/reports') {
-    const total = store.countAllFfrReports();
-    const paging = gridPaging(url.searchParams, url.pathname, total, defaultPageSize('other'));
-    const reports = store.listAllFfrReports({ limit: paging.pageSize, offset: paging.win.start });
-    const page = renderToStaticMarkup(
-      createElement(ReportsPage, {
-        reports,
-        pager: total > 0
-          ? createElement(Pager, {
-              idPrefix: 'reports', label: 'SF-425 report pages', total, win: paging.win, pageSize: paging.pageSize,
-              formAction: paging.formAction, hrefFor: paging.hrefFor, keep: paging.keep,
-            })
-          : undefined,
-      })
-    );
+    const page = renderToStaticMarkup(createElement(ReportsLandingPage, { items: REPORT_MENU_ITEMS }));
     return send(200, htmlPage('Reports', page, '/reports'));
   }
 
@@ -394,7 +383,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         choiceRows: allRows,
         filters,
         tile: carryoverTile(allRows, store.listActiveGrantAlerts(), today),
-        totals: carryoverTotals(allRows),
+        // AB#PAM-12, criterion 2 (AC2): the Total Remaining Amount tile is over the rows of the current filters.
+        totals: carryoverTotals(rows),
         paging,
         controls: reportControls(store, user, REPORT_GRIDS.carryover, url),
       })
@@ -673,12 +663,10 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       p.set('tab', t);
       return `${url.pathname}?${p.toString()}`;
     };
-    // AB#FIX-06, criterion 1 (SF-425 Delinquency Alert Trend): the daily counts of the SF-425 alerts over the 6-month window
-    // (the alert metrics snapshot), one series per alert; the grid filters do not change the chart.
-    const range = alertMetricRange(new Date());
-    const trend: Sf425TrendSeries[] = alertMetricSeries(readAlertMetricRows(store.path, range), range.days, SF425_ALERT_NAMES)
-      .filter((s) => SF425_ALERT_NAMES.includes(s.label))
-      .map((s) => ({ alert: s.label, values: s.values }));
+    // AB#PAM-12, criterion 1 (AC1, FR-RPT-07): the SF-425 review alert trend, the daily count of the SF-425 review alerts over the last
+    // 30 days (the alert metrics snapshot). The grid filters do not change the chart.
+    const range = sf425TrendRange(new Date());
+    const trend = sf425ReviewTrend(readAlertMetricRows(store.path, range), range.days);
     const page = renderToStaticMarkup(
       createElement(Sf425AlertsReport, {
         rows,

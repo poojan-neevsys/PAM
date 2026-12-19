@@ -7,7 +7,6 @@ import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
-import { trendMonthLabel } from './recipientAlerts';
 import type { Sf425AlertFilters, Sf425AlertRow, Sf425AlertsTab, Sf425AlertTiles, Sf425TrendSeries } from './sf425Alerts';
 
 // AB#FIX-06, criterion 1: the two tabs, in order.
@@ -69,8 +68,8 @@ export interface Sf425AlertsReportProps {
   controls: ReportControls;
 }
 
-// AB#FIX-06, criterion 1 (SF-425 Delinquency Alert Trend): one line per SF-425 alert, labelled by month. The values are also listed
-// in a table, so the figures can be read without the drawing.
+// AB#PAM-12, criterion 1 (AC1, FR-RPT-07): the SF-425 review alert trend, one point per day of the last 30 days. The first, middle and
+// last days are labelled. The values are also listed in a table (one row per day), so the figures can be read without the drawing.
 function Sf425TrendChart({ days, series }: { days: string[]; series: Sf425TrendSeries[] }) {
   const width = 600;
   const height = 240;
@@ -78,11 +77,10 @@ function Sf425TrendChart({ days, series }: { days: string[]; series: Sf425TrendS
   const max = Math.max(1, ...series.flatMap((s) => s.values));
   const x = (i: number) => (days.length <= 1 ? width / 2 : pad + (i * (width - 2 * pad)) / (days.length - 1));
   const y = (v: number) => height - pad - (v / max) * (height - 2 * pad);
-  // The month starts are the labelled points (the first day of each month of the window).
-  const months = days.map((d, i) => ({ day: d, index: i })).filter((m) => m.day.endsWith('-01'));
+  const labelled = days.length <= 1 ? [0] : [...new Set([0, Math.floor((days.length - 1) / 2), days.length - 1])];
   return (
     <section className="sf425-alerts-trend card" aria-labelledby="sf425-trend-h">
-      <h2 id="sf425-trend-h">SF-425 Delinquency Alert Trend</h2>
+      <h2 id="sf425-trend-h">SF-425 Review Alert Trend</h2>
       <svg role="img" aria-labelledby="sf425-trend-h" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
         {series.map((s, si) => (
           <polyline
@@ -93,9 +91,9 @@ function Sf425TrendChart({ days, series }: { days: string[]; series: Sf425TrendS
             points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')}
           />
         ))}
-        {months.map((m) => (
-          <text key={m.day} x={x(m.index)} y={height - 12} textAnchor="middle" fontSize={12}>
-            {trendMonthLabel(m.day)}
+        {labelled.map((i) => (
+          <text key={days[i]} x={x(i)} y={height - 12} textAnchor="middle" fontSize={12}>
+            {days[i]}
           </text>
         ))}
       </svg>
@@ -108,21 +106,21 @@ function Sf425TrendChart({ days, series }: { days: string[]; series: Sf425TrendS
         ))}
       </ul>
       <table>
-        <caption>SF-425 Delinquency Alert Trend values</caption>
+        <caption>SF-425 Review Alert Trend values</caption>
         <thead>
           <tr>
-            <th scope="col">Alert</th>
-            {months.map((m) => (
-              <th key={m.day} scope="col">{trendMonthLabel(m.day)}</th>
+            <th scope="col">Date</th>
+            {series.map((s) => (
+              <th key={s.alert} scope="col">{s.alert}</th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {series.map((s) => (
-            <tr key={s.alert}>
-              <th scope="row">{s.alert}</th>
-              {months.map((m) => (
-                <td key={m.day}>{String(s.values[m.index] ?? 0)}</td>
+          {days.map((d, i) => (
+            <tr key={d}>
+              <th scope="row">{d}</th>
+              {series.map((s) => (
+                <td key={s.alert}>{String(s.values[i] ?? 0)}</td>
               ))}
             </tr>
           ))}

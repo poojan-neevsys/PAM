@@ -23,6 +23,36 @@ const HEADERS = [
   'Received Date', 'Review Status', 'Reviewer', 'Days in Review', 'Compliance Status',
 ];
 
+export interface ReportsLandingItem {
+  label: string;
+  href?: string;
+  description?: string;
+}
+
+// AB#PAM-12, criterion 3 (FR-RPT-01, FR-RPT-04, FR-RPT-07): the Reports landing page. One line per report: its name (linked to the
+// report) and its one-line description. The page only lists the items; no report is run here, so it loads fast.
+export function ReportsLandingPage({ items }: { items: ReportsLandingItem[] }) {
+  return createElement(
+    'main',
+    null,
+    createElement('h1', null, 'Reports'),
+    createElement(
+      'ul',
+      { 'aria-label': 'Reports', style: { listStyle: 'none', padding: 0, margin: 0 } },
+      ...items.map((item) =>
+        createElement(
+          'li',
+          { key: item.label, style: { padding: '8px 0', borderBottom: '1px solid var(--row-line)' } },
+          item.href === undefined
+            ? createElement('span', null, item.label)
+            : createElement('a', { href: item.href }, item.label),
+          item.description === undefined ? null : createElement('p', { style: { margin: '4px 0 0' } }, item.description)
+        )
+      )
+    )
+  );
+}
+
 const shown = (value: string | undefined): string => ((value ?? '').trim() === '' ? EMPTY_VALUE : (value as string));
 
 // AB#PAM-11, criterion 4: days in review as a number; an en dash when not recorded.

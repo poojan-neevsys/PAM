@@ -3,6 +3,8 @@
 // Grant Detail SF-425 tab shows); the alerts come from the grant alerts (GMPA_ALERT) through the same store helpers.
 import type { FfrReportView, GrantRow } from './contactStore';
 import { SF425_REPORT_TILES, sf425ReportTileCounts } from './alertCatalogue';
+import type { AlertMetricRange, AlertMetricRow } from './alertMetrics';
+import { TREND_DAYS_DEFAULT } from './metricTrends';
 
 const norm = (v: string): string => v.trim().toLowerCase();
 
@@ -199,4 +201,32 @@ export interface Sf425TrendSeries {
   alert: string;
   // One count per day of the trend window, in the same order as the days.
   values: number[];
+}
+
+// AB#PAM-12, criterion 1 (AC1, FR-RPT-07): the SF-425 review alert trend. Assumption: the "review alerts" are the two SF-425 Review
+// alerts (Approvals Overdue and Approvals Overdue 14+ Days); their daily counts are added up into one series.
+export const SF425_REVIEW_ALERT_NAMES: readonly string[] = ['SF-425 Review', 'SF-425 Review 14+ Days'];
+export const SF425_REVIEW_TREND_LABEL = 'SF-425 Review alerts';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// AB#PAM-12, criterion 1 (AC1): the last 30 days, ending on the UTC day of `now` (the oldest day first). The snapshot is read for these days.
+export function sf425TrendRange(now: Date = new Date(), days: number = TREND_DAYS_DEFAULT): AlertMetricRange {
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const list: string[] = [];
+  for (let i = days - 1; i >= 0; i--) list.push(new Date(today - i * DAY_MS).toISOString().slice(0, 10));
+  return { start: list[0], end: list[list.length - 1], days: list };
+}
+
+// AB#PAM-12, criterion 1 (AC1): the daily count of the SF-425 review alerts over the window, from the stored daily counts of the alert
+// metrics snapshot (rows of other alerts and days outside the window are ignored). One count per day, in the order of the days.
+export function sf425ReviewTrend(rows: readonly AlertMetricRow[], days: readonly string[]): Sf425TrendSeries[] {
+  const index = new Map(days.map((d, i) => [d, i] as const));
+  const values = days.map(() => 0);
+  for (const r of rows) {
+    if (!SF425_REVIEW_ALERT_NAMES.includes(r.subCategory)) continue;
+    const i = index.get(r.date);
+    if (i !== undefined) values[i] += r.count;
+  }
+  return [{ alert: SF425_REVIEW_TREND_LABEL, values }];
 }
