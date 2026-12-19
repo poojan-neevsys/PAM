@@ -62,5 +62,5 @@ test('AC4: save rejects an owner email outside the allowed domain with a clear e
     'example.gov'
   );
   assert.equal(result.ok, false);
-  assert.match(result.errors['email-0'], /valid email address.*example\.gov domain/);
+  assert.match(result.errors['email-0'], /valid email address.*example\.gov"? domain/);
 });
