@@ -1,6 +1,6 @@
 import { ContactStore } from '../contactStore';
 import { AlertStore } from './alerts';
-import { AdminEmailTemplate, CUSTOM_EMAIL_TEMPLATE_ID, EmailTemplate, SentEmailDetail } from './eventModel';
+import { AdminEmailTemplate, EmailTemplate, SentEmailDetail } from './eventModel';
 
 // Email templates, sent emails and the email audit.
 export class EmailStore extends AlertStore {
@@ -139,8 +139,9 @@ export class EmailStore extends AlertStore {
     };
     return rows
       .filter((t) => {
-        // ST-027 criterion 4: Custom Email (ID 9) is always offered, whatever the alerts.
-        if (t.id === CUSTOM_EMAIL_TEMPLATE_ID) return true;
+        // AB#PAM-12, criterion 1: templates are offered only when their alert matches an active alert on the grant. The
+        // Custom Email template (alert type "always") is the blank default and is offered on every record, with or without alerts.
+        if (t.alertType.trim().toLowerCase() === 'always') return true;
         const rule = rules[t.name.trim().toLowerCase()];
         return rule ? alerts.some(rule) : alerts.includes(t.alertType.trim().toLowerCase());
       })
