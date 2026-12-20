@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { GRANT_ROLES } from '../contactStore';
 import type { Assignment, GrantRole, GrantRow } from '../contactStore';
-import { grantDetailHref } from '../RecordLinks';
+import { grantDetailHref, recipientDetailHref } from '../RecordLinks';
 import { EMPTY_VALUE } from '../emptyValue';
 import { NoItemsMessage } from '../Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from '../gridColumns';
@@ -25,6 +25,9 @@ export interface GrantsGridProps {
   alertsByGrant?: Map<number, string[]>;
   // AB#ST-004, criterion 1 (BR-ALR-02): draws the Alerts cell (alert badges); the alert names as text when not given.
   renderAlerts?: (alerts: string[]) => ReactNode;
+  // AB#PAM-12, AC4 (07-grants.md): on the Grants page only the FAIN and the Recipient name are links; the other cells are plain
+  // text and a row click opens nothing.
+  plainCells?: boolean;
 }
 
 // AB#ST-017, FR-GRID-07 criterion 3: a role cell lists this many names; a longer list shows "show more".
@@ -74,15 +77,26 @@ function roleCellNames(g: GrantRow, key: string): ReactNode {
   ));
 }
 
+// AB#PAM-12, AC3 (07-grants.md): the Grants page columns after the checkbox and FAIN columns, always in this order.
+const GRANTS_PAGE_COLUMN_KEYS: readonly string[] = [
+  'alerts', 'recipient', 'grantProgram', 'programOffice', 'projectPeriod', 'status', 'GMS', 'GMO', 'PO', 'PAO',
+];
+
 // The Grants grid: FAIN (opens Grant Detail) and the chosen columns (by default one column per GRANT_ROLES role).
 // Shared by By Grant and the Grant Program / Program Office / Portfolio record pages (AB#ST-010, criterion 2), so both
 // show the same columns.
 export function GrantsGrid({
   caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {},
-  alertsByGrant = new Map<number, string[]>(), renderAlerts,
+  alertsByGrant = new Map<number, string[]>(), renderAlerts, plainCells = false,
 }: GrantsGridProps) {
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
-  const shown = GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
+  // AB#PAM-12, AC3: the Grants page (plainCells) always shows its fixed columns in their order.
+  // AB#PAM-12, AC3: the Grants page lists its fixed columns in the order of GRANTS_PAGE_COLUMN_KEYS, not the column list's order.
+  const shown = plainCells
+    ? GRANTS_PAGE_COLUMN_KEYS
+        .map((key) => GRANT_GRID_OPTIONAL_COLUMNS.find((c) => c.key === key))
+        .filter((c): c is (typeof GRANT_GRID_OPTIONAL_COLUMNS)[number] => c !== undefined)
+    : GRANT_GRID_OPTIONAL_COLUMNS.filter((c) => columns.includes(c.key));
   return (
     <>
     <table>
@@ -100,7 +114,11 @@ export function GrantsGrid({
       <tbody>
         {grants.map((g) => (
           // AB#ST-022, criterion 1 (FR-UI-08): a click on the row (outside its own links) opens the Assignments panel of the grant.
-          <tr key={g.id} aria-selected={selectedId === g.id} data-open-panel="true" data-open-href={rowHref(g.id)}>
+          <tr
+            key={g.id}
+            aria-selected={selectedId === g.id}
+            {...(plainCells ? {} : { 'data-open-panel': 'true', 'data-open-href': rowHref(g.id) })}
+          >
             {/* AB#PAM-11, criterion 2 (N-03, AC2): only MGM grants can be ticked; the others show a disabled box with the reason. */}
             <td>
               {g.gsModule === REASSIGNABLE_GS_MODULE ? (
@@ -133,6 +151,15 @@ export function GrantsGrid({
                 return (
                   <td key={c.key}>
                     {renderAlerts ? renderAlerts(alerts) : (alerts.join(', ') || EMPTY_VALUE)}
+                  </td>
+                );
+              }
+              // AB#PAM-12, AC4: on the Grants page the recipient name is a link to Recipient Detail; every other cell is plain text.
+              if (plainCells && c.key === 'recipient') {
+                const name = g.recipient.trim();
+                return (
+                  <td key={c.key}>
+                    {name === '' ? EMPTY_VALUE : <a href={recipientDetailHref(name)}>{name}</a>}
                   </td>
                 );
               }

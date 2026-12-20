@@ -90,28 +90,19 @@ export function GrantFilterForm({
           })}
         </p>
       )}
-      {/* AB#ST-019, FR-FLT-01: the funnel icon opens the menu: Clear Filters, Save Filters As…, Manage My Filters.
-          A native details/summary, so it works with the keyboard. */}
-      <details id="filter-menu">
-        <summary aria-label="Filter menu" title="Filter menu">
-          {/* AB#ST-019, FR-FLT-01: funnel icon (SVG, decorative; the summary's aria-label names the control). */}
-          <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" style={{ verticalAlign: 'middle' }}>
-            <path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" fill="currentColor" />
-          </svg>{' '}Filter menu
-        </summary>
-        <ul>
+      {/* AB#PAM-12, AC2 (00-shared.md Filter bar): the filters are visible on the page without a toggle, so the Save Filters As…
+          and Manage My Filters links are shown directly (no "Filter menu" summary). */}
+      {(saveAsHref !== undefined || manageHref !== undefined) && (
+        <p id="filter-menu">
           {saveAsHref !== undefined && (
-            <li>
-              <a id="grid-save-as" href={saveAsHref}>Save Filters As…</a>
-            </li>
+            <a id="grid-save-as" href={saveAsHref}>Save Filters As…</a>
           )}
+          {saveAsHref !== undefined && manageHref !== undefined && ' '}
           {manageHref !== undefined && (
-            <li>
-              <a id="saved-filters-manage" href={manageHref}>Manage My Filters</a>
-            </li>
+            <a id="saved-filters-manage" href={manageHref}>Manage My Filters</a>
           )}
-        </ul>
-      </details>
+        </p>
+      )}
       {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the keyword search (SEARCH button), the
           filter boxes and, at its end, the Export, Saved filters and Refresh icon buttons. AB#ST-011, criterion 1 (FR-GRID-01):
           the keyword travels as "q". */}
@@ -144,7 +135,7 @@ export function GrantFilterForm({
         />
       </div>
       {/* AB#FIX-10, criterion 3: the button label is "Apply Filters" (00-shared.md Filter bar). Clear Filters sits beside it,
-          outside the collapsed filter menu, so both buttons are always visible. */}
+          so both buttons are always visible. */}
       <button type="submit">Apply Filters</button>{' '}
       <a id="grant-clear" href={clearHref}>Clear Filters</a>
     </form>
