@@ -24,8 +24,8 @@ export interface SendEmailProps {
   testMode: boolean;
   // Message shown after a failed send / validation (announced to assistive tech).
   error?: string;
-  // ST-036: per-field messages for To, Subject and Body.
-  fieldErrors?: { to?: string; subject?: string; body?: string };
+  // ST-036: per-field messages for To, Subject and Body. AB#PAM-12, criterion 2: CC is required too.
+  fieldErrors?: { to?: string; cc?: string; subject?: string; body?: string };
   // True when body already ends with the signature (re-rendered after a post).
   signed?: boolean;
   // Sanitized HTML of the edited body (re-rendered after a post); body is then ignored by the editor.
@@ -114,8 +114,14 @@ export function convertEmailTemplateToEmailText(text: string, c: TemplateContext
   return text.replace(/###(\w+)###/g, (_m, k: string) => (Object.prototype.hasOwnProperty.call(values, k) ? values[k] : ''));
 }
 
-// ST-009 AC6: rich-text body is kept as HTML but reduced to a small formatting whitelist without attributes.
-const ALLOWED_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 'br', 'p', 'div', 'span', 'ul', 'ol', 'li']);
+// ST-009 AC6: rich-text body is kept as HTML but reduced to a formatting whitelist. Attributes are dropped except the
+// href of a link, which must be http(s) or mailto.
+// AB#PAM-12, criterion 1 (rich text): bold, italic, underline, strike, links, lists and tables.
+const ALLOWED_TAGS = new Set([
+  'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'br', 'p', 'div', 'span', 'ul', 'ol', 'li', 'a',
+  'table', 'tbody', 'thead', 'tr', 'td', 'th',
+]);
+const SAFE_HREF = /^(https?:\/\/|mailto:)[^\s"<>]*$/i;
 export function sanitizeHtml(input: string): string {
   let out = '';
   const re = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>|([^<]+)|</g;
@@ -123,7 +129,20 @@ export function sanitizeHtml(input: string): string {
   while ((m = re.exec(input)) !== null) {
     if (m[2] !== undefined) {
       const tag = m[2].toLowerCase();
-      if (ALLOWED_TAGS.has(tag)) out += tag === 'br' ? '<br>' : `<${m[1]}${tag}>`;
+      if (!ALLOWED_TAGS.has(tag)) continue;
+      if (tag === 'br') {
+        out += '<br>';
+      } else if (tag === 'a') {
+        if (m[1] === '/') {
+          out += '</a>';
+        } else {
+          const href = /\bhref\s*=\s*"([^"]*)"/i.exec(m[0]);
+          const h = href ? href[1].trim() : '';
+          out += SAFE_HREF.test(h) ? `<a href="${h.replace(/&/g, '&amp;')}">` : '<a>';
+        }
+      } else {
+        out += `<${m[1]}${tag}>`;
+      }
     } else if (m[3] !== undefined) {
       out += m[3].replace(/&(?!(?:amp|lt|gt|quot|#39|nbsp);)/g, '&amp;').replace(/>/g, '&gt;');
     } else {
@@ -135,7 +154,7 @@ export function sanitizeHtml(input: string): string {
 
 export function htmlToText(html: string): string {
   return html
-    .replace(/<br>|<\/(?:p|div|li)>/g, '\n')
+    .replace(/<br>|<\/(?:p|div|li|tr)>/g, '\n')
     .replace(/<[^>]*>/g, '')
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
@@ -147,37 +166,95 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-// ST-009 AC1/AC2/AC4: checklists add or remove addresses in To / CC; the Send button needs a valid To, subject and body.
-// DOM text nodes / values only (no innerHTML).
+// AB#PAM-12, criterion 1: recipient chips ("Name | email") share one look; the script rebuilds them with the same CSS.
+const CHIP_STYLE = {
+  display: 'inline-block',
+  margin: 2,
+  padding: '2px 8px',
+  border: '1px solid #8a8a8a',
+  borderRadius: 12,
+  background: '#f0f0f0',
+} as const;
+const CHIP_CSS = 'display:inline-block;margin:2px;padding:2px 8px;border:1px solid #8a8a8a;border-radius:12px;background:#f0f0f0';
+
+// AB#PAM-12, criterion 1 (rich text): toolbar buttons. The command name is passed to document.execCommand, except the
+// two special commands (createLink asks for a URL, insertTable inserts a 2x2 table).
+const RICH_TEXT_TOOLS: { cmd: string; label: string; text: string }[] = [
+  { cmd: 'bold', label: 'Bold', text: 'B' },
+  { cmd: 'italic', label: 'Italic', text: 'I' },
+  { cmd: 'underline', label: 'Underline', text: 'U' },
+  { cmd: 'strikeThrough', label: 'Strikethrough', text: 'S' },
+  { cmd: 'createLink', label: 'Insert link', text: 'Link' },
+  { cmd: 'insertOrderedList', label: 'Numbered list', text: '1.' },
+  { cmd: 'insertUnorderedList', label: 'Bulleted list', text: '•' },
+  { cmd: 'insertTable', label: 'Insert table', text: 'Table' },
+];
+
+// ST-009 AC1/AC2/AC4: checklists add or remove addresses in To / CC; the Send button needs a valid To, CC, subject and body.
+// AB#PAM-12, criterion 1-2: To and CC are shown as chips that follow the address field; CC is required.
+// DOM text nodes / values only (no innerHTML). Every element is looked up and skipped when absent.
 export const SEND_EMAIL_SCRIPT = `(function(){
+function el(id){return document.getElementById(id);}
+function val(id){var e=el(id);return e?e.value:'';}
 function list(v){return v.split(';').map(function(s){return s.trim();}).filter(Boolean);}
-function sync(){var to=document.getElementById('email-to'),sub=document.getElementById('email-subject'),ed=document.getElementById('email-body-editor'),h=document.getElementById('email-body'),b=document.getElementById('email-send');
+function valid(a){return a.length<=254&&/^[^\\s@;]+@[^\\s@;]+\\.[^\\s@;]+$/.test(a);}
+function validList(v){var l=list(v);return l.length>0&&l.every(valid);}
+function nameOf(a){var n='';document.querySelectorAll('input[data-target]').forEach(function(c){if(!n&&c.value.toLowerCase()===a.toLowerCase())n=c.getAttribute('data-name')||'';});return n;}
+function chips(id,v){var ul=el(id);if(!ul)return;while(ul.firstChild)ul.removeChild(ul.firstChild);list(v).forEach(function(a){var li=document.createElement('li');var n=nameOf(a);li.textContent=n?n+' | '+a:a;li.style.cssText='${CHIP_CSS}';ul.appendChild(li);});}
+function edText(){var ed=el('email-body-editor');return ed?ed.innerText.trim():'';}
+function sync(){var b=el('email-send'),ed=el('email-body-editor'),h=el('email-body');
 if(ed&&h)h.value=ed.innerHTML;
-var tl=list(to.value);var ok=tl.length>0&&tl.every(function(a){return a.length<=254&&/^[^\\s@;]+@[^\\s@;]+\\.[^\\s@;]+$/.test(a);})&&sub.value.trim()!==''&&ed&&ed.innerText.trim()!=='';
-b.disabled=!ok;}
-function show(id,msg,el){var e=document.getElementById(id);if(e)e.textContent=msg;if(el){if(msg)el.setAttribute('aria-invalid','true');else el.removeAttribute('aria-invalid');}}
-function checkTo(){var to=document.getElementById('email-to'),tl=list(to.value);show('email-to-error',tl.length>0&&tl.every(function(a){return a.length<=254&&/^[^\\s@;]+@[^\\s@;]+\\.[^\\s@;]+$/.test(a);})?'':'${TO_INVALID_MESSAGE}',to);}
-function checkSub(){var s=document.getElementById('email-subject');show('email-subject-error',s.value.trim()===''?'${REQUIRED_MESSAGE}':'',s);}
-function checkBody(){var ed=document.getElementById('email-body-editor');if(ed)show('email-body-error',ed.innerText.trim()===''?'${REQUIRED_MESSAGE}':'',ed);}
-document.getElementById('email-to').addEventListener('blur',checkTo);
-document.getElementById('email-subject').addEventListener('blur',checkSub);
-(function(){var ed=document.getElementById('email-body-editor');if(ed)ed.addEventListener('blur',checkBody);})();
+chips('email-to-chips',val('email-to'));chips('email-cc-chips',val('email-cc'));
+var ok=validList(val('email-to'))&&validList(val('email-cc'))&&val('email-subject').trim()!==''&&edText()!=='';
+if(b)b.disabled=!ok;}
+function show(id,msg,field){var e=el(id);if(e)e.textContent=msg;if(field){if(msg)field.setAttribute('aria-invalid','true');else field.removeAttribute('aria-invalid');}}
+function checkTo(){var to=el('email-to');if(to)show('email-to-error',validList(to.value)?'':'${TO_INVALID_MESSAGE}',to);}
+function checkCc(){var cc=el('email-cc');if(cc)show('email-cc-error',list(cc.value).length===0?'${REQUIRED_MESSAGE}':(validList(cc.value)?'':'${TO_INVALID_MESSAGE}'),cc);}
+function checkSub(){var s=el('email-subject');if(s)show('email-subject-error',s.value.trim()===''?'${REQUIRED_MESSAGE}':'',s);}
+function checkBody(){var ed=el('email-body-editor');if(ed)show('email-body-error',ed.innerText.trim()===''?'${REQUIRED_MESSAGE}':'',ed);}
+function listen(id,ev,fn){var e=el(id);if(e)e.addEventListener(ev,fn);}
+listen('email-to','blur',checkTo);
+listen('email-cc','blur',checkCc);
+listen('email-subject','blur',checkSub);
+listen('email-body-editor','blur',checkBody);
 document.querySelectorAll('input[data-target]').forEach(function(c){c.addEventListener('change',function(){
-var f=document.getElementById(c.getAttribute('data-target')),e=c.value,l=list(f.value).filter(function(a){return a.toLowerCase()!==e.toLowerCase();});
+var f=el(c.getAttribute('data-target'));if(!f)return;var e=c.value,l=list(f.value).filter(function(a){return a.toLowerCase()!==e.toLowerCase();});
 if(c.checked)l.push(e);f.value=l.join('; ');sync();});});
-['email-to','email-subject'].forEach(function(id){document.getElementById(id).addEventListener('input',sync);});
-var ed=document.getElementById('email-body-editor');if(ed)ed.addEventListener('input',sync);
-document.getElementById('email-form').addEventListener('submit',sync);
-var nc=document.getElementById('no-contacts-close');if(nc)nc.addEventListener('click',function(){var d=document.getElementById('no-contacts-dialog');if(d)d.style.display='none';var t=document.getElementById('email-to');if(t)t.focus();});
-var cd=document.getElementById('custom-template-dialog'),cc=document.getElementById('custom-template-close'),ts=document.getElementById('email-template');
-function bg(on){['template-form','email-form'].forEach(function(id){var f=document.getElementById(id);if(f){if(on)f.setAttribute('inert','');else f.removeAttribute('inert');}});}
-function openC(){if(!cd)return;cd.style.display='flex';bg(true);if(cc)cc.focus();}
-function closeC(){if(!cd)return;cd.style.display='none';bg(false);var t=document.getElementById('email-to');if(t)t.focus();}
-if(cc)cc.addEventListener('click',closeC);
-if(cd)cd.addEventListener('keydown',function(e){if(e.key==='Escape')closeC();else if(e.key==='Tab'){e.preventDefault();if(cc)cc.focus();}});
+['email-to','email-cc','email-subject'].forEach(function(id){listen(id,'input',sync);});
+listen('email-body-editor','input',sync);
+listen('email-form','submit',sync);
+document.querySelectorAll('[data-rt]').forEach(function(b){b.addEventListener('click',function(e){
+e.preventDefault();var ed=el('email-body-editor');if(!ed)return;ed.focus();var c=b.getAttribute('data-rt');
+if(c==='createLink'){var u=window.prompt('Link address (https:// or mailto:)','https://');if(u&&/^(https?:\\/\\/|mailto:)[^\\s"<>]*$/i.test(u))document.execCommand('createLink',false,u);}
+else if(c==='insertTable'){document.execCommand('insertHTML',false,'<table><tbody><tr><td>&nbsp;</td><td>&nbsp;</td></tr></tbody></table>');}
+else{document.execCommand(c,false,null);}
+sync();});});
+var nc=el('no-contacts-close');if(nc)nc.addEventListener('click',function(){var d=el('no-contacts-dialog');if(d)d.style.display='none';var t=el('email-to');if(t)t.focus();});
+var cd=el('custom-template-dialog'),cbtn=el('custom-template-close'),ts=el('email-template');
+function bg(enable){['template-form','email-form'].forEach(function(id){var f=el(id);if(f){if(enable)f.setAttribute('inert','');else f.removeAttribute('inert');}});}
+function openC(){if(!cd)return;cd.style.display='flex';bg(true);if(cbtn)cbtn.focus();}
+function closeC(){if(!cd)return;cd.style.display='none';bg(false);var t=el('email-to');if(t)t.focus();}
+if(cbtn)cbtn.addEventListener('click',closeC);
+if(cd)cd.addEventListener('keydown',function(e){if(e.key==='Escape')closeC();else if(e.key==='Tab'){e.preventDefault();if(cbtn)cbtn.focus();}});
 if(ts)ts.addEventListener('change',function(){if(ts.value==='custom')openC();});
 if(cd&&cd.style.display!=='none')bg(true);
 sync();})();`;
+
+// AB#PAM-12, criterion 1: a recipient shown as "Name | email" when it is a known contact, otherwise the address itself.
+function chipLabel(address: string, contacts: EmailContact[]): string {
+  const c = contacts.find((x) => x.email.trim().toLowerCase() === address.toLowerCase());
+  return c ? `${c.name} | ${c.email.trim()}` : address;
+}
+
+function Chips({ id, label, addresses, contacts }: { id: string; label: string; addresses: string[]; contacts: EmailContact[] }) {
+  return (
+    <ul id={id} aria-label={label} style={{ listStyle: 'none', margin: '4px 0', padding: 0 }}>
+      {addresses.map((a, i) => (
+        <li key={`${a}-${i}`} style={CHIP_STYLE}>{chipLabel(a, contacts)}</li>
+      ))}
+    </ul>
+  );
+}
 
 function Checklist({ legend, name, target, contacts, checked, emptyLink }: {
   emptyLink?: { href: string; text: string };
@@ -188,9 +265,10 @@ function Checklist({ legend, name, target, contacts, checked, emptyLink }: {
   checked: string[];
 }) {
   const on = new Set(checked.map((a) => a.toLowerCase()));
+  // AB#PAM-12, criterion 1: the "Select ... Contacts (On Grant)" link opens the contact checklist (keyboard accessible).
   return (
-    <fieldset>
-      <legend>{legend}</legend>
+    <details>
+      <summary style={{ cursor: 'pointer', color: '#1a5ea8', textDecoration: 'underline' }}>{legend}</summary>
       {contacts.length === 0 && (
         <p>
           No contacts with an email address.
@@ -203,6 +281,7 @@ function Checklist({ legend, name, target, contacts, checked, emptyLink }: {
             type="checkbox"
             id={`${name}-${i}`}
             data-target={target}
+            data-name={c.name}
             value={c.email}
             defaultChecked={on.has(c.email.toLowerCase())}
           />{' '}
@@ -211,7 +290,7 @@ function Checklist({ legend, name, target, contacts, checked, emptyLink }: {
           </label>
         </div>
       ))}
-    </fieldset>
+    </details>
   );
 }
 
@@ -219,9 +298,13 @@ function Checklist({ legend, name, target, contacts, checked, emptyLink }: {
 export function SendEmail(p: SendEmailProps) {
   const fe = p.fieldErrors ?? {};
   const toList = parseAddresses(p.to);
+  const ccList = parseAddresses(p.cc);
   const initiallyValid =
-    toList.length > 0 && toList.every(isValidAddress) && p.subject.trim() !== '' && p.body.trim() !== '';
+    toList.length > 0 && toList.every(isValidAddress) && ccList.length > 0 && ccList.every(isValidAddress) &&
+    p.subject.trim() !== '' && p.body.trim() !== '';
   const bodyLines = p.body.split(/\r?\n/);
+  // AB#PAM-12, criterion 1: Cancel returns to the grant or recipient list the dialog was opened from.
+  const cancelHref = p.recordQuery.key === 'grant' ? '/grants' : '/recipients';
   return (
     <main>
       <h1>Send Email - {p.recordLabel}</h1>
@@ -243,7 +326,7 @@ export function SendEmail(p: SendEmailProps) {
       <form method="get" action="/send-email" id="template-form" aria-label="Template">
         <input type="hidden" name={p.recordQuery.key} value={p.recordQuery.value} />
         <p>
-          <label htmlFor="email-template">Template</label>
+          <label htmlFor="email-template">Select Template</label>{' '}
           <select id="email-template" name="template" defaultValue={p.template}>
             {p.templates.map((t) => (
               <option key={t.id} value={String(t.id)}>{t.name}</option>
@@ -269,82 +352,100 @@ export function SendEmail(p: SendEmailProps) {
         <input type="hidden" name="template" value={p.template} />
         {p.testMode && (
           <p role="status">
-            Test mode: this email will be sent to the system administrators only.
+            Test mode: this email will be sent to the test recipients only, not to the addresses below.
           </p>
         )}
-        <p>
-          <span id="email-from-label"><strong>From</strong></span>
-          <span aria-labelledby="email-from-label">{p.sender.name} &lt;{p.sender.email}&gt;</span>
-        </p>
-        <p>
-          <label htmlFor="email-to">To</label>
-          <input id="email-to" name="to" type="text" maxLength={2000} defaultValue={p.to} aria-describedby="email-to-hint email-to-error" aria-invalid={fe.to ? true : undefined} />
-          <span id="email-to-hint">{ADDRESS_HINT}</span>
-          <span id="email-to-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.to}</span>
-        </p>
-        <Checklist
-          legend="Select Recipient Contacts (On Grant)"
-          name="rc"
-          target="email-to"
-          contacts={p.recipientContacts}
-          emptyLink={{ href: '/recipient-contacts/new', text: 'Add a recipient contact' }}
-          checked={toList}
-        />
-        <p>
-          <label htmlFor="email-cc">CC</label>
-          <input id="email-cc" name="cc" type="text" maxLength={2000} defaultValue={p.cc} aria-describedby="email-cc-hint" />
-          <span id="email-cc-hint">{ADDRESS_HINT}</span>
-        </p>
-        <Checklist
-          legend="Select Grantor Contacts (On Grant)"
-          name="gc"
-          target="email-cc"
-          contacts={p.grantorContacts}
-          checked={parseAddresses(p.cc)}
-        />
-        <p>
-          <span id="email-bcc-label"><strong>BCC</strong></span>
-          <span aria-labelledby="email-bcc-label">{p.bcc}</span>
-        </p>
-        <p>
-          <label htmlFor="email-subject">Subject</label>
-          <input id="email-subject" name="subject" type="text" maxLength={500} defaultValue={p.subject} aria-describedby="email-subject-error" aria-invalid={fe.subject ? true : undefined} />
-          <span id="email-subject-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.subject}</span>
-        </p>
-        <p>
-          <span id="email-body-label"><strong>Body</strong></span>
-          <span
-            id="email-body-editor"
-            contentEditable
-            suppressContentEditableWarning
-            role="textbox"
-            aria-multiline="true"
-            aria-labelledby="email-body-label"
-            aria-describedby="email-body-error"
-            aria-invalid={fe.body ? true : undefined}
-            tabIndex={0}
-            style={{ display: 'block', minHeight: 160, padding: 8, border: '1px solid var(--muted)', borderRadius: 8, background: '#fff' }}
-            {...(p.bodyHtml !== undefined ? { dangerouslySetInnerHTML: { __html: p.bodyHtml } } : {})}
-          >
-            {p.bodyHtml === undefined && bodyLines.map((l, i) => (
-              <span key={i} style={{ display: 'block', minHeight: '1.5em' }}>{l}</span>
-            ))}
-          </span>
-          <span id="email-body-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.body}</span>
-          {/* Signature is shown outside the editor and appended by the server; it is not message content. */}
-          {!p.body.includes(CUSTOM_CLOSING) && (
-            <span id="email-closing" style={{ display: 'block', marginTop: 8 }}>{CUSTOM_CLOSING}</span>
-          )}
-          {!p.body.trimEnd().endsWith(`${p.sender.name}\n${p.sender.email}`) && (
-            <span id="email-signature" style={{ display: 'block', marginTop: 8 }}>
-              <strong>{p.sender.name}</strong>
-              <br />
-              <strong>{p.sender.email}</strong>
+        {/* AB#PAM-12, criterion 1: two columns. Left: Subject, From, To, CC. Right: Message. */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 24, alignItems: 'start' }}>
+          <div>
+            <div>
+              <label htmlFor="email-subject"><strong>Subject *</strong></label>
+              <input id="email-subject" name="subject" type="text" maxLength={500} defaultValue={p.subject} aria-describedby="email-subject-error" aria-invalid={fe.subject ? true : undefined} style={{ display: 'block', width: '100%' }} />
+              <span id="email-subject-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.subject}</span>
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <span id="email-from-label"><strong>From</strong></span>
+              <p aria-labelledby="email-from-label" style={{ margin: '4px 0' }}>{p.sender.email}</p>
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <label htmlFor="email-to"><strong>To *</strong></label>
+              <Chips id="email-to-chips" label="To recipients" addresses={toList} contacts={p.recipientContacts} />
+              <input id="email-to" name="to" type="text" maxLength={2000} defaultValue={p.to} aria-describedby="email-to-hint email-to-error" aria-invalid={fe.to ? true : undefined} style={{ display: 'block', width: '100%' }} />
+              <span id="email-to-hint">{ADDRESS_HINT}</span>
+              <span id="email-to-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.to}</span>
+              <Checklist
+                legend="Select Recipient Contacts (On Grant)"
+                name="rc"
+                target="email-to"
+                contacts={p.recipientContacts}
+                emptyLink={{ href: '/recipient-contacts/new', text: 'Add a recipient contact' }}
+                checked={toList}
+              />
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <label htmlFor="email-cc"><strong>CC *</strong></label>
+              <Chips id="email-cc-chips" label="CC recipients" addresses={ccList} contacts={p.grantorContacts} />
+              <input id="email-cc" name="cc" type="text" maxLength={2000} defaultValue={p.cc} aria-describedby="email-cc-hint email-cc-error" aria-invalid={fe.cc ? true : undefined} style={{ display: 'block', width: '100%' }} />
+              <span id="email-cc-hint">{ADDRESS_HINT}</span>
+              <span id="email-cc-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.cc}</span>
+              <Checklist
+                legend="Select Grantor Contacts (On Grant)"
+                name="gc"
+                target="email-cc"
+                contacts={p.grantorContacts}
+                checked={ccList}
+              />
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <span id="email-bcc-label"><strong>BCC</strong></span>
+              <p aria-labelledby="email-bcc-label" style={{ margin: '4px 0' }}>{p.bcc}</p>
+            </div>
+          </div>
+          <div>
+            <span id="email-body-label"><strong>Message</strong></span>
+            <div role="toolbar" aria-labelledby="email-body-label" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '4px 0' }}>
+              {RICH_TEXT_TOOLS.map((t) => (
+                <button key={t.cmd} type="button" data-rt={t.cmd} aria-label={t.label} title={t.label} className="btn-secondary">
+                  {t.text}
+                </button>
+              ))}
+            </div>
+            <span
+              id="email-body-editor"
+              contentEditable
+              suppressContentEditableWarning
+              role="textbox"
+              aria-multiline="true"
+              aria-labelledby="email-body-label"
+              aria-describedby="email-body-error"
+              aria-invalid={fe.body ? true : undefined}
+              tabIndex={0}
+              style={{ display: 'block', minHeight: 240, padding: 8, border: '1px solid var(--muted)', borderRadius: 8, background: '#fff' }}
+              {...(p.bodyHtml !== undefined ? { dangerouslySetInnerHTML: { __html: p.bodyHtml } } : {})}
+            >
+              {p.bodyHtml === undefined && bodyLines.map((l, i) => (
+                <span key={i} style={{ display: 'block', minHeight: '1.5em' }}>{l}</span>
+              ))}
             </span>
-          )}
-          <input type="hidden" id="email-body" name="body" defaultValue={p.body} />
-        </p>
-        <button type="submit" id="email-send" disabled={!initiallyValid}>Send</button>
+            <span id="email-body-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.body}</span>
+            {/* Signature is shown outside the editor and appended by the server; it is not message content. */}
+            {!p.body.includes(CUSTOM_CLOSING) && (
+              <span id="email-closing" style={{ display: 'block', marginTop: 8 }}>{CUSTOM_CLOSING}</span>
+            )}
+            {!p.body.trimEnd().endsWith(`${p.sender.name}\n${p.sender.email}`) && (
+              <span id="email-signature" style={{ display: 'block', marginTop: 8 }}>
+                <strong>{p.sender.name}</strong>
+                <br />
+                <strong>{p.sender.email}</strong>
+              </span>
+            )}
+            <input type="hidden" id="email-body" name="body" defaultValue={p.body} />
+          </div>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16 }}>
+          <a id="email-cancel" href={cancelHref} className="btn-secondary">Cancel</a>
+          <button type="submit" id="email-send" disabled={!initiallyValid}>Send</button>
+        </div>
       </form>
     </main>
   );
