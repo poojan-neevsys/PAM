@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { CHART_NOTE } from './AlertCharts';
 import { NoItemsMessage } from './Pager';
 import { RECIPIENT_METRICS_NOTE } from './recipientMetrics';
@@ -9,13 +9,39 @@ const DONUT_R = 60;
 const DONUT_STROKE = 24;
 const DONUT_C = 2 * Math.PI * DONUT_R;
 
+// AB#PAM-12, criterion 1 (00-shared.md Metric tile): white box, 1px border, no radius, 10px padding, 84px minimum height.
+const TILE_STYLE: CSSProperties = {
+  background: 'var(--card-bg)',
+  border: '1px solid var(--border)',
+  borderRadius: 0,
+  padding: 10,
+  minHeight: 84,
+  margin: 0,
+};
+const TILE_LABEL_STYLE: CSSProperties = { margin: 0, fontSize: 11, color: 'var(--text-muted)' };
+const TILE_VALUE_STYLE: CSSProperties = { margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--brand)' };
+
+// AB#PAM-12, criterion 2 (00-shared.md Charts): the donut with its legend to the right, 10px legend text.
+const LEGEND_STYLE: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, fontSize: 10, flex: 1, minWidth: 0 };
+
 // AB#ST-023, criterion 1 (FR-REC-01): one donut chart with counts. The legend and the segment tooltips carry the same label and count.
+// AB#PAM-12, criterion 2: a donut with one value is drawn as a full ring, so it renders the same as a donut with many values.
 function CountDonut({ id, title, items }: { id: string; title: string; items: MetricCount[] }) {
   const total = items.reduce((sum, i) => sum + i.count, 0);
   const segments: ReactNode[] = [];
   let offset = 0;
   items.forEach((item, index) => {
     if (item.count <= 0 || total <= 0) return;
+    const color = COLORS[index % COLORS.length];
+    const tip = <title>{`${item.label}: ${item.count}`}</title>;
+    if (item.count === total) {
+      segments.push(
+        <circle key={item.label} cx={80} cy={80} r={DONUT_R} fill="none" stroke={color} strokeWidth={DONUT_STROKE}>
+          {tip}
+        </circle>
+      );
+      return;
+    }
     const len = (item.count / total) * DONUT_C;
     segments.push(
       <circle
@@ -24,61 +50,69 @@ function CountDonut({ id, title, items }: { id: string; title: string; items: Me
         cy={80}
         r={DONUT_R}
         fill="none"
-        stroke={COLORS[index % COLORS.length]}
+        stroke={color}
         strokeWidth={DONUT_STROKE}
         strokeDasharray={`${len} ${DONUT_C - len}`}
         strokeDashoffset={-offset}
         transform="rotate(-90 80 80)"
       >
-        <title>{`${item.label}: ${item.count}`}</title>
+        {tip}
       </circle>
     );
     offset += len;
   });
   return (
-    <section className="card" aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`}>{title}</h3>
+    <section className="card" aria-labelledby={`${id}-title`} style={{ margin: 0, minWidth: 0 }}>
+      <h2 id={`${id}-title`}>{title}</h2>
       {total === 0 ? (
         <NoItemsMessage />
       ) : (
-        <>
-          <svg aria-hidden="true" focusable="false" width={160} height={160} viewBox="0 0 160 160">{segments}</svg>
-          <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+          <svg aria-hidden="true" focusable="false" width={140} height={140} viewBox="0 0 160 160" style={{ flex: 'none' }}>
+            {segments}
+          </svg>
+          <ul className="chart-legend" style={LEGEND_STYLE}>
             {items.map((item, index) => (
-              <li key={item.label}>
-                <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: COLORS[index % COLORS.length], marginRight: 6 }} />
-                {`${item.label}: ${item.count}`}
+              <li key={item.label} style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '4px 0', textTransform: 'uppercase' }}>
+                <span
+                  aria-hidden="true"
+                  style={{ display: 'inline-block', flex: 'none', width: 10, height: 10, borderRadius: '50%', background: COLORS[index % COLORS.length] }}
+                />
+                {`${item.label} (${item.count})`}
               </li>
             ))}
           </ul>
-        </>
+        </div>
       )}
     </section>
   );
 }
 
-// AB#ST-023, criteria 1-2 (FR-REC-01, MSG-04, FR-GEN-06): the metric tiles and charts above the Recipients grid.
+// AB#ST-023, criteria 1-2 (FR-REC-01, MSG-04, FR-GEN-06): the metric tiles and the two donut cards above the Recipients grid.
+// AB#PAM-12, criterion 1 (00-shared.md Page shell, Recipients): no extra heading; one info line under the page title.
+// AB#PAM-12, criterion 2: the two tiles share the full width, and the two donut cards sit side by side.
 export function RecipientMetricsPanel({ metrics }: { metrics: RecipientMetricsData }) {
   return (
-    <section aria-labelledby="recipient-metrics-title">
-      <h2 id="recipient-metrics-title">Recipient Metrics</h2>
-      <ul style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12, listStyle: 'none', padding: 0 }}>
-        <li className="card">
-          <p>Total Recipients</p>
-          <p><strong>{metrics.total}</strong></p>
+    <section aria-label="Recipient metrics">
+      {/* AB#ST-023, ST-023-AC2 / MSG-04 and FR-GEN-06: the fine print and the hover note, shown once. */}
+      <p className="chart-note" style={{ margin: '0 0 12px', fontSize: 10 }}>
+        <span aria-hidden="true" style={{ color: 'var(--brand)', marginRight: 6 }}>&#9432;</span>
+        {`${RECIPIENT_METRICS_NOTE} ${CHART_NOTE}`}
+      </p>
+      <ul style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, listStyle: 'none', padding: 0, margin: '0 0 12px' }}>
+        <li style={TILE_STYLE}>
+          <p style={TILE_LABEL_STYLE}>Total Recipients</p>
+          <p style={TILE_VALUE_STYLE}>{metrics.total}</p>
         </li>
-        <li className="card">
-          <p>Average Grants per Recipient</p>
-          <p><strong>{metrics.averageGrants}</strong></p>
+        <li style={TILE_STYLE}>
+          <p style={TILE_LABEL_STYLE}>Average Grants per Recipient</p>
+          <p style={TILE_VALUE_STYLE}>{metrics.averageGrants}</p>
         </li>
       </ul>
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: 12, alignItems: 'start' }}>
         <CountDonut id="recipient-business-type" title="Business Type Breakdown" items={metrics.businessTypes} />
         <CountDonut id="recipient-uei-status" title="UEI Expiration Status Breakdown" items={metrics.ueiStatuses} />
       </div>
-      {/* AB#ST-023, ST-023-AC2 / MSG-04: the fine print, and the hover note of the charts (FR-GEN-06). */}
-      <p role="status" className="chart-note">{RECIPIENT_METRICS_NOTE}</p>
-      <p className="chart-note">{CHART_NOTE}</p>
     </section>
   );
 }
