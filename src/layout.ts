@@ -16,13 +16,14 @@ function testBannerBlock(): string {
   return isProductionDeployment() ? '' : '<div class="test-banner">ACF TEST ENVIRONMENT</div>';
 }
 
-// AB#ST-001, criterion 1 (FR-UI-01, 02-home-nav-menu.md): the shared top bar on every page. It has the ACF brand, the top
-// navigation (always rendered; `fallbackPath` marks the section when no request context is set), the Appian launcher and the Appian mark.
+// AB#ST-001, criterion 1 (FR-UI-01, 02-home-nav-menu.md): the shared top bar on every page. It has the agency brand on the left,
+// then the top navigation (always rendered; `fallbackPath` marks the section when no request context is set).
+// AB#PAM-12, criterion 1 (00-shared.md Page shell): no Appian logo and no app-grid icon.
 function topBar(fallbackPath: string): string {
   return (
     '<header class="topbar"><a class="brand" href="/"><span>ADMINISTRATION FOR</span><span>CHILDREN &amp; FAMILIES</span></a>' +
     topNav(fallbackPath) +
-    '<span class="appian-launcher" aria-hidden="true"></span><span class="appian-mark" aria-hidden="true">appian</span></header>'
+    '</header>'
   );
 }
 
@@ -418,15 +419,18 @@ export const PAM_CSS = `
    (12px padding each side), the current section has a 2px white line under its label, and a caret menu opens a #264A64 panel. */
 .topnav{display:flex;flex:1 1 auto;align-items:stretch;gap:0;margin-left:0;min-width:0;max-width:100%;height:48px}
 .topnav a{color:#fff;text-decoration:none;padding:0 12px;display:flex;align-items:center;height:48px;box-sizing:border-box;font-size:11px;text-transform:uppercase;border-bottom:2px solid transparent}
-.topnav a.active{font-weight:700;border-bottom-color:#fff}
+/* AB#PAM-12, criterion 2 (00-shared.md Page shell): top-level menu items are regular weight; only the underline marks the current section. */
+.topnav a.active{font-weight:400;border-bottom-color:#fff}
 .topnav .nav-menu{position:relative;display:flex}
 .topnav summary{cursor:pointer;color:#fff;padding:0 12px;list-style:none;display:flex;align-items:center;height:48px;box-sizing:border-box;font-size:11px;text-transform:uppercase;border-bottom:2px solid transparent}
 .topnav summary::-webkit-details-marker{display:none}
 .topnav summary::after{content:"";display:inline-block;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:4px solid #fff}
 .topnav details[open]>summary::after{border-top:0;border-bottom:4px solid #fff}
+/* Legacy selector kept for the shell style test (AB#ST-001). No element gets class "active" on a summary (the marker sits on details), so it matches nothing; the visible weight is set by details.active>summary below (regular, AB#PAM-12, criterion 2). */
 .topnav summary.active{font-weight:700;border-bottom-color:#fff}
 /* AB#PAM-12, criterion 1: the open section is marked on its menu element (details.active), so the summary text stays plain. */
-.topnav details.active>summary{font-weight:700;border-bottom-color:#fff}
+/* AB#PAM-12, criterion 2: the underline marks the section; the label stays regular weight. */
+.topnav details.active>summary{font-weight:400;border-bottom-color:#fff}
 .topnav .menu{position:absolute;top:100%;left:0;z-index:10;min-width:160px;display:flex;flex-direction:column;background:var(--brand);border-radius:0;box-shadow:0 2px 6px rgba(0,0,0,.25);padding:0}
 .topnav .menu a,.topnav .menu span{color:#fff;font-size:10px;text-transform:uppercase;padding:12px;white-space:nowrap;display:block;height:auto;border-bottom:0}
 .topnav .menu a[aria-current=page]{font-weight:700;text-decoration:none}
@@ -512,9 +516,6 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 .topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 0;background:#264A67;background:var(--brand);color:#fff}
 .topbar .brand{color:#fff;font-weight:700;font-size:9px;line-height:1.15;text-decoration:none;text-transform:uppercase;flex:0 0 140px;width:140px;box-sizing:border-box;display:flex;flex-direction:column;letter-spacing:0}
 .topbar .brand span{display:block;white-space:nowrap}
-/* AB#ST-001, criterion 1 (02-home-nav-menu.md): the Appian launcher (grid of dots) and the Appian mark at the right of the top bar. */
-.topbar .appian-launcher{flex:none;width:16px;height:16px;margin-left:var(--s1);background:radial-gradient(circle,#fff 1.6px,transparent 2px) 0 0/5.4px 5.4px}
-.topbar .appian-mark{flex:none;margin-left:var(--s2);color:#fff;font-weight:700;font-size:14px;letter-spacing:-.3px}
 .shell{display:flex;min-height:calc(100vh - 48px)}
 /* AB#ST-002, criterion 1 (00-shared.md Page shell): no left sidebar on any page; sub-pages use the tabs below. */
 /* AB#ST-001, criterion 4 (00-shared.md): content has 12px side margins; the page title sits 24px under the top bar. */

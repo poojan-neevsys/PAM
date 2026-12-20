@@ -26,10 +26,11 @@ export function readDataLoadedAt(env: Record<string, string | undefined> = proce
   return parseInstant(readDataLoadedAtSetting(env));
 }
 
-// The freshness line shown on every page (AB#ST-007, criterion 1).
+// The freshness line shown on every page (AB#ST-007, criterion 1). AB#PAM-12, criterion 3: empty when no load time is known,
+// so the page shows no line (the shell hides an empty line); "Data load time not available" is never shown.
 export function dataFreshnessText(env: Record<string, string | undefined> = process.env): string {
   const loaded = readDataLoadedAt(env);
-  if (loaded === undefined) return DATA_LOADED_AT_UNAVAILABLE;
+  if (loaded === undefined) return '';
   // AB#ST-027, criterion 2: date-times show in US Eastern time with "ET".
   return `Data loaded: ${formatDisplayDateTime(loaded)}`;
 }
