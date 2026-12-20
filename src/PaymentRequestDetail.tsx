@@ -14,11 +14,28 @@ import { EmailLink, EmailLinks } from './EmailLink';
 import { ValueLink, grantDetailHref, grantProgramHref, recipientDetailHref } from './RecordLinks';
 import type { PaymentRequestAttachment } from './mpaIntake';
 
-// AB#ST-021 (FR-MPA-12, BAN-01 to BAN-04): colours of the status banners (yellow, blue, red).
-const STATUS_BANNER_STYLE: Record<StatusBannerTone, { background: string; borderLeft: string }> = {
-  yellow: { background: '#fef9c3', borderLeft: '4px solid #a16207' },
-  blue: { background: '#dbeafe', borderLeft: '4px solid #1d4ed8' },
-  red: { background: '#fee2e2', borderLeft: '4px solid #b91c1c' },
+// AB#PAM-12, U-07 criterion 3: banner colours from 00-shared.md (alert palette: background / text) and the card spacing
+// (12px padding, 12px gap). Used by every banner on the detail page.
+const BANNER_COLORS = {
+  yellow: { background: '#FAF3D1', text: '#7A591A' },
+  blue: { background: '#E7F6F8', text: '#2E6276' },
+  red: { background: '#F4E3DB', text: '#B50909' },
+  green: { background: '#ECF3EC', text: '#005C0F' },
+} as const;
+type BannerColor = keyof typeof BANNER_COLORS;
+const bannerStyle = (c: BannerColor) => ({
+  background: BANNER_COLORS[c].background,
+  color: BANNER_COLORS[c].text,
+  borderLeft: `4px solid ${BANNER_COLORS[c].text}`,
+  padding: '12px',
+  marginBottom: '12px',
+});
+
+// AB#ST-021 (FR-MPA-12, BAN-01 to BAN-04): status banners (yellow, blue, red).
+const STATUS_BANNER_STYLE: Record<StatusBannerTone, ReturnType<typeof bannerStyle>> = {
+  yellow: bannerStyle('yellow'),
+  blue: bannerStyle('blue'),
+  red: bannerStyle('red'),
 };
 
 // AB#ST-004, criterion 2 (BR-ALR-03, detail-page alert cards): background, icon and icon colour per card.
@@ -157,18 +174,19 @@ export function PaymentRequestAlertCards({ items }: { items: readonly PaymentReq
   );
 }
 
-// ST-012 (FR-MPA-04): Payment Request Detail. Tabs: Request Information (default), Emails, History.
-// The Notes tab is out of scope.
-export type DetailTab = 'info' | 'emails' | 'history';
+// ST-012 (FR-MPA-04): Payment Request Detail. Tabs: Request Information (default), Emails, Notes, History.
+// AB#PAM-12, U-07 criterion 2 (FR-MPA-04): the Notes tab is listed in the Appian order.
+export type DetailTab = 'info' | 'emails' | 'notes' | 'history';
 
 export const DETAIL_TABS: { key: DetailTab; label: string }[] = [
   { key: 'info', label: 'Request Information' },
   { key: 'emails', label: 'Emails' },
+  { key: 'notes', label: 'Notes' },
   { key: 'history', label: 'History' },
 ];
 
 export function parseDetailTab(value: string | null): DetailTab {
-  return value === 'emails' || value === 'history' ? value : 'info';
+  return value === 'emails' || value === 'notes' || value === 'history' ? value : 'info';
 }
 
 // ST-012 AC2: Status Tracker steps in order. Completed steps are green, the current step is highlighted and later
@@ -299,6 +317,18 @@ export function formatEtDate(value: string): string {
   return `${part('month')}/${part('day')}/${part('year')}`;
 }
 
+// AB#PAM-12, U-07 criterion 4: the Sent date and time of the original email, with the Eastern zone name (EST or EDT for the date).
+// formatEtDateTime gives "... ET"; the zone name is taken from the same instant.
+export function formatSentDateTime(value: string): string {
+  const base = formatEtDateTime(value);
+  if (base === '') return '';
+  const t = Date.parse(value.trim());
+  const zone = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'short' })
+    .formatToParts(new Date(t))
+    .find((p) => p.type === 'timeZoneName')?.value ?? 'ET';
+  return base.replace(/ ET$/, ` ${zone}`);
+}
+
 // AB#PAM-10, criterion 4: the attachments kept with the request (file name, type and size). The content is not shown here.
 export function PaymentRequestAttachmentList({ attachments }: { attachments: readonly PaymentRequestAttachment[] }) {
   if (attachments.length === 0) return <p>No attachments.</p>;
@@ -394,7 +424,7 @@ export function PaymentRequestDetail({
             key={b.text}
             role="status"
             className={`status-banner status-banner-${b.tone}`}
-            style={{ ...STATUS_BANNER_STYLE[b.tone], padding: '0.75rem', marginBottom: '0.75rem' }}
+            style={STATUS_BANNER_STYLE[b.tone]}
           >
             <p>{b.text}</p>
           </div>
@@ -404,7 +434,7 @@ export function PaymentRequestDetail({
           <div
             role="status"
             className="return-of-funds-banner"
-            style={{ background: '#dbeafe', borderLeft: '4px solid #1d4ed8', padding: '0.75rem', marginBottom: '0.75rem' }}
+            style={bannerStyle('blue')}
           >
             <p><strong>{RETURN_OF_FUNDS_BANNER_TITLE}</strong></p>
             {returnOfFundsResponse !== '' && <p>{returnOfFundsResponse}</p>}
@@ -416,7 +446,7 @@ export function PaymentRequestDetail({
           <div
             role="status"
             className="approved-banner"
-            style={{ background: '#dcfce7', borderLeft: '4px solid #15803d', padding: '0.75rem', marginBottom: '0.75rem' }}
+            style={bannerStyle('green')}
           >
             <p>
               <strong>
@@ -430,7 +460,7 @@ export function PaymentRequestDetail({
           <div
             role="status"
             className="rejected-banner"
-            style={{ background: '#fee2e2', borderLeft: '4px solid #b91c1c', padding: '0.75rem', marginBottom: '0.75rem' }}
+            style={bannerStyle('red')}
           >
             <p>
               <strong>
@@ -445,7 +475,7 @@ export function PaymentRequestDetail({
           <div
             role="status"
             className="cancelled-banner"
-            style={{ background: '#dbeafe', borderLeft: '4px solid #1d4ed8', padding: '0.75rem', marginBottom: '0.75rem' }}
+            style={bannerStyle('blue')}
           >
             <p>
               <strong>
@@ -456,27 +486,28 @@ export function PaymentRequestDetail({
           </div>
         )}
       </section>
-      <nav aria-label="Status Tracker" id="pr-tracker">
-        <ol className="tracker">
-          {trackerStates(currentIndex, cancelled).map((s) => (
-            <li
-              key={s.label}
-              className={`tracker-step tracker-${s.state}`}
-              aria-current={s.state === 'current' ? 'step' : undefined}
+      {/* AB#PAM-12, U-07 criterion 2: the page tabs and, on the same row at the top right, the action buttons. */}
+      <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
+        <nav className="view-tabs" aria-label="Payment request sections">
+          {DETAIL_TABS.map((t) => (
+            <a
+              key={t.key}
+              href={`${base}?tab=${t.key}`}
+              className={t.key === tab ? 'active' : undefined}
+              aria-current={t.key === tab ? 'page' : undefined}
             >
-              {s.label}
-            </li>
+              {t.label}
+            </a>
           ))}
-        </ol>
-      </nav>
+        </nav>
       {/* ST-013 (FR-MPA-05): buttons for the state of the request. Cancel is rendered last (right-most). */}
       {actions.length > 0 && (
-        // AB#ST-013, criterion 6: the action group is a flex row; Cancel gets marginLeft auto so it sits at the right edge.
+        // AB#ST-013, criterion 6 / AB#PAM-12, U-07 criterion 1: one flex row of buttons at the top right; Cancel is last (right-most).
         <div
           role="group"
           aria-label="Request actions"
           id="pr-actions"
-          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}
+          style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'flex-end', gap: '0.5rem', marginLeft: 'auto' }}
         >
           {actions.map((a) =>
             a === 'Approve' ? (
@@ -507,7 +538,7 @@ export function PaymentRequestDetail({
             ) : a === 'Cancel' ? (
               // AB#ST-019, criteria 1-3 (FR-MPA-10, POP-03): opens the Confirm Cancellation pop-up (server-rendered).
               // Cancel is rendered last (right-most).
-              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/cancel`} style={{ marginLeft: 'auto' }}>
+              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/cancel`}>
                 {a}
               </a>
             ) : (
@@ -518,17 +549,22 @@ export function PaymentRequestDetail({
           )}
         </div>
       )}
-      <nav className="view-tabs" aria-label="Payment request sections">
-        {DETAIL_TABS.map((t) => (
-          <a
-            key={t.key}
-            href={`${base}?tab=${t.key}`}
-            className={t.key === tab ? 'active' : undefined}
-            aria-current={t.key === tab ? 'page' : undefined}
-          >
-            {t.label}
-          </a>
-        ))}
+      </div>
+      {/* AB#PAM-12, U-07 criterion 3: left column (Status Tracker, Request Summary, Original Email); Notes card on the right. */}
+      <div className="pr-layout" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '12px' }}>
+      <div className="pr-main" style={{ flex: '1 1 360px', minWidth: 0 }}>
+      <nav aria-label="Status Tracker" id="pr-tracker">
+        <ol className="tracker">
+          {trackerStates(currentIndex, cancelled).map((s) => (
+            <li
+              key={s.label}
+              className={`tracker-step tracker-${s.state}`}
+              aria-current={s.state === 'current' ? 'step' : undefined}
+            >
+              {s.label}
+            </li>
+          ))}
+        </ol>
       </nav>
 
       {tab === 'info' && (
@@ -633,10 +669,11 @@ export function PaymentRequestDetail({
             {originalEmail ? (
               <>
                 <dl>
-                  <dt>Received</dt>
-                  <dd>{shown(formatEtDateTime(originalEmail.sentAt))}</dd>
                   <dt>From</dt>
                   <dd><FromLink e={originalEmail} /></dd>
+                  {/* AB#PAM-12, U-07 criterion 4: the date of the original email is labelled Sent and shows the Eastern zone name. */}
+                  <dt>Sent</dt>
+                  <dd>{shown(formatSentDateTime(originalEmail.sentAt))}</dd>
                   <dt>To</dt>
                   <dd><EmailLinks value={originalEmail.toAddresses} fallback={NOT_AVAILABLE} /></dd>
                   <dt>Cc</dt>
@@ -763,6 +800,15 @@ export function PaymentRequestDetail({
           )}
         </section>
       )}
+      </div>
+      {/* AB#PAM-12, U-07 criterion 3: Notes card on the right. No notes list is supplied to this page, so it shows the empty state. */}
+      <aside aria-label="Notes" className="pr-side" style={{ flex: '0 0 26%', minWidth: '280px' }}>
+        <section className="card" aria-labelledby="pr-notes">
+          <h2 id="pr-notes">Notes</h2>
+          <p>No notes to display</p>
+        </section>
+      </aside>
+      </div>
     </main>
   );
 }
