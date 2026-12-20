@@ -8,12 +8,12 @@ import {
   MAX_INBOX_EMAIL_ROWS,
   countPaymentReviewInboxGroups,
   listAddableGrantPrograms,
+  readInboxEmailDomain,
   readPaymentReviewInboxGroup,
   readPaymentReviewInboxGroups,
   saveGrantProgramInboxes,
 } from '../paymentReviewInbox';
 import type { PaymentReviewInboxGroup } from '../paymentReviewInbox';
-import { readAllowedEmailDomain } from '../signIn';
 import { currentGroups, currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, readBody } from './context';
 
@@ -39,7 +39,7 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
             program: form.program,
             emails: form.emails,
             errors: form.errors,
-            domain: readAllowedEmailDomain(),
+            domain: readInboxEmailDomain(),
           })
         ),
         ''
@@ -130,7 +130,7 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
       return showForm(kept.length > 0 ? kept : rows);
     }
     if (step !== 'save') return send(400, 'Bad request');
-    const result = saveGrantProgramInboxes(store.path, mode, { grantProgram: program, emails: rows }, { name: user.name, email: user.email }, readAllowedEmailDomain(), new Date());
+    const result = saveGrantProgramInboxes(store.path, mode, { grantProgram: program, emails: rows }, { name: user.name, email: user.email }, readInboxEmailDomain(), new Date());
     if (!result.ok) return showForm(rows, result.errors, 400);
     return send(303, '', { Location: '/payment-review-inboxes?notice=saved' });
   }
