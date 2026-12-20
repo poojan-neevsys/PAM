@@ -92,8 +92,9 @@ export function ReportFilterForm({
             savedFiltersHref={`/saved-filters?grid=${encodeURIComponent(gridKey)}`}
           />
         </div>
-        <button type="submit">Apply filters</button>{' '}
-        <a id={`${gridKey}-clear`} href={clearHref}>Clear Filters</a>{' '}
+        {/* AB#PAM-12, criterion 3: the button reads "Apply Filters" and never wraps or is cut off; "Clear Filters" is a link next to it. */}
+        <button type="submit" style={{ whiteSpace: 'nowrap', flex: 'none' }}>Apply Filters</button>{' '}
+        <a id={`${gridKey}-clear`} href={clearHref} style={{ whiteSpace: 'nowrap' }}>Clear Filters</a>{' '}
         {/* AB#PAM-10, FR-FLT-01: the Save Filters As… dialog opens with ?saveFilter=1. */}
         <a id={`${gridKey}-save-as`} href={controls.saveAsHref}>Save Filters As…</a>
       </form>
