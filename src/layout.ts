@@ -357,6 +357,7 @@ document.addEventListener('keydown',function(e){if(e.key!=='Enter'&&e.key!==' ')
 if(!t||!t.matches||!t.matches(SEL))return;e.preventDefault();
 if(t.hasAttribute('data-open-panel')){var h=t.getAttribute('data-open-href');if(h){window.location.href=h;return;}var a=t.querySelector('td a');if(a){a.click();return;}}
 selectRow(t);});
+document.addEventListener('change',function(e){var t=e.target;if(t&&t.form&&t.form.classList&&t.form.classList.contains('pager-size'))t.form.submit();});
 function enhance(){
 var tables=document.querySelectorAll('table');
 for(var t=0;t<tables.length;t++){var table=tables[t];
@@ -451,7 +452,6 @@ export const PAM_CSS = `
 .report-cols{display:flex;gap:12px;align-items:flex-start;width:100%}
 .report-main{flex:73 1 0;min-width:0}
 .report-side{flex:26 1 0;min-width:0}
-.report-side .card{margin-bottom:12px}
 /* AB#ST-028, criterion 1 (FR-UI-14, 19-reports-notes.md): the Notes report card is centred with wide side margins (about 150px each
    side at 1900px); the margins give way on narrow screens. */
 .notes-report{margin-left:auto;margin-right:auto;width:calc(100% - 300px);max-width:100%}
@@ -464,9 +464,6 @@ export const PAM_CSS = `
 .note-type{font-weight:700}
 .note-text{margin-top:var(--s1)}
 .note-task-due{margin-left:var(--s4);margin-top:var(--s1);font-size:9px;font-weight:700;color:var(--danger-text)}
-@media (max-width:900px){
-.report-main,.report-side{flex:1 1 100%;max-width:100%;min-width:0}
-}
 /* AB#ST-012, criteria 1-2 (FR-UI-03, 00-shared.md Side panel): with the Assignments panel open, the list takes about 60% of the
    width and the panel about 40%. The panel is a card beside the list (not an overlay); its close icon sits above its top-right corner. */
 /* AB#PAM-12, AC3 (00-shared.md Side panel): the list and the panel wrap to the next line instead of overlapping when narrow. */
@@ -551,7 +548,9 @@ tbody tr[data-selectable-row]{cursor:pointer}
 /* AB#ST-007, AC4 (00-shared.md Grid): "No items available" centred, 11px. */
 .grid-empty{margin:0;text-align:center;font-size:11px}
 /* AB#PAM-12, AC1 (00-shared.md Grid): row headers are grid text, 11px. */
-tbody th[scope=row]{font-weight:600;font-size:11px}
+tbody th[scope=row]{font-weight:400;font-size:11px}
+/* AB#PAM-12, AC2 (00-shared.md Grid): record links (FAIN and others) use the grid text size, #336A90, no underline. */
+table a,tbody th[scope=row] a{font-size:11px;font-weight:400;color:var(--link);text-decoration:none}
 .table-scroll{overflow-x:auto;max-width:100%}
 .contacts-table td:first-child input[type=radio]{margin:0}
 input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:4px;background:var(--card-bg);color:var(--text)}
@@ -611,7 +610,7 @@ main.recipients-page thead th{background:var(--card-bg);color:var(--text);font-w
 main.recipients-page th,main.recipients-page td{padding:8px 8px;font-size:11px;border-bottom:1px solid var(--row-line)}
 main.recipients-page tbody tr:nth-child(even){background:var(--card-bg)}
 main.recipients-page tbody th[scope=row]{font-weight:400}
-main.recipients-page tbody th[scope=row] a{color:#1F5C99;text-decoration:none}
+main.recipients-page tbody th[scope=row] a{color:var(--link);text-decoration:none}
 main.recipients-page thead th{border-top:1px solid var(--row-line)}
 body.contacts-shell .topbar{height:48px;background:var(--brand);padding:0 var(--s2) 0 0}
 body.contacts-shell .topnav{margin-left:0;gap:0}
@@ -643,10 +642,13 @@ dd{margin:0}
 .shell,.content,main,.home-cols,.home-left,.home-right{min-width:0;max-width:100%}
 img,video,svg{max-width:100%;height:auto}
 td,th{overflow-wrap:anywhere}
-/* AB#ST-024, criterion 1 (UI fix, grids): words in grid headers and cells break only when they overflow, so headers such as
-   "Status" or "Alerts" and values such as "Unknown" are no longer split mid-word in narrow columns. Buttons and filter links
+/* AB#ST-024, criterion 1 (UI fix, grids): words in grid cells break only when they overflow. Buttons and filter links
    keep their label on one line (for example "Apply Filters" and "Clear Filters" do not wrap). */
-table th,table td{overflow-wrap:break-word}
+table td{overflow-wrap:break-word}
+/* AB#PAM-12, AC2 (00-shared.md Grid): column headers wrap only between words, never inside a word. */
+table thead th{overflow-wrap:normal;word-break:normal}
+/* AB#PAM-12, AC1 (00-shared.md Grid): one value per line in a multi-value cell (role names). */
+.grid-line{display:block}
 button,.btn,form[aria-label=Filters] a{white-space:nowrap}
 /* AB#ST-024, criterion 1: the top bar cannot grow wider than the screen. The brand keeps its size, the navigation may shrink,
    and a long signed-in user name is cut off with an ellipsis (its full text stays in the page for screen readers). */

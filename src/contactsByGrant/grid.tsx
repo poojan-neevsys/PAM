@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { GRANT_ROLES, parseRoles } from '../contactStore';
+import { GRANT_ROLES } from '../contactStore';
 import type { Assignment, GrantRole, GrantRow } from '../contactStore';
 import { grantDetailHref } from '../RecordLinks';
-import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
+import { EMPTY_VALUE } from '../emptyValue';
 import { NoItemsMessage } from '../Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from '../gridColumns';
 import { GridFilterSelect } from '../gridControls';
@@ -11,7 +11,7 @@ import { GRANT_NOT_REASSIGNABLE_TEXT, REASSIGNABLE_GS_MODULE } from '../EditGran
 export interface GrantsGridProps {
   caption: string;
   grants: GrantRow[];
-  // AB#ST-030, criterion 1: the assignments of each grant (by grant id) for the email and phone of each role cell's names.
+  // AB#ST-030, criterion 1: the assignments of each grant (by grant id). Kept for callers; role cells show names only (AB#PAM-12, AC1).
   assignmentsByGrant?: Map<number, Assignment[]>;
   // The grant currently selected in the grid (its row is marked aria-selected).
   selectedId?: number;
@@ -64,25 +64,21 @@ export function gridCellText(g: GrantRow, key: string, portfolios: Record<number
   return value.trim() === '' ? EMPTY_VALUE : value.trim();
 }
 
-// AB#ST-030, criterion 1: the text of a role cell of the Grants grid: each contact name (the first names, as gridCellText)
-// with its email and phone; an en dash for a value not recorded. The details come from the grant's assignments, matched by
-// name and role (a name with no assignment shows en dashes).
-function roleContactCellText(g: GrantRow, key: string, assignments: Assignment[]): string {
+// AB#PAM-12, AC1 (00-shared.md Grid): a role cell of the Grants grid shows the contact names only, one per line (no email or
+// phone). An en dash for a role with no name.
+function roleCellNames(g: GrantRow, key: string): ReactNode {
   const names = roleNames(g, key).slice(0, ROLE_CELL_NAME_LIMIT);
   if (names.length === 0) return EMPTY_VALUE;
-  return names
-    .map((name) => {
-      const a = assignments.find((x) => x.name === name && parseRoles(x.role).includes(key)) ?? assignments.find((x) => x.name === name);
-      return `${name} (${orEmptyDash(a?.email)}, ${orEmptyDash(a?.phone)})`;
-    })
-    .join(', ');
+  return names.map((name, i) => (
+    <span key={i} className="grid-line">{name}</span>
+  ));
 }
 
 // The Grants grid: FAIN (opens Grant Detail) and the chosen columns (by default one column per GRANT_ROLES role).
 // Shared by By Grant and the Grant Program / Program Office / Portfolio record pages (AB#ST-010, criterion 2), so both
 // show the same columns.
 export function GrantsGrid({
-  caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {}, assignmentsByGrant = new Map<number, Assignment[]>(),
+  caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {},
   alertsByGrant = new Map<number, string[]>(), renderAlerts,
 }: GrantsGridProps) {
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
@@ -145,7 +141,7 @@ export function GrantsGrid({
               return (
                 <td key={c.key}>
                   {(GRANT_ROLES as readonly string[]).includes(c.key)
-                    ? roleContactCellText(g, c.key, assignmentsByGrant.get(g.id) ?? [])
+                    ? roleCellNames(g, c.key)
                     : gridCellText(g, c.key, portfolios, alertsByGrant.get(g.id) ?? [])}
                 </td>
               );
