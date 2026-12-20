@@ -565,6 +565,9 @@ label{font-weight:600}
 form[aria-label=Filters]{display:flex;flex-flow:row wrap;align-items:flex-end;gap:var(--s2);margin-bottom:var(--s2)}
 form[aria-label=Filters] p{margin:0;display:flex;flex-direction:column;gap:var(--s1)}
 form[aria-label=Filters] input,form[aria-label=Filters] select{min-width:140px}
+/* AB#PAM-12, AC3 (00-shared.md Filter bar): on the Contacts pages the filter fields wrap and keep a 160px minimum width. */
+body.contacts-shell main.recipients-page form[aria-label=Filters]{flex-wrap:wrap}
+body.contacts-shell main.recipients-page form[aria-label=Filters] p{min-width:160px}
 form:not([aria-label=Filters]) p{display:flex;flex-direction:column;gap:var(--s1);margin:0 0 var(--s2)}
 form:not([aria-label=Filters]) p input,form:not([aria-label=Filters]) p select,form:not([aria-label=Filters]) p textarea{width:100%}
 button,.btn,aside[role=dialog]>a:last-child{display:inline-block;font:inherit;font-weight:600;padding:var(--s1) var(--s2);border-radius:4px;border:2px solid var(--primary);background:var(--primary);color:#fff;cursor:pointer;text-decoration:none}

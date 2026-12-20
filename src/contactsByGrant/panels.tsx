@@ -92,8 +92,9 @@ export function AssignmentsPanel({
       </table>
       {/* MSG-07 / ST-009, criterion 1: an assignments grid with no rows shows "No items available". */}
       {shownAssignments.length === 0 && <NoItemsMessage />}
-      {/* 10-13 spec: the item count sits bottom right. */}
-      {shownAssignments.length > 0 && <p style={ITEM_COUNT_STYLE}><strong>{shownAssignments.length}</strong> items</p>}
+      {/* 10-13 spec: the item count sits bottom right. AB#PAM-12, AC3: the class marks it as the grid's count, so the shared grid
+          script (layout.ts) does not print a second count under the table. */}
+      {shownAssignments.length > 0 && <p className="grid-count" style={ITEM_COUNT_STYLE}><strong>{shownAssignments.length}</strong> items</p>}
     </aside>
   );
 }

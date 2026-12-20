@@ -79,7 +79,7 @@ function Donut({ data }: { data: { source: string; count: number }[] }) {
         <tbody>
           {data.map((d, i) => (
             <tr key={d.source}>
-              <th scope="row">
+              <th scope="row" style={{ whiteSpace: 'nowrap' }}>
                 {/* AB#ST-008, criterion 1: an empty source in the breakdown table shows an en dash. */}
                 <span aria-hidden="true" style={{ color: COLORS[i % COLORS.length] }}>■</span> {orEmptyDash(d.source)}
               </th>
@@ -219,12 +219,14 @@ export function ContactsByContact({
           {/* AB#ST-013, FR-GRID-03: paging controls and the count of the contacts. */}
           {paging && <Pager idPrefix="contacts" label="Contacts pages" total={result.rows.length} {...paging} />}
         </section>
-        {/* AB#ST-023, criterion 1: the right stack holds the "Contact Stats" tiles and the "Source System Breakdown" donut. */}
-        <aside aria-label="Contact Stats" style={{ flex: '0 0 260px' }}>
-          <section aria-labelledby="contact-stats-heading">
+        {/* AB#ST-023, criterion 1: the right stack holds the "Contact Stats" tiles and the "Source System Breakdown" donut.
+            AB#PAM-12, AC2: the two cards sit side by side, each about a quarter of the page width (the aside is half of it). */}
+        <aside aria-label="Contact Stats" style={{ flex: '0 0 50%', display: 'flex', flexWrap: 'nowrap', alignItems: 'flex-start', gap: '12px', minWidth: 0 }}>
+          <section className="card" aria-labelledby="contact-stats-heading" style={{ flex: '1 1 0', minWidth: 0 }}>
             <h2 id="contact-stats-heading">Contact Stats</h2>
-            {/* AB#ST-023, criterion 1 (00-shared.md Metric tile): each stat is its own tile, two per row, sharing the width. */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
+            {/* AB#ST-023, criterion 1 (00-shared.md Metric tile): each stat is its own tile, one per row, across the card width.
+                AB#PAM-12, AC2: the labels do not wrap. */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '12px' }}>
               {[
                 { label: 'Total Grantor Contacts', value: result.stats.totalGrantorContacts },
                 { label: 'Total Recipient Contacts', value: result.stats.totalRecipientContacts },
@@ -235,13 +237,13 @@ export function ContactsByContact({
                   className="stat-tile"
                   style={{ border: '1px solid #D4D4D4', borderRadius: 0, padding: '10px', minHeight: '84px', boxSizing: 'border-box', background: '#FFFFFF' }}
                 >
-                  <div style={{ fontSize: '11px', color: '#6B6B6B' }}>{tile.label}</div>
+                  <div style={{ fontSize: '11px', color: '#6B6B6B', whiteSpace: 'nowrap' }}>{tile.label}</div>
                   <div style={{ fontSize: '20px', fontWeight: 700, color: '#264A64' }}>{tile.value}</div>
                 </div>
               ))}
             </div>
           </section>
-          <section aria-labelledby="source-breakdown-heading">
+          <section className="card" aria-labelledby="source-breakdown-heading" style={{ flex: '1 1 0', minWidth: 0 }}>
             <h2 id="source-breakdown-heading">Source System Breakdown</h2>
             <Donut data={result.sourceBreakdown} />
           </section>
