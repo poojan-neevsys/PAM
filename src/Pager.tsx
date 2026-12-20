@@ -129,7 +129,7 @@ function PagerLink({ enabled, name, text, href }: { enabled: boolean; name: stri
 // parameters (filters, tab, order) so that the rows-per-page form keeps them; a new size starts on page 1.
 // AB#PAM-12, AC3 (00-shared.md Grid): no Apply button; the page script (layout.ts) submits the form when the size changes.
 export function Pager({
-  idPrefix, label, total, win, pageSize, formAction, hrefFor, keep,
+  idPrefix, label, total, win, pageSize, formAction, hrefFor, keep, showCount = true,
 }: {
   idPrefix: string;
   label: string;
@@ -139,6 +139,8 @@ export function Pager({
   formAction: string;
   hrefFor: (page: number, size: number) => string;
   keep: [string, string][];
+  // AB#PAM-12, U-03b criterion 2 (AC2): a grid that shows its own "N items" count turns the range label off (showCount={false}).
+  showCount?: boolean;
 }) {
   const { page, pages } = win;
   return (
@@ -148,7 +150,7 @@ export function Pager({
         <PagerLink enabled={page > 1} name="Previous page" text="‹" href={hrefFor(page - 1, pageSize)} />{' '}
         <PagerLink enabled={page < pages} name="Next page" text="›" href={hrefFor(page + 1, pageSize)} />{' '}
         <PagerLink enabled={page < pages} name="Last page" text="»" href={hrefFor(pages, pageSize)} />{' '}
-        <span className="pager-count">{pageRangeLabel(total, win)}</span>
+        {showCount && <span className="pager-count">{pageRangeLabel(total, win)}</span>}
       </p>
       <form method="get" action={formAction} className="pager-size">
         {keep.map(([k, v], i) => (
