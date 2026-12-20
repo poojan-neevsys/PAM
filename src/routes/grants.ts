@@ -106,7 +106,8 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
     );
     // AB#PAM-11, criteria 1-2 (N-03, AC1): the ticks of the grid (kept in the browser while paging) and the "View N selected" count.
     const selectionScript = isAssignmentEditEnabled() ? `<script>${GRANT_SELECTION_SCRIPT}</script>` : '';
-    return send(200, htmlPage('Contacts By Grant', page, url.pathname, selectionScript));
+    // AB#PAM-12, AC1 (07-grants.md): the browser title of the Grants page is "Grants".
+    return send(200, htmlPage(contactsOnly ? 'Contacts By Grant' : 'Grants', page, url.pathname, selectionScript));
   }
 
   // AB#ST-015, AC2-AC4 (FR-GRID-05): saves the user's grid columns (PAM_USER_GRID_PREFERENCE) for the grid of the page

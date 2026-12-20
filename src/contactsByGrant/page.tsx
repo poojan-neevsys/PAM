@@ -163,16 +163,21 @@ export function ContactsByGrant({
               assignmentsByGrant={assignmentsByGrant}
               alertsByGrant={alertsByGrant}
               renderAlerts={renderers.alerts}
+              // AB#PAM-12, AC4 (07-grants.md): on the Grants page only FAIN and the recipient name are links.
+              plainCells={!contactsView}
             />
             {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
             {paging && <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />}
-            {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid (the grid's own saved choice). */}
-            <GridColumnsPicker
-              path={detail ? '/grants' : basePath}
-              query={queryFor(filters, detail ? undefined : selected?.id, { ...pagingBase, ...obligationBase }, keyword)}
-              checked={columnPicker?.checked}
-              error={columnPicker?.error}
-            />
+            {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid (the grid's own saved choice).
+                AB#PAM-12, AC3: the Grants page has fixed columns in the Appian order, so it has no column picker. */}
+            {contactsView && (
+              <GridColumnsPicker
+                path={detail ? '/grants' : basePath}
+                query={queryFor(filters, detail ? undefined : selected?.id, { ...pagingBase, ...obligationBase }, keyword)}
+                checked={columnPicker?.checked}
+                error={columnPicker?.error}
+              />
+            )}
           </>
         );
         // AB#ST-017, criterion 1: on the Grants page the list is the "All Grants" card (not on Grant Detail).
