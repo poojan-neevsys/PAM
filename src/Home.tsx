@@ -370,7 +370,8 @@ export function HomePage({
                 "Add PAM Note to Selected Grants" button on the title line, on the right. The button submits the note form below. */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
               <h2 id="ag-h">My Assigned Grants</h2>
-              <button type="submit" form="home-note-form" id="home-note" className="btn-secondary" disabled>Add PAM Note to Selected Grants</button>
+              {/* AB#PAM-12, criterion 3 (AC3): the button opens the Add PAM Note dialog; it is enabled once a grant is selected. */}
+              <button type="button" id="home-note" className="btn-secondary" disabled>Add PAM Note to Selected Grants</button>
             </div>
             <form method="get" action="/home" aria-label="Filters" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 }}>
               {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box (SEARCH button), the
@@ -448,16 +449,27 @@ export function HomePage({
             <p role="status" id="home-selected">0 selected</p>
             {noted !== undefined && <p role="status">PAM note added to {noted} grant(s).</p>}
             {noteError && <p role="alert">{noteError}</p>}
-            <form id="home-note-form" method="post" action="/home/note">
-              <p>
-                <label htmlFor="h-note">PAM note</label>
-                <textarea id="h-note" name="note" maxLength={2000} rows={3} />
-              </p>
-              <p>
-                <label htmlFor="h-tag">Note tag (optional)</label>
-                <input id="h-tag" name="tag" maxLength={50} />
-              </p>
-            </form>
+            {/* AB#PAM-12, criterion 3 (AC3): the note form sits in a dialog. The selected grant checkboxes above still submit
+                with it through their form attribute. */}
+            <dialog id="home-note-dialog" aria-labelledby="home-note-title">
+              <h2 id="home-note-title">Add PAM Note</h2>
+              <form id="home-note-form" method="post" action="/home/note">
+                <p>
+                  <label htmlFor="h-note">PAM note</label>
+                  <br />
+                  <textarea id="h-note" name="note" maxLength={2000} rows={3} cols={50} />
+                </p>
+                <p>
+                  <label htmlFor="h-tag">Note tag (optional)</label>
+                  <br />
+                  <input id="h-tag" name="tag" maxLength={50} />
+                </p>
+                <p>
+                  <button type="button" id="home-note-cancel" className="btn-secondary">Cancel</button>{' '}
+                  <button type="submit">Add PAM Note</button>
+                </p>
+              </form>
+            </dialog>
           </section>
 
           {/* AB#PAM-12, criterion 2 (01-home-dashboard.md): Grant Progress and the alert charts sit below the assigned work. */}
@@ -484,29 +496,31 @@ export function HomePage({
             </ul>
           </section>
           {/* AB#ST-014, AC1 (01-home-dashboard.md): the alert summary cards come directly after Quick Links. */}
+          {/* AB#PAM-12, criterion 1 (AC1, 01-home-dashboard.md): each card has a left half (large icon, area name, count
+              of grants with alerts) and a right half (the alert counts), split by a thin vertical line. */}
           {alertCards.map((c) => (
-            <section className="card" key={c.title} aria-label={c.title}>
-              <h2>
-                <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 20 20" style={{ verticalAlign: 'middle', marginRight: 8 }}>
-                  <circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <section className="card" key={c.title} aria-label={c.title} style={{ display: 'flex', alignItems: 'stretch' }}>
+              <div style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '8px 12px' }}>
+                <svg aria-hidden="true" focusable="false" width="56" height="56" viewBox="0 0 20 20" style={{ color: '#264A64' }}>
+                  <circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" strokeWidth="1" />
                   <text x="10" y="14" textAnchor="middle" fontSize="11" fill="currentColor">{c.icon}</text>
                 </svg>
-                {c.title}
-              </h2>
-              {/* AB#ST-004, criterion 2 (BR-MET-05): the grants with an alert, and the share of them with an alert over 30 days. */}
-              <p><strong>{c.total}</strong> Grants with Alerts</p>
-              {/* AB#ST-037, criterion 1 (BR-MET-03): the Drawdown and SF-425 cards say which level they count. */}
-              {c.level && <p>{countLevelLabel(c.level)}</p>}
-              <p><strong>{c.over}%</strong> over 30 days</p>
-              <ul>
+                <h2 style={{ fontSize: 18, fontWeight: 700, color: '#264A64', margin: '8px 0 4px' }}>{c.title}</h2>
+                {/* AB#ST-004, criterion 2 (BR-MET-05): the grants with an alert, and the share of them with an alert over 30 days. */}
+                <p style={{ margin: '0 0 2px' }}><strong style={{ fontSize: 20 }}>{c.total}</strong> Grants with Alerts</p>
+                {/* AB#ST-037, criterion 1 (BR-MET-03): the Drawdown and SF-425 cards say which level they count. */}
+                {c.level && <p style={{ margin: '0 0 2px' }}>{countLevelLabel(c.level)}</p>}
+                <p style={{ margin: 0 }}><strong>{c.over}%</strong> over 30 days</p>
+              </div>
+              <ul style={{ flex: '1 1 0', minWidth: 0, listStyle: 'none', margin: 0, padding: '8px 0 8px 16px', borderLeft: '1px solid #ccc' }}>
                 {c.items.map((i) => {
                   const n = c.countOf(i);
                   // AB#ST-064, criterion 1 (UAT-03): the count against the same day's Appian Test count, with any difference explained.
                   const check = appianVariance(n, appianCounts?.[i]);
                   return (
-                    <li key={i}>
+                    <li key={i} style={{ marginBottom: 10 }}>
                       {/* AB#ST-004, criterion 3: a sub-count opens My Assigned Grants filtered to its alert. */}
-                      <a href={alertHref(i)}>{cardItemLabel(i)}: <strong>{n}</strong></a>
+                      <a href={alertHref(i)}><strong>{n}</strong><br />{cardItemLabel(i)}</a>
                       {check.text !== '' && <><br /><span className="appian-check">{check.text}</span></>}
                       {/* AB#ST-005, criteria 1-3: trend figure when the earlier count is known. */}
                       {earlierCounts && earlierCounts[i] !== undefined && (
@@ -542,6 +556,10 @@ export function HomePage({
 export const HOME_SCRIPT = `(function(){
 var r=document.getElementById('home-refresh');if(r)r.addEventListener('click',function(){window.location.href='/home';});
 var t=document.getElementById('home-grants'),s=document.getElementById('home-selected'),b=document.getElementById('home-note');
+var d=document.getElementById('home-note-dialog'),c=document.getElementById('home-note-cancel');
+if(d&&b){var modal=typeof d.showModal==='function';if(!modal)d.style.display='none';
+b.addEventListener('click',function(){if(b.disabled)return;if(modal)d.showModal();else{d.style.display='block';d.setAttribute('open','');}});
+if(c)c.addEventListener('click',function(){if(modal)d.close();else{d.style.display='none';d.removeAttribute('open');}});}
 if(!t||!s||!b)return;
 t.addEventListener('change',function(){var n=t.querySelectorAll('tbody input[type=checkbox]:checked').length;s.textContent=n+' selected';b.disabled=n===0;});
 })();`;
