@@ -445,8 +445,17 @@ export function queueExportTable(rows: PaymentQueueRow[], archive: boolean): str
 }
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): row layout and the 28px square icon buttons at the end of row one.
-const FILTER_ROW_STYLE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 };
-const FILTER_ICON_GROUP_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none' };
+// AB#PAM-12, U-01b (AC1, AC2): the same grid as ReportGridControls' FILTER_ROW_STYLE (six equal boxes, then the icon column).
+const FILTER_ROW_STYLE: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(6, minmax(0, 1fr)) minmax(128px, max-content)',
+  alignItems: 'center',
+  gap: 6,
+  marginBottom: 6,
+};
+const FILTER_ICON_GROUP_STYLE: CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none', gridColumn: 7, gridRow: 1,
+};
 
 export function PaymentRequestsQueue({
   rows, tab, filters, nowMs, page = 1, pageSize, sort, dir = 'asc', requestId, filterChoices,

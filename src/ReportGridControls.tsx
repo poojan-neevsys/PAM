@@ -42,7 +42,16 @@ export const NO_REPORT_CONTROLS: ReportControls = {
 };
 
 // The filter row: the search box, the filter boxes, then the icon buttons at the end (as on the Grants grid).
-const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
+// AB#PAM-12, criterion 1 and 2 (U-01b, AC1, AC2): shared by every report, so the Closeout card draws the same row. A row is a grid of
+// six equal-width columns (the search box and up to five filter boxes), so every box on every row has the same width and the rows
+// fill the card. The seventh column holds the icon buttons, at the end of the first row (the icons set their own column, see gridControls).
+export const FILTER_ROW_STYLE = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(6, minmax(0, 1fr)) minmax(128px, max-content)',
+  alignItems: 'center',
+  gap: 6,
+  marginBottom: 6,
+} as const;
 
 export function ReportFilterForm({
   gridKey, gridName, path, hidden = {}, clearHref, controls = NO_REPORT_CONTROLS, children,
@@ -85,11 +94,13 @@ export function ReportFilterForm({
           <FilterSearchBox id={`${gridKey}-q`} name="q" value={controls.keyword} />
           {children}
           {/* AB#PAM-10, FR-EXP-01 and FR-FLT-04: Export (the rows that match), Saved filters (Manage My Filters). */}
+          {/* AB#PAM-12, criterion 2: Refresh reloads the report's own link (its filters, without paging or save controls). */}
           <FilterIconButtons
             idPrefix={gridKey}
             exportHref={controls.exportHref}
             exportLabel={`Export ${gridName} to Excel`}
             savedFiltersHref={`/saved-filters?grid=${encodeURIComponent(gridKey)}`}
+            refreshHref={controls.returnTo || path}
           />
         </div>
         {/* AB#PAM-12, criterion 3: the button reads "Apply Filters" and never wraps or is cut off; "Clear Filters" is a link next to it. */}

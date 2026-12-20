@@ -8,6 +8,7 @@ import { CARRYOVER_ALERT, carryoverFilterName } from './carryoverAlerts';
 import { carryoverTotals } from './carryoverAlerts';
 import type { CarryoverAlertRow, CarryoverFilterKey, CarryoverFilters, CarryoverTile, CarryoverTotals } from './carryoverAlerts';
 import { TREND_DAYS_DEFAULT } from './metricTrends';
+import { GridFilterSelect } from './gridControls';
 import { ReportFilterForm } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
@@ -18,8 +19,6 @@ const TILE_LABEL = 'Grants with Available Carryover';
 // Row 1 holds the first five boxes, row 2 the rest (the ALERT box is last).
 const FILTER_ROW_1 = ['Portfolio', 'Region', 'Grant Program', 'Program Office', 'Recipient'] as const;
 const FILTER_ROW_2 = ['GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO'] as const;
-
-const FILTER_STYLE = { margin: 0 } as const;
 
 // Distinct, non-empty values of a list, sorted, for the choices of a filter box.
 const choicesOf = (values: readonly string[]): string[] =>
@@ -65,23 +64,19 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, to
     Portfolio: 'portfolio', Region: 'region', 'Grant Program': 'grantProgram', 'Program Office': 'programOffice',
     Recipient: 'recipient', 'GMM/MGM': 'gsModule', GMS: 'gms', GMO: 'gmo', PO: 'po', PAO: 'pao', Alert: 'alert',
   };
+  // AB#PAM-12, criterion 1 and 3 (AC1, AC3): each filter is the shared filter box (GridFilterSelect), same as the other reports.
+  // AB#ST-024, criterion 1 (screen 15): the ALERT box opens on "Carryover Available"; the other boxes open on Any.
   const renderFilter = (label: string) => {
     const selected = filters[keyOf[label]];
     return (
-      <p key={label} style={FILTER_STYLE}>
-        <label htmlFor={carryoverFilterName(label)}>{label}</label>{' '}
-        {/* AB#ST-024, criterion 1 (screen 15): the ALERT box opens on "Carryover Available"; the other boxes open on Any. */}
-        <select
-          id={carryoverFilterName(label)}
-          name={carryoverFilterName(label)}
-          defaultValue={selected ?? (label === 'Alert' ? CARRYOVER_ALERT : '')}
-        >
-          <option value="">Any</option>
-          {choices[label as keyof typeof choices].map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
-      </p>
+      <GridFilterSelect
+        key={label}
+        id={carryoverFilterName(label)}
+        name={carryoverFilterName(label)}
+        label={label}
+        options={choices[label as keyof typeof choices].map((c) => ({ value: c, label: c }))}
+        selected={selected ?? (label === 'Alert' ? CARRYOVER_ALERT : '')}
+      />
     );
   };
   return (
