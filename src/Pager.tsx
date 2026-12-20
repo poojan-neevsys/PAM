@@ -43,10 +43,10 @@ export function formatCount(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-// AB#ST-013, AC1: the count reads "1 – 20 of 1,234" (never "of many").
+// AB#ST-013, AC1 / AB#PAM-12, AC3 (00-shared.md Grid): the count reads "1 - 20 of 1,234" (never "of many").
 export function pageRangeLabel(total: number, win: PageWindow): string {
   if (total === 0) return '0 of 0';
-  return `${formatCount(win.start + 1)} – ${formatCount(win.end)} of ${formatCount(total)}`;
+  return `${formatCount(win.start + 1)} - ${formatCount(win.end)} of ${formatCount(total)}`;
 }
 
 // AB#ST-013, AC4 (POP-15): Load More adds rows in steps and stops at 500 rows.
@@ -125,8 +125,9 @@ function PagerLink({ enabled, name, text, href }: { enabled: boolean; name: stri
 }
 
 // AB#ST-013, FR-GRID-03: first, previous, next, last controls (« ‹ › »), the count and the rows-per-page choice.
-// Everything is a plain link or a GET form, so it works without script. `keep` holds the grid's current query
+// The paging controls are plain links and the rows-per-page choice is a GET form. `keep` holds the grid's current query
 // parameters (filters, tab, order) so that the rows-per-page form keeps them; a new size starts on page 1.
+// AB#PAM-12, AC3 (00-shared.md Grid): no Apply button; the page script (layout.ts) submits the form when the size changes.
 export function Pager({
   idPrefix, label, total, win, pageSize, formAction, hrefFor, keep,
 }: {
@@ -158,8 +159,7 @@ export function Pager({
           {PAGE_SIZE_CHOICES.map((c) => (
             <option key={c} value={c}>{c}</option>
           ))}
-        </select>{' '}
-        <button type="submit">Apply</button>
+        </select>
       </form>
     </nav>
   );
