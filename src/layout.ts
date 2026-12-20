@@ -452,6 +452,8 @@ export const PAM_CSS = `
 .report-cols{display:flex;gap:12px;align-items:flex-start;width:100%}
 .report-main{flex:73 1 0;min-width:0}
 .report-side{flex:26 1 0;min-width:0}
+/* AB#PAM-12, criterion 1 (AC1, 00-shared.md Two-column page): on a narrow window (900px or less) the columns wrap and the main card keeps a 280px minimum. */
+@media (max-width:900px){.report-cols{flex-wrap:wrap}.report-main{min-width:280px}}
 /* AB#ST-028, criterion 1 (FR-UI-14, 19-reports-notes.md): the Notes report card is centred with wide side margins (about 150px each
    side at 1900px); the margins give way on narrow screens. */
 .notes-report{margin-left:auto;margin-right:auto;width:calc(100% - 300px);max-width:100%}
@@ -597,7 +599,9 @@ main.recipients-page .list-title{font-size:18px;font-weight:600;color:var(--bran
 .view-tabs a{padding:6px 8px;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--brand);text-decoration:none;border-radius:2px}
 .view-tabs a.active{background:var(--brand);color:#fff}
 .report-tiles{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s2)}
-.report-tiles li{flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:var(--card-bg)}
+/* AB#PAM-12, criterion 2 (AC2, 00-shared.md Metric tile): summary tiles sit two per row (16px gap); a total tile (.tile-total) spans the full width above them. */
+.report-tiles li{flex:0 0 calc(50% - 8px);min-width:0;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:var(--card-bg)}
+.report-tiles li.tile-total{flex:0 0 100%}
 /* AB#PAM-12, AC1 (00-shared.md Metric tile): tile value 20px bold. */
 .report-tiles .tile-count{display:block;font-size:20px;font-weight:700;color:var(--brand)}
 /* AB#PAM-11, criteria 1-2 (FR-MGT-01): the bar of a Dashboard Metrics list, drawn beside its count (the width is set inline). */

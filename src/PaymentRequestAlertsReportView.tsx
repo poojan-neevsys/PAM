@@ -70,8 +70,8 @@ export function PaymentRequestAlertsReport({
   const archive = tab === 'all';
   return (
     <main>
-      {/* AB#ST-029, criterion 1: the page is titled "Payment Requests" (docs/ui-reference/20-reports-payment-requests.md). */}
-      <h1>Payment Requests</h1>
+      {/* AB#PAM-12, criterion 4 (AC4): the page title equals its menu label, "Payment Request Alerts". */}
+      <h1>Payment Request Alerts</h1>
       {/* AB#ST-011, criterion 1 (00-shared.md Two-column page): the main card (about 73%) holds the grid; the summary stack (about 26%) holds the tiles and the two donuts. */}
       <div className="report-cols">
       <div className="report-main">
@@ -170,13 +170,14 @@ export function PaymentRequestAlertsReport({
       <div className="report-side">
       <section className="card" aria-labelledby="pr-alerts-metrics-h">
         <h2 id="pr-alerts-metrics-h">Payment Requests Alerts</h2>
+        {/* AB#PAM-12, criterion 2 (AC2): the report-tiles rules in layout.ts put two tiles per row; a "Total" tile spans the full width above them. */}
         <ul
           className="report-tiles"
           aria-label="Payment request alert totals"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(2, max-content)', gap: 8, listStyle: 'none', paddingLeft: 0 }}
+          style={{ listStyle: 'none', paddingLeft: 0 }}
         >
           {tiles.map((t) => (
-            <li key={t.label}>
+            <li key={t.label} className={t.label.startsWith('Total ') ? 'tile-total' : undefined}>
               <span className="tile-label">{t.label}</span>{' '}
               <strong className="tile-count">{t.count}</strong>
             </li>
