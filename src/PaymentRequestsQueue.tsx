@@ -106,23 +106,35 @@ function dashIfEmpty(v: unknown): string {
   return s.trim() === '' ? GRID_EMPTY_DASH : s;
 }
 
+// AB#PAM-12, U-03b criterion 1 (AC1): a grid cell shows at most this many alert badges, then "+N more".
+export const GRID_BADGE_LIMIT = 2;
+
 // AB#ST-004, criterion 1 (BR-ALR-02, FR-GEN-04): one alert badge per alert, in display order, with its colours.
 // AB#ST-007, AC3 (00-shared.md, Alert badges): 9px semibold tags, one per line, an empty list shows the dash.
+// AB#PAM-12, U-03b criterion 1 (AC1): at most two badges, then "+N more" for the rest.
 export function AlertBadges({ alerts }: { alerts: readonly string[] }) {
   if (alerts.length === 0) return <>{GRID_EMPTY_DASH}</>;
-  return (
-    <>
-      {sortAlertsByDisplayOrder(alerts).map((a, i) => (
-        <span
-          key={`${i}-${a}`}
-          className="badge"
-          style={{ ...gridAlertStyle(a), display: 'table', padding: '2px 4px', marginBottom: '2px', fontSize: '9px', fontWeight: 600, borderRadius: '2px' }}
-        >
-          {a}
-        </span>
-      ))}
-    </>
-  );
+  const sorted = sortAlertsByDisplayOrder(alerts);
+  const shown = sorted.slice(0, GRID_BADGE_LIMIT);
+  const hidden = sorted.length - shown.length;
+  // One flat list of badges (each on its own line), so the rendered children are the badges themselves.
+  const badges = shown.map((a, i) => (
+    <span
+      key={`${i}-${a}`}
+      className="badge"
+      style={{ ...gridAlertStyle(a), display: 'table', padding: '2px 4px', marginBottom: '2px', fontSize: '9px', fontWeight: 600, borderRadius: '2px' }}
+    >
+      {a}
+    </span>
+  ));
+  if (hidden > 0) {
+    badges.push(
+      <span key="more" className="badge-more" style={{ display: 'table', padding: '2px 4px', marginBottom: '2px', fontSize: '9px', fontWeight: 600, color: '#434343' }}>
+        {`+${hidden} more`}
+      </span>,
+    );
+  }
+  return <>{badges}</>;
 }
 
 export type QueueTab = 'active' | 'needsRouting' | 'overdue' | 'dueSoon' | 'archive';
@@ -602,8 +614,8 @@ export function PaymentRequestsQueue({
                   >
                     <a href={queueHref(tab, filters, undefined, undefined, `${c.sort}:${next}`, requestId)} className="sort-button">
                       {c.label}
-                      {/* AB#ST-007, AC1 (00-shared.md Grid): every sortable header shows a sort arrow, also in the default state. */}
-                      <span aria-hidden="true"> {active ? (dir === 'desc' ? '▼' : '▲') : '↕'}</span>
+                      {/* AB#PAM-12, U-03b criterion 3 (AC3, 00-shared.md Grid): a thin arrow only on the sorted column. */}
+                      {active && <span aria-hidden="true"> {dir === 'desc' ? '↓' : '↑'}</span>}
                     </a>
                   </th>
                 );
@@ -641,14 +653,16 @@ export function PaymentRequestsQueue({
             )}
           </tbody>
         </table>
-        {/* AB#ST-007, AC3 (00-shared.md, Grid): "N items" bottom right of the grid. */}
-        <p className="grid-count" id="pr-item-count"><strong>{formatCount(matching.length)}</strong> items</p>
-        {/* AB#ST-013, FR-GRID-03: paging controls and the count. */}
+        {/* AB#ST-007, AC3 (00-shared.md, Grid): "N items" bottom right of the grid. AB#PAM-12, U-03b criterion 2 (AC2): "1 item"
+            for one row. This is the only item count; the pager shows its controls without a second count. */}
+        <p className="grid-count" id="pr-item-count"><strong>{formatCount(matching.length)}</strong>{matching.length === 1 ? ' item' : ' items'}</p>
+        {/* AB#ST-013, FR-GRID-03: paging controls. */}
         <Pager
           idPrefix="pr"
           label="Payment requests pages"
           total={matching.length}
           win={win}
+          showCount={false}
           pageSize={size}
           formAction="/payment-requests"
           hrefFor={(p, s) => queueHref(tab, filters, p, s, order)}
