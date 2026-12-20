@@ -1,4 +1,6 @@
 [
-  "grant role cells show a dash when contact email or phone is not recorded",
-  "grant role cells show the contact name, email, and phone"
+  "Home displays activity as a link to its record with its timestamp",
+  "archive queue export includes its decision columns and values",
+  "formats a date-time in US Eastern time with ET",
+  "queue export table includes the active grid headers and displayed row values"
 ]

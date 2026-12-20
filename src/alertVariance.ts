@@ -14,8 +14,9 @@ export interface AppianVariance {
 
 // AB#ST-064, criterion 1: compares one tile count with its same-day Appian Test count and explains any difference.
 export function appianVariance(local: number, appian: number | undefined): AppianVariance {
+  // AB#PAM-12, criterion 1: when no same-day Appian Test count is loaded, no debug text is shown (empty text).
   if (appian === undefined || !Number.isFinite(appian) || appian < 0) {
-    return { text: 'No same-day Appian Test count is loaded for this tile.' };
+    return { text: '' };
   }
   const diff = local - appian;
   if (diff === 0) {

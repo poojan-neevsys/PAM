@@ -218,25 +218,25 @@ function anyMatch(wanted: string[], have: string[]): boolean {
   return wanted.length === 0 || wanted.some((w) => have.includes(w));
 }
 
-// ST-010 AC3/AC6: MM/DD/YYYY HH:MM AM/PM ET. Date-only values are shown at 12:00 AM ET.
+// ST-010 AC3/AC6, AB#PAM-12, criterion 3: M/D/YYYY for a date-only value; M/D/YYYY h:mm AM/PM (US Eastern time) for a date-time.
 export function formatEtDateTime(value: string): string {
   const v = value.trim();
   if (v === '') return '';
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
-  if (dateOnly) return `${dateOnly[2]}/${dateOnly[3]}/${dateOnly[1]} 12:00 AM ET`;
+  if (dateOnly) return `${Number(dateOnly[2])}/${Number(dateOnly[3])}/${dateOnly[1]}`;
   const t = Date.parse(v);
   if (Number.isNaN(t)) return '';
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/New_York',
     year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
     minute: '2-digit',
     hour12: true,
   }).formatToParts(new Date(t));
   const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return `${part('month')}/${part('day')}/${part('year')} ${part('hour')}:${part('minute')} ${part('dayPeriod').toUpperCase()} ET`;
+  return `${part('month')}/${part('day')}/${part('year')} ${part('hour')}:${part('minute')} ${part('dayPeriod').toUpperCase()}`;
 }
 
 // ST-010 AC1 / BR-MPA-40: tab membership. The approved queue-status rules were not supplied with the story, so these
@@ -593,10 +593,6 @@ export function PaymentRequestsQueue({
       <div className="table-scroll" id="pr-list">
         {/* AB#ST-015, criterion 1: the card title follows the tab. */}
         <h2 id="pr-card-title">{QUEUE_CARD_TITLES[tab]}</h2>
-        {/* AB#ST-014, FR-GRID-04: each page states its default sort. */}
-        <p id="pr-default-sort">
-          {order === undefined ? 'Default sort: queue order (no column sorted). Select a column header to sort.' : 'Select a column header to change the sort.'}
-        </p>
         {/* AB#ST-007, AC2: a row can be selected (one at a time, shown in #264A64). */}
         <table aria-label={tabLabel} data-selectable="true">
           <thead>

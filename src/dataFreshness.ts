@@ -31,7 +31,7 @@ export function readDataLoadedAt(env: Record<string, string | undefined> = proce
 export function dataFreshnessText(env: Record<string, string | undefined> = process.env): string {
   const loaded = readDataLoadedAt(env);
   if (loaded === undefined) return '';
-  // AB#ST-027, criterion 2: date-times show in US Eastern time with "ET".
+  // AB#ST-027, criterion 2 (AB#PAM-12, criterion 3): date-times show as M/D/YYYY h:mm AM/PM.
   return `Data loaded: ${formatDisplayDateTime(loaded)}`;
 }
 

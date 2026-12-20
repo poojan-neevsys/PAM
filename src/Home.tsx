@@ -9,6 +9,7 @@ import { MetricTrendLine } from './MetricTrend';
 import { trendDaysFor } from './metricTrends';
 import { countLevelLabel } from './grantMetricTiles';
 import { appianVariance } from './alertVariance';
+import { formatDisplayDate, formatDisplayDateTime } from './displayFormat';
 import type { CountLevel } from './grantMetricTiles';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
@@ -155,8 +156,9 @@ export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
             <td><AlertBadges alerts={paymentRequestAlertList(r)} /></td>
             <td><FainLink fain={r.fain} /></td>
             <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
-            <td>{r.receivedDate}</td>
-            <td>{r.dueDate}</td>
+            {/* AB#PAM-12, criterion 3: dates show as M/D/YYYY. */}
+            <td>{formatDisplayDate(r.receivedDate)}</td>
+            <td>{formatDisplayDate(r.dueDate)}</td>
           </tr>
         ))
       )}
@@ -432,8 +434,8 @@ export function HomePage({
                         <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
                         <td><ValueLink href={programOfficeHref(g.programOffice)} value={g.programOffice} /></td>
                         <td>{g.gmo}</td>
-                        <td>{g.budgetPeriodEnd}</td>
-                        <td>{g.projectPeriodEnd}</td>
+                        <td>{formatDisplayDate(g.budgetPeriodEnd)}</td>
+                        <td>{formatDisplayDate(g.projectPeriodEnd)}</td>
                       </tr>
                     ))
                   )}
@@ -502,7 +504,7 @@ export function HomePage({
                     <li key={i}>
                       {/* AB#ST-004, criterion 3: a sub-count opens My Assigned Grants filtered to its alert. */}
                       <a href={alertHref(i)}>{cardItemLabel(i)}: <strong>{n}</strong></a>
-                      <br /><span className="appian-check">{check.text}</span>
+                      {check.text !== '' && <><br /><span className="appian-check">{check.text}</span></>}
                       {/* AB#ST-005, criteria 1-3: trend figure when the earlier count is known. */}
                       {earlierCounts && earlierCounts[i] !== undefined && (
                         <MetricTrendLine today={n} earlier={earlierCounts[i]} days={tileTrendDays(i)} />
@@ -522,7 +524,7 @@ export function HomePage({
               <ul>
                 {myActivity.map((a, i) => (
                   <li key={`${a.href}-${i}`}>
-                    <a href={a.href}>{a.action}: {a.detail}</a> <span>{a.at}</span>
+                    <a href={a.href}>{a.action}: {a.detail}</a> <span>{formatDisplayDateTime(a.at)}</span>
                   </li>
                 ))}
               </ul>
