@@ -6,13 +6,14 @@ import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import { CLOSEOUT_TILES } from './closeoutAlerts';
 import type { CloseoutAlertRow, CloseoutTile } from './closeoutAlerts';
 import { TREND_DAYS_DEFAULT } from './metricTrends';
+import { FilterIconButtons, FilterSearchBox, GridFilterSelect } from './gridControls';
+import { FILTER_ROW_STYLE } from './ReportGridControls';
+import { REPORT_GRIDS } from './reportGrid';
 
 // AB#ST-025, criterion 1 (spec 16-reports-closeout.md): the filter boxes of the card, in the order of the spec.
 // Row 1 holds the first five boxes, row 2 the rest (the ALERT box is last).
 const FILTER_ROW_1 = ['Portfolio', 'Region', 'Grant Program', 'Program Office', 'Recipient'] as const;
 const FILTER_ROW_2 = ['GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO'] as const;
-
-const FILTER_STYLE = { margin: 0 } as const;
 
 // Distinct, non-empty values of a list, sorted, for the choices of a filter box.
 const choicesOf = (values: readonly string[]): string[] =>
@@ -47,31 +48,29 @@ export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsRepo
     Alert: ALERT_CHOICES,
   };
   const filterId = (label: string) => `closeout-filter-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  // AB#PAM-12, criterion 1 and 3 (AC1, AC3): the shared filter boxes (GridFilterSelect); the ALERT box is a checklist that opens on
+  // the closeout alerts (screen 16), and the other boxes open on Any.
   const renderFilter = (label: string) => (
-    <p key={label} style={FILTER_STYLE}>
-      <label htmlFor={filterId(label)}>{label}</label>{' '}
-      {/* AB#ST-025, criterion 1 (screen 16): the ALERT box opens on the closeout alerts; the other boxes open on Any. */}
-      {label === 'Alert' ? (
-        <select
-          id={filterId(label)}
-          name={filterId(label)}
-          multiple
-          size={1}
-          defaultValue={ALERT_CHOICES}
-        >
-          {choices.Alert.map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
-      ) : (
-        <select id={filterId(label)} name={filterId(label)} defaultValue="">
-          <option value="">Any</option>
-          {choices[label as keyof typeof choices].map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
-      )}
-    </p>
+    label === 'Alert' ? (
+      <GridFilterSelect
+        key={label}
+        id={filterId(label)}
+        name={filterId(label)}
+        label={label}
+        multiple
+        options={choices.Alert.map((c) => ({ value: c, label: c }))}
+        selected={ALERT_CHOICES}
+      />
+    ) : (
+      <GridFilterSelect
+        key={label}
+        id={filterId(label)}
+        name={filterId(label)}
+        label={label}
+        options={choices[label as keyof typeof choices].map((c) => ({ value: c, label: c }))}
+        selected=""
+      />
+    )
   );
   return (
     <main>
@@ -80,21 +79,23 @@ export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsRepo
       <div className="report-main">
       <section className="card" aria-labelledby="closeout-grid-h">
         <h2 id="closeout-grid-h">All Closeouts</h2>
-        {/* AB#ST-025, criterion 1: the filters of the card, row 1 then row 2 (the Search box, then Export, Saved filters, Refresh). */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }} role="group" aria-label="Closeout filters">
-          <p style={FILTER_STYLE}>
-            <label htmlFor="closeout-search">Search</label>{' '}
-            <input id="closeout-search" type="search" name="q" placeholder="Search using keywords" />{' '}
-            <button type="button">Search</button>
-          </p>
-          {FILTER_ROW_1.map((label) => renderFilter(label))}
-          <p style={{ ...FILTER_STYLE, display: 'flex', gap: 4 }}>
-            <button type="button" aria-label="Export">Export</button>{' '}
-            <button type="button" aria-label="Saved filters">Saved filters</button>{' '}
-            <button type="button" aria-label="Refresh">Refresh</button>
-          </p>
-          {FILTER_ROW_2.map((label) => renderFilter(label))}
-          {renderFilter('Alert')}
+        {/* AB#PAM-12, criterion 1 and 2 (AC1, AC2): the filter rows use the shared row, search box and icon buttons (Export is omitted:
+            this report has no export). */}
+        <div role="group" aria-label="Closeout filters">
+          <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
+            <FilterSearchBox id="closeout-search" value="" name="q" />
+            {FILTER_ROW_1.map((label) => renderFilter(label))}
+            <FilterIconButtons
+              idPrefix={REPORT_GRIDS.closeout.key}
+              exportLabel="Export Closeout to Excel"
+              savedFiltersHref={`/saved-filters?grid=${encodeURIComponent(REPORT_GRIDS.closeout.key)}`}
+              refreshHref={REPORT_GRIDS.closeout.path}
+            />
+          </div>
+          <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
+            {FILTER_ROW_2.map((label) => renderFilter(label))}
+            {renderFilter('Alert')}
+          </div>
         </div>
         {/* AB#ST-025, criterion 1: the grid columns of the spec. */}
         <table>

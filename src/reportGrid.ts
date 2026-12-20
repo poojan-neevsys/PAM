@@ -13,6 +13,8 @@ export const REPORT_GRIDS = {
   amendment: { key: 'amendment-alerts', name: 'Amendment', path: '/reports/amendment-alerts' },
   ncc: { key: 'ncc-alerts', name: 'NCC', path: '/reports/ncc-alerts' },
   carryover: { key: 'carryover-alerts', name: 'Carryover', path: '/reports/carryover-alerts' },
+  // AB#PAM-12, criterion 3: the Closeout card's Saved filters icon lists this grid's saved filters.
+  closeout: { key: 'closeout-alerts', name: 'Closeout', path: '/reports/closeout-alerts' },
   notes: { key: 'notes', name: 'Notes', path: '/reports/notes' },
   paymentRequests: { key: 'payment-request-alerts', name: 'Payment Requests Archive', path: '/reports/payment-request-alerts' },
 } as const;

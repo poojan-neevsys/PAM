@@ -182,7 +182,10 @@ export function FilterSearchBox({ id, value, name = 'keyword', style }: { id: st
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the square 28px icon buttons at the end of the first filter row.
 // Export, Saved filters and Refresh are links with ids `${idPrefix}-export`, `${idPrefix}-saved-filters` and
 // `${idPrefix}-refresh`. A button is left out when its href is not given (a page with no export omits Export).
-const FILTER_ICON_GROUP_STYLE: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none' };
+// AB#PAM-12, criterion 2 (U-01b, AC2): the group takes the seventh column of the filter row, first row (see FILTER_ROW_STYLE).
+const FILTER_ICON_GROUP_STYLE: CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none', gridColumn: 7, gridRow: 1,
+};
 const FILTER_ICON_BUTTON_STYLE: CSSProperties = {
   display: 'inline-flex', alignItems: 'center', justifyContent: 'center', position: 'relative', flex: 'none',
   width: 28, height: 28, boxSizing: 'border-box', border: '1px solid #D4D4D4', background: '#FFFFFF', color: '#264A64',
