@@ -25,6 +25,9 @@ export interface OutgoingEmail {
   // AB#FIX-03, criterion 3: a system email (N-03, N-06, N-07) is sent from its From address, the configured no-reply address,
   // instead of the shared PAM mailbox. Other emails keep the shared PAM mailbox as their sender.
   systemSender?: boolean;
+  // AB#PAM-12, criterion 3: raw test recipient list (same format as PAM_MPA_TEST_RECIPIENTS) used in test mode for this email.
+  // When it is not set, the email type's test list applies.
+  testRecipients?: string;
 }
 
 const b64 = (s: string) => (Buffer.from(s, 'utf8').toString('base64').match(/.{1,76}/g) ?? ['']).join('\r\n');
@@ -94,7 +97,7 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
     // default) and the test recipients: pam.mpa.testRecipients for MPA email (falls back to the test list), otherwise the test list.
     const emailType: EmailType = mail.emailType ?? 'user';
     const testMode = isEmailTestModeOn(emailType, process.env);
-    const testList = emailTestRecipientsRaw(emailType, process.env)
+    const testList = (mail.testRecipients ?? emailTestRecipientsRaw(emailType, process.env))
       .split(/[;,]/)
       .map((a) => clean(a))
       .filter((a, i, all) => a !== '' && all.findIndex((b) => b.toLowerCase() === a.toLowerCase()) === i);
