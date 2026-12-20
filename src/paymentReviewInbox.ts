@@ -13,8 +13,9 @@ const EVENT_TYPE_INBOX_MODIFIED = 102;
 
 export const INBOX_ID_SEPARATOR = '###';
 
-// AB#ST-008, criterion 1 (FR-MGT-08): the ACF agency domain the inbox emails must have.
-export const INBOX_DEFAULT_DOMAIN = 'acf.hhs.gov';
+// AB#ST-008, criterion 1 (FR-MGT-08) / AB#P-12b, criterion 4: the fallback owner email domain when PAM_ALLOWED_EMAIL_DOMAIN is
+// not set. It matches the default of signIn.ts readAllowedEmailDomain (the same setting sign-in uses).
+export const INBOX_DEFAULT_DOMAIN = 'neevsys.com';
 
 // AB#ST-008, criterion 1 (AC1): the message for an invalid email or an email outside the agency domain.
 export function inboxEmailMessage(domain: string): string {
@@ -52,10 +53,11 @@ export function inboxId(grantProgram: string, email: string): string {
   return `${grantProgram}${INBOX_ID_SEPARATOR}${email}`;
 }
 
-// AB#ST-008, criterion 1 (AC1): the agency domain is fixed to acf.hhs.gov for this inbox flow. It is not read from
-// configuration, so no other domain can be saved as a routing inbox.
-export function readInboxEmailDomain(): string {
-  return INBOX_DEFAULT_DOMAIN;
+// AB#P-12b, criterion 4 / AB#ST-008, criterion 1 (AC4): owner emails must be in PAM_ALLOWED_EMAIL_DOMAIN (lower case,
+// no leading @). The route passes this domain to saveGrantProgramInboxes, which refuses any other domain.
+export function readInboxEmailDomain(env: Record<string, string | undefined> = process.env): string {
+  const domain = (env.PAM_ALLOWED_EMAIL_DOMAIN ?? '').trim().replace(/^@/, '').toLowerCase();
+  return domain === '' ? INBOX_DEFAULT_DOMAIN : domain;
 }
 
 // AB#ST-008, criterion 4: the most Email rows one Grant Program Routing form can hold.
