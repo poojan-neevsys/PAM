@@ -81,7 +81,7 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, to
   };
   return (
     <main>
-      <h1>Carryover</h1>
+      {/* AB#PAM-12, criterion 4 (AC4): the page title equals its menu label. */}<h1>Carryover Alerts</h1>
       <div className="report-cols">
       <div className="report-main">
       <section className="card" aria-labelledby="carryover-grid-h">
@@ -150,15 +150,15 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, to
       <section className="card" aria-labelledby="carryover-alerts-h">
         <h2 id="carryover-alerts-h">Carryover Alerts</h2>
         <ul className="report-tiles" aria-label="Carryover alert totals" style={{ listStyle: 'none', paddingLeft: 0 }}>
+          {/* AB#PAM-12, criterion 2 (AC2): the total remaining amount for the current filters, full width above the other tile. */}
+          <li className="tile-total">
+            <span className="tile-label">Total Remaining Amount</span>{' '}
+            <strong className="tile-count">{formatUsd(remainingTotal)}</strong>
+          </li>
           <li>
             <span className="tile-label">{TILE_LABEL}</span>{' '}
             <strong className="tile-count">{tile.today}</strong>
             <MetricTrendLine today={tile.today} earlier={tile.earlier} days={TREND_DAYS_DEFAULT} />
-          </li>
-          {/* AB#PAM-12, criterion 2 (AC2): the total remaining amount for the current filters. */}
-          <li>
-            <span className="tile-label">Total Remaining Amount</span>{' '}
-            <strong className="tile-count">{formatUsd(remainingTotal)}</strong>
           </li>
         </ul>
       </section>
