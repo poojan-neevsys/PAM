@@ -48,6 +48,8 @@ export interface AssignedGrantRow {
   grantProgram: string;
   programOffice: string;
   gmo: string;
+  // AB#PAM-12, criterion 3: the grant's GrantSolutions module ("GMM" or "MGM"); empty when not recorded.
+  gsModule: string;
   alerts: string[];
   // AB#ST-004, BR-MET-05: the earliest start day (yyyy-mm-dd) of each active alert that has one, keyed by alert.
   alertSince?: Record<string, string>;
