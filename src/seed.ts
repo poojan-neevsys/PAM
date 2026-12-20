@@ -192,7 +192,8 @@ export const UEI_EXPIRED_TEMPLATE = {
 export const SF425_OVERDUE_TEMPLATE = {
   name: 'SF-425 Submission Overdue',
   alertType: 'SF-425 Delinquent',
-  subject: 'SF-425 Submission Overdue',
+  // AB#PAM-12, criterion 4: the subject carries the grant's FAIN (filled from ###FAIN### when the template is chosen).
+  subject: 'ACF Grant ###FAIN### SF-425 Report Submission is Overdue',
   body:
     'This is a notice that your Federal Financial Report (FFR) SF-425 for grant ###FAIN### is overdue. ' +
     'Please submit your financial report as soon as possible through Payment Management Services (PMS) to resolve compliance issues. ' +
