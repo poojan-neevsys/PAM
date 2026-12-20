@@ -75,7 +75,7 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
           g.recipient,
           g.grantProgram,
           g.programOffice,
-          g.gmo,
+          g.gsModule,
           dateOrText(g.budgetPeriodEnd),
           dateOrText(g.projectPeriodEnd),
         ]),

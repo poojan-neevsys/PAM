@@ -110,7 +110,8 @@ export class GrantStore extends EmailStore {
       .prepare(
         `SELECT g.id AS id, g.fain AS fain, g.recipient AS recipient, g.portfolio AS portfolio, g.region AS region,
                 g.grant_program AS grantProgram, g.program_office AS programOffice,
-                g.budget_period_end AS budgetPeriodEnd, g.project_period_end AS projectPeriodEnd
+                g.budget_period_end AS budgetPeriodEnd, g.project_period_end AS projectPeriodEnd,
+                COALESCE(g.gs_module, '') AS gsModule
          FROM grant_record g
          WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(TRIM(a.email)) = ?)
          ORDER BY g.fain, g.id`

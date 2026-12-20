@@ -327,17 +327,7 @@ export function HomePage({
       <p>The metrics below are based on the {assignedCount} Grants assigned to you.</p>
       <div className="home-cols" style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
         <div className="home-left" style={{ flex: '3 1 0', minWidth: 0 }}>
-          {/* AB#ST-003, criterion 1 (FR-HOME-03, BR-MET-04): Grant Progress (Last 30 Days), a 2x2 tile block of the user's grants. */}
-          <section aria-labelledby="gp-h">
-            <h2 id="gp-h">Grant Progress (Last 30 Days)</h2>
-            <ul style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, listStyle: 'none', padding: 0 }}>
-              {GRANT_PROGRESS_TILES.map((t) => (
-                <MetricTile key={t.key} label={t.label} value={grantProgress[t.key]} />
-              ))}
-            </ul>
-          </section>
-          <AlertCharts items={chartItems} />
-
+          {/* AB#PAM-12, criterion 1 (01-home-dashboard.md): My Assigned Payment Requests sits first, on the left. */}
           {/* AB#ST-002, criteria 1-3 (FR-HOME-02): the panel is shown only to the payment approval feature group. */}
           {showPaymentRequests && (
             <section aria-labelledby="pr-h">
@@ -433,7 +423,8 @@ export function HomePage({
                         {/* AB#ST-003, criterion 2 (FR-GEN-09): each Portfolio, Grant Program and Program Office value opens its own record. */}
                         <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
                         <td><ValueLink href={programOfficeHref(g.programOffice)} value={g.programOffice} /></td>
-                        <td>{g.gmo}</td>
+                        {/* AB#PAM-12, criterion 3: the GMM/MGM column shows the grant's GS module. */}
+                        <td>{g.gsModule}</td>
                         <td>{formatDisplayDate(g.budgetPeriodEnd)}</td>
                         <td>{formatDisplayDate(g.projectPeriodEnd)}</td>
                       </tr>
@@ -468,6 +459,18 @@ export function HomePage({
               </p>
             </form>
           </section>
+
+          {/* AB#PAM-12, criterion 2 (01-home-dashboard.md): Grant Progress and the alert charts sit below the assigned work. */}
+          {/* AB#ST-003, criterion 1 (FR-HOME-03, BR-MET-04): Grant Progress (Last 30 Days), a 2x2 tile block of the user's grants. */}
+          <section aria-labelledby="gp-h">
+            <h2 id="gp-h">Grant Progress (Last 30 Days)</h2>
+            <ul style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, listStyle: 'none', padding: 0 }}>
+              {GRANT_PROGRESS_TILES.map((t) => (
+                <MetricTile key={t.key} label={t.label} value={grantProgress[t.key]} />
+              ))}
+            </ul>
+          </section>
+          <AlertCharts items={chartItems} />
         </div>
 
         <aside className="home-right" aria-label="Links and metrics" style={{ flex: '1 1 0', minWidth: 220 }}>
