@@ -87,7 +87,8 @@ type GridTagTone = keyof typeof GRID_TAG_COLORS;
 const GRID_TAG_TONE_BY_ALERT: ReadonlyMap<string, GridTagTone> = new Map<string, GridTagTone>([
   ...['SF-425 Review 14+ Days', 'SF-425 Delinquent 14+ Days', 'Closeout Past Due', 'UEI Expired', 'PmtReq Overdue'].map((n): [string, GridTagTone] => [n, 'red']),
   // The catalogue names (alertCatalogue.ts) are listed beside the BR-ALR-02 names, so each alert gets its tone whichever name it carries.
-  ...['UEI Exp 120 Days', 'Full Drawdown 120 Days', 'Full Draw 120 Days', 'Carryover Available', 'No GMS', 'No GMO', 'No PO', 'No PAO', 'UEI Exp 60 Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'New Recipient'].map((n): [string, GridTagTone] => [n, 'blue']),
+  // AB#PAM-12, U-06 criterion 2: the "PmtReq Needs Routing" badge is blue.
+  ...['UEI Exp 120 Days', 'Full Drawdown 120 Days', 'Full Draw 120 Days', 'Carryover Available', 'No GMS', 'No GMO', 'No PO', 'No PAO', 'UEI Exp 60 Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'New Recipient', 'PmtReq Needs Routing'].map((n): [string, GridTagTone] => [n, 'blue']),
   ...['SF-425 Review', 'SF-425 Delinquent', 'No Drawdown 180+ Days', 'No Draw 180+ Days', 'NCC 30 Days Until Close', 'PAA Active 45+ Days', 'UEI Exp 30 Days', 'PmtReq Pending', 'PmtReq Due Soon'].map((n): [string, GridTagTone] => [n, 'yellow']),
   ...['No Drawdown 90 Days', 'No Draw 90 Days', 'Closeout Period', 'NCC Past End Date', 'PAA Past End Date'].map((n): [string, GridTagTone] => [n, 'grey']),
   ['Closeout Ready', 'green'],
@@ -115,7 +116,13 @@ export const GRID_BADGE_LIMIT = 2;
 export function AlertBadges({ alerts }: { alerts: readonly string[] }) {
   if (alerts.length === 0) return <>{GRID_EMPTY_DASH}</>;
   const sorted = sortAlertsByDisplayOrder(alerts);
-  const shown = sorted.slice(0, GRID_BADGE_LIMIT);
+  // AB#PAM-12, U-06 criterion 2: the PmtReq Needs Routing and PmtReq Overdue badges are always shown; other alerts fill the rest
+  // of the limit, so a request with many alerts cannot hide either of them.
+  const isPmtReqBadge = (a: string) => a === PMT_REQ_TAGS.needsRouting || a === PMT_REQ_TAGS.overdue;
+  const pmtReq = sorted.filter(isPmtReqBadge);
+  const others = sorted.filter((a) => !isPmtReqBadge(a));
+  const limit = Math.max(GRID_BADGE_LIMIT, pmtReq.length);
+  const shown = sortAlertsByDisplayOrder([...pmtReq, ...others.slice(0, Math.max(0, limit - pmtReq.length))]);
   const hidden = sorted.length - shown.length;
   // One flat list of badges (each on its own line), so the rendered children are the badges themselves.
   const badges = shown.map((a, i) => (
@@ -139,8 +146,9 @@ export function AlertBadges({ alerts }: { alerts: readonly string[] }) {
 
 export type QueueTab = 'active' | 'needsRouting' | 'overdue' | 'dueSoon' | 'archive';
 
-// AB#ST-015, criterion 1 (FR-UI-05): the four queue tabs in Appian order, each always shown with its live count.
-// The 'dueSoon' queue is not one of the four tabs, so it is not listed here.
+// AB#ST-015, criterion 1 (FR-UI-05): the queue tabs in Appian order, each with its live count.
+// AB#PAM-12, U-06 criterion 1: the four tabs of the spec (03-06-payment-requests-queue.md). The Due Soon tab is not offered
+// as a queue tab (assumption: the spec and the tab test list four tabs); its tag rule stays in inQueueTab.
 export const QUEUE_TABS: { key: QueueTab; label: string }[] = [
   { key: 'active', label: 'Active' },
   { key: 'needsRouting', label: 'Needs Routing' },
@@ -218,12 +226,13 @@ function anyMatch(wanted: string[], have: string[]): boolean {
   return wanted.length === 0 || wanted.some((w) => have.includes(w));
 }
 
-// ST-010 AC3/AC6, AB#PAM-12, criterion 3: M/D/YYYY for a date-only value; M/D/YYYY h:mm AM/PM (US Eastern time) for a date-time.
+// ST-010 AC3/AC6, AB#PAM-12, criterion 3 and U-06 AC4: "M/D/YYYY h:mm AM/PM ET" (US Eastern time). A date-only value has no
+// time of day, so it is the start of that day (12:00 AM ET), as the spec's date-time form requires.
 export function formatEtDateTime(value: string): string {
   const v = value.trim();
   if (v === '') return '';
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
-  if (dateOnly) return `${Number(dateOnly[2])}/${Number(dateOnly[3])}/${dateOnly[1]}`;
+  if (dateOnly) return `${Number(dateOnly[2])}/${Number(dateOnly[3])}/${dateOnly[1]} 12:00 AM ET`;
   const t = Date.parse(v);
   if (Number.isNaN(t)) return '';
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -236,7 +245,7 @@ export function formatEtDateTime(value: string): string {
     hour12: true,
   }).formatToParts(new Date(t));
   const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return `${part('month')}/${part('day')}/${part('year')} ${part('hour')}:${part('minute')} ${part('dayPeriod').toUpperCase()}`;
+  return `${part('month')}/${part('day')}/${part('year')} ${part('hour')}:${part('minute')} ${part('dayPeriod').toUpperCase()} ET`;
 }
 
 // ST-010 AC1 / BR-MPA-40: tab membership. The approved queue-status rules were not supplied with the story, so these
@@ -328,16 +337,19 @@ export type QueueSortKey = (typeof QUEUE_SORT_KEYS)[number];
 interface QueueColumn {
   label: string;
   sort: QueueSortKey;
+  // AB#PAM-12, U-06 criterion 3: the column's text alignment (Owner(s) is right-aligned).
+  align?: 'right';
 }
 
+// AB#PAM-12, U-06 criterion 1: the columns in the order Request ID, Alerts, FAIN, Recipient, Received, Due Date, Owner(s).
 const BASE_COLUMNS: QueueColumn[] = [
   { label: 'Request ID', sort: 'requestNumber' },
   { label: 'Alerts', sort: 'alert' },
   { label: 'FAIN', sort: 'fain' },
   { label: 'Recipient', sort: 'recipient' },
-  { label: 'Received Date', sort: 'receivedDate' },
+  { label: 'Received', sort: 'receivedDate' },
   { label: 'Due Date', sort: 'dueDate' },
-  { label: 'Owner(s)', sort: 'owners' },
+  { label: 'Owner(s)', sort: 'owners', align: 'right' },
 ];
 // ST-010 AC3: Archive adds the decision columns.
 const ARCHIVE_COLUMNS: QueueColumn[] = [
@@ -415,16 +427,30 @@ function options(values: string[], label: (v: string) => string = (v) => v): { v
 
 // AB#ST-003, criterion 1: each value of a Request ID opens its own record (a joined value matches no single record).
 // Rows without the per-value lists (older data) fall back to the single value.
+// AB#PAM-12, U-06 criterion 3: several values show one per line (each value is a block).
+const LINE_STYLE: CSSProperties = { display: 'block' };
 function ValueList({ values, hrefFor }: { values: string[]; hrefFor: (v: string) => string }) {
   // AB#ST-007, AC1: an empty value shows a dash.
   if (values.length === 0) return <>{GRID_EMPTY_DASH}</>;
   return (
     <>
       {values.map((v, i) => (
-        <span key={`${i}-${v}`}>
-          {i > 0 ? ', ' : ''}
+        <span key={`${i}-${v}`} style={LINE_STYLE}>
           <a href={hrefFor(v)}>{v}</a>
         </span>
+      ))}
+    </>
+  );
+}
+
+// AB#PAM-12, U-06 criterion 3 (AC3): Owner(s) shows one email per line; the list is comma-joined in the row data.
+function OwnerLines({ owners }: { owners: string }) {
+  const list = owners.split(',').map((o) => o.trim()).filter((o) => o !== '');
+  if (list.length === 0) return <>{GRID_EMPTY_DASH}</>;
+  return (
+    <>
+      {list.map((o, i) => (
+        <span key={`${i}-${o}`} style={LINE_STYLE}>{o}</span>
       ))}
     </>
   );
@@ -467,6 +493,17 @@ const FILTER_ROW_STYLE: CSSProperties = {
 };
 const FILTER_ICON_GROUP_STYLE: CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none', gridColumn: 7, gridRow: 1,
+};
+
+// AB#PAM-12, U-06 criterion 1 (00-shared.md, Tabs): UPPERCASE 10px bold page tabs, e.g. "ACTIVE (34)".
+const TAB_BAR_STYLE: CSSProperties = { textTransform: 'uppercase', fontSize: 10, fontWeight: 700, marginBottom: 12 };
+// AB#PAM-12, U-06 criterion 2 (00-shared.md, Card): the white card holding the title, the filters and the grid.
+const CARD_STYLE: CSSProperties = {
+  background: '#FFFFFF', borderRadius: 4, boxShadow: '0 1px 2px rgba(0,0,0,.08)', padding: 12,
+};
+// AB#PAM-12, U-06 criterion 2 (00-shared.md, Card): 18px semibold title in #264A64 above a 1px #E5E5E5 rule.
+const CARD_TITLE_STYLE: CSSProperties = {
+  fontSize: 18, fontWeight: 600, color: '#264A64', margin: '0 0 12px', paddingBottom: 8, borderBottom: '1px solid #E5E5E5',
 };
 
 export function PaymentRequestsQueue({
@@ -516,8 +553,8 @@ export function PaymentRequestsQueue({
   return (
     <main>
       <h1>Payment Requests Queue</h1>
-      <nav id="pr-tabs" className="view-tabs" aria-label="Payment request queues">
-        {/* AB#ST-015, criterion 1: every tab is shown, with its live count, even when the count is 0. */}
+      <nav id="pr-tabs" className="view-tabs" aria-label="Payment request queues" style={TAB_BAR_STYLE}>
+        {/* AB#ST-015, criterion 1: tabs are shown with their live count, even when the count is 0. */}
         {QUEUE_TABS.map((t) => (
           <a
             key={t.key}
@@ -529,6 +566,9 @@ export function PaymentRequestsQueue({
           </a>
         ))}
       </nav>
+      <section className="card" aria-labelledby="pr-card-title" style={CARD_STYLE}>
+      {/* AB#PAM-12, U-06 criterion 2: the card title sits above the filters. */}
+      <h2 id="pr-card-title" style={CARD_TITLE_STYLE}>{QUEUE_CARD_TITLES[tab]}</h2>
       <form id="pr-filters" method="get" action="/payment-requests" aria-label="Filters">
         <input type="hidden" name="tab" value={tab} />
         {order !== undefined && <input type="hidden" name="order" value={order} />}
@@ -591,8 +631,6 @@ export function PaymentRequestsQueue({
         </div>
       </form>
       <div className="table-scroll" id="pr-list">
-        {/* AB#ST-015, criterion 1: the card title follows the tab. */}
-        <h2 id="pr-card-title">{QUEUE_CARD_TITLES[tab]}</h2>
         {/* AB#ST-007, AC2: a row can be selected (one at a time, shown in #264A64). */}
         <table aria-label={tabLabel} data-selectable="true">
           <thead>
@@ -606,6 +644,7 @@ export function PaymentRequestsQueue({
                     key={c.label}
                     scope="col"
                     className="sortable"
+                    style={c.align ? { textAlign: c.align } : undefined}
                     aria-sort={active ? (dir === 'desc' ? 'descending' : 'ascending') : 'none'}
                   >
                     <a href={queueHref(tab, filters, undefined, undefined, `${c.sort}:${next}`, requestId)} className="sort-button">
@@ -631,12 +670,17 @@ export function PaymentRequestsQueue({
                   <td>
                     <ValueList values={listOf(r.fainValues, r.fain)} hrefFor={(v) => `/grant-detail?fain=${encodeURIComponent(v)}`} />
                   </td>
+                  {/* AB#PAM-12, U-06 criterion 2: a request that needs routing shows a dash for Recipient and Owner(s). */}
                   <td>
-                    <ValueList values={listOf(r.recipientValues, r.recipient)} hrefFor={(v) => `/recipient-detail?name=${encodeURIComponent(v)}`} />
+                    {(r.alertTags ?? []).includes(PMT_REQ_TAGS.needsRouting)
+                      ? GRID_EMPTY_DASH
+                      : <ValueList values={listOf(r.recipientValues, r.recipient)} hrefFor={(v) => `/recipient-detail?name=${encodeURIComponent(v)}`} />}
                   </td>
                   <td>{formatEtDateTime(r.receivedDate) || GRID_EMPTY_DASH}</td>
                   <td>{formatEtDateTime(r.dueDate) || GRID_EMPTY_DASH}</td>
-                  <td>{dashIfEmpty(r.owners)}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    {(r.alertTags ?? []).includes(PMT_REQ_TAGS.needsRouting) ? GRID_EMPTY_DASH : <OwnerLines owners={String(r.owners)} />}
+                  </td>
                   {archive && (
                     <>
                       <td>{dashIfEmpty(r.decision)}</td>
@@ -668,6 +712,7 @@ export function PaymentRequestsQueue({
           ]}
         />
       </div>
+      </section>
     </main>
   );
 }
@@ -692,7 +737,7 @@ if(full)needForm=true;
 var mine=++seq;
 fetch(url,{credentials:'same-origin',headers:{'Accept':'text/html'}}).then(function(r){return r.ok?r.text():null;}).then(function(html){
 if(html===null||mine!==seq)return;var doc=new DOMParser().parseFromString(html,'text/html');
-var ids=needForm?['pr-tabs','pr-list','pr-filters']:['pr-tabs','pr-list'];
+var ids=needForm?['pr-tabs','pr-card-title','pr-list','pr-filters']:['pr-tabs','pr-list'];
 needForm=false;
 // AB#ST-037, NFR-USE-07, criterion 1: keep the scroll position of the page and of the list across the replacement.
 var pos={x:window.pageXOffset||0,y:window.pageYOffset||0,list:0};
