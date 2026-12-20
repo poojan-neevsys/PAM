@@ -465,20 +465,19 @@ export const PAM_CSS = `
 .note-text{margin-top:var(--s1)}
 .note-task-due{margin-left:var(--s4);margin-top:var(--s1);font-size:9px;font-weight:700;color:var(--danger-text)}
 @media (max-width:900px){
-.report-cols{flex-wrap:wrap}
-.report-main,.report-side{flex:1 1 100%;max-width:100%}
+.report-main,.report-side{flex:1 1 100%;max-width:100%;min-width:0}
 }
 /* AB#ST-012, criteria 1-2 (FR-UI-03, 00-shared.md Side panel): with the Assignments panel open, the list takes about 60% of the
    width and the panel about 40%. The panel is a card beside the list (not an overlay); its close icon sits above its top-right corner. */
-.side-split{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:100%;min-width:0;padding-top:var(--s3)}
-.side-split-main{flex:60 1 0;min-width:0}
-.side-split>aside#assignments-panel{position:relative;flex:40 1 0;min-width:0;width:auto;max-width:none;display:block;overflow:visible;z-index:auto;background:var(--card-bg);border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin:0}
+/* AB#PAM-12, AC3 (00-shared.md Side panel): the list and the panel wrap to the next line instead of overlapping when narrow. */
+.side-split{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;width:100%;min-width:0;padding-top:var(--s3)}
+.side-split-main{flex:60 1 0;min-width:360px}
+.side-split>aside#assignments-panel{position:relative;flex:40 1 0;min-width:280px;width:auto;max-width:none;display:block;overflow:visible;z-index:auto;background:var(--card-bg);border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin:0}
 .side-split>aside#assignments-panel h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
 .side-split .panel-close{position:absolute;top:calc(-1 * var(--s3));right:0;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:1px solid var(--text);border-radius:0;background:var(--card-bg);color:var(--text);text-decoration:none}
 .side-split .panel-close svg{display:block}
 @media (max-width:900px){
-.side-split{flex-wrap:wrap}
-.side-split-main,.side-split>aside#assignments-panel{flex:1 1 100%;max-width:100%}
+.side-split-main,.side-split>aside#assignments-panel{flex:1 1 100%;max-width:100%;min-width:0}
 }
 /* AB#ST-001, criterion 4 (00-shared.md Card): white card, 4px radius, light shadow, 12px padding, 12px apart. */
 .card{background:var(--card-bg);border:0;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin-bottom:12px}
@@ -505,7 +504,8 @@ thead th a{color:inherit}
 /* AB#ST-025, AC2 (NFR-USE-03): open design choices follow the U.S. Web Design System (USWDS). Its base font stack
    (Public Sans, then Helvetica Neue, Helvetica, Roboto, Arial) is used; no web font is loaded. Spacing uses the USWDS
    8px-based units (--s1 to --s4), buttons and inputs use the USWDS 4px corner radius, and focus uses the USWDS focus ring. */
-body{margin:0;font-family:"Public Sans Web","Public Sans","Helvetica Neue",Helvetica,Roboto,Arial,sans-serif;background:var(--page-bg);color:var(--text);line-height:1.5}
+/* AB#PAM-12, AC1 (00-shared.md Font): body text is 11px, the same size as grid text. */
+body{margin:0;font-family:"Public Sans Web","Public Sans","Helvetica Neue",Helvetica,Roboto,Arial,sans-serif;font-size:11px;background:var(--page-bg);color:var(--text);line-height:1.5}
 a{color:var(--link)}
 /* AB#ST-025, AC2 (NFR-USE-03): visible focus ring on the common interactive controls (USWDS focus ring). */
 input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
@@ -520,10 +520,12 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 /* AB#ST-002, criterion 1 (00-shared.md Page shell): no left sidebar on any page; sub-pages use the tabs below. */
 /* AB#ST-001, criterion 4 (00-shared.md): content has 12px side margins; the page title sits 24px under the top bar. */
 .content{flex:1;min-width:0;padding:var(--s3) 12px}
+/* AB#PAM-12, AC2 (00-shared.md Page shell): content keeps 12px side margins at every width. */
 main{background:var(--card-bg);border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.12);padding:var(--s3);margin-bottom:var(--s3)}
 /* AB#ST-001, criterion 4: page titles are 20px bold #222222. */
 h1{margin:0 0 var(--s2);font-size:20px;font-weight:700;color:var(--title)}
-h2{font-size:20px;margin:0 0 var(--s2)}
+/* AB#PAM-12, AC1 (00-shared.md Card): card titles are 18px semibold. */
+h2{font-size:18px;font-weight:600;margin:0 0 var(--s2)}
 h3{font-size:16px;margin:var(--s2) 0 var(--s1)}
 table{width:100%;border-collapse:collapse;margin:var(--s2) 0}
 caption{text-align:left;color:var(--muted);padding-bottom:var(--s1)}
@@ -548,7 +550,8 @@ tbody tr[data-selectable-row]{cursor:pointer}
 .grid-count strong{font-weight:700}
 /* AB#ST-007, AC4 (00-shared.md Grid): "No items available" centred, 11px. */
 .grid-empty{margin:0;text-align:center;font-size:11px}
-tbody th[scope=row]{font-weight:600}
+/* AB#PAM-12, AC1 (00-shared.md Grid): row headers are grid text, 11px. */
+tbody th[scope=row]{font-weight:600;font-size:11px}
 .table-scroll{overflow-x:auto;max-width:100%}
 .contacts-table td:first-child input[type=radio]{margin:0}
 input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:4px;background:var(--card-bg);color:var(--text)}
@@ -575,15 +578,17 @@ button.btn-secondary:hover,.btn-secondary:hover,aside[role=dialog]>a:last-child:
 /* AB#ST-023, criterion 3 (NFR-USE-01): the green used for text is darker than the --success fill (contrast on white). */
 [role=status],.success{color:#2E6B2E}
 ul{padding-left:var(--s3)}
-div[role=group]{display:flex;gap:var(--s1);margin:var(--s2) 0}
+/* AB#PAM-12, AC3 (00-shared.md Filter bar): button rows wrap to the next line instead of overlapping on a narrow window. */
+div[role=group]{display:flex;flex-wrap:wrap;gap:var(--s1);margin:var(--s2) 0}
 aside[role=dialog]{position:fixed;top:0;right:0;bottom:0;width:min(720px,100%);z-index:20;background:var(--card-bg);padding:var(--s3);overflow:auto;display:flex;flex-direction:column;align-items:flex-start;box-shadow:0 0 0 100vmax rgba(0,0,0,.45),-4px 0 16px rgba(0,0,0,.2)}
 aside[role=dialog]>a:last-child{order:-1;align-self:flex-end}
 aside[role=dialog] table,aside[role=dialog] section{width:100%}
 body:has(main.recipients-page){background:var(--page-bg)}
 body:has(main.recipients-page) .topbar{background:var(--brand)}
-main.recipients-page{background:var(--card-bg);border-radius:0;box-shadow:none;padding:var(--s2) var(--s3);font-size:12px;color:var(--text)}
+main.recipients-page{background:var(--card-bg);border-radius:0;box-shadow:none;padding:var(--s2) var(--s3);color:var(--text)}
 main.recipients-page h1{font-size:20px;font-weight:700;margin:0 0 var(--s2)}
-main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1px solid var(--row-line);padding-bottom:var(--s1)}
+/* AB#PAM-12, AC1 (00-shared.md Card): card titles are 18px semibold in the brand colour. */
+main.recipients-page .list-title{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--row-line);padding-bottom:var(--s1)}
 /* AB#ST-002, criterion 2 (00-shared.md Tabs): UPPERCASE 10px bold labels in the brand colour, 6px 8px padding, 12px apart;
    the active tab has the brand background, white text and a 2px radius. */
 .view-tabs{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:var(--s2)}
@@ -591,16 +596,19 @@ main.recipients-page .list-title{font-size:18px;font-weight:700;border-bottom:1p
 .view-tabs a.active{background:var(--brand);color:#fff}
 .report-tiles{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s2)}
 .report-tiles li{flex:1 1 180px;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:var(--card-bg)}
-.report-tiles .tile-count{display:block;font-size:24px;color:var(--brand)}
+/* AB#PAM-12, AC1 (00-shared.md Metric tile): tile value 20px bold. */
+.report-tiles .tile-count{display:block;font-size:20px;font-weight:700;color:var(--brand)}
 /* AB#PAM-11, criteria 1-2 (FR-MGT-01): the bar of a Dashboard Metrics list, drawn beside its count (the width is set inline). */
 .dm-bar{display:block;height:10px;min-width:2px;background:var(--link);border-radius:2px}
-main.recipients-page form[aria-label=Filters] label{font-size:10px;font-weight:700;text-transform:uppercase}
+/* AB#PAM-12, AC1 (00-shared.md Filter bar): filter labels are 9px bold uppercase. */
+main.recipients-page form[aria-label=Filters] label{font-size:9px;font-weight:700;text-transform:uppercase}
 /* AB#ST-023, criterion 3 (NFR-USE-01): input borders are --muted (#6B6B6B, 5.3:1 on white), above the 3:1 non-text contrast. */
 main.recipients-page form[aria-label=Filters] input{border-radius:2px;border-color:var(--muted);padding:4px 6px;font-size:12px}
 main.recipients-page button,main.recipients-page form button{background:var(--card-bg);color:var(--brand);border:1px solid var(--brand);border-radius:3px;font-size:11px;font-weight:600;text-transform:uppercase;padding:4px 8px}
 main.recipients-page caption{display:none}
-main.recipients-page thead th{background:var(--card-bg);color:var(--text);font-weight:700;font-size:12px;border-bottom:1px solid #ccc}
-main.recipients-page th,main.recipients-page td{padding:8px 8px;font-size:12px;border-bottom:1px solid var(--row-line)}
+/* AB#PAM-12, AC1 (00-shared.md Grid): grid header 11px bold, grid cell 11px. */
+main.recipients-page thead th{background:var(--card-bg);color:var(--text);font-weight:700;font-size:11px;border-bottom:1px solid #ccc}
+main.recipients-page th,main.recipients-page td{padding:8px 8px;font-size:11px;border-bottom:1px solid var(--row-line)}
 main.recipients-page tbody tr:nth-child(even){background:var(--card-bg)}
 main.recipients-page tbody th[scope=row]{font-weight:400}
 main.recipients-page tbody th[scope=row] a{color:#1F5C99;text-decoration:none}
@@ -615,8 +623,9 @@ body.contacts-shell main.recipients-page{margin:0;padding:var(--s2) 4px;backgrou
 body.contacts-shell main.recipients-page h1{margin:0 0 var(--s3)}
 body.contacts-shell main.recipients-page .list-title,body.contacts-shell main.recipients-page form[aria-label=Filters],body.contacts-shell main.recipients-page table{background:var(--card-bg)}
 body.contacts-shell main.recipients-page .list-title{margin:0;padding:var(--s2) var(--s2) var(--s1)}
-body.contacts-shell main.recipients-page form[aria-label=Filters]{flex-wrap:nowrap;align-items:center;margin:0;padding:var(--s1) var(--s2);gap:var(--s1)}
-body.contacts-shell main.recipients-page form[aria-label=Filters] p{flex-direction:row;align-items:center;gap:6px;border:1px solid var(--muted);border-radius:2px;padding:0 6px;flex:1}
+/* AB#PAM-12, AC3 (00-shared.md Filter bar): filter boxes wrap to the next line on a narrow window (min-width, no fixed width). */
+body.contacts-shell main.recipients-page form[aria-label=Filters]{flex-wrap:wrap;align-items:center;margin:0;padding:var(--s1) var(--s2);gap:var(--s1)}
+body.contacts-shell main.recipients-page form[aria-label=Filters] p{flex-direction:row;align-items:center;gap:6px;border:1px solid var(--muted);border-radius:2px;padding:0 6px;flex:1 1 180px;min-width:160px}
 body.contacts-shell main.recipients-page form[aria-label=Filters] p input{border:0;flex:1;min-width:0}
 body.contacts-shell main.recipients-page table{margin:0}
 .tracker{display:flex;flex-wrap:wrap;gap:var(--s1);list-style:none;padding:0;margin:0 0 var(--s2)}
@@ -651,7 +660,7 @@ button,.btn,form[aria-label=Filters] a{white-space:nowrap}
 .topnav{margin-left:0;gap:0}
 .topnav a,.topnav summary{padding:0 10px}
 .topnav .user-menu summary{max-width:140px}
-.content{padding:var(--s2)}
+.content{padding:var(--s3) 12px}
 main{padding:var(--s2)}
 .home-cols{flex-wrap:wrap}
 .home-right{flex:1 1 220px;min-width:0}
