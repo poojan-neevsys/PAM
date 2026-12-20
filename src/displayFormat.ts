@@ -31,7 +31,7 @@ export function formatDisplayDate(value: string | Date | null | undefined): stri
   return d === undefined ? EMPTY_DISPLAY : formatEtParts(d, true);
 }
 
-// AB#ST-027, criterion 2: a date-time shown in US Eastern time as M/D/YYYY h:mm AM ET.
+// AB#ST-027, criterion 2 (AB#PAM-12, criterion 3): a date-time shown in US Eastern time as M/D/YYYY h:mm AM/PM.
 export function formatDisplayDateTime(value: string | Date | null | undefined): string {
   if (value === null || value === undefined) return EMPTY_DISPLAY;
   const d = value instanceof Date ? value : parseInstant(value);
@@ -52,7 +52,8 @@ function formatEtParts(d: Date, dateOnly: boolean): string {
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
   const date = `${get('month')}/${get('day')}/${get('year')}`;
   if (dateOnly) return date;
-  return `${date} ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()} ET`;
+  // AB#PAM-12, criterion 3: date-times show as M/D/YYYY h:mm AM/PM (no zone suffix).
+  return `${date} ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`;
 }
 
 // AB#ST-027, criterion 3 (NFR-USE-05): US dollars with a $ sign, thousands separators and cents (e.g. $44,000.00).

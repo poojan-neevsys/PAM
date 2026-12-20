@@ -2,6 +2,7 @@ import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { formatDisplayDate } from './displayFormat';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
@@ -41,7 +42,8 @@ export function AmendmentAlertsReport({
   const shown = rows.slice(paging.win.start, paging.win.end);
   return (
     <main>
-      <h1>Amendment (PAA) Alerts</h1>
+      {/* AB#PAM-12, criterion 4: the page title equals its menu label. */}
+      <h1>Amendment Alerts</h1>
       {/* AB#ST-006, criterion 1: the section with the two tiles and the two charts. */}
       <section aria-labelledby="paa-metrics-h">
         <h2 id="paa-metrics-h">Amendments (PAA) Metrics</h2>
@@ -113,7 +115,7 @@ export function AmendmentAlertsReport({
               <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
               <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
               <td>{orEmptyDash(r.paaType)}</td>
-              <td>{orEmptyDash(r.dateReceived)}</td>
+              <td>{formatDisplayDate(r.dateReceived)}</td>
               <td>{r.daysSinceReceived === null ? EMPTY_VALUE : String(r.daysSinceReceived)}</td>
               <td>{orEmptyDash(r.substatus)}</td>
               <td>{orEmptyDash(r.people.GMS.join(', '))}</td>
