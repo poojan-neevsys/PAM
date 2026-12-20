@@ -121,7 +121,15 @@ export function ContactsPage({
 
   return (
     <main>
-      <h1>Contacts</h1>
+      {/* AB#PAM-12, criterion 4: action buttons sit at the top right of the page, beside the title. */}
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
+        <h1>Contacts</h1>
+        <ContactActions
+          formId="contacts-grid"
+          onAddRecipientContact={onAddRecipientContact}
+          onEditContact={onEditContact}
+        />
+      </div>
       {/* AB#ST-021, criterion 1 (FR-UI-08): BY GRANT, BY RECIPIENT and BY CONTACT tabs replace the sidebar links. */}
       <nav className="view-tabs" aria-label="Contacts views">
         <a href="/grants">By Grant</a>
@@ -137,7 +145,7 @@ export function ContactsPage({
         <input type="hidden" name="order" value={`${key}:${dir === 'desc' ? 'desc' : 'asc'}`} />
         <button type="submit">Apply filters</button>
       </form>
-      <form method="get" action="/">
+      <form method="get" action="/" id="contacts-grid">
         <input type="hidden" name="q" value={query} />
         {/* AC1-AC4: table (scrolls horizontally on small screens) with an empty state. */}
         {/* Striped rows, hover highlight, fonts and colors come from the shared PAM_CSS (layout.ts). */}
@@ -197,10 +205,6 @@ export function ContactsPage({
               : 'No contacts match your search. Try a different name or email.'}
           </p>
         )}
-        <ContactActions
-          onAddRecipientContact={onAddRecipientContact}
-          onEditContact={onEditContact}
-        />
       </form>
       {/* AB#ST-013, FR-GRID-03: paging controls, the count and rows per page. Outside the form above (a Pager is a form). */}
       <Pager idPrefix="contacts" label="Contacts pages" total={total} {...paging} />
