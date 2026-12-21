@@ -16,6 +16,7 @@ import { drawdownAlertRows, drawdownTiles, filterDrawdownRows, parseDrawdownTab 
 import type { DrawdownAlertFilters, DrawdownTab } from '../drawdownAlerts';
 import { AmendmentAlertsReport } from '../AmendmentAlertsReport';
 import { PAA_ALERT_TYPES, PAA_DEFAULT_ALERTS, PAA_SUBSTATUSES, amendmentAlertRows, amendmentTiles, filterAmendmentRows, paaAlertBreakdown, paaSubstatusBreakdown, parseAmendmentTab } from '../amendmentAlerts';
+import { isClosedGrantStatus } from '../postAwardAmendments';
 import type { AmendmentAlertFilters, AmendmentTab } from '../amendmentAlerts';
 import { NccAlertsReport } from '../NccAlertsReport';
 import { NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from '../nccAlerts';
@@ -219,12 +220,13 @@ function nccCells(r: NccAlertRow, allTab: boolean): XlsxCell[] {
   ];
 }
 
+// AB#PAM-14, G-RPT-20 (AC1): the grid's column order (PAA Type before Recipient).
 const AMENDMENT_HEADERS = [
-  'Application Number', 'Alerts', 'FAIN', 'Recipient', 'PAA Type', 'Date Received', 'Days Since Received', 'Substatus', 'GMS', 'GMO', 'PO', 'PAO',
+  'Application Number', 'Alerts', 'FAIN', 'PAA Type', 'Recipient', 'Date Received', 'Days Since Received', 'Substatus', 'GMS', 'GMO', 'PO', 'PAO',
 ];
 function amendmentCells(r: AmendmentAlertRow): XlsxCell[] {
   return [
-    textOrDash(r.applicationNumber ?? undefined), textOrDash(r.alerts.join(', ')), textOrDash(r.fain), textOrDash(r.recipient), textOrDash(r.paaType ?? undefined),
+    textOrDash(r.applicationNumber ?? undefined), textOrDash(r.alerts.join(', ')), textOrDash(r.fain), textOrDash(r.paaType ?? undefined), textOrDash(r.recipient),
     textOrDash(r.dateReceived ?? undefined), r.daysSinceReceived === null ? EMPTY_VALUE : String(r.daysSinceReceived), textOrDash(r.substatus ?? undefined),
     textOrDash(r.people.GMS.join(', ')), textOrDash(r.people.GMO.join(', ')), textOrDash(r.people.PO.join(', ')), textOrDash(r.people.PAO.join(', ')),
   ];
@@ -536,7 +538,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const page = renderToStaticMarkup(
       createElement(AmendmentAlertsReport, {
         rows,
-        tiles: amendmentTiles(allRows),
+        // AB#PAM-14, G-RPT-25 (AC6): the active grants (not CLOSED) are the share's denominator.
+        tiles: amendmentTiles(allRows, store.listGrants({ status: [] }).filter((g) => !isClosedGrantStatus(g.status)).length),
         alertChart,
         substatusChart,
         tab,
