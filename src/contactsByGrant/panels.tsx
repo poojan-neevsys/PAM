@@ -1,11 +1,23 @@
+import type { CSSProperties } from 'react';
 import type { Assignment, GrantRow } from '../contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from '../featureFlags';
 import { formatStoredDate } from '../dataFreshness';
 import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
 import { NoItemsMessage } from '../Pager';
 import { FilterIconButtons, FilterSearchBox } from '../gridControls';
+import { EmailLink } from '../EmailLink';
+import { ContactLink } from '../RecordLinks';
 import { assignmentRoleLabel } from './filters';
 import { ITEM_COUNT_STYLE } from './types';
+
+// AB#PAM-14, U-09.4 G-CON-27 (AC2): the Assignments panel's Name link is #336A90 and opens Contact Detail.
+export const ASSIGNMENT_NAME_LINK_STYLE: CSSProperties = { color: '#336A90' };
+// AB#PAM-14, U-09.4 G-CON-28 (AC3): the Assignments panel's Email link is a mailto link, #336A90 with a dotted underline.
+export const ASSIGNMENT_EMAIL_LINK_STYLE: CSSProperties = { color: '#336A90', textDecoration: 'underline dotted' };
+// AB#PAM-14, U-09.4 G-CON-25 (AC1): the panel toolbar is one row: the search box and SEARCH, then the icon buttons at the right.
+export const ASSIGNMENTS_TOOLBAR_STYLE: CSSProperties = {
+  display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6,
+};
 
 // The Assignments pop-out panel of the selected grant. Shared by By Grant and the record pages (AB#ST-010, criterion 2).
 // closeHref is the page the Close link returns to (the same filters, without the selected grant).
@@ -37,6 +49,8 @@ export function AssignmentsPanel({
   // The search form keeps the grid's own parameters (filters, grant, page) as hidden fields.
   const panelPath = (panelHref ?? '').split('?')[0];
   const panelParams = Array.from(new URLSearchParams((panelHref ?? '').split('?')[1] ?? '').entries());
+  // AB#PAM-10, criterion 7: the export holds the rows the panel shows for its search (aq), not every assignment.
+  const exportHref = `/grants/${selected.id}/export${keyword.trim() === '' ? '' : `?${new URLSearchParams({ aq: keyword }).toString()}`}`;
   return (
     <aside role="dialog" aria-labelledby="assignments-title" id="assignments-panel">
       <CloseIconLink href={closeHref} />
@@ -46,23 +60,22 @@ export function AssignmentsPanel({
       <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
       {showActions && <GrantActionLinks grant={selected} />}
       {/* AB#PAM-10, criterion 7: the export holds the rows the panel shows for its search (aq), not every assignment. */}
-      <a
-        href={`/grants/${selected.id}/export${keyword.trim() === '' ? '' : `?${new URLSearchParams({ aq: keyword }).toString()}`}`}
-        aria-label="Export assignments"
-        title="Export"
-      >
-        <span aria-hidden="true">&#x2B07;</span> Export
-      </a>
-      {/* AB#PAM-10, criterion 7: the panel's keyword search and Refresh (the grid's own URL with this grant selected). */}
-      {panelHref !== undefined && (
-        <form method="get" action={panelPath} aria-label="Search assignments">
-          {panelParams.map(([k, v], i) => (
-            <input key={`${i}-${k}`} type="hidden" name={k} value={v} />
-          ))}
-          <FilterSearchBox id="assignments-q" name="aq" value={keyword} />
-          <FilterIconButtons idPrefix="assignments" refreshHref={panelHref} />
-        </form>
-      )}
+      {/* AB#PAM-14, U-09.4 G-CON-25 (AC1): one toolbar row: the search and SEARCH, then the Export, Saved filters and Refresh icons.
+          AB#PAM-10, criterion 7: the panel's keyword search and Refresh (the grid's own URL with this grant selected). */}
+      {/* The toolbar is one form in every panel state; Refresh is shown only when the grid's URL is given (panelHref). */}
+      <form method="get" action={panelPath} aria-label="Search assignments" style={ASSIGNMENTS_TOOLBAR_STYLE}>
+        {panelParams.map(([k, v], i) => (
+          <input key={`${i}-${k}`} type="hidden" name={k} value={v} />
+        ))}
+        <FilterSearchBox id="assignments-q" name="aq" value={keyword} />
+        <FilterIconButtons
+          idPrefix="assignments"
+          exportHref={exportHref}
+          exportLabel="Export assignments"
+          savedFiltersHref="/saved-filters"
+          refreshHref={panelHref}
+        />
+      </form>
       {/* AB#ST-022, AC1 (10-13 spec, From BY GRANT): the columns are Name, Phone, Email, Role. */}
       <table>
         <thead>
@@ -79,10 +92,16 @@ export function AssignmentsPanel({
         <tbody>
           {shownAssignments.map((a, i) => (
             <tr key={i}>
-              {/* AB#PAM-10, criterion 6: the panel's names and emails are plain text (only FAIN and recipient name are links). */}
-              <td>{a.name.trim() === '' ? EMPTY_VALUE : a.name}</td>
+              {/* AB#PAM-14, U-09.4 G-CON-27 / G-CON-28: the Name links to Contact Detail; the Email is a mailto link. */}
+              <td>
+                {a.name.trim() === '' ? EMPTY_VALUE : (
+                  <ContactLink name={a.name} email={a.email ?? ''} role={a.role} style={ASSIGNMENT_NAME_LINK_STYLE} />
+                )}
+              </td>
               <td>{orEmptyDash(a.phone)}</td>
-              <td>{orEmptyDash(a.email)}</td>
+              <td>
+                {(a.email ?? '').trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} style={ASSIGNMENT_EMAIL_LINK_STYLE} />}
+              </td>
               <td>{orEmptyDash(assignmentRoleLabel(a.role))}</td>
               <td>{formatStoredDate(a.startDate) || EMPTY_VALUE}</td>
               <td>{formatStoredDate(a.endDate) || EMPTY_VALUE}</td>

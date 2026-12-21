@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 // AB#ST-003 (FR-GEN-03, FR-GEN-09): links to record pages. A link between PAM pages has no target, so it opens in the
 // same browser tab (criterion 3). Links to outside systems open in a new tab (criterion 4, see Quick Links in Home.tsx).
@@ -76,9 +76,10 @@ export function RecipientLinks({ names }: { names: string[] }) {
 const RECIPIENT_SIDE_ROLES: readonly string[] = ['AO', 'PI/PD'];
 
 // AB#ST-003, criterion 1: a contact name opens Contact Detail; grantor contacts carry type=grantor.
-export function ContactLink({ name, email, role }: { name: string; email: string; role: string }) {
+// AB#PAM-14, U-09.4 G-CON-27: an optional style (the Assignments panel's #336A90 name link).
+export function ContactLink({ name, email, role, style }: { name: string; email: string; role: string; style?: CSSProperties }) {
   if (name.trim() === '') return null;
   const grantor = !RECIPIENT_SIDE_ROLES.includes(role);
   const href = `/contact-detail?name=${encodeURIComponent(name)}&email=${encodeURIComponent(email)}${grantor ? '&type=grantor' : ''}`;
-  return <a href={href}>{name}</a>;
+  return <a href={href} style={style}>{name}</a>;
 }
