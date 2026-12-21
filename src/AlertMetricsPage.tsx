@@ -2,7 +2,16 @@ import { chartColor } from './chartPalette';
 import { TrendChartPeriod } from './MetricTrend';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
+import { FilterDateRange, GridFilterSelect } from './gridControls';
+import { NO_REPORT_CONTROLS, ReportFilterForm } from './ReportGridControls';
+import type { ReportControls } from './ReportGridControls';
 import type { AlertMetricFilters, AlertMetricRow, AlertMetricSeries } from './alertMetrics';
+
+// AB#ST-001, criterion 2 (U-13.1, AC2): the grid date as M/D/YYYY (12/2/2026), from the stored yyyy-mm-dd day.
+function dateLabel(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return `${month}/${day}/${year}`;
+}
 
 const CHART_W = 720;
 const CHART_H = 260;
@@ -118,46 +127,58 @@ export function AlertMetricsPage({
   embedded?: boolean;
 }) {
   const Root = embedded ? 'section' : 'main';
+  // AB#ST-001, U-13.1 (AC1, AC5, AC7): one white card titled "Alert Metrics" holds the filter row and the grid (no page title).
+  // The filters apply on pick: the shared filter row submits the form when a value changes (no Apply button, no Clear link).
+  const shown = new URLSearchParams();
+  if (filters.dateFrom) shown.set('dateFrom', filters.dateFrom);
+  if (filters.dateTo) shown.set('dateTo', filters.dateTo);
+  if (filters.category) shown.set('category', filters.category);
+  if (filters.subCategory) shown.set('subCategory', filters.subCategory);
+  if (filters.search) shown.set('q', filters.search);
+  const query = shown.toString();
+  const pageLink = query ? `${path}?${query}` : path;
+  // Export, Saved filters and Refresh (the icon row). Refresh and Export keep the current filters.
+  const controls: ReportControls = { ...NO_REPORT_CONTROLS, keyword: filters.search, returnTo: pageLink, exportHref: pageLink };
+  const categoryOptions = options.categories.map((c) => ({ value: c, label: c }));
+  const subCategoryOptions = options.subCategories.map((c) => ({ value: c, label: c }));
   return (
     <Root aria-labelledby="am-page-h">
-      {embedded ? <h2 id="am-page-h">Alert Metrics</h2> : <h1 id="am-page-h">Alert Metrics</h1>}
-      <section className="card" aria-labelledby="am-trend-h">
-        <h2 id="am-trend-h">6-month trend</h2>
-        <AlertMetricTrendChart series={series} days={days} />
-        <TrendChartPeriod audience="management" />
-      </section>
-      <form method="get" action={path} aria-label="Filters">
-        <p>
-          <label htmlFor="am-date">Date</label>
-          <input id="am-date" type="date" name="date" defaultValue={filters.date} />
-        </p>
-        <p>
-          <label htmlFor="am-category">Category</label>
-          <select id="am-category" name="category" defaultValue={filters.category}>
-            <option value="">All categories</option>
-            {options.categories.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-        </p>
-        <p>
-          <label htmlFor="am-sub-category">Sub-Category</label>
-          <select id="am-sub-category" name="subCategory" defaultValue={filters.subCategory}>
-            <option value="">All sub-categories</option>
-            {options.subCategories.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-        </p>
-        <p>
-          <label htmlFor="am-search">Search Category or Sub-Category</label>
-          <input id="am-search" type="search" name="q" defaultValue={filters.search} />
-        </p>
-        <p>
-          <button type="submit">Apply filters</button>{' '}
-          <a href={path}>Clear filters</a>
-        </p>
-      </form>
+      <section className="card" aria-labelledby="am-page-h">
+        <h2 id="am-page-h">Alert Metrics</h2>
+        <ReportFilterForm
+          gridKey="alert-metrics"
+          gridName="Alert Metrics"
+          path={path}
+          clearHref={path}
+          controls={controls}
+          rows={[['date', 'category', 'subCategory']]}
+          boxes={{
+            date: (
+              <FilterDateRange
+                label="Date"
+                fromId="alert-metrics-date-from"
+                fromName="dateFrom"
+                from={filters.dateFrom}
+                toId="alert-metrics-date-to"
+                toName="dateTo"
+                to={filters.dateTo}
+              />
+            ),
+            category: (
+              <GridFilterSelect id="alert-metrics-category" name="category" label="Category" options={categoryOptions} selected={filters.category} />
+            ),
+            subCategory: (
+              <GridFilterSelect
+                id="alert-metrics-sub-category"
+                name="subCategory"
+                label="Sub-Category"
+                search
+                options={subCategoryOptions}
+                selected={filters.subCategory}
+              />
+            ),
+          }}
+        />
       {total === 0 ? (
         <NoItemsMessage />
       ) : (
@@ -167,19 +188,26 @@ export function AlertMetricsPage({
               <caption>Alert Metrics</caption>
               <thead>
                 <tr>
-                  <th scope="col">Date</th>
+                  {/* AB#ST-001, criterion 4 (U-13.1, AC4): the grid is sorted by Date, descending by default; the arrow is at the right of the header. */}
+                  <th scope="col" className="sortable" aria-sort="descending">
+                    <span className="sort-button">
+                      Date
+                      <span className="sort-arrow" aria-hidden="true">&#x2193;</span>
+                    </span>
+                  </th>
                   <th scope="col">Category</th>
                   <th scope="col">Sub-Category</th>
-                  <th scope="col">Count</th>
+                  {/* AB#ST-001, criterion 3 (U-13.1, AC3): the Count column is right-aligned. */}
+                  <th scope="col" style={{ textAlign: 'right' }}>Count</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r, i) => (
                   <tr key={`${r.date}-${r.subCategory}-${i}`}>
-                    <td>{r.date}</td>
+                    <td>{dateLabel(r.date)}</td>
                     <td>{r.category}</td>
                     <td>{r.subCategory}</td>
-                    <td>{r.count}</td>
+                    <td style={{ textAlign: 'right' }}>{r.count.toLocaleString('en-US')}</td>
                   </tr>
                 ))}
               </tbody>
@@ -188,6 +216,12 @@ export function AlertMetricsPage({
           <Pager idPrefix="am" label="Alert Metrics pages" total={total} {...paging} />
         </>
       )}
+      </section>
+      <section className="card" aria-labelledby="am-trend-h">
+        <h2 id="am-trend-h">6-month trend</h2>
+        <AlertMetricTrendChart series={series} days={days} />
+        <TrendChartPeriod audience="management" />
+      </section>
     </Root>
   );
 }
