@@ -182,7 +182,8 @@ export function parseDetailTab(value: string | null): DetailTab {
 
 // ST-012 AC2: Status Tracker steps in order. Completed steps are green, the current step is highlighted and later
 // steps are grey. A cancelled request shows Cancelled.
-export const TRACKER_STEPS = ['Request Received', 'Needs Routing / Routed', 'In Review', 'Decision'] as const;
+// AB#PAM-14, G-PRD-13: the labels of the steps depend on the state (see trackerStates). Default: routed, waiting.
+export const TRACKER_STEPS = ['Request Received', 'Routed', 'In Review', 'Decision'] as const;
 export type TrackerState = 'completed' | 'current' | 'later' | 'problem';
 
 // ST-012 AC2: position of a request in the tracker from its stored status (PAM_WF_PAYMENT_REQUEST.STATUS) and its
@@ -204,16 +205,30 @@ export function trackerPosition(status: string, decision: string): { currentInde
 // AB#PAM-14, G-PRD-12 (AC6-AC8): always four steps. When problem is true (Needs Routing), the current step is a problem
 // step (orange "!"). Assumption: a cancelled request keeps the four steps, all later (no current step); the Cancelled
 // banner shows the cancellation.
+// AB#PAM-14, G-PRD-13 (AC1-AC3): the labels by state. Not routed: Request Received - Needs Routing (!) - In Review - Decision.
+// Routed, waiting: Request Received - Routed - In Review (current) - Decision. Decided: Request Received - Routed - Reviewed -
+// Return of Funds Finalized (for a Return of Funds) or Decision, all completed (green).
+// Assumption: a decided request other than Return of Funds keeps the label Decision for its last step.
 export function trackerStates(
   currentIndex: number,
   cancelled: boolean,
-  problem = false
+  problem = false,
+  decided = false,
+  returnOfFunds = false
 ): { label: string; state: TrackerState }[] {
-  return TRACKER_STEPS.map((label, i) => ({
+  const labels: string[] = [
+    TRACKER_STEPS[0],
+    problem ? 'Needs Routing' : 'Routed',
+    decided ? 'Reviewed' : TRACKER_STEPS[2],
+    decided && returnOfFunds ? 'Return of Funds Finalized' : TRACKER_STEPS[3],
+  ];
+  return labels.map((label, i) => ({
     label,
     state: cancelled
       ? 'later'
-      : i < currentIndex ? 'completed' : i === currentIndex ? (problem ? 'problem' : 'current') : 'later',
+      : decided
+        ? 'completed'
+        : i < currentIndex ? 'completed' : i === currentIndex ? (problem ? 'problem' : 'current') : 'later',
   }));
 }
 
@@ -562,7 +577,13 @@ export function PaymentRequestDetail({
       <nav className="card" aria-labelledby="pr-tracker-title" id="pr-tracker">
         <h2 id="pr-tracker-title">Status Tracker</h2>
         <ol className="tracker">
-          {trackerStates(currentIndex, cancelled, status.trim().toLowerCase() === 'needs routing').map((s) => (
+          {trackerStates(
+            currentIndex,
+            cancelled,
+            status.trim().toLowerCase() === 'needs routing',
+            !cancelled && currentIndex === 3,
+            status.trim().toLowerCase() === 'return of funds'
+          ).map((s) => (
             <li
               key={s.label}
               className={`tracker-step tracker-${s.state}`}
