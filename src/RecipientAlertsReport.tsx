@@ -10,6 +10,7 @@ import { ValueLink, recipientDetailHref } from './RecordLinks';
 import { NEW_RECIPIENT_ALERT, UEI_ALERT_TYPES, trendMonthLabel } from './recipientAlerts';
 import type { RecipientAlertsView, UeiAlertRow, UeiAlertTile, UeiTrendSeries } from './recipientAlerts';
 import type { RecipientGridFilters } from './recipientGrid';
+import { chartColor } from './chartPalette';
 
 // AB#ST-030, AC1 (21-22 spec): two columns, the main card on the left and the alert summary on the right.
 // AB#PAM-14, G-RPT-51 (AC2): the main card takes 73% of the row and the right cards 26% (1% between them).
@@ -22,6 +23,15 @@ const CARD_STYLE = {
   minWidth: 0,
 } as const;
 const CARD_TITLE_STYLE = { marginTop: 0, paddingBottom: '0.25rem', borderBottom: '1px solid #d9d9d9', fontSize: '1rem' } as const;
+// AB#PAM-14, G-RPT-56 (AC2): the trend card's title is its collapsible summary; the download icon sits top right of the card.
+const TREND_SUMMARY_STYLE = { display: 'block', listStyle: 'none', cursor: 'pointer' } as const;
+const TREND_TITLE_STYLE = { ...CARD_TITLE_STYLE, marginBottom: 0 } as const;
+const TREND_DOWNLOAD_STYLE = {
+  position: 'absolute', top: 0, right: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28,
+  boxSizing: 'border-box', border: '1px solid #D4D4D4', background: '#FFFFFF', color: '#264A64', cursor: 'pointer', padding: 0,
+} as const;
+// AB#PAM-14, G-RPT-56 (AC3): the legend below the chart.
+const LEGEND_STYLE = { listStyle: 'none', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.25rem 1rem', margin: '0.5rem 0 0', padding: 0, fontSize: 10 } as const;
 // AB#PAM-14, G-RPT-50 (AC1): page tabs, uppercase 10px bold #264A64; the active tab is a navy pill with white text.
 const TAB_LIST_STYLE = { display: 'flex', gap: '0.5rem', listStyle: 'none', padding: 0, margin: '0 0 0.75rem' } as const;
 const TAB_LINK_STYLE = {
@@ -49,7 +59,8 @@ const FILTERS: { name: keyof RecipientGridFilters; label: string }[] = [
   { name: 'alert', label: 'Alert' },
 ];
 
-const LINE_COLORS = ['#005FAA', '#C0392B', '#2E7D32', '#7B1FA2'];
+// AB#PAM-14, G-RPT-56 (AC2): the download icon of the trend card saves the chart's SVG (a plain client-side download, no request).
+const CHART_DOWNLOAD_SCRIPT = `(function(){if(window.pamChartDownload)return;window.pamChartDownload=true;document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-chart-download]'):null;if(!b)return;e.preventDefault();var root=b.parentNode;var svg=root&&root.querySelector('svg');if(!svg)return;var xml=new XMLSerializer().serializeToString(svg);var url=URL.createObjectURL(new Blob([xml],{type:'image/svg+xml'}));var a=document.createElement('a');a.href=url;a.download=b.getAttribute('data-chart-download')+'.svg';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},0);});})();`;
 
 export interface RecipientAlertsReportProps {
   // The view shown: UEI (default) or New Recipient.
@@ -92,8 +103,9 @@ function TileList({ label, tiles }: { label: string; tiles: UeiAlertTile[] }) {
   );
 }
 
-// AB#ST-010, criterion 2: the UEI Alerts Trend chart (3 months, one line per alert). The values are also listed in a table,
-// so the chart's figures can be read without the drawing.
+// AB#ST-010, criterion 2 / AB#PAM-14, G-RPT-55 and G-RPT-56 (AC1-AC4): the UEI Alerts Trend chart (3 months, one line per alert).
+// The card collapses (a details element, open by default) and has a download icon top right. Light grey grid lines, round point
+// markers, the legend below the chart, and no values table.
 function UeiAlertsTrendChart({ dates, series }: { dates: string[]; series: UeiTrendSeries[] }) {
   const width = 600;
   const height = 240;
@@ -101,55 +113,74 @@ function UeiAlertsTrendChart({ dates, series }: { dates: string[]; series: UeiTr
   const max = Math.max(1, ...series.flatMap((s) => s.values));
   const x = (i: number) => (dates.length <= 1 ? width / 2 : pad + (i * (width - 2 * pad)) / (dates.length - 1));
   const y = (v: number) => height - pad - (v / max) * (height - 2 * pad);
+  // AB#PAM-14, G-RPT-55 (AC1): the fixed line colour of each alert (chartColor, line chart).
+  const colorOf = (alert: string, si: number) => chartColor(alert, si, true);
+  // Light grey horizontal grid lines at quarter steps of the axis.
+  const gridSteps = [0, 1, 2, 3, 4];
   return (
-    <section className="uei-alerts-trend" aria-labelledby="uei-alerts-trend-h">
-      <h2 id="uei-alerts-trend-h">UEI Alerts Trend</h2>
-      <svg role="img" aria-labelledby="uei-alerts-trend-h" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
-        {series.map((s, si) => (
-          <polyline
-            key={s.alert}
-            fill="none"
-            stroke={LINE_COLORS[si % LINE_COLORS.length]}
-            strokeWidth={2}
-            points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')}
-          />
-        ))}
-        {dates.map((d, i) => (
-          <text key={d} x={x(i)} y={height - 12} textAnchor="middle" fontSize={12}>
-            {trendMonthLabel(d)}
-          </text>
-        ))}
-      </svg>
-      <ul aria-label="UEI alert lines">
-        {series.map((s, si) => (
-          <li key={s.alert}>
-            <span aria-hidden="true" style={{ color: LINE_COLORS[si % LINE_COLORS.length] }}>{'■'}</span>{' '}
-            {s.alert}
-          </li>
-        ))}
-      </ul>
-      <table>
-        <caption>UEI Alerts Trend values</caption>
-        <thead>
-          <tr>
-            <th scope="col">Alert</th>
-            {dates.map((d) => (
-              <th key={d} scope="col">{trendMonthLabel(d)}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {series.map((s) => (
-            <tr key={s.alert}>
-              <th scope="row">{s.alert}</th>
-              {s.values.map((v, i) => (
-                <td key={i}>{String(v)}</td>
-              ))}
-            </tr>
+    <div style={{ position: 'relative' }}>
+      <details open className="uei-alerts-trend">
+        <summary style={TREND_SUMMARY_STYLE}>
+          <h2 id="uei-alerts-trend-h" style={TREND_TITLE_STYLE}>
+            <span aria-hidden="true">{'▾ '}</span>UEI Alerts Trend
+          </h2>
+        </summary>
+        <svg role="img" aria-labelledby="uei-alerts-trend-h" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+          {gridSteps.map((k) => (
+            <line
+              key={`grid-${k}`}
+              x1={pad}
+              x2={width - pad}
+              y1={y((max * k) / 4)}
+              y2={y((max * k) / 4)}
+              stroke="#E5E5E5"
+              strokeWidth={1}
+            />
           ))}
-        </tbody>
-      </table>
-    </section>
+          {series.map((s, si) => (
+            <polyline
+              key={s.alert}
+              fill="none"
+              stroke={colorOf(s.alert, si)}
+              strokeWidth={2}
+              points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')}
+            />
+          ))}
+          {series.map((s, si) =>
+            s.values.map((v, i) => (
+              <circle key={`pt-${s.alert}-${i}`} cx={x(i)} cy={y(v)} r={3.5} fill={colorOf(s.alert, si)} />
+            ))
+          )}
+          {dates.map((d, i) => (
+            <text key={d} x={x(i)} y={height - 12} textAnchor="middle" fontSize={12}>
+              {trendMonthLabel(d)}
+            </text>
+          ))}
+        </svg>
+        {/* AB#PAM-14, G-RPT-56 (AC3): the legend sits below the chart, with a round dot per line. */}
+        <ul aria-label="UEI alert lines" style={LEGEND_STYLE}>
+          {series.map((s, si) => (
+            <li key={s.alert} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span aria-hidden="true" style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: colorOf(s.alert, si) }} />
+              {s.alert}
+            </li>
+          ))}
+        </ul>
+      </details>
+      {/* AB#PAM-14, G-RPT-56 (AC2): the download icon, top right of the card. */}
+      <button
+        type="button"
+        data-chart-download="uei-alerts-trend"
+        aria-label="Download UEI Alerts Trend chart"
+        title="Download chart"
+        style={TREND_DOWNLOAD_STYLE}
+      >
+        <svg aria-hidden="true" focusable="false" width="12" height="12" viewBox="0 0 24 24">
+          <path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+      </button>
+      <script dangerouslySetInnerHTML={{ __html: CHART_DOWNLOAD_SCRIPT }} />
+    </div>
   );
 }
 
