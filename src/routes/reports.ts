@@ -13,7 +13,7 @@ import { CloseoutAlertsReport } from '../CloseoutAlertsReport';
 import { CLOSEOUT_TILES, closeoutAlertRows, closeoutFiltersFrom, closeoutTiles, filterCloseoutRows } from '../closeoutAlerts';
 import type { CloseoutAlertRow, CloseoutFilters } from '../closeoutAlerts';
 import { DrawdownAlertsReport } from '../DrawdownAlertsReport';
-import { drawdownAlertRows, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from '../drawdownAlerts';
+import { drawdownAlertRows, drawdownFiltersFrom, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from '../drawdownAlerts';
 import type { DrawdownAlertFilters, DrawdownTab } from '../drawdownAlerts';
 import { AmendmentAlertsReport } from '../AmendmentAlertsReport';
 import { PAA_ALERT_TYPES, PAA_DEFAULT_ALERTS, PAA_SUBSTATUSES, amendmentAlertRows, amendmentTiles, filterAmendmentRows, paaAlertBreakdown, paaSubstatusBreakdown, parseAmendmentTab } from '../amendmentAlerts';
@@ -94,6 +94,25 @@ function assignmentAlertOptions(grants: AssignmentAlertGrant[], lists: ReturnTyp
     gmo: values((g) => g.people.GMO),
     po: values((g) => g.people.PO),
     pao: values((g) => g.people.PAO),
+    alert: lists.alert,
+  };
+}
+
+// AB#PAM-14, G-RPT-34 (AC3-AC4): the choices of each Drawdown filter box. Portfolio, Region, Grant Program, Program Office, GMM/MGM
+// and Alert come from the reference lists; Recipient, GMS, GMO, PO and PAO come from the rows.
+function drawdownOptions(rows: DrawdownAlertRow[], lists: ReturnType<typeof reportFilterLists>): Record<string, string[]> {
+  const values = (pick: (r: DrawdownAlertRow) => string[]) => distinctSorted(rows.flatMap(pick));
+  return {
+    portfolio: lists.portfolio,
+    region: lists.region,
+    grantProgram: lists.grantProgram,
+    programOffice: lists.programOffice,
+    recipient: values((r) => [r.recipient]),
+    gsModule: lists.gsModule,
+    gms: values((r) => r.people.GMS),
+    gmo: values((r) => r.people.GMO),
+    po: values((r) => r.people.PO),
+    pao: values((r) => r.people.PAO),
     alert: lists.alert,
   };
 }
@@ -476,11 +495,9 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const linesOf = (grantId: number) => store.listFinancialLines(grantId);
     // An explicit empty status (status: []) keeps every status, closed grants included (the All tab).
     const scope = store.listGrants(tab === 'all' ? { status: [] } : {});
-    const allRows = drawdownAlertRows(scope, linesOf, tab);
-    const filters: DrawdownAlertFilters = {
-      po: multiParam(url.searchParams, 'po'),
-      pao: multiParam(url.searchParams, 'pao'),
-    };
+    const allRows = drawdownAlertRows(scope, linesOf, tab, store.grantPortfolios());
+    // AB#PAM-14, G-RPT-34 (AC3-AC5), G-RPT-35 (AC6): every filter box narrows the rows; the ALERT box opens on the four drawdown alerts.
+    const filters: DrawdownAlertFilters = drawdownFiltersFrom(url.searchParams);
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
     const rows = filterDrawdownRows(allRows, filters).filter((r) => reportRowMatches(drawdownCells(r), keyword));
@@ -504,10 +521,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         tabHref,
         filters,
         controls: reportControls(store, user, REPORT_GRIDS.drawdown, url),
-        options: {
-          po: distinctSorted(allRows.flatMap((r) => r.people.PO)),
-          pao: distinctSorted(allRows.flatMap((r) => r.people.PAO)),
-        },
+        options: drawdownOptions(allRows, reportFilterLists(store)),
         paging,
         path: url.pathname,
       })

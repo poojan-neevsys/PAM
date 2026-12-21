@@ -21,10 +21,35 @@ export function parseDrawdownTab(raw: string | null | undefined): DrawdownTab {
   return raw === 'all' ? 'all' : 'active';
 }
 
-// AB#ST-005, criterion 2: the filters of the report (PO and PAO). Values inside one filter combine with OR; the filters with AND.
-export interface DrawdownAlertFilters {
-  po: string[];
-  pao: string[];
+// AB#PAM-14, G-RPT-34 (AC3-AC5): the filter boxes of the card, in the order of the spec (row 1: Portfolio to Recipient; row 2:
+// GMM/MGM to Alert). The key is the row field or role the box filters; the label is the box's text.
+export const DRAWDOWN_FILTER_FIELDS: { key: string; label: string }[] = [
+  { key: 'portfolio', label: 'PORTFOLIO' },
+  { key: 'region', label: 'REGION' },
+  { key: 'grantProgram', label: 'GRANT PROGRAM' },
+  { key: 'programOffice', label: 'PROGRAM OFFICE' },
+  { key: 'recipient', label: 'RECIPIENT' },
+  { key: 'gsModule', label: 'GMM/MGM' },
+  { key: 'gms', label: 'GMS' },
+  { key: 'gmo', label: 'GMO' },
+  { key: 'po', label: 'PO' },
+  { key: 'pao', label: 'PAO' },
+  { key: 'alert', label: 'ALERT' },
+];
+
+// AB#ST-005, criterion 2 / AB#PAM-14, G-RPT-34: the selected values of each filter box (several values combine with OR; the boxes
+// combine with AND).
+export type DrawdownAlertFilters = Record<string, string[]>;
+
+// AB#PAM-14, G-RPT-35 (AC6): the ALERT box opens on the four drawdown alerts when the request has no Alert parameter.
+// The selected values of a Drawdown request (repeated parameters named by the box key, trimmed, blanks dropped).
+export function drawdownFiltersFrom(p: URLSearchParams): DrawdownAlertFilters {
+  const out: DrawdownAlertFilters = {};
+  for (const f of DRAWDOWN_FILTER_FIELDS) {
+    out[f.key] = p.getAll(f.key).map((v) => v.slice(0, 100).trim()).filter((v) => v !== '');
+  }
+  if (!p.has('alert')) out.alert = [...DRAWDOWN_ALERTS];
+  return out;
 }
 
 // One row of the grid: a document number, with the grant it is shown with (first grant of the document number).
@@ -36,15 +61,23 @@ export interface DrawdownAlertRow {
   recipient: string;
   obligationStart: string;
   obligationEnd: string;
+  // AB#PAM-14, G-RPT-34 (AC3-AC4): the grant's Portfolio, Region, Grant Program, Program Office and GMM/MGM (the filter boxes).
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  gsModule: string;
   people: GrantRow['people'];
 }
 
 // AB#ST-005, criterion 2: one row per document number that has a drawdown alert. The grants are those of the tab
 // (the caller passes them); the document numbers of the tab are the active ones on Active and every one on All.
+// AB#PAM-14, G-RPT-34: portfolios are the grant's Portfolio by grant id (grantPortfolios), blank when not given.
 export function drawdownAlertRows(
   grants: readonly GrantRow[],
   linesOf: (grantId: number) => readonly PmsFinancialLine[],
-  tab: DrawdownTab
+  tab: DrawdownTab,
+  portfolios: Readonly<Record<number, string>> = {}
 ): DrawdownAlertRow[] {
   const seen = new Set<string>();
   const rows: DrawdownAlertRow[] = [];
@@ -65,6 +98,11 @@ export function drawdownAlertRows(
         recipient: g.recipient,
         obligationStart: l.obligationStart,
         obligationEnd: l.obligationEnd,
+        portfolio: portfolios[g.id] ?? '',
+        region: g.region ?? '',
+        grantProgram: g.grantProgram ?? '',
+        programOffice: g.programOffice ?? '',
+        gsModule: g.gsModule ?? '',
         people: g.people,
       });
     }
@@ -72,12 +110,31 @@ export function drawdownAlertRows(
   return rows;
 }
 
-// AB#ST-005, criterion 2: the rows that match the PO and PAO filters (a row matches a filter when one of its people does).
+// AB#ST-005, criterion 2 / AB#PAM-14, G-RPT-34 (AC5): the rows that match every filter box that has values; a box matches when one of
+// the row's values for it equals a selected value (case-insensitive).
 export function filterDrawdownRows(rows: readonly DrawdownAlertRow[], filters: DrawdownAlertFilters): DrawdownAlertRow[] {
-  const po = wanted(filters.po);
-  const pao = wanted(filters.pao);
-  const personIn = (names: readonly string[], want: string[]) => want.length === 0 || names.some((n) => want.includes(norm(n)));
-  return rows.filter((r) => personIn(r.people.PO, po) && personIn(r.people.PAO, pao));
+  const valuesOf = (r: DrawdownAlertRow, key: string): string[] => {
+    switch (key) {
+      case 'portfolio': return [r.portfolio];
+      case 'region': return [r.region];
+      case 'grantProgram': return [r.grantProgram];
+      case 'programOffice': return [r.programOffice];
+      case 'recipient': return [r.recipient];
+      case 'gsModule': return [r.gsModule];
+      case 'gms': return r.people.GMS;
+      case 'gmo': return r.people.GMO;
+      case 'po': return r.people.PO;
+      case 'pao': return r.people.PAO;
+      case 'alert': return r.alerts;
+      default: return [];
+    }
+  };
+  const boxes = Object.entries(filters)
+    .map(([key, values]) => [key, wanted(values)] as const)
+    .filter(([, values]) => values.length > 0);
+  return rows.filter((r) =>
+    boxes.every(([key, values]) => valuesOf(r, key).some((v) => values.includes(norm(v))))
+  );
 }
 
 // AB#ST-005, AC1 / AC3 (BR-MET-03): each tile says whether it counts grants or document numbers.
