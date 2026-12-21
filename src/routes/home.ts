@@ -19,10 +19,12 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
     const user = currentUser(req);
     if (!user) return send(401, 'Sign in required.');
     const q = (k: string) => (url.searchParams.get(k) ?? '').slice(0, 100);
+    // AB#PAM-14, G-HOME-18 (AC6, AC8): a list filter reads every value sent under its name (values combine with OR).
+    const list = (k: string): string[] => url.searchParams.getAll(k).map((v) => v.slice(0, 100)).filter((v) => v !== '').slice(0, 100);
     const filters: HomeFilters = {
-      q: q('q'), portfolio: q('portfolio'), region: q('region'), grantProgram: q('grantProgram'),
-      programOffice: q('programOffice'), recipient: q('recipient'), gmo: q('gmo'), budgetEnd: q('budgetEnd'), projectEnd: q('projectEnd'),
-      noteTag: q('noteTag'), alert: q('alert'),
+      q: q('q'), portfolio: list('portfolio'), region: list('region'), grantProgram: list('grantProgram'),
+      programOffice: list('programOffice'), recipient: list('recipient'), gmo: list('gmo'), budgetEnd: list('budgetEnd'), projectEnd: list('projectEnd'),
+      noteTag: list('noteTag'), alert: list('alert'),
     };
     const [col, d] = q('order').split(':');
     const keys: HomeSortKey[] = ['fain', 'alerts', 'recipient', 'portfolio', 'grantProgram', 'programOffice', 'gmo', 'budgetPeriodEnd', 'projectPeriodEnd'];
@@ -45,19 +47,22 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
     const sortValue = (g: (typeof all)[number]): string => (sort === 'alerts' ? g.alerts.join(', ') : g[sort]);
     const kw = filters.q.toLowerCase();
     // AB#ST-005, AC3 (FR-HOME-05): the keyword search matches FAIN, Recipient and Grant Program.
+    // AB#PAM-14, G-HOME-18 (AC8): inside one filter a grant matches any picked value (OR); the filters must all match (AND).
+    // An empty filter (no values picked) does not filter.
+    const oneOf = (picked: string[], value: string): boolean => picked.length === 0 || picked.includes(value);
     const grants = all
       .filter((g) =>
         (kw === '' || [g.fain, g.recipient, g.grantProgram].some((v) => v.toLowerCase().includes(kw))) &&
-        (filters.portfolio === '' || g.portfolio === filters.portfolio) &&
-        (filters.region === '' || g.region === filters.region) &&
-        (filters.grantProgram === '' || g.grantProgram === filters.grantProgram) &&
-        (filters.programOffice === '' || g.programOffice === filters.programOffice) &&
-        (filters.recipient === '' || g.recipient === filters.recipient) &&
-        (filters.gmo === '' || g.gmo === filters.gmo) &&
-        (filters.budgetEnd === '' || g.budgetPeriodEnd === filters.budgetEnd) &&
-        (filters.projectEnd === '' || g.projectPeriodEnd === filters.projectEnd) &&
-        (filters.noteTag === '' || g.noteTags.includes(filters.noteTag)) &&
-        (filters.alert === '' || g.alerts.includes(filters.alert) || (prTagsByFain.get(g.fain)?.has(filters.alert) ?? false)))
+        oneOf(filters.portfolio, g.portfolio) &&
+        oneOf(filters.region, g.region) &&
+        oneOf(filters.grantProgram, g.grantProgram) &&
+        oneOf(filters.programOffice, g.programOffice) &&
+        oneOf(filters.recipient, g.recipient) &&
+        oneOf(filters.gmo, g.gmo) &&
+        oneOf(filters.budgetEnd, g.budgetPeriodEnd) &&
+        oneOf(filters.projectEnd, g.projectPeriodEnd) &&
+        (filters.noteTag.length === 0 || filters.noteTag.some((t) => g.noteTags.includes(t))) &&
+        (filters.alert.length === 0 || filters.alert.some((a) => g.alerts.includes(a) || (prTagsByFain.get(g.fain)?.has(a) ?? false))))
       // Each column sorts by the value it displays (dates are ISO yyyy-mm-dd); FAIN breaks ties.
       .sort((a, b) => (sortValue(a).localeCompare(sortValue(b)) || a.fain.localeCompare(b.fain)) * (dir === 'desc' ? -1 : 1));
     if (url.pathname === '/home/export') {

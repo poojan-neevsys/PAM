@@ -47,12 +47,12 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-box .pam-filter-clear{flex:none;width:14px;height:14px;margin-left:4px;padding:0;border:0;border-radius:50%;background:#6B6B6B;color:#FFFFFF;font-size:9px;line-height:14px;text-align:center;cursor:pointer;}
 .pam-filter-box .pam-filter-caret{flex:none;margin-left:4px;font-size:9px;color:#222222;pointer-events:none;}
 .pam-filter-box[data-multiple="true"]{padding:0;}
-.pam-filter-details{position:relative;flex:1 1 auto;min-width:0;height:100%;}
+.pam-filter-details{position:static;flex:1 1 auto;min-width:0;height:100%;}
 .pam-filter-summary{display:flex;align-items:center;height:100%;padding:0 6px 0 8px;cursor:pointer;list-style:none;min-width:0;}
 .pam-filter-summary::-webkit-details-marker{display:none;}
 .pam-filter-summary .pam-filter-value{flex:1 1 auto;}
 .pam-filter-summary .pam-filter-text{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:700;text-transform:none;color:#222222;}
-.pam-filter-panel{position:absolute;top:100%;left:-1px;min-width:calc(100% + 2px);width:max-content;max-width:420px;z-index:20;box-sizing:border-box;padding:6px;background:#FFFFFF;border:1px solid #D4D4D4;box-shadow:0 2px 6px rgba(0,0,0,0.15);font-size:11px;font-weight:400;text-transform:none;}
+.pam-filter-panel{position:absolute;top:100%;left:-1px;min-width:calc(100% + 2px);width:max-content;max-width:600px;z-index:20;box-sizing:border-box;padding:6px;background:#FFFFFF;border:1px solid #D4D4D4;box-shadow:0 2px 6px rgba(0,0,0,0.15);font-size:11px;font-weight:400;text-transform:none;}
 .pam-filter-search{position:relative;margin:0 0 4px;}
 .pam-filter-search svg{position:absolute;left:7px;top:50%;transform:translateY(-50%);color:#264A64;pointer-events:none;}
 .pam-filter-search input[type="search"]{width:100%;box-sizing:border-box;height:24px;margin:0;padding:0 6px 0 24px;border:1px solid #D4D4D4;background:#FFFFFF;font-family:inherit;font-size:11px;color:#222222;}
