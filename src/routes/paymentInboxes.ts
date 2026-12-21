@@ -4,9 +4,11 @@ import { FEATURE_MPA_ROUTING_GROUP, homeShell } from '../layout';
 import { GrantProgramRoutingForm, PaymentReviewInboxes } from '../PaymentReviewInboxes';
 import { defaultPageSize, gridPaging } from '../Pager';
 import type { GridPaging } from '../Pager';
+import { REFERENCE_LIST, readReferenceList } from '../configTables';
 import {
   MAX_INBOX_EMAIL_ROWS,
   countPaymentReviewInboxGroups,
+  grantProgramCodesByName,
   listAddableGrantPrograms,
   readInboxEmailDomain,
   readPaymentReviewInboxGroup,
@@ -24,7 +26,7 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
   // ?edit=<grant program> opens Update Grant Program Routing.
   type InboxFormState = { mode: 'add' | 'edit'; program: string; emails: string[]; errors: Record<string, string> };
   // AB#P-12b, criterion 4 (FR-GRID-03): one page of the grid, with its paging and the total number of programs.
-  type GridView = { query: string; paging: GridPaging; total: number; groups: PaymentReviewInboxGroup[] };
+  type GridView = { query: string; program: string; paging: GridPaging; total: number; groups: PaymentReviewInboxGroup[] };
 
   // AB#P-12b, criterion 4: the owner emails must be in PAM_ALLOWED_EMAIL_DOMAIN (the same setting sign-in uses).
   const inboxesPage = (notice: string, form?: InboxFormState, canChange = true, grid?: GridView) => {
@@ -53,6 +55,9 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
           notice,
           canChange,
           query: grid?.query ?? '',
+          program: grid?.program ?? '',
+          // AB#PAM-14, G-MGT-40 / AC4: the grant program codes, from the grant-program reference list ("CODE - NAME").
+          codes: grantProgramCodesByName(readReferenceList(store.path, REFERENCE_LIST.grantProgram)),
           paging: grid?.paging,
           total: grid?.total,
         })
@@ -78,13 +83,15 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
     const statusNotice = notice === 'saved' ? 'Grant Program Routing saved.' : '';
     // AB#P-12b, criterion 1 and keyword search: the grid is filtered, counted and paged in SQL (q, page, size).
     const query = (url.searchParams.get('q') ?? '').slice(0, 100);
-    const total = countPaymentReviewInboxGroups(store.path, query);
+    // AB#PAM-14, G-MGT-38: the GRANT PROGRAM filter (program) narrows the grid in SQL too.
+    const program = (url.searchParams.get('program') ?? '').slice(0, 100);
+    const total = countPaymentReviewInboxGroups(store.path, query, program);
     const paging = gridPaging(url.searchParams, '/payment-review-inboxes', total, defaultPageSize('other'));
-    const groups = readPaymentReviewInboxGroups(store.path, query, paging.win.start, paging.pageSize);
+    const groups = readPaymentReviewInboxGroups(store.path, query, paging.win.start, paging.pageSize, program);
     // AB#ST-024, criterion 1: the grid is shown to viewers; the Add and Update controls only to FEATURE_MPA_ROUTING.
     return send(
       200,
-      inboxesPage(statusNotice, undefined, currentGroups(req).has(FEATURE_MPA_ROUTING_GROUP), { query, paging, total, groups })
+      inboxesPage(statusNotice, undefined, currentGroups(req).has(FEATURE_MPA_ROUTING_GROUP), { query, program, paging, total, groups })
     );
   }
 

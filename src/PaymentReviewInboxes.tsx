@@ -21,10 +21,31 @@ export interface PaymentReviewInboxesProps {
   // when paging is not given).
   paging?: GridPaging;
   total?: number;
+  // AB#PAM-14, G-MGT-38: the GRANT PROGRAM filter currently applied ("" when Any).
+  program?: string;
+  // AB#PAM-14, G-MGT-40 / AC4: the grant program codes keyed by program name (see grantProgramCodesByName).
+  codes?: ReadonlyMap<string, string>;
+}
+
+// AB#PAM-14, G-MGT-42: the pencil-square icon of the edit button (Bootstrap pencil-square, MIT), drawn as SVG.
+function PencilSquareIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="currentColor">
+      <path d="M15.502 1.94a.5.5 0 0 1 0 .706L14.459 3.69l-2-2L13.502.646a.5.5 0 0 1 .707 0l1.293 1.293zm-1.75 2.456-2-2L4.939 9.21a.5.5 0 0 0-.121.196l-.805 2.414a.25.25 0 0 0 .316.316l2.414-.805a.5.5 0 0 0 .196-.12l6.813-6.814z" />
+      <path d="M1 13.5A1.5 1.5 0 0 0 2.5 15h11a1.5 1.5 0 0 0 1.5-1.5v-6a.5.5 0 0 0-1 0v6a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5v-11a.5.5 0 0 1 .5-.5H9a.5.5 0 0 0 0-1H2.5A1.5 1.5 0 0 0 1 2.5z" />
+    </svg>
+  );
+}
+
+// AB#PAM-14, G-MGT-40 / AC4: the Grant Program value shown in the grid, "CODE - NAME" in uppercase. The stored value is the
+// plain name; the code comes from codes (keyed by name). Without a code the uppercase name is shown.
+export function grantProgramLabel(value: string, codes: ReadonlyMap<string, string> = new Map()): string {
+  const code = codes.get(value);
+  return (code !== undefined ? `${code} - ${value}` : value).toUpperCase();
 }
 
 // AB#P-12b, criterion 1: the grid of grant programs and owner emails, with keyword search, filter, refresh and an edit icon per row.
-export function PaymentReviewInboxes({ groups, notice, canChange = true, query = '', paging, total }: PaymentReviewInboxesProps) {
+export function PaymentReviewInboxes({ groups, notice, canChange = true, query = '', paging, total, program = '', codes = new Map() }: PaymentReviewInboxesProps) {
   return (
     <main>
       {/* AB#PAM-14, U-01 G-MGT-36 (AC7-style button): the add button sits at the top right, on the title row. */}
@@ -39,18 +60,26 @@ export function PaymentReviewInboxes({ groups, notice, canChange = true, query =
         )}
       </div>
       {notice !== '' && <p role="status">{notice}</p>}
-      <section aria-labelledby="pri-grid-title">
+      {/* AB#PAM-14, G-MGT-37 / AC1: the All Payment Review Inboxes grid sits on a white card. */}
+      <section
+        aria-labelledby="pri-grid-title"
+        style={{ background: '#FFFFFF', border: '1px solid #D4D4D4', borderRadius: '4px', padding: '1rem', marginTop: '1rem' }}
+      >
         <h2 id="pri-grid-title">All Payment Review Inboxes</h2>
-        {/* Keyword search (GET, filtered in SQL), filter (the same keyword search, as an icon) and refresh (reloads the grid with no keyword). */}
-        <form method="get" action="/payment-review-inboxes" role="search">
-          <label htmlFor="pri-search">Search</label>{' '}
-          <input id="pri-search" name="q" type="search" defaultValue={query} placeholder="Search using keywords..." />{' '}
-          <button type="submit" title="Filter" aria-label="Filter the Payment Review Inboxes by keyword">
-            <span aria-hidden="true">{'▼'}</span>
-          </button>{' '}
-          <a href="/payment-review-inboxes" title="Refresh" aria-label="Refresh the Payment Review Inboxes">
-            <span aria-hidden="true">{'↻'}</span>
-          </a>
+        {/* AB#PAM-14, G-MGT-38 / AC2: keyword search and GRANT PROGRAM filter (GET, filtered in SQL), SEARCH, then Saved filters
+            and Refresh at the right. No Export. */}
+        <form method="get" action="/payment-review-inboxes" role="search" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
+          <label htmlFor="pri-search">Search</label>
+          <input id="pri-search" name="q" type="search" defaultValue={query} placeholder="Search using keywords..." />
+          <label htmlFor="pri-program">Grant Program</label>
+          <input id="pri-program" name="program" type="search" defaultValue={program} placeholder="Any" />
+          <button type="submit">SEARCH</button>
+          <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: '0.75rem', alignItems: 'center' }}>
+            <a href="/saved-filters">Saved filters</a>
+            <a href="/payment-review-inboxes" title="Refresh" aria-label="Refresh the Payment Review Inboxes">
+              <span aria-hidden="true">{'↻'}</span>
+            </a>
+          </span>
         </form>
         {groups.length === 0 ? (
           <p>{query.trim() !== '' ? 'No Payment Review Inboxes match this search.' : 'No Payment Review Inboxes are active.'}</p>
@@ -59,7 +88,7 @@ export function PaymentReviewInboxes({ groups, notice, canChange = true, query =
             <thead>
               <tr>
                 <th scope="col">Grant Program</th>
-                <th scope="col">Owner Emails</th>
+                <th scope="col">Payment Review Inbox</th>
                 {canChange && (
                   <th scope="col">
                     <span className="visually-hidden">Action</span>
@@ -70,7 +99,7 @@ export function PaymentReviewInboxes({ groups, notice, canChange = true, query =
             <tbody>
               {groups.map((g) => (
                 <tr key={g.grantProgram}>
-                  <th scope="row">{g.grantProgram}</th>
+                  <th scope="row">{grantProgramLabel(g.grantProgram, codes)}</th>
                   <td>
                     {/* AB#P-12b, criterion 1: owner emails one per line. */}
                     {g.emails.map((e) => (
@@ -79,13 +108,13 @@ export function PaymentReviewInboxes({ groups, notice, canChange = true, query =
                   </td>
                   {canChange && (
                     <td>
-                      {/* AB#P-12b, criterion 2: the edit icon opens Update Inbox Address for this program. */}
+                      {/* AB#P-12b, criterion 2 / AB#PAM-14, G-MGT-42 / AC6: the pencil-square icon opens the update form for this program. */}
                       <a
                         href={`/payment-review-inboxes?edit=${encodeURIComponent(g.grantProgram)}`}
-                        title="Update Inbox Address"
-                        aria-label={`Update Inbox Address for ${g.grantProgram}`}
+                        title="Update this Grant Program Routing"
+                        aria-label={`Update this Grant Program Routing for ${grantProgramLabel(g.grantProgram, codes)}`}
                       >
-                        <span aria-hidden="true">{'✎'}</span>
+                        <PencilSquareIcon />
                       </a>
                     </td>
                   )}
