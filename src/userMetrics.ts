@@ -79,6 +79,8 @@ export interface DailyUsage {
 export interface MonthlyUsage {
   month: string; // yyyy-mm (UTC)
   logins: number;
+  // AB#PAM-14, U-13.4 G-MGT-21 (AC6): distinct users who signed in during the month (not the sum of the daily counts).
+  users: number;
   interactions: number;
   pageVisits: number;
   recordVisits: number;
@@ -611,6 +613,21 @@ export function readUserMetrics(dbPath: string, now: Date = new Date()): UserMet
       ).map((r) => [String(r.day), { logins: Number(r.logins), users: Number(r.users) }] as const)
     );
 
+    // AB#PAM-14, U-13.4 G-MGT-21 (AC6): distinct users per month over the window (a user counted once per month, not per day).
+    const loginMonths = new Map(
+      (
+        db
+          .prepare(
+            `SELECT substr(occurred_at, 1, 7) AS month, COUNT(DISTINCT LOWER(TRIM(user_email))) AS users
+             FROM pam_login_event
+             WHERE event = 'sign_in' AND result = 'success'
+               AND substr(occurred_at, 1, 10) >= ? AND substr(occurred_at, 1, 10) <= ?
+             GROUP BY month`
+          )
+          .all(range.start, range.end) as unknown as { month: string; users: number }[]
+      ).map((r) => [String(r.month), Number(r.users)] as const)
+    );
+
     // AB#ST-002, criterion 2 (FR-MGT-05): every user activity event is an interaction; page and record visits are counted
     // from the page_visit and record_visit events written by the request gate.
     const activityDays = new Map(
@@ -675,7 +692,7 @@ export function readUserMetrics(dbPath: string, now: Date = new Date()): UserMet
       const month = d.date.slice(0, 7);
       let row = monthly.find((m) => m.month === month);
       if (row === undefined) {
-        row = { month, logins: 0, interactions: 0, pageVisits: 0, recordVisits: 0 };
+        row = { month, logins: 0, users: loginMonths.get(month) ?? 0, interactions: 0, pageVisits: 0, recordVisits: 0 };
         monthly.push(row);
       }
       row.logins += d.logins;

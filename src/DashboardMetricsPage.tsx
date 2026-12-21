@@ -88,6 +88,24 @@ export const POST_AWARD_CARDS: PostAwardCardDef[] = [
       { label: 'Full Draw 120 Days', alert: 'Full Draw 120 Days', shape: 'triangle', color: NAVY },
     ],
   },
+  // AB#PAM-14, U-13.4 G-MGT-16 (AC1): one line, the Carryover Available alert.
+  {
+    id: 'dm-carryover-h',
+    title: 'Avg # Active Grants with Carryover Alerts',
+    subtitle: 'Discretionary Grants not closed and not last budget period with remaining funds',
+    lines: [{ label: 'Carryover Available', alert: 'Carryover Available', shape: 'circle', color: '#2DA44E' }],
+  },
+  // AB#PAM-14, U-13.4 G-MGT-17 (AC2): the three closeout buckets named in the subtitle (Ready < 90, Period 90-365, Past Due > 365).
+  {
+    id: 'dm-closeout-h',
+    title: 'Avg # Active Grants with Closeout Alerts',
+    subtitle: 'Relative to end date in days (Ready: < 90, Period: 90-365, Past Due: > 365)',
+    lines: [
+      { label: 'Closeout Ready', alert: 'Closeout Ready', shape: 'circle', color: '#00A3A3' },
+      { label: 'Closeout Period', alert: 'Closeout Period', shape: 'diamond', color: '#F5C518' },
+      { label: 'Closeout Past Due', alert: 'Closeout Past Due', shape: 'square', color: '#B50909' },
+    ],
+  },
 ];
 
 // AB#PAM-14, U-13.3 AC7: the month labels of the 6-month window (Management window, BR-MET-07), e.g. "Jul '26".
