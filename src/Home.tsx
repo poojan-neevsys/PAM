@@ -23,18 +23,31 @@ import type { MyPamActivityRow } from './userActivity';
 export type HomeSortKey =
   | 'fain' | 'alerts' | 'recipient' | 'portfolio' | 'grantProgram' | 'programOffice' | 'gmo' | 'budgetPeriodEnd' | 'projectPeriodEnd';
 
+// AB#PAM-14, G-HOME-17 / G-HOME-18 (AC6, AC8): every list filter holds the values picked (none = not applied). Values inside
+// one filter combine with OR on the server; different filters combine with AND.
 export interface HomeFilters {
   q: string;
-  portfolio: string;
-  region: string;
-  grantProgram: string;
-  programOffice: string;
-  recipient: string;
-  gmo: string;
-  budgetEnd: string;
-  projectEnd: string;
-  noteTag: string;
-  alert: string;
+  portfolio: string[];
+  region: string[];
+  grantProgram: string[];
+  programOffice: string[];
+  recipient: string[];
+  gmo: string[];
+  budgetEnd: string[];
+  projectEnd: string[];
+  noteTag: string[];
+  alert: string[];
+}
+
+// AB#PAM-14, G-HOME-18: a filter's values go in the query string as repeated parameters (one per value); the keyword is q.
+// `skip` leaves one filter out (the chart and alert links replace the alert filter).
+function filterParams(filters: HomeFilters, skip?: keyof HomeFilters): URLSearchParams {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(filters) as [keyof HomeFilters, string | string[]][]) {
+    if (k === skip) continue;
+    for (const x of Array.isArray(v) ? v : [v]) if (x !== '') p.append(k, x);
+  }
+  return p;
 }
 
 export interface HomeProps {
@@ -224,8 +237,7 @@ export function HomePage({
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#PAM-14, U-06.1 (AC6, G-HOME-12): the Save Filters As… link and its dialog return to this grid with its filters and sort.
   const homeReturnTo = (() => {
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(filters)) if (v) p.set(k, v);
+    const p = filterParams(filters);
     p.set('order', `${sort}:${dir}`);
     return `/home?${p.toString()}`;
   })();
@@ -239,8 +251,7 @@ export function HomePage({
   const oldestFirst = paymentRequestRows ?? sortOldestFirst(paymentRequests).slice(0, prShown);
   const sortAttr = (key: HomeSortKey) => (sort === key ? (dir === 'asc' ? 'ascending' : 'descending') : undefined);
   const sortHref = (key: HomeSortKey) => {
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(filters)) if (v) p.set(k, v);
+    const p = filterParams(filters);
     p.set('order', `${key}:${sort === key && dir === 'asc' ? 'desc' : 'asc'}`);
     return `/home?${p.toString()}`;
   };
@@ -250,8 +261,7 @@ export function HomePage({
   const grantShown = clampLoadMoreShown(grantLimit, gridTotal);
   const shownGrants = grants.slice(0, grantShown);
   const gridParams = (): URLSearchParams => {
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(filters)) if (v) p.set(k, v);
+    const p = filterParams(filters);
     p.set('order', `${sort}:${dir}`);
     // AB#ST-013, AC4: each Load More link keeps the rows the other list has loaded, so neither list resets.
     p.set('prLimit', String(paymentRequestLimit));
@@ -268,9 +278,8 @@ export function HomePage({
     if (label !== '' && !chartLabels.includes(label)) chartLabels.push(label);
   }
   const chartItems: ChartItem[] = chartLabels.map((label) => {
-    const selected = filters.alert === label;
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(filters)) if (v && k !== 'alert') p.set(k, v);
+    const selected = filters.alert.includes(label);
+    const p = filterParams(filters, 'alert');
     if (!selected) p.set('alert', label);
     p.set('order', `${sort}:${dir}`);
     return {
@@ -282,8 +291,7 @@ export function HomePage({
   });
   // AB#ST-004, criteria 1-3 (FR-HOME-04, BR-MET-05): the alert cards. A sub-count links to My Assigned Grants filtered to its alert.
   const alertHref = (label: string): string => {
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries(filters)) if (v && k !== 'alert') p.set(k, v);
+    const p = filterParams(filters, 'alert');
     p.set('alert', label);
     p.set('order', `${sort}:${dir}`);
     return `/home?${p.toString()}`;
@@ -410,9 +418,9 @@ export function HomePage({
                   GRANT PROGRAM, then the icon buttons. Row 2: PROGRAM OFFICE, GMM/MGM, BUDGET PERIOD END DATE, PROJECT END DATE.
                   Row 3: NOTE TAG, ALERT. */}
               <FilterSearchBox id="h-q" name="q" value={filters.q} />
-              <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={homeOptions(uniq(allGrants.map((g) => g.portfolio)))} />
-              <GridFilterSelect id="h-region" name="region" label="Region" selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />
-              <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />
+              <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" multiple selected={filters.portfolio} options={homeOptions(uniq(allGrants.map((g) => g.portfolio)))} />
+              <GridFilterSelect id="h-region" name="region" label="Region" multiple selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />
+              <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" multiple selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />
               {/* AB#PAM-14, U-05 G-HOME-11 (AC17, AC18) and U-06.1 (AC6, G-HOME-12): the shared 28px icon buttons (Export, the Saved
                   filters funnel menu with Clear Filters, Save Filters As… and Manage My Filters, Refresh). The group sits in column five. */}
               <FilterIconButtons
@@ -425,13 +433,13 @@ export function HomePage({
                 saveAsHref={`${homeReturnTo}&saveFilter=1`}
                 refreshHref={`/home?${gridParams().toString()}`}
               />
-              <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />
-              <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />
-              <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />
+              <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" multiple selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />
+              <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" multiple selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />
+              <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" multiple selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />
               {/* AB#PAM-14, U-06.1 (AC5, G-HOME-09): the label is "PROJECT END DATE". */}
-              <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project End Date" selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />
-              <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />
-              <GridFilterSelect id="h-alert" name="alert" label="Alert" selected={filters.alert} options={homeOptions(alertTypes)} />
+              <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project End Date" multiple selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />
+              <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" multiple selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />
+              <GridFilterSelect id="h-alert" name="alert" label="Alert" multiple selected={filters.alert} options={homeOptions(alertTypes)} />
             </form>
             {/* AB#PAM-14, U-06.1 (AC6, G-HOME-12): the result of the last save, and the Save Filters As… dialog (?saveFilter=1). */}
             {saveState === 'saved' && <p role="status">Filter saved.</p>}
@@ -608,7 +616,7 @@ export function HomePage({
 }
 
 export const HOME_SCRIPT = `(function(){
-var r=document.getElementById('home-refresh');if(r)r.addEventListener('click',function(){window.location.href='/home';});
+// AB#PAM-14, G-HOME-13 (AC1): Refresh is a link to the same grid (filters, sort and Load More counts); no script resets it.
 var t=document.getElementById('home-grants'),s=document.getElementById('home-selected'),b=document.getElementById('home-note');
 var d=document.getElementById('home-note-dialog'),c=document.getElementById('home-note-cancel');
 if(d&&b){var modal=typeof d.showModal==='function';if(!modal)d.style.display='none';
