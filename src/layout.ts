@@ -11,17 +11,17 @@ export function isProductionDeployment(): boolean {
   return (env ?? '').trim().toLowerCase() === 'production';
 }
 
-// AB#ST-001, criterion 3 (FR-UI-01): the 8px "ACF TEST ENVIRONMENT" strip above the top bar, outside Production only.
-function testBannerBlock(): string {
-  return isProductionDeployment() ? '' : '<div class="test-banner">ACF TEST ENVIRONMENT</div>';
-}
+// AB#PAM-14, U-05 G-SHELL-01 (01-home.md Shell, 00-decisions.md): no environment banner on any page or deployment, so the
+// top bar is the first thing on the page.
 
 // AB#ST-001, criterion 1 (FR-UI-01, 02-home-nav-menu.md): the shared top bar on every page. It has the agency brand on the left,
 // then the top navigation (always rendered; `fallbackPath` marks the section when no request context is set).
 // AB#PAM-12, criterion 1 (00-shared.md Page shell): no Appian logo and no app-grid icon.
+// AB#PAM-14, U-05 G-SHELL-02 (AC3, AC4): the white two-line wordmark, a small line over a large condensed line with a script "&".
 function topBar(fallbackPath: string): string {
   return (
-    '<header class="topbar"><a class="brand" href="/"><span>ADMINISTRATION FOR</span><span>CHILDREN &amp; FAMILIES</span></a>' +
+    '<header class="topbar"><a class="brand" href="/"><span class="brand-top">ADMINISTRATION FOR</span>' +
+    '<span class="brand-main">CHILDREN <span class="brand-amp">&amp;</span> FAMILIES</span></a>' +
     topNav(fallbackPath) +
     '</header>'
   );
@@ -36,7 +36,7 @@ export function htmlPage(title: string, body: string, current: string, extraBody
   const csrfToken = navContextSource()?.csrfToken;
   const csrfMeta = csrfToken ? `<meta name="csrf-token" content="${esc(csrfToken)}">` : '';
   const csrfScript = csrfToken ? `<script>${CSRF_SCRIPT}</script>` : '';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfMeta}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${testBannerBlock()}${header}<div class="shell"><div class="content">${freshnessLine()}${body}</div></div>${csrfScript}${labelFallbackBlock()}${gridRowSelectBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfMeta}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${header}<div class="shell"><div class="content">${freshnessLine()}${body}</div></div>${csrfScript}${labelFallbackBlock()}${gridRowSelectBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // AB#ST-023, criterion 2 (NFR-USE-01): safety net for inputs whose page template gave no label. An input with no associated label
@@ -135,7 +135,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
   const q = { has: (name: string) => hasParam(search, name) };
   const under = (base: string) => path === base || path.startsWith(`${base}/`);
   if (path === '/home' || path === '/home/export') return 'home';
-  if (under('/payment-requests') || under('/payment-review-inboxes')) return 'payments';
+  if (under('/payment-requests')) return 'payments';
   if (under('/grants')) return 'grants';
   if (path === '/recipients' || path === '/recipient-detail' || path === '/recipient-grid') return 'recipients';
   // AB#FIX-05, criterion 3: the Contacts By Recipient page is a Contacts view.
@@ -146,7 +146,7 @@ function sectionFor(path: string, search: string): NavSection | undefined {
     if (q.has('recipient')) return 'recipients';
     return 'contacts';
   }
-  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/dashboard-metrics', '/user-metrics', '/combined-metrics', '/admin/users', '/admin/settings', '/admin/email-templates', '/admin/data-load', '/admin/simulate-email'].includes(path)) return 'management';
+  if (['/grant-programs', '/program-offices', '/portfolios', '/user-logins', '/alert-metrics', '/dashboard-metrics', '/user-metrics', '/combined-metrics', '/admin/users', '/admin/settings', '/admin/email-templates', '/admin/data-load', '/admin/simulate-email', '/payment-review-inboxes'].includes(path)) return 'management';
   return undefined;
 }
 
@@ -417,45 +417,54 @@ function navMenuBlock(): string {
 
 // Home page shell (AB#ST-028, NFR-USE-06): top navigation bar only (no sidebar).
 export function homeShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${testBannerBlock()}${topBar('/home')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${gridRowSelectBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body>${topBar('/home')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${gridRowSelectBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 // Contacts shell (matches 12_Contacts_By_Recipient.png): dark top navigation bar, no sidebar.
 export function contactsShell(title: string, body: string, extraBody = ''): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell">${testBannerBlock()}${topBar('/recipients')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${gridRowSelectBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${csrfHead()}<title>${esc(title)}</title><link rel="stylesheet" href="/pam.css"></head><body class="contacts-shell">${topBar('/recipients')}<div class="content">${freshnessLine()}${body}</div>${csrfScriptBlock()}${labelFallbackBlock()}${gridRowSelectBlock()}${navMenuBlock()}${sessionTimeoutBlock()}${extraBody}</body></html>`;
 }
 
 export const PAM_CSS = `
 /* AB#ST-001, criteria 1 and 4 (FR-UI-01, 00-shared.md Page shell): the top bar menu. Items are white 11px uppercase, 24px apart
    (12px padding each side), the current section has a 2px white line under its label, and a caret menu opens a #264A64 panel. */
 .topnav{display:flex;flex:1 1 auto;align-items:stretch;gap:0;margin-left:0;min-width:0;max-width:100%;height:48px}
-.topnav a{color:#fff;text-decoration:none;padding:0 12px;display:flex;align-items:center;height:48px;box-sizing:border-box;font-size:11px;text-transform:uppercase;border-bottom:2px solid transparent}
-/* AB#PAM-12, criterion 2 (00-shared.md Page shell): top-level menu items are regular weight; only the underline marks the current section. */
-.topnav a.active{font-weight:400;border-bottom-color:#fff}
+/* AB#PAM-14, U-05 G-SHELL-04 (AC6): the underline is a 2px line drawn by ::before, 12px above the bottom of the bar and as wide as the label
+   (the margin, not the padding, gives the 24px gap between items). */
+.topnav a{color:#fff;text-decoration:none;margin:0 12px;padding:0;position:relative;display:flex;align-items:center;height:48px;box-sizing:border-box;font-size:11px;text-transform:uppercase}
+.topnav a::before,.topnav summary::before{content:"";position:absolute;left:0;right:0;bottom:12px;height:2px;background:transparent}
+/* AB#PAM-14, U-05 G-SHELL-03 (AC5): the current top-level item is bold with the white underline. */
+.topnav a.active,.topnav details.active>summary{font-weight:700}
+/* AB#PAM-14, U-05 G-SHELL-05 (AC5/hover): a hovered top-level item shows the thin white underline. */
+.topnav a:hover::before,.topnav summary:hover::before{background:#fff}
+.topnav a.active::before,.topnav details.active>summary::before{background:#fff}
 .topnav .nav-menu{position:relative;display:flex}
-.topnav summary{cursor:pointer;color:#fff;padding:0 12px;list-style:none;display:flex;align-items:center;height:48px;box-sizing:border-box;font-size:11px;text-transform:uppercase;border-bottom:2px solid transparent}
+.topnav summary{cursor:pointer;color:#fff;margin:0 12px;padding:0;position:relative;list-style:none;display:flex;align-items:center;height:48px;box-sizing:border-box;font-size:11px;text-transform:uppercase}
 .topnav summary::-webkit-details-marker{display:none}
-.topnav summary::after{content:"";display:inline-block;margin-left:6px;border-left:4px solid transparent;border-right:4px solid transparent;border-top:4px solid #fff}
-.topnav details[open]>summary::after{border-top:0;border-bottom:4px solid #fff}
-/* Legacy selector kept for the shell style test (AB#ST-001). No element gets class "active" on a summary (the marker sits on details), so it matches nothing; the visible weight is set by details.active>summary below (regular, AB#PAM-12, criterion 2). */
-.topnav summary.active{font-weight:700;border-bottom-color:#fff}
+/* AB#PAM-14, U-05 G-SHELL-06 (AC7): a thin chevron, down when closed and up while the menu is open. */
+.topnav summary::after{content:"˅";display:inline-block;margin-left:4px;font-size:12px;font-weight:300;line-height:1}
+.topnav details[open]>summary::after{content:"˄"}
+/* Legacy selector kept for the shell style test (AB#ST-001). No element gets class "active" on a summary (the marker sits on details), so it matches nothing; the visible weight is set by details.active>summary below (AB#PAM-14, U-05 G-SHELL-03). */
+.topnav summary.active{font-weight:700}
 /* AB#PAM-12, criterion 1: the open section is marked on its menu element (details.active), so the summary text stays plain. */
-/* AB#PAM-12, criterion 2: the underline marks the section; the label stays regular weight. */
-.topnav details.active>summary{font-weight:400;border-bottom-color:#fff}
 .topnav .menu{position:absolute;top:100%;left:0;z-index:10;min-width:160px;display:flex;flex-direction:column;background:var(--brand);border-radius:0;box-shadow:0 2px 6px rgba(0,0,0,.25);padding:0}
-.topnav .menu a,.topnav .menu span{color:#fff;font-size:10px;text-transform:uppercase;padding:12px;white-space:nowrap;display:block;height:auto;border-bottom:0}
+.topnav .menu a,.topnav .menu span{color:#fff;font-size:10px;text-transform:uppercase;padding:12px;margin:0;white-space:nowrap;display:block;height:auto;border-bottom:0}
+.topnav .menu a::before{content:none}
 .topnav .menu a[aria-current=page]{font-weight:700;text-decoration:none}
+/* AB#PAM-14, U-05 G-SHELL-07 and G-MGT-01 (AC8): the hovered item in an open dropdown turns bold. */
+.topnav .menu a:hover{font-weight:700}
 .topnav .menu span[aria-disabled=true]{color:#fff;opacity:.6}
 .topnav .menu .menu-name{font-weight:700;text-transform:none;font-size:11px;border-bottom:1px solid var(--rule)}
 .topnav .user-menu{margin-left:auto}
 .topnav .user-menu .menu{left:auto;right:0;min-width:200px}
-.topnav .user-menu summary{padding:0 12px}
-.topnav .user-menu summary::after{content:none}
+.topnav .user-menu summary{margin:0;padding:0 12px}
+.topnav .user-menu summary::after,.topnav .user-menu summary::before{content:none}
 /* AB#ST-001, criterion 5 (FR-UI-01): the user avatar, 28px circle, #DDDDDD with the initials in the brand colour. */
 .topnav .avatar{display:flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:50%;background:var(--button-grey);color:var(--brand);font-size:11px;font-weight:700}
 .home-cols{display:flex;gap:var(--s3);align-items:flex-start}
-.home-left{flex:3;min-width:0}
-.home-right{flex:1;min-width:220px}
+/* AB#PAM-14, U-05 G-HOME-38 (AC19): left column about 70%, right column about 28%. */
+.home-left{flex:70;min-width:0}
+.home-right{flex:28;min-width:220px}
 /* AB#ST-011, criterion 1 (FR-UI-03, 00-shared.md Two-column page): report pages put the main card on the left (about 73%) and the
    summary stack on the right (about 26%), 12px apart, top-aligned. The stack stays beside the card on wide screens. */
 /* The gap is taken out first, so the two columns share the remaining width in a 73:26 ratio and never exceed the container. */
@@ -502,6 +511,18 @@ export const PAM_CSS = `
 .home-right .card h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
 .home-right .card ul{list-style:none;padding-left:0;margin:0}
 .home-right .card li{padding:4px 0}
+/* AB#PAM-14, U-05 G-HOME-01 (AC11, AC12): the info line under the Home title, small text with space below it. */
+.home-info{display:flex;align-items:center;gap:6px;font-size:12px;margin:0 0 var(--s3)}
+.home-info svg{flex:none}
+/* AB#PAM-14, U-05 G-HOME-06 and G-HOME-05 (AC15, AC16): one rule under the whole title line, with the button at its right end. */
+.home-card-head{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
+.home-left section .home-card-head h2{border-bottom:0;padding-bottom:0;margin:0}
+/* AB#PAM-14, U-05 G-HOME-05 (AC15): grey #DDDDDD square button, dark bold text, no border. */
+.btn-pam-note{background:var(--button-grey);color:var(--text);font-size:11px;font-weight:700;border:0;border-radius:0;padding:4px 8px;cursor:pointer;white-space:nowrap}
+/* The initially disabled state keeps the grey fill and dark text; button:disabled would otherwise turn it muted grey. */
+button.btn-pam-note:disabled{background:var(--button-grey);color:var(--text);border:0;cursor:default}
+/* AB#PAM-14, U-05 G-HOME-04 (AC14): "See All" in dark text with a dotted underline. */
+.see-all-link{color:var(--text);text-decoration:underline dotted}
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 thead th a{color:inherit}
 /* AB#ST-023, criterion 3 (NFR-USE-01): --muted is darker than before so grey text, input borders and the
@@ -523,9 +544,13 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 /* AB#ST-001, criterion 1 (00-shared.md): the top bar is 48px high, brand colour, with a brand area about 140px wide. */
 /* AB#ST-025, AC2 (NFR-USE-03): the navy header colour is written out first as a fallback; the brand token (#264A64) that follows
    is the one that applies, so the header colour stays defined in one place. */
-.topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 0;background:#264A67;background:var(--brand);color:#fff}
-.topbar .brand{color:#fff;font-weight:700;font-size:9px;line-height:1.15;text-decoration:none;text-transform:uppercase;flex:0 0 140px;width:140px;box-sizing:border-box;display:flex;flex-direction:column;letter-spacing:0}
+.topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 12px;background:#264A67;background:var(--brand);color:#fff}
+/* AB#PAM-14, U-05 G-SHELL-02 (AC3, AC4): the brand is inset from the left edge by the 12px page margin and is a white wordmark. */
+.topbar .brand{color:#fff;text-decoration:none;flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-start;line-height:1;margin-right:var(--s3);white-space:nowrap}
 .topbar .brand span{display:block;white-space:nowrap}
+.topbar .brand .brand-top{font-size:9px;font-weight:600;letter-spacing:.4px;text-transform:uppercase}
+.topbar .brand .brand-main{font-family:"Arial Narrow","Roboto Condensed","Helvetica Neue",Arial,sans-serif;font-stretch:condensed;font-size:19px;font-weight:700;letter-spacing:-.3px;text-transform:uppercase;margin-top:1px}
+.topbar .brand .brand-amp{font-family:"Brush Script MT","Lucida Handwriting",cursive;font-style:italic;font-weight:400;font-size:22px;letter-spacing:0;text-transform:none}
 .shell{display:flex;min-height:calc(100vh - 48px)}
 /* AB#ST-002, criterion 1 (00-shared.md Page shell): no left sidebar on any page; sub-pages use the tabs below. */
 /* AB#ST-001, criterion 4 (00-shared.md): content has 12px side margins; the page title sits 24px under the top bar. */
@@ -659,10 +684,9 @@ main.recipients-page tbody tr:nth-child(even){background:var(--card-bg)}
 main.recipients-page tbody th[scope=row]{font-weight:400}
 main.recipients-page tbody th[scope=row] a{color:var(--link);text-decoration:none}
 main.recipients-page thead th{border-top:1px solid var(--row-line)}
-body.contacts-shell .topbar{height:48px;background:var(--brand);padding:0 var(--s2) 0 0}
+body.contacts-shell .topbar{height:48px;background:var(--brand);padding:0 var(--s2) 0 12px}
 body.contacts-shell .topnav{margin-left:0;gap:0}
-body.contacts-shell .topnav a{font-size:11px;text-transform:uppercase;padding:0 12px}
-body.contacts-shell .topnav a.active{text-decoration:none;border-bottom:2px solid #fff}
+body.contacts-shell .topnav>a{font-size:11px;text-transform:uppercase;padding:0;margin:0 12px}
 body.contacts-shell .avatar{margin-left:auto;width:28px;height:28px;border-radius:50%;background:var(--button-grey);color:var(--brand);font-size:11px;display:flex;align-items:center;justify-content:center}
 body.contacts-shell .content{padding:0}
 body.contacts-shell main.recipients-page{margin:0;padding:0;background:var(--page-bg)}
@@ -705,9 +729,9 @@ button,.btn,form[aria-label=Filters] a{white-space:nowrap}
 .topnav .user-menu{min-width:0;flex:0 1 auto}
 .topnav .user-menu summary{display:flex;align-items:center;max-width:200px;overflow:hidden;white-space:nowrap}
 @media (max-width:1366px){
-.topbar{padding:0 var(--s2)}
+.topbar{padding:0 var(--s2) 0 12px}
 .topnav{margin-left:0;gap:0}
-.topnav a,.topnav summary{padding:0 10px}
+.topnav a,.topnav summary{margin:0 10px}
 .topnav .user-menu summary{max-width:140px}
 .content{padding:var(--s3) 12px}
 main{padding:0}
@@ -716,8 +740,7 @@ main{padding:0}
 th,td{padding:var(--s1)}
 form[aria-label=Filters] input,form[aria-label=Filters] select{min-width:120px}
 }
-/* AB#ST-001, criteria 3-4 (FR-UI-01): the 8px ACF test strip above the top bar (outside Production) and the #F0F0F0 page background. */
-.test-banner{height:8px;line-height:8px;background:var(--test-banner);color:#fff;font-size:9px;text-align:center;white-space:nowrap;overflow:hidden}
+/* AB#ST-001, criteria 3-4 (FR-UI-01): the #F0F0F0 page background. AB#PAM-14, U-05 G-SHELL-01: no environment strip is drawn. */
 body{background:var(--page-bg)}
 /* AB#PAM-14, U-01 G-PRD-04, G-CON-06, G-MGT-36 (AC7, AC8, AC10): small uppercase buttons, light grey outline. Action links styled
    as role=button get the same look. */
