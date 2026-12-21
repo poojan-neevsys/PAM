@@ -58,7 +58,7 @@ function TileList({ label, tiles }: { label: string; tiles: UeiAlertTile[] }) {
       {tiles.map((t) => (
         <li key={t.label}>
           <span className="tile-label">{t.label}</span>{' '}
-          <strong className="tile-count">{String(t.count)}</strong>
+          <strong className="tile-count">{Number(t.count).toLocaleString('en-US')}</strong>
           {t.trend !== '' && (
             <>
               {' '}

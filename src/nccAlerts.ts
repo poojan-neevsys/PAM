@@ -99,7 +99,8 @@ export interface NccAlertTile {
 export function nccAlertTiles(rows: readonly NccAlertRow[]): NccAlertTile[] {
   const total = rows.length;
   const count = rows.filter((r) => !r.completed).length;
-  const percent = total === 0 ? 0 : Math.round((count / total) * 1000) / 10;
+  // AB#PAM-14, U-04 G-RPT-08 (AC16): the share line is a whole-number percent (BR-MET-01).
+  const percent = total === 0 ? 0 : Math.round((count / total) * 100);
   return [{ label: 'Total Active NCCs (%)', count, total, percent }];
 }
 

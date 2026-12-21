@@ -13,7 +13,7 @@ import { formatDisplayDate, formatDisplayDateTime } from './displayFormat';
 import type { CountLevel } from './grantMetricTiles';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
-import { LOAD_MORE_STEP, LoadMore, clampLoadMoreShown, pageRangeLabel } from './Pager';
+import { LOAD_MORE_STEP, LoadMore, clampLoadMoreShown } from './Pager';
 import { readQuickLinks } from './quickLinks';
 import { SF425_REPORT_TILES } from './alertCatalogue';
 import type { MyPamActivityRow } from './userActivity';
@@ -146,8 +146,11 @@ export function sortOldestFirst(rows: PaymentRequestRow[]): PaymentRequestRow[] 
 export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
   return (
     <>
+      {/* AB#PAM-14, U-04 G-HOME-03 (AC3): empty grid body shows a centred "No items available" with no count. */}
       {rows.length === 0 ? (
-        <tr><td colSpan={6}>No items available</td></tr>
+        <tr data-home-empty="true">
+          <td colSpan={6} className="grid-empty">No items available</td>
+        </tr>
       ) : (
         rows.map((r) => (
           <tr key={r.id}>
@@ -398,7 +401,7 @@ export function HomePage({
               <GridFilterSelect id="h-alert" name="alert" label="Alert" selected={filters.alert} options={homeOptions(alertTypes)} />
             </form>
             <div className="table-scroll">
-              <table id="home-grants">
+              <table id="home-grants" data-checkbox-grid="true">
                 <thead>
                   <tr>
                     <th scope="col"><span className="visually-hidden">Select</span></th>
@@ -410,8 +413,11 @@ export function HomePage({
                   </tr>
                 </thead>
                 <tbody>
+                  {/* AB#PAM-14, U-04 G-HOME-34 (AC3): empty grid body shows a centred "No items available" with no count. */}
                   {gridTotal === 0 ? (
-                    <tr><td colSpan={9}>No items available</td></tr>
+                    <tr data-home-empty="true">
+                      <td colSpan={9} className="grid-empty">No items available</td>
+                    </tr>
                   ) : (
                     shownGrants.map((g) => (
                       <tr key={g.id}>
@@ -434,8 +440,8 @@ export function HomePage({
                 </tbody>
               </table>
             </div>
-            {/* AB#ST-013, AC4: the count of rows shown, then Load More adds grant rows in steps and stops at 500 with the message. */}
-            <p className="pager-count">{pageRangeLabel(gridTotal, { page: 1, pages: 1, start: 0, end: grantShown })}</p>
+            {/* AB#ST-013, AC4: Load More adds grant rows in steps and stops at 500 with the message. */}
+            {/* AB#PAM-14, U-04 G-HOME-36 (AC3): no pager count text under the grid; only the footer bar. */}
             <LoadMore
               idPrefix="home-ag"
               shown={grantShown}
@@ -446,7 +452,6 @@ export function HomePage({
                 return `/home?${p.toString()}`;
               }}
             />
-            <p role="status" id="home-selected">0 selected</p>
             {noted !== undefined && <p role="status">PAM note added to {noted} grant(s).</p>}
             {noteError && <p role="alert">{noteError}</p>}
             {/* AB#PAM-12, criterion 3 (AC3): the note form sits in a dialog. The selected grant checkboxes above still submit
@@ -560,6 +565,7 @@ var d=document.getElementById('home-note-dialog'),c=document.getElementById('hom
 if(d&&b){var modal=typeof d.showModal==='function';if(!modal)d.style.display='none';
 b.addEventListener('click',function(){if(b.disabled)return;if(modal)d.showModal();else{d.style.display='block';d.setAttribute('open','');}});
 if(c)c.addEventListener('click',function(){if(modal)d.close();else{d.style.display='none';d.removeAttribute('open');}});}
-if(!t||!s||!b)return;
-t.addEventListener('change',function(){var n=t.querySelectorAll('tbody input[type=checkbox]:checked').length;s.textContent=n+' selected';b.disabled=n===0;});
+if(!t||!b)return;
+// AB#PAM-14, U-04 G-PRQ-26 (AC4): the "N selected" count lives in the grid footer bar (layout.ts); this script only enables the note button.
+t.addEventListener('change',function(){var n=t.querySelectorAll('tbody input[type=checkbox]:checked').length;if(s)s.textContent=n+' selected';b.disabled=n===0;});
 })();`;

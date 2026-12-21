@@ -179,7 +179,7 @@ export function PaymentRequestAlertsReport({
           {tiles.map((t) => (
             <li key={t.label} className={t.label.startsWith('Total ') ? 'tile-total' : undefined}>
               <span className="tile-label">{t.label}</span>{' '}
-              <strong className="tile-count">{t.count}</strong>
+              <strong className="tile-count">{Number(t.count).toLocaleString('en-US')}</strong>
             </li>
           ))}
         </ul>

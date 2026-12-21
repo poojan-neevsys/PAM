@@ -124,7 +124,7 @@ export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, optio
             {tiles.map((t, i) => (
               <li key={t.key} style={i === 0 ? { gridColumn: '1 / -1' } : undefined}>
                 <span className="tile-label">{t.label}</span>{' '}
-                <strong className="tile-count">{t.count}</strong>{' '}
+                <strong className="tile-count">{Number(t.count).toLocaleString('en-US')}</strong>{' '}
                 <span className="tile-unit">{UNIT_TEXT[t.unit]}</span>
                 {/* AB#ST-009, criterion 1 (00-shared.md, Metric tile): the trend line reads "↓ n (x%) vs. 30 days ago". */}
                 {t.trend !== undefined && (
@@ -132,7 +132,7 @@ export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, optio
                 )}
                 {/* AB#ST-009, criterion 1 (00-shared.md, Metric tile): the share line reads "x% of Active Grants". */}
                 {t.percent !== undefined && (
-                  <p className="tile-percent" style={{ margin: 0, fontSize: 9, fontStyle: 'italic', color: '#9B9C9B' }}>
+                  <p className="tile-detail" style={{ margin: 0 }}>
                     {t.percent === null ? EMPTY_VALUE : `${t.percent}% of Active Grants`}
                   </p>
                 )}
