@@ -173,6 +173,8 @@ export interface ContactDetail {
   email: string;
   phone: string;
   jobTitle: string;
+  // AB#PAM-14, G-CDP-03: the stored comment of the contact (empty when none is recorded).
+  comment: string;
   recipients: string[];
   departments: string[];
   sources: string[];
