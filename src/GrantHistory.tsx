@@ -229,7 +229,8 @@ export function RecipientDetailTabs({ name, uei, active }: { name: string; uei?:
     { tab: 'history', label: 'History', href: `${base}&tab=history` },
   ];
   return (
-    <nav className="view-tabs" aria-label="Recipient Detail views">
+    // AB#PAM-14, U-01 G-RDP-12 (AC5, AC6): record tabs in normal case, styled by .record-tabs.
+    <nav className="record-tabs" aria-label="Recipient Detail views">
       {tabs.map((t) => (
         <a key={t.tab} href={t.href} className={active === t.tab ? 'active' : undefined} aria-current={active === t.tab ? 'page' : undefined}>
           {t.label}

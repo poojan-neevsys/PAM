@@ -95,7 +95,12 @@ export function ContactsByGrant({
         <div style={DETAIL_HEADER_STYLE}>
           <h1 style={{ margin: 0 }}>Contacts</h1>
           <div style={DETAIL_ACTIONS_STYLE}>
-            {isContactEditEnabled() && <a href="/recipient-contacts/new">Add Recipient Contact</a>}
+            {/* AB#PAM-14, U-01 G-CON-06 (AC10): the outlined button with the tooltip; shown only when the contact-edit switch is on. */}
+            {isContactEditEnabled() && (
+              <a href="/recipient-contacts/new" className="btn-outline" title="Add Recipient Contact">
+                ADD RECIPIENT CONTACT
+              </a>
+            )}
           </div>
         </div>
       ) : (
@@ -211,7 +216,8 @@ export function ContactsByGrant({
           {/* AB#ST-007, criterion 2: the Last Updated date of the grant record. */}
           <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
           {/* AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. */}
-          <nav aria-label="Grant Detail tabs">
+          {/* AB#PAM-14, U-01 G-GDP-04 (AC5, AC6): record tabs, styled by .record-tabs. */}
+          <nav className="record-tabs" aria-label="Grant Detail tabs">
             <ul>
               {GRANT_DETAIL_TABS.map((t) => (
                 <li key={t.key}>

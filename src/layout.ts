@@ -520,7 +520,9 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 /* AB#ST-001, criterion 4 (00-shared.md): content has 12px side margins; the page title sits 24px under the top bar. */
 .content{flex:1;min-width:0;padding:var(--s3) 12px}
 /* AB#PAM-12, AC2 (00-shared.md Page shell): content keeps 12px side margins at every width. */
-main{background:var(--card-bg);border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.12);padding:var(--s3);margin-bottom:var(--s3)}
+/* AB#PAM-14, U-01 G-SHELL-09 (AC1, AC2): the page sits on the grey page background; main is not a white card, so the page title
+   sits on the grey page and each .card draws its own white card. */
+main{background:transparent;border-radius:0;box-shadow:none;padding:0;margin-bottom:var(--s3)}
 /* AB#ST-001, criterion 4: page titles are 20px bold #222222. */
 h1{margin:0 0 var(--s2);font-size:20px;font-weight:700;color:var(--title)}
 /* AB#PAM-12, AC1 (00-shared.md Card): card titles are 18px semibold. */
@@ -589,15 +591,31 @@ aside[role=dialog]>a:last-child{order:-1;align-self:flex-end}
 aside[role=dialog] table,aside[role=dialog] section{width:100%}
 body:has(main.recipients-page){background:var(--page-bg)}
 body:has(main.recipients-page) .topbar{background:var(--brand)}
-main.recipients-page{background:var(--card-bg);border-radius:0;box-shadow:none;padding:var(--s2) var(--s3);color:var(--text)}
+main.recipients-page{background:transparent;border-radius:0;box-shadow:none;padding:0;color:var(--text)}
 main.recipients-page h1{font-size:20px;font-weight:700;margin:0 0 var(--s2)}
 /* AB#PAM-12, AC1 (00-shared.md Card): card titles are 18px semibold in the brand colour. */
 main.recipients-page .list-title{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--row-line);padding-bottom:var(--s1)}
 /* AB#ST-002, criterion 2 (00-shared.md Tabs): UPPERCASE 10px bold labels in the brand colour, 6px 8px padding, 12px apart;
    the active tab has the brand background, white text and a 2px radius. */
-.view-tabs{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:var(--s2)}
-.view-tabs a{padding:6px 8px;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--brand);text-decoration:none;border-radius:2px}
+/* AB#PAM-14, U-01 G-CON-03, G-REC-12 (AC3): a 1px grey rule runs full width under the tab row, above the filters. */
+.view-tabs{display:flex;flex-wrap:wrap;gap:12px;width:100%;margin-bottom:var(--s2);border-bottom:1px solid var(--row-line)}
+.view-tabs a{padding:6px 8px;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--brand);text-decoration:none;border-radius:2px;border:1px solid transparent}
+/* AB#PAM-14, U-01 G-CON-04, G-PRD-03 (AC4): an inactive tab on hover is a light grey box with a thin border. */
+.view-tabs a:hover{background:#F5F5F5;border-color:var(--border)}
 .view-tabs a.active{background:var(--brand);color:#fff}
+.view-tabs a.active{border-color:var(--brand)}
+.view-tabs a.active:hover{background:var(--brand)}
+/* AB#PAM-14, U-01 G-GDP-04, G-RDP-12 (AC5, AC6): record tabs (Grant Detail, Recipient Detail) use normal case; the active tab is a
+   navy filled pill with white text and a small pointer under it; an inactive tab is plain dark text. */
+.record-tabs,.record-tabs ul{display:flex;flex-wrap:wrap;gap:12px;list-style:none;padding:0;margin:0 0 var(--s3)}
+/* AB#PAM-14, U-01 G-CON-03 (AC3): the record tab row has the same full-width 1px grey rule under it. */
+.record-tabs{border-bottom:1px solid var(--row-line);padding-bottom:var(--s1)}
+.record-tabs ul{margin:0}
+.record-tabs a{position:relative;display:inline-block;padding:6px 16px;border:1px solid transparent;border-radius:999px;font-size:11px;font-weight:600;text-transform:none;color:var(--text);text-decoration:none}
+.record-tabs a:hover{background:#F5F5F5;border-color:var(--border)}
+.record-tabs a[aria-current=page]{background:var(--brand);border-color:var(--brand);color:#fff}
+.record-tabs a[aria-current=page]:hover{background:var(--brand)}
+.record-tabs a[aria-current=page]::after{content:"";position:absolute;left:50%;bottom:-7px;transform:translateX(-50%);border-left:6px solid transparent;border-right:6px solid transparent;border-top:6px solid var(--brand)}
 .report-tiles{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s2)}
 /* AB#PAM-12, criterion 2 (AC2, 00-shared.md Metric tile): summary tiles sit two per row (16px gap); a total tile (.tile-total) spans the full width above them. */
 .report-tiles li{flex:0 0 calc(50% - 8px);min-width:0;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:var(--card-bg)}
@@ -625,7 +643,7 @@ body.contacts-shell .topnav a{font-size:11px;text-transform:uppercase;padding:0 
 body.contacts-shell .topnav a.active{text-decoration:none;border-bottom:2px solid #fff}
 body.contacts-shell .avatar{margin-left:auto;width:28px;height:28px;border-radius:50%;background:var(--button-grey);color:var(--brand);font-size:11px;display:flex;align-items:center;justify-content:center}
 body.contacts-shell .content{padding:0}
-body.contacts-shell main.recipients-page{margin:0;padding:var(--s2) 4px;background:var(--page-bg)}
+body.contacts-shell main.recipients-page{margin:0;padding:0;background:var(--page-bg)}
 body.contacts-shell main.recipients-page h1{margin:0 0 var(--s3)}
 body.contacts-shell main.recipients-page .list-title,body.contacts-shell main.recipients-page form[aria-label=Filters],body.contacts-shell main.recipients-page table{background:var(--card-bg)}
 body.contacts-shell main.recipients-page .list-title{margin:0;padding:var(--s2) var(--s2) var(--s1)}
@@ -670,7 +688,7 @@ button,.btn,form[aria-label=Filters] a{white-space:nowrap}
 .topnav a,.topnav summary{padding:0 10px}
 .topnav .user-menu summary{max-width:140px}
 .content{padding:var(--s3) 12px}
-main{padding:var(--s2)}
+main{padding:0}
 .home-cols{flex-wrap:wrap}
 .home-right{flex:1 1 220px;min-width:0}
 th,td{padding:var(--s1)}
@@ -679,5 +697,22 @@ form[aria-label=Filters] input,form[aria-label=Filters] select{min-width:120px}
 /* AB#ST-001, criteria 3-4 (FR-UI-01): the 8px ACF test strip above the top bar (outside Production) and the #F0F0F0 page background. */
 .test-banner{height:8px;line-height:8px;background:var(--test-banner);color:#fff;font-size:9px;text-align:center;white-space:nowrap;overflow:hidden}
 body{background:var(--page-bg)}
+/* AB#PAM-14, U-01 G-PRD-04, G-CON-06, G-MGT-36 (AC7, AC8, AC10): small uppercase buttons, light grey outline. Action links styled
+   as role=button get the same look. */
+.btn-outline,a[role=button]{display:inline-block;padding:4px 8px;border:1px solid var(--border);border-radius:3px;background:var(--card-bg);color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer}
+.btn-outline:hover,a[role=button]:hover{background:#F5F5F5;border-color:var(--muted)}
+/* AB#PAM-14, U-01 G-GDP-03 (AC9): the navy variant (white background, navy border and text); hover adds a light shadow. */
+.btn-outline-brand{color:var(--brand);border-color:var(--brand)}
+.btn-outline-brand:hover{background:var(--card-bg);box-shadow:0 2px 4px rgba(0,0,0,.2)}
+/* AB#PAM-14, U-01 G-PRD-22 (AC11, AC12): shared modal frame. A dark overlay over the page, a white dialog with a navy bold title
+   and a rule under it, a close (×) at the top right, and a footer above a rule: the secondary action at the left, the navy
+   primary action at the right. */
+.modal-overlay{position:fixed;top:0;right:0;bottom:0;left:0;z-index:30;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:var(--s2);overflow:auto}
+.modal-dialog{position:relative;width:min(560px,100%);max-height:100%;overflow:auto;background:var(--card-bg);border-radius:4px;box-shadow:0 4px 16px rgba(0,0,0,.25);padding:var(--s3)}
+.modal-header{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s2);margin-bottom:var(--s2);padding-bottom:var(--s1);border-bottom:1px solid var(--row-line)}
+.modal-title{margin:0;font-size:18px;font-weight:700;color:var(--brand)}
+.modal-close{font-size:20px;line-height:1;color:var(--text);text-decoration:none;padding:0 4px}
+.modal-footer{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s1);margin-top:var(--s3);padding-top:var(--s2);border-top:1px solid var(--row-line)}
+.modal-footer button[type=submit]{background:var(--brand);border-color:var(--brand);color:#fff;font-size:11px;font-weight:600;text-transform:uppercase}
 `;
 // AB#ST-005, criterion 2: the stylesheet names every token through the variables above; no page carries its own copy of a token value.

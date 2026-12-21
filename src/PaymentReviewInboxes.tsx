@@ -27,15 +27,18 @@ export interface PaymentReviewInboxesProps {
 export function PaymentReviewInboxes({ groups, notice, canChange = true, query = '', paging, total }: PaymentReviewInboxesProps) {
   return (
     <main>
-      <h1>Payment Review Inboxes</h1>
+      {/* AB#PAM-14, U-01 G-MGT-36 (AC7-style button): the add button sits at the top right, on the title row. */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <h1 style={{ margin: 0 }}>Payment Review Inboxes</h1>
+        {canChange && (
+          <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
+            <a href="/payment-review-inboxes?add=1" role="button">
+              ADD GRANT PROGRAM ROUTING
+            </a>
+          </div>
+        )}
+      </div>
       {notice !== '' && <p role="status">{notice}</p>}
-      {canChange && (
-        <p>
-          <a href="/payment-review-inboxes?add=1" role="button">
-            Add Grant Program Routing
-          </a>
-        </p>
-      )}
       <section aria-labelledby="pri-grid-title">
         <h2 id="pri-grid-title">All Payment Review Inboxes</h2>
         {/* Keyword search (GET, filtered in SQL), filter (the same keyword search, as an icon) and refresh (reloads the grid with no keyword). */}
