@@ -38,8 +38,9 @@ export function FfrReportsSection({
   const allHref = `${openHref}&ffr=all`;
   const dateCell = (value: string): string => formatStoredDate(value) || EMPTY_VALUE;
   return (
-    <section aria-labelledby="ffr-title" id="ffr-reports">
-      <h2 id="ffr-title">SF-425 Financial Reports</h2>
+    // AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a white card, collapsible with a chevron before the title.
+    <details className="card card-collapsible" id="ffr-reports" open>
+      <summary><h2 id="ffr-title">SF-425 Financial Reports</h2></summary>
       <nav aria-label="Which SF-425 reports to show">
         <a href={openHref} aria-current={showAll ? undefined : 'true'}>Open</a>{' '}
         <a href={allHref} aria-current={showAll ? 'true' : undefined}>All</a>
@@ -73,7 +74,7 @@ export function FfrReportsSection({
           </tbody>
         </table>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -82,8 +83,9 @@ export function FfrReportsSection({
 // AB#PAM-10, round 3 (correctness): `notes` is the page shown; the pager (with the total of all notes) reaches the others.
 export function PamNotesSection({ notes, total, paging }: { notes: GrantNoteRecord[]; total?: number; paging?: GridPaging }) {
   return (
-    <details id="pam-notes" open style={{ marginBottom: '1rem' }}>
-      <summary><strong>PAM Notes</strong></summary>
+    // AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a white card, collapsible with a chevron before the title.
+    <details id="pam-notes" className="card card-collapsible" open>
+      <summary><h2 id="pam-notes-title">PAM Notes</h2></summary>
       {notes.length === 0 ? (
         <NoItemsMessage />
       ) : (
@@ -136,8 +138,9 @@ export function PostAwardAmendmentsSection({
   const openHref = `/grants/${grantId}?tab=info`;
   const allHref = `${openHref}&paa=all`;
   return (
-    <section aria-labelledby="paa-title" id="paa">
-      <h2 id="paa-title">Post-Award Amendments</h2>
+    // AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a white card, collapsible with a chevron before the title.
+    <details className="card card-collapsible" id="paa" open>
+      <summary><h2 id="paa-title">Post-Award Amendments</h2></summary>
       {/* AB#ST-019, criterion 2: the toggle shows the completed items or hides them again. */}
       <p>
         <a id="paa-toggle" href={showAll ? openHref : allHref}>{showAll ? 'Hide completed' : 'Show completed'}</a>
@@ -169,7 +172,7 @@ export function PostAwardAmendmentsSection({
           </tbody>
         </table>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -193,7 +196,8 @@ export function NccSection({
   const openHref = `/grants/${grantId}?tab=info`;
   const allHref = `${openHref}&ncc=all`;
   return (
-    <section aria-labelledby="ncc-title" id="ncc">
+    // AB#PAM-14, U-15.1 G-GDP-06 (AC4): a white card with a navy title and grey rule (no chevron).
+    <section aria-labelledby="ncc-title" id="ncc" className="card">
       <h2 id="ncc-title">Non-Competing Continuations</h2>
       {/* AB#ST-020, criterion 2: the toggle shows the completed items or hides them again. */}
       <p>

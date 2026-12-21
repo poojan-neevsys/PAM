@@ -153,7 +153,8 @@ export interface ContactsByGrantProps {
 // AB#ST-016: the Grant Detail page is two columns (the content, then the right rail); the rail wraps below on narrow screens.
 export const RAIL_LAYOUT_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-start' } as const;
 
-export const RAIL_MAIN_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
+// AB#PAM-14, U-15.1 G-GDP-05 (AC3): the main column is about 73% of the row and the right rail about 26% (ratio 73:26).
+export const RAIL_MAIN_STYLE = { flex: '73 1 0', minWidth: 0 } as const;
 
 // AB#ST-022, AC1 (10-13 spec): the item count of a side panel sits at the bottom right.
 export const ITEM_COUNT_STYLE = { textAlign: 'right' } as const;
