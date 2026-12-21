@@ -5,9 +5,24 @@ import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import type { DrawdownAlertFilters, DrawdownAlertRow, DrawdownTab, DrawdownTile } from './drawdownAlerts';
-import { ReportFilterForm } from './ReportGridControls';
+import { ReportFilterForm, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
+import { AlertBadges } from './PaymentRequestsQueue';
+import { formatDisplayPeriod } from './displayFormat';
+
+// AB#PAM-14, G-RPT-10 (AC8, AC9): the value each sortable column sorts by (the text the column shows).
+const DRAWDOWN_SORT_VALUES: Record<string, (r: DrawdownAlertRow) => string> = {
+  documentNumber: (r) => String(r.documentNumber ?? ''),
+  alerts: (r) => r.alerts.join(', '),
+  fain: (r) => String(r.fain ?? ''),
+  recipient: (r) => String(r.recipient ?? ''),
+  obligationPeriod: (r) => formatDisplayPeriod(r.obligationStart, r.obligationEnd),
+  GMS: (r) => r.people.GMS.join(', '),
+  GMO: (r) => r.people.GMO.join(', '),
+  PO: (r) => r.people.PO.join(', '),
+  PAO: (r) => r.people.PAO.join(', '),
+};
 
 // AB#ST-005, criterion 1 / AB#ST-026, AC1: the two tabs, in order (ACTIVE, ALL).
 const TABS: { tab: DrawdownTab; label: string }[] = [
@@ -40,7 +55,10 @@ export interface DrawdownAlertsReportProps {
 // AB#ST-005, FR-RPT-04 (criteria 1-3) / AB#ST-026, FR-UI-12 (AC1): the Drawdown report. Two cards: "All Drawdowns" (tabs, filters,
 // grid) and "Drawdown Alerts" (the first tile full width, then the others 2 by 2). Read-only; the values are rendered as React text (escaped).
 export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, controls }: DrawdownAlertsReportProps) {
-  const shown = rows.slice(paging.win.start, paging.win.end);
+  // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by Document Number, ascending, unless the link names another column.
+  const sortBase = controls.returnTo || path;
+  const sort = reportSortFrom(sortBase, 'documentNumber', 'asc');
+  const shown = sortReportRows(rows, sort, DRAWDOWN_SORT_VALUES).slice(paging.win.start, paging.win.end);
   return (
     <main>
       <h1>Drawdown</h1>
@@ -77,29 +95,27 @@ export function DrawdownAlertsReport({ rows, tiles, tab, tabHref, filters, optio
             <caption>{tab === 'all' ? 'All document numbers with drawdown alerts' : 'Active document numbers with drawdown alerts'}</caption>
             <thead>
               <tr>
-                <th scope="col">Document Number</th>
-                <th scope="col">Alerts</th>
-                <th scope="col">FAIN</th>
-                <th scope="col">Recipient</th>
-                <th scope="col">Obligation Period</th>
-                <th scope="col">GMS</th>
-                <th scope="col">GMO</th>
-                <th scope="col">PO</th>
-                <th scope="col">PAO</th>
+                <ReportSortTh label="Document Number" sortKey="documentNumber" sort={sort} base={sortBase} />
+                <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
+                <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
+                <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+                <ReportSortTh label="Obligation Period" sortKey="obligationPeriod" sort={sort} base={sortBase} />
+                <ReportSortTh label="GMS" sortKey="GMS" sort={sort} base={sortBase} />
+                <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
+                <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
+                <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
               </tr>
             </thead>
             <tbody>
               {shown.map((r, i) => (
                 <tr key={`${r.documentNumber}-${paging.win.start + i}`}>
                   <td>{orEmptyDash(r.documentNumber)}</td>
-                  <td>{orEmptyDash(r.alerts.join(', '))}</td>
+                  {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. */}
+                  <td><AlertBadges alerts={r.alerts} all /></td>
                   <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
                   <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
-                  <td>
-                    {r.obligationStart.trim() === '' && r.obligationEnd.trim() === ''
-                      ? EMPTY_VALUE
-                      : `${orEmptyDash(r.obligationStart)} to ${orEmptyDash(r.obligationEnd)}`}
-                  </td>
+                  {/* AB#PAM-14, G-RPT-11 (AC10): the period reads M/D/YYYY-M/D/YYYY. */}
+                  <td>{formatDisplayPeriod(r.obligationStart, r.obligationEnd)}</td>
                   <td>{orEmptyDash(r.people.GMS.join(', '))}</td>
                   <td>{orEmptyDash(r.people.GMO.join(', '))}</td>
                   <td>{orEmptyDash(r.people.PO.join(', '))}</td>

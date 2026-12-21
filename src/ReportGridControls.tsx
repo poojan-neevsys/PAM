@@ -41,6 +41,65 @@ export const NO_REPORT_CONTROLS: ReportControls = {
   saveAsHref: '',
 };
 
+// AB#PAM-14, G-RPT-10 (AC8, AC9): the sort of a report grid. The sort is carried on the report's own link as "sort" (the column key)
+// and "dir" (asc or desc); a header link keeps the filters. Each report names its default column and direction.
+export type ReportSortDir = 'asc' | 'desc';
+export interface ReportSort {
+  key: string;
+  dir: ReportSortDir;
+}
+
+function reportLinkUrl(base: string): URL {
+  return new URL(base || '/', 'http://pam.local');
+}
+
+// The sort of a report from its link; a link without a valid sort uses the report's default.
+export function reportSortFrom(base: string, defaultKey: string, defaultDir: ReportSortDir): ReportSort {
+  const u = reportLinkUrl(base);
+  const key = u.searchParams.get('sort');
+  const dir = u.searchParams.get('dir');
+  return { key: key ?? defaultKey, dir: dir === 'asc' || dir === 'desc' ? dir : defaultDir };
+}
+
+// Sorts all the rows of a report (before paging) by the value of the chosen column; a column with no value function keeps the order.
+// Ties keep the order the rows came in.
+export function sortReportRows<T>(rows: readonly T[], sort: ReportSort, values: Record<string, (row: T) => string | number>): T[] {
+  const get = values[sort.key];
+  if (!get) return [...rows];
+  const sign = sort.dir === 'asc' ? 1 : -1;
+  return rows
+    .map((row, i) => ({ row, i, v: get(row) }))
+    .sort((a, b) => {
+      const c = typeof a.v === 'number' && typeof b.v === 'number'
+        ? a.v - b.v
+        : String(a.v).localeCompare(String(b.v), undefined, { numeric: true, sensitivity: 'base' });
+      return c * sign || a.i - b.i;
+    })
+    .map((x) => x.row);
+}
+
+// A sortable header of a report grid: a link that sorts by the column (the next direction), with the thin arrow on the
+// column the grid is sorted by (down for descending, up for ascending).
+export function ReportSortTh({ label, sortKey, sort, base }: { label: string; sortKey: string; sort: ReportSort; base: string }) {
+  const active = sort.key === sortKey;
+  const nextDir: ReportSortDir = active && sort.dir === 'asc' ? 'desc' : 'asc';
+  const u = reportLinkUrl(base);
+  u.searchParams.set('sort', sortKey);
+  u.searchParams.set('dir', nextDir);
+  return (
+    <th
+      scope="col"
+      className="sortable"
+      aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
+    >
+      <a className="sort-button" href={`${u.pathname}${u.search}`}>
+        {label}
+        {active && <span className="sort-arrow" aria-hidden="true">{sort.dir === 'asc' ? '↑' : '↓'}</span>}
+      </a>
+    </th>
+  );
+}
+
 // The filter row: the search box, the filter boxes, then the icon buttons at the end (as on the Grants grid).
 // AB#PAM-12, criterion 1 and 2 (U-01b, AC1, AC2): shared by every report, so the Closeout card draws the same row. A row is a grid of
 // six equal-width columns (the search box and up to five filter boxes), so every box on every row has the same width and the rows
@@ -90,18 +149,7 @@ export function ReportFilterForm({
   // A report drawn without its request (controls not given) shows the search, filter boxes and Clear, with no saved filters.
   return (
     <>
-      {/* AB#PAM-10, FR-FLT-02: the saved filters of this report; each link applies its filter. */}
-      {controls.savedFilters.length > 0 && (
-        <p id={`${gridKey}-saved-filters`} role="group" aria-label="Saved filters">
-          <span>Filters</span>{' '}
-          {controls.savedFilters.map((f) => (
-            <a key={f.id} href={f.href} className="saved-filter">
-              {f.name}
-              {f.isDefault ? ' (default)' : ''}
-            </a>
-          ))}
-        </p>
-      )}
+      {/* AB#PAM-14, G-RPT-02 / G-RPT-02 (AC5): no line of saved filters above the form; they are listed in the funnel menu. */}
       {controls.saveState === 'saved' && <p role="status">Filter saved.</p>}
       <form method="get" action={path} aria-label="Filters">
         {Object.entries(hidden).map(([name, value]) => (
@@ -124,19 +172,18 @@ export function ReportFilterForm({
           )}
           {/* AB#PAM-10, FR-EXP-01 and FR-FLT-04: Export (the rows that match), Saved filters (Manage My Filters). */}
           {/* AB#PAM-12, criterion 2: Refresh reloads the report's own link (its filters, without paging or save controls). */}
+          {/* AB#PAM-14, G-RPT-02 (AC3-AC5): the funnel menu holds the saved filters, Clear Filters and Save Filters As…. */}
           <FilterIconButtons
             idPrefix={gridKey}
             exportHref={controls.exportHref}
             exportLabel={`Export ${gridName} to Excel`}
             savedFiltersHref={`/saved-filters?grid=${encodeURIComponent(gridKey)}`}
+            savedFilterItems={controls.savedFilters}
+            clearHref={clearHref}
+            saveAsHref={controls.saveAsHref || undefined}
             refreshHref={controls.returnTo || path}
           />
         </div>
-        {/* AB#PAM-12, criterion 3: the button reads "Apply Filters" and never wraps or is cut off; "Clear Filters" is a link next to it. */}
-        <button type="submit" style={{ whiteSpace: 'nowrap', flex: 'none' }}>Apply Filters</button>{' '}
-        <a id={`${gridKey}-clear`} href={clearHref} style={{ whiteSpace: 'nowrap' }}>Clear Filters</a>{' '}
-        {/* AB#PAM-10, FR-FLT-01: the Save Filters As… dialog opens with ?saveFilter=1. */}
-        <a id={`${gridKey}-save-as`} href={controls.saveAsHref}>Save Filters As…</a>
       </form>
       {controls.saveOpen && (
         <SaveFilterDialog

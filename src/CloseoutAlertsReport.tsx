@@ -7,8 +7,26 @@ import { CLOSEOUT_TILES } from './closeoutAlerts';
 import type { CloseoutAlertRow, CloseoutTile } from './closeoutAlerts';
 import { TREND_DAYS_DEFAULT } from './metricTrends';
 import { FilterIconButtons, FilterSearchBox, GridFilterSelect } from './gridControls';
-import { FILTER_ROW_STYLE } from './ReportGridControls';
+import { FILTER_ROW_STYLE, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
+import type { ReportSort } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
+import { AlertBadges } from './PaymentRequestsQueue';
+import { formatDisplayPeriod } from './displayFormat';
+
+// AB#PAM-14, G-RPT-10 (AC8, AC9): the value each sortable column sorts by (the text the column shows).
+const CLOSEOUT_SORT_VALUES: Record<string, (r: CloseoutAlertRow) => string | number> = {
+  fain: (r) => String(r.fain ?? ''),
+  alerts: (r) => r.alerts.join(', '),
+  recipient: (r) => String(r.recipient ?? ''),
+  budgetPeriod: (r) => String(r.budgetPeriodStart ?? ''),
+  projectPeriod: (r) => String(r.projectPeriodStart ?? ''),
+  daysUntilEnd: (r) => r.daysUntilEnd ?? '',
+  status: (r) => String(r.status ?? ''),
+  GMS: (r) => r.people.GMS.join(', '),
+  GMO: (r) => r.people.GMO.join(', '),
+  PO: (r) => r.people.PO.join(', '),
+  PAO: (r) => r.people.PAO.join(', '),
+};
 
 // AB#ST-025, criterion 1 (spec 16-reports-closeout.md): the filter boxes of the card, in the order of the spec.
 // Row 1 holds the first five boxes, row 2 the rest (the ALERT box is last).
@@ -33,7 +51,10 @@ export interface CloseoutAlertsReportProps {
 // rendered as React text (escaped).
 // Assumption: the filter boxes show the choices found in the rows; their values are not yet applied to the grid.
 export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsReportProps) {
-  const shown = rows.slice(paging.win.start, paging.win.end);
+  // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by FAIN, ascending, unless the link names another column.
+  const sortBase: string = REPORT_GRIDS.closeout.path;
+  const sort: ReportSort = reportSortFrom(sortBase, 'fain', 'asc');
+  const shown = sortReportRows(rows, sort, CLOSEOUT_SORT_VALUES).slice(paging.win.start, paging.win.end);
   const choices: Record<(typeof FILTER_ROW_1 | typeof FILTER_ROW_2)[number] | 'Alert', string[]> = {
     Portfolio: [],
     Region: [],
@@ -102,35 +123,29 @@ export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsRepo
           <caption>Grants with a closeout alert</caption>
           <thead>
             <tr>
-              <th scope="col">FAIN</th>
-              <th scope="col">Alerts</th>
-              <th scope="col">Recipient</th>
-              <th scope="col">Budget Period</th>
-              <th scope="col">Project Period</th>
-              <th scope="col">Days Until Project Period End Date</th>
-              <th scope="col">Status</th>
-              <th scope="col">GMS</th>
-              <th scope="col">GMO</th>
-              <th scope="col">PO</th>
-              <th scope="col">PAO</th>
+              <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
+              <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
+              <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+              <ReportSortTh label="Budget Period" sortKey="budgetPeriod" sort={sort} base={sortBase} />
+              <ReportSortTh label="Project Period" sortKey="projectPeriod" sort={sort} base={sortBase} />
+              <ReportSortTh label="Days Until Project Period End Date" sortKey="daysUntilEnd" sort={sort} base={sortBase} />
+              <ReportSortTh label="Status" sortKey="status" sort={sort} base={sortBase} />
+              <ReportSortTh label="GMS" sortKey="GMS" sort={sort} base={sortBase} />
+              <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
+              <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
+              <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => (
               <tr key={r.grantId}>
                 <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
-                <td>{orEmptyDash(r.alerts.join(', '))}</td>
+                {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. */}
+                <td><AlertBadges alerts={r.alerts} all /></td>
                 <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
-                <td>
-                  {r.budgetPeriodStart.trim() === '' && r.budgetPeriodEnd.trim() === ''
-                    ? EMPTY_VALUE
-                    : `${orEmptyDash(r.budgetPeriodStart)} to ${orEmptyDash(r.budgetPeriodEnd)}`}
-                </td>
-                <td>
-                  {r.projectPeriodStart.trim() === '' && r.projectPeriodEnd.trim() === ''
-                    ? EMPTY_VALUE
-                    : `${orEmptyDash(r.projectPeriodStart)} to ${orEmptyDash(r.projectPeriodEnd)}`}
-                </td>
+                {/* AB#PAM-14, G-RPT-11 (AC10): periods as M/D/YYYY-M/D/YYYY. */}
+                <td>{formatDisplayPeriod(r.budgetPeriodStart, r.budgetPeriodEnd)}</td>
+                <td>{formatDisplayPeriod(r.projectPeriodStart, r.projectPeriodEnd)}</td>
                 <td>{r.daysUntilEnd === null ? EMPTY_VALUE : String(r.daysUntilEnd)}</td>
                 {/* AB#ST-025, criterion 1 (spec): the status shows in UPPERCASE. */}
                 <td>{orEmptyDash(r.status.trim().toUpperCase())}</td>
