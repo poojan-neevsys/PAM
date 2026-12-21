@@ -165,8 +165,10 @@ export class PaymentStore extends RecipientStore {
       gsModule: first?.gsModule ?? '',
       gms,
       gmo,
-      owners: r.ownerEmails.length > 0 ? r.ownerEmails.join(', ') : [gms, gmo].filter((n) => n !== '').join(', '),
-      receivedDate: r.receivedAt.slice(0, 10),
+      // AB#PAM-14, U-07 G-PRQ-21 (AC14): owners are the routed owner emails only; no owner shows "-" in the queue.
+      owners: r.ownerEmails.join(', '),
+      // AB#PAM-14, U-07 G-PRQ-17 (AC12, AC15, AC16): the full received time is kept (the queue shows date and time).
+      receivedDate: r.receivedAt,
       dueDate: r.dueAt,
       // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on the queue.
       alertTags: this.paymentRequestAlertTagsFor(r.requestNumber, r.decision, r.dueAt, now),

@@ -16,6 +16,7 @@ import {
 } from './featureFlags';
 import { readSupportMailbox } from './signIn';
 import { readExportMaxRows } from './xlsxExport';
+import { readBusinessDaysToDue, readDueHourEt, readExcludeHolidays } from './mpaRouting/dueTime';
 
 type Env = Record<string, string | undefined>;
 
@@ -134,6 +135,33 @@ export const SETTINGS: readonly SettingDef[] = [
     required: false,
     current: (env) => (env.JOB_ALERT_RECEIVERS ?? '').trim(),
   },
+  // AB#PAM-14, U-07 G-PRD-36 (AC19, AC20; 10-mpa-settings.md:63-65): the due-time settings. Read by mpaRouting/dueTime.ts
+  // from their configuration names, so a saved value applies at once. Defaults: 20 (8 PM ET) and 3 business days.
+  {
+    key: 'pam.mpa.dueHourET',
+    label: 'Due time hour (ET)',
+    envName: 'PAM_MPA_DUE_HOUR_ET',
+    kind: 'threshold',
+    required: true,
+    current: (env) => String(readDueHourEt(env)),
+  },
+  {
+    key: 'pam.mpa.businessDaysToDue',
+    label: 'Business days to due',
+    envName: 'PAM_MPA_BUSINESS_DAYS_TO_DUE',
+    kind: 'threshold',
+    required: true,
+    current: (env) => String(readBusinessDaysToDue(env)),
+  },
+  // AB#PAM-14, U-07 G-PRD-36 (AC20; D-003): the holiday setting is built but off. No holiday calendar exists, so it has no effect yet.
+  {
+    key: 'pam.mpa.excludeHolidays',
+    label: 'Exclude federal holidays from business days',
+    envName: 'PAM_MPA_EXCLUDE_HOLIDAYS',
+    kind: 'switch',
+    required: true,
+    current: (env) => String(readExcludeHolidays(env)),
+  },
 ];
 
 const EMAIL_PATTERN = /^[^\s@<>"'`,;]+@[^\s@<>"'`,;]+\.[^\s@<>"'`,;]+$/;
@@ -156,10 +184,25 @@ function validate(def: SettingDef, raw: string): { value: string } | { error: st
     if (list.every((a) => a.length <= 254 && EMAIL_PATTERN.test(a))) return { value: list.join(', ') };
     return { error: 'Enter email addresses separated by commas. Each must be a valid email address.' };
   }
+  // AB#PAM-14, U-07 G-PRD-36 (AC19, AC20): the due-time settings accept only the values their readers use (mpaRouting/dueTime.ts),
+  // so every saved value is the value applied.
+  if (def.key === 'pam.mpa.dueHourET') {
+    return /^\d{1,2}$/.test(v) && Number(v) <= 23
+      ? { value: String(Number(v)) }
+      : { error: 'Enter a whole number from 0 to 23 (the hour of the day, ET).' };
+  }
+  if (def.key === 'pam.mpa.businessDaysToDue') {
+    return /^\d{1,2}$/.test(v) && Number(v) > 0
+      ? { value: String(Number(v)) }
+      : { error: 'Enter a whole number from 1 to 99.' };
+  }
   return /^\d{1,7}$/.test(v) && Number(v) > 0
     ? { value: String(Number(v)) }
     : { error: 'Enter a whole number greater than 0, up to 7 digits.' };
 }
+
+// AB#PAM-14, U-07 G-PRD-36: the due-time settings. A form that predates them keeps their value in effect now (as a switch does).
+const DUE_TIME_SETTING_KEYS: readonly string[] = ['pam.mpa.dueHourET', 'pam.mpa.businessDaysToDue'];
 
 // The value in effect now: the configuration reader's value, normalised the same way a saved value is.
 function effectiveValue(def: SettingDef, env: Env): string {
@@ -203,7 +246,7 @@ export function saveSettings(
   const before = new Map(SETTINGS.map((def) => [def.key, effectiveValue(def, env)] as const));
   for (const def of SETTINGS) {
     // AB#ST-035, criterion 1: a switch missing from the submission (a form that predates it) keeps its value in effect now.
-    if (def.kind === 'switch' && !(def.key in submitted)) {
+    if ((def.kind === 'switch' || DUE_TIME_SETTING_KEYS.includes(def.key)) && !(def.key in submitted)) {
       values[def.key] = before.get(def.key) ?? 'false';
       continue;
     }

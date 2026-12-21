@@ -37,15 +37,50 @@ export function isDecidedRequest(input: { status: string; decision: string }): b
   return DECIDED_STATUSES.some((s) => s.toLowerCase() === status);
 }
 
-// BR-MPA-04 "Due Soon": the due time is before the same clock time on the next business day.
-// Business days are Monday to Friday, with no holiday calendar (same rule as addBusinessDays in mpaRouting.ts,
-// which is not imported here to avoid a circular import with contactStore).
+// AB#ST-025 / G-JOB-15 / G-PRQ-29, BR-MPA-04 "Due Soon" (AC17, AC18, AC19): a request is due soon when it is due after now and
+// no later than the due hour (pam.mpa.dueHourET, 8 PM ET by default) on the next business day. The offset is taken from
+// today's Eastern weekday, as in Appian (process-due-in-1-day-expression.png): Friday +3, Saturday +2, otherwise +1.
+// Business days are Monday to Friday, with no holiday calendar (pam.mpa.excludeHolidays is off, D-003).
+// The weekday is read on the Eastern calendar, not the UTC day.
+// AB#PAM-14, U-07 G-JOB-15 / G-PRD-36 (AC19): pam.mpa.dueHourET is read from PAM_MPA_DUE_HOUR_ET; a missing or invalid value
+// gives 20 (8 PM ET). Kept here, not imported from mpaRouting/dueTime, so this module loads without extension resolution.
+const DEFAULT_DUE_HOUR_ET = 20;
+function readDueHourEt(env: Record<string, string | undefined> = process.env): number {
+  const v = (env.PAM_MPA_DUE_HOUR_ET ?? '').trim();
+  return /^\d{1,2}$/.test(v) && Number(v) <= 23 ? Number(v) : DEFAULT_DUE_HOUR_ET;
+}
+
+// AB#PAM-14, U-07 G-JOB-15 / AC18: from this Eastern hour (7 PM) on, the window ends at the due hour on the target day
+// (Friday after 7 PM ET: Monday 8 PM ET). Before it, the window ends at the same clock time on the target day.
+const DUE_SOON_EVENING_HOUR_ET = 19;
+
+// The Due Soon window of now: its end instant, and whether a due time exactly at the end is still Due Soon (the due hour
+// case) or is not (the same-clock-time case, which is exclusive as in "before the same clock time").
+function dueSoonWindow(now: Date): { end: Date; inclusive: boolean } {
+  const parts: Record<string, string> = {};
+  for (const p of ET_CLOCK_FORMAT.formatToParts(now)) parts[p.type] = p.value;
+  const year = Number(parts.year);
+  const month = Number(parts.month);
+  const day = Number(parts.day);
+  // AB#PAM-14, U-07 G-JOB-15 / G-PRQ-29 (AC17): the weekday is the Eastern calendar weekday of now, not the UTC day.
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  const offset = weekday === 5 ? 3 : weekday === 6 ? 2 : 1;
+  // Date.UTC carries days past the month end, so the target day is correct across months and years.
+  const target = new Date(Date.UTC(year, month - 1, day + offset));
+  const dueHour = readDueHourEt();
+  const hourNow = Number(parts.hour) % 24;
+  const evening = hourNow >= DUE_SOON_EVENING_HOUR_ET;
+  const hour = evening ? dueHour : hourNow;
+  const minute = evening ? 0 : Number(parts.minute);
+  const second = evening ? 0 : Number(parts.second);
+  const asUtc = Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate(), hour, minute, second);
+  // Two passes settle the Eastern offset, including across a DST change.
+  const first = asUtc - etOffsetMs(new Date(asUtc));
+  return { end: new Date(asUtc - etOffsetMs(new Date(first))), inclusive: evening };
+}
+
 export function dueSoonWindowEnd(now: Date): Date {
-  const d = new Date(now.getTime());
-  do {
-    d.setUTCDate(d.getUTCDate() + 1);
-  } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
-  return d;
+  return dueSoonWindow(now).end;
 }
 
 // AB#ST-025 open decision D-009 (High, payment decision at exact deadline): at due = now, BR-MPA-03 says overdue
@@ -80,7 +115,11 @@ export function paymentRequestAlertTags(
       tags.push(PMT_REQ_TAGS.overdue);
     }
     if (due > nowMs) {
-      tags.push(due < dueSoonWindowEnd(now).getTime() ? PMT_REQ_TAGS.dueSoon : PMT_REQ_TAGS.pending);
+      // AB#PAM-14, U-07 G-JOB-15 (AC18): the window end (due hour on the target day) is itself due soon.
+      const window = dueSoonWindow(now);
+      const end = window.end.getTime();
+      const dueSoon = window.inclusive ? due <= end : due < end;
+      tags.push(dueSoon ? PMT_REQ_TAGS.dueSoon : PMT_REQ_TAGS.pending);
     }
   }
   return tags;

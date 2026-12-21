@@ -1,3 +1,4 @@
+import { paymentRequestAlertTags as paymentRequestAlertTagsRule } from '../paymentRequestAlerts';
 
 // AB#ST-002 (BR-MPA-05, BR-MPA-70) and AB#ST-017 (BR-GEN-07): the decided-request, payment request alert and role sort
 // rules used by this store. They are kept here, not imported from paymentRequestAlerts.ts and gridColumns.ts, because
@@ -19,29 +20,11 @@ export function isDecidedRequest(input: { status: string; decision: string }): b
   return DECIDED_STATUSES.some((s) => s.toLowerCase() === status);
 }
 
-// BR-MPA-04 "Due Soon": the window ends at the same clock time on the next business day (Monday to Friday).
-function dueSoonWindowEnd(now: Date): Date {
-  const d = new Date(now.getTime());
-  do {
-    d.setUTCDate(d.getUTCDate() + 1);
-  } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
-  return d;
-}
-
-// AB#ST-025, criteria 1-5 (BR-MPA-70): alert tags of one payment request; decided requests get none.
+// AB#ST-025, criteria 1-5 (BR-MPA-70) and AB#PAM-14, U-07 G-JOB-15 / G-PRQ-29 (AC17, AC18): alert tags of one payment request.
+// The rule lives in paymentRequestAlerts.ts (Due Soon window on the Eastern weekday and the 8 PM ET due hour); this store
+// uses that same rule so the queue, Home and the report agree.
 export function paymentRequestAlertTags(input: { status: string; decision: string; dueAt: string }, now: Date): string[] {
-  const status = input.status.trim();
-  if (input.decision.trim() !== '' || DECIDED_STATUSES.includes(status)) return [];
-  const tags: string[] = [];
-  if (status === 'Needs Routing') tags.push(PMT_REQ_TAGS.needsRouting);
-  const dueText = input.dueAt.trim();
-  const due = dueText === '' ? Number.NaN : Date.parse(dueText);
-  const nowMs = now.getTime();
-  if (!Number.isNaN(due)) {
-    if (due < nowMs) tags.push(PMT_REQ_TAGS.overdue);
-    if (due > nowMs) tags.push(due < dueSoonWindowEnd(now).getTime() ? PMT_REQ_TAGS.dueSoon : PMT_REQ_TAGS.pending);
-  }
-  return tags;
+  return paymentRequestAlertTagsRule(input, now);
 }
 
 export interface PaymentRequestRow {
