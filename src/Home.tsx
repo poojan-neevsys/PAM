@@ -3,6 +3,8 @@ import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
 import { AlertBadges } from './PaymentRequestsQueue';
 import { FilterIconButtons, FilterSearchBox, GridFilterSelect, MetricTile } from './gridControls';
 import type { GridFilterOption } from './gridControls';
+import { filterRowStyle } from './ReportGridControls';
+import { SaveFilterDialog } from './contactsByGrant/filterForm';
 import { percentOver30Days } from './alertCards';
 import { ExternalLink, FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
@@ -71,6 +73,10 @@ export interface HomeProps {
   // AB#ST-064, criterion 1 (UAT-03): the same day's Appian Test count per alert item (keyed by item label). When an item has
   // no count, its tile says no Appian Test count is loaded.
   appianCounts?: Record<string, number>;
+  // AB#PAM-14, U-06.1 (AC6, G-HOME-12): the Save Filters As… dialog is open (?saveFilter=1).
+  saveOpen?: boolean;
+  // AB#PAM-14, U-06.1 (G-HOME-12): the result of the last save ("saved", or the refused name).
+  saveState?: 'saved' | 'saveError' | 'duplicate';
 }
 
 // AB#ST-003, criterion 1: the four Grant Progress tiles in their 2x2 order.
@@ -214,8 +220,15 @@ export function HomePage({
   // AB#ST-005, AC1: My Assigned Grants is sorted by FAIN by default.
   sort = 'fain', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
   showPaymentRequests = true, grantProgress = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 },
-  myActivity = [], grantTotal, paymentRequestRows, appianCounts,
+  myActivity = [], grantTotal, paymentRequestRows, appianCounts, saveOpen = false, saveState,
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
+  // AB#PAM-14, U-06.1 (AC6, G-HOME-12): the Save Filters As… link and its dialog return to this grid with its filters and sort.
+  const homeReturnTo = (() => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(filters)) if (v) p.set(k, v);
+    p.set('order', `${sort}:${dir}`);
+    return `/home?${p.toString()}`;
+  })();
   // AB#ST-005, AC4: a UEI tile reads pam.metrics.trendDays.uei (80 days by default); every other tile uses 30 days.
   const tileTrendDays = (item: string): number => trendDaysFor(/\bUEI\b/i.test(item) ? 'uei' : 'default');
   // AB#ST-002, criterion 1: oldest first by received date (ISO yyyy-mm-dd), then request number; show 3 at first
@@ -387,33 +400,47 @@ export function HomePage({
               {/* AB#PAM-12, criterion 3 (AC3): the button opens the Add PAM Note dialog; it is enabled once a grant is selected. */}
               <button type="button" id="home-note" className="btn-pam-note" disabled>Add PAM Note to Selected Grants</button>
             </div>
-            <form method="get" action="/home" aria-label="Filters" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+            {/* AB#PAM-14, U-06.1 (AC1-AC4, G-HOME-07/08): the filter block is four equal columns that line up across rows; row one's
+                fourth column is followed by the icon buttons (fifth column). Rows two and three fill the same four columns. */}
+            <form method="get" action="/home" aria-label="Filters" style={filterRowStyle(4)}>
               {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box (SEARCH button), the
                   filter boxes and, at its end, the Export, Saved filters and Refresh icon buttons. */}
               {/* AB#ST-011, criterion 1 (FR-GRID-01): keyword search box and its placeholder. */}
               {/* AB#ST-013, criterion 2 (01-home-dashboard.md): filters in the spec order. Row 1: Search, PORTFOLIO, REGION,
-                  GRANT PROGRAM, PROGRAM OFFICE, then the icon buttons. Row 2: GMM/MGM, BUDGET PERIOD END DATE, PROJECT PERIOD END
-                  DATE, NOTE TAG, ALERT. */}
+                  GRANT PROGRAM, then the icon buttons. Row 2: PROGRAM OFFICE, GMM/MGM, BUDGET PERIOD END DATE, PROJECT END DATE.
+                  Row 3: NOTE TAG, ALERT. */}
               <FilterSearchBox id="h-q" name="q" value={filters.q} />
               <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={homeOptions(uniq(allGrants.map((g) => g.portfolio)))} />
               <GridFilterSelect id="h-region" name="region" label="Region" selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />
               <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />
-              <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />
-              {/* AB#PAM-14, U-05 G-HOME-11 (AC17, AC18): the shared 28px square icon buttons (Export, Saved filters, Refresh). */}
+              {/* AB#PAM-14, U-05 G-HOME-11 (AC17, AC18) and U-06.1 (AC6, G-HOME-12): the shared 28px icon buttons (Export, the Saved
+                  filters funnel menu with Clear Filters, Save Filters As… and Manage My Filters, Refresh). The group sits in column five. */}
               <FilterIconButtons
                 idPrefix="home"
+                style={{ gridColumn: 5, gridRow: 1, marginLeft: 0 }}
                 exportHref={`/home/export?${gridParams().toString()}`}
                 exportLabel="Export"
-                savedFiltersHref="/saved-filters"
+                savedFiltersHref="/saved-filters?grid=my-assigned-grants"
+                clearHref="/home"
+                saveAsHref={`${homeReturnTo}&saveFilter=1`}
                 refreshHref={`/home?${gridParams().toString()}`}
               />
-              <div aria-hidden="true" style={{ flexBasis: '100%', height: 0 }} />
+              <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />
               <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />
               <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />
-              <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project Period End Date" selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />
+              {/* AB#PAM-14, U-06.1 (AC5, G-HOME-09): the label is "PROJECT END DATE". */}
+              <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project End Date" selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />
               <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />
               <GridFilterSelect id="h-alert" name="alert" label="Alert" selected={filters.alert} options={homeOptions(alertTypes)} />
             </form>
+            {/* AB#PAM-14, U-06.1 (AC6, G-HOME-12): the result of the last save, and the Save Filters As… dialog (?saveFilter=1). */}
+            {saveState === 'saved' && <p role="status">Filter saved.</p>}
+            {saveOpen && (
+              <SaveFilterDialog
+                returnTo={homeReturnTo}
+                notice={saveState === 'saveError' || saveState === 'duplicate' ? saveState : undefined}
+              />
+            )}
             <div className="table-scroll">
               <table id="home-grants" data-checkbox-grid="true">
                 <thead>

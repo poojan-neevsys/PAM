@@ -105,6 +105,11 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
         // AB#ST-007, criterion 1 (FR-HOME-07): the user's own recent PAM actions, newest first, with links to their records.
         // Payment request decisions are included only for FEATURE_MPA members (PERM-01).
         myActivity: readMyPamActivity(store.path, user, MY_PAM_ACTIVITY_LIMIT, inPaymentGroup),
+        // AB#PAM-14, U-06.1 (AC6, G-HOME-12): the Save Filters As… dialog (?saveFilter=1) and the result of its save.
+        saveOpen: url.searchParams.get('saveFilter') === '1',
+        saveState: url.searchParams.get('saved') === '1' ? 'saved'
+          : url.searchParams.get('saveError') === 'duplicate' ? 'duplicate'
+            : url.searchParams.get('saveError') === '1' ? 'saveError' : undefined,
       })
     );
     return send(200, homeShell('Home', page, `<script>${HOME_SCRIPT}</script>`));

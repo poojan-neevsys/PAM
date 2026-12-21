@@ -17,6 +17,8 @@ export const REPORT_GRIDS = {
   closeout: { key: 'closeout-alerts', name: 'Closeout', path: '/reports/closeout-alerts' },
   notes: { key: 'notes', name: 'Notes', path: '/reports/notes' },
   paymentRequests: { key: 'payment-request-alerts', name: 'Payment Requests Archive', path: '/reports/payment-request-alerts' },
+  // AB#PAM-14, U-06.1 (AC6-AC8, G-HOME-12): the Home grid (My Assigned Grants) keeps its own saved filters, on the same controls.
+  home: { key: 'my-assigned-grants', name: 'My Assigned Grants', path: '/home' },
 } as const;
 
 export type ReportGrid = (typeof REPORT_GRIDS)[keyof typeof REPORT_GRIDS];

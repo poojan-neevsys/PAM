@@ -3,10 +3,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { SavedFiltersPage } from '../SavedFilters';
 import { GRANTS_SAVED_FILTER_GRID } from '../contactStore';
 import { homeShell } from '../layout';
-import { reportGridByKey, reportGridByPath, reportKeywordFrom, reportSavedFilterGridId, reportSavedValues } from '../reportGrid';
+import { REPORT_GRIDS, reportGridByKey, reportGridByPath, reportKeywordFrom, reportSavedFilterGridId, reportSavedValues } from '../reportGrid';
 import { currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, readBody } from './context';
 import { grantFiltersFrom } from './grantHelpers';
+
+// AB#PAM-14, U-06.1 (AC7): the Home query parameters that are not grid filters (sort and Load More steps).
+const HOME_VIEW_PARAMS = ['order', 'prLimit', 'grantLimit'];
 
 // AB#ST-022, FR-FLT-04: the saved filter id of a form field or query parameter; undefined when it is not a whole number.
 function savedFilterIdFrom(raw: string | null): number | undefined {
@@ -99,7 +102,10 @@ export async function savedFilterRoutes({ req, url, send, store }: RouteContext)
       const makeDefault = body.get('makeDefault') === '1';
       if (report !== undefined) {
         // AB#PAM-10, FR-FLT-02: a report's saved filter keeps its parameters (values and keyword) under the report's grid id.
-        store.addReportSavedFilter(user.email, gridId, name, reportSavedValues(back.searchParams), reportKeywordFrom(back.searchParams), makeDefault);
+        // AB#PAM-14, U-06.1 (AC7): a Home filter keeps the grid filters only, not its sort or Load More steps.
+        const filterView = new URLSearchParams(back.searchParams);
+        if (report === REPORT_GRIDS.home) for (const k of HOME_VIEW_PARAMS) filterView.delete(k);
+        store.addReportSavedFilter(user.email, gridId, name, reportSavedValues(filterView), reportKeywordFrom(filterView), makeDefault);
       } else {
         const current = grantFiltersFrom(new URLSearchParams(back.search));
         store.addSavedFilter(user.email, name, current.filters, makeDefault, {
