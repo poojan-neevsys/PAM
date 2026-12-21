@@ -1,25 +1,22 @@
 import { GRANT_STATUS_DEFAULTS, filterValues } from '../contactStore';
 import type { GrantFilters } from '../contactStore';
-import { FilterIconButtons, FilterSearchBox } from '../gridControls';
+import { FilterDateRange, FilterIconButtons, FilterSearchBox } from '../gridControls';
 import { FILTER_FIELDS, PROJECT_END_FIELD, SavedFilter } from './filters';
 import type { FilterField } from './filters';
 import { MultiFilterSelect } from './grid';
 
-// AB#PAM-11, criterion 7 (AC7): the Project End Date range (two date inputs, each with its own label).
-function ProjectEndRange({ from, to }: { from: string; to: string }) {
-  return (
-    <fieldset className="pam-filter-range" style={{ display: 'flex', alignItems: 'center', gap: 6, border: '1px solid #D4D4D4', padding: '2px 6px', margin: 0 }}>
-      <legend style={{ fontSize: 9, fontWeight: 700, textTransform: 'uppercase', color: '#222222' }}>Project End Date</legend>
-      <label htmlFor="filter-projectEndFrom" style={{ fontSize: 11 }}>From</label>
-      <input id="filter-projectEndFrom" type="date" name="projectEndFrom" defaultValue={from} />
-      <label htmlFor="filter-projectEndTo" style={{ fontSize: 11 }}>To</label>
-      <input id="filter-projectEndTo" type="date" name="projectEndTo" defaultValue={to} />
-    </fieldset>
-  );
-}
+// AB#PAM-14, criteria 1-4 (G-GRT-06, AC1-AC4): row one is the keyword search (wider), three boxes and the icon buttons at its
+// end. Rows two to four hold four equal boxes per row (a 4-column grid). Row one holds the search and the first three filters.
+const FILTER_ROW_ONE_BOXES = 3;
+const FILTER_ROW_STYLE = { display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 6 } as const;
+const FILTER_GRID_STYLE = {
+  display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6, marginBottom: 6, minWidth: 0,
+} as const;
+const FILTER_SEARCH_CELL_STYLE = { flex: '1.5 1 0', minWidth: 0 } as const;
+const FILTER_ROW_ONE_BOX_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
 
-// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
-const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
+// AB#PAM-14, criterion 7 (G-GRT-07, AC5): the status text of a value, shown in the box: "Reopened" reads "Re-opened" (Appian).
+const STATUS_LABELS: Record<string, string> = { Reopened: 'Re-opened' };
 
 // The Filters form of the Grants view. Shared with the record pages (AB#ST-010, criterion 2, FR-GRID), so the same
 // filters apply there. hiddenFields keep the page's own context (e.g. the record's value) when the form is submitted.
@@ -72,12 +69,21 @@ export function GrantFilterForm({
           links above the filter bar; they live in the Saved filters menu of the icon row. AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the keyword search (SEARCH button), the
           filter boxes and, at its end, the Export, Saved filters and Refresh icon buttons. AB#ST-011, criterion 1 (FR-GRID-01):
           the keyword travels as "q". */}
-      <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
-        <FilterSearchBox id="filter-q" name="q" value={keyword} />
-        {fields.map((f) =>
+      {/* AB#PAM-14, criterion 1-4 (G-GRT-06): row one = search (wider) + three boxes + icons; rows two to four = four equal boxes. */}
+      {(() => {
+        const cells = fields.map((f) => (
           f.name === PROJECT_END_FIELD ? (
-            // AB#PAM-11, criterion 7 (AC7): Project End Date is a date range, not a list of values.
-            <ProjectEndRange key={f.name} from={filters.projectEndFrom ?? ''} to={filters.projectEndTo ?? ''} />
+            // AB#PAM-14, criterion 7 (G-GRT-07, AC5): Project End Date is one date range box, "PROJECT END DATE | Any - Any".
+            <FilterDateRange
+              key={f.name}
+              label={f.label}
+              fromId="filter-projectEndFrom"
+              fromName="projectEndFrom"
+              from={filters.projectEndFrom ?? ''}
+              toId="filter-projectEndTo"
+              toName="projectEndTo"
+              to={filters.projectEndTo ?? ''}
+            />
           ) : (
             <MultiFilterSelect
               key={f.name}
@@ -85,23 +91,45 @@ export function GrantFilterForm({
               label={f.label}
               // AB#ST-018, AC1 (07-grants.md): with no Status chosen (status not in the query) the grid applies the default
               // statuses, so the STATUS control shows them too. An explicitly empty Status (an empty list) shows nothing.
+              // AB#PAM-14, criterion 8 (G-GRT-08, AC6): the default shows "Open, Pending, Re-opened" in bold, with the clear icon.
               selected={f.name === 'status' && filters.status === undefined ? [...GRANT_STATUS_DEFAULTS] : filterValues(filters[f.name])}
               options={options[f.name] ?? []}
-              labels={labels[f.name]}
+              labels={f.name === 'status' ? { ...STATUS_LABELS, ...labels[f.name] } : labels[f.name]}
               search={f.search}
             />
           )
-        )}
-        <FilterIconButtons
-          idPrefix="grid"
-          exportHref={exportHref}
-          exportLabel="Export grants to Excel"
-          savedFiltersHref={manageHref}
-          clearHref={clearHref}
-          saveAsHref={saveAsHref}
-          refreshHref={refreshHref}
-        />
-      </div>
+        ));
+        const rowOne = cells.slice(0, FILTER_ROW_ONE_BOXES);
+        const rest = cells.slice(FILTER_ROW_ONE_BOXES);
+        const restRows: (typeof cells)[] = [];
+        for (let i = 0; i < rest.length; i += 4) restRows.push(rest.slice(i, i + 4));
+        return (
+          <>
+            <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
+              <div style={FILTER_SEARCH_CELL_STYLE}>
+                <FilterSearchBox id="filter-q" name="q" value={keyword} />
+              </div>
+              {rowOne.map((c, i) => (
+                <div key={fields[i].name} style={FILTER_ROW_ONE_BOX_STYLE}>{c}</div>
+              ))}
+              <FilterIconButtons
+                idPrefix="grid"
+                exportHref={exportHref}
+                exportLabel="Export grants to Excel"
+                savedFiltersHref={manageHref}
+                clearHref={clearHref}
+                saveAsHref={saveAsHref}
+                refreshHref={refreshHref}
+              />
+            </div>
+            {restRows.map((row, r) => (
+              <div key={r} className="pam-filter-grid" style={FILTER_GRID_STYLE}>
+                {row}
+              </div>
+            ))}
+          </>
+        );
+      })()}
     </form>
   );
 }
