@@ -1,8 +1,11 @@
 import type { ReactNode } from 'react';
 import { TrendChartPeriod } from './MetricTrend';
 import { EMPTY_VALUE } from './emptyValue';
+import { formatDisplayDateTime } from './displayFormat';
+import { FilterIconButtons } from './gridControls';
 import {
   NO_LICENSE_GROUP,
+  lastSuccessfulSignInByUser,
   USER_LOGIN_STATUS_FILTERS,
   USER_LOGIN_STATUS_LABELS,
   USER_METRICS_TABS,
@@ -23,6 +26,7 @@ import type {
   DailyUsage,
   UserAccountFilters,
   UserAccountMetricFilters,
+  UserAccountRow,
   UserActivityFilters,
   UserLoginFilters,
   UserMetricsData,
@@ -387,6 +391,57 @@ function ActivityFilterSelect({
   );
 }
 
+// AB#PAM-14, U-14.1 G-MGT-27 (AC6): a group list, one group per line in uppercase; the dash when the list is empty.
+function GroupLines({ groups }: { groups: string[] }) {
+  if (groups.length === 0) return <>{EMPTY_VALUE}</>;
+  return (
+    <>
+      {groups.map((g) => (
+        <span key={g} style={{ display: 'block' }}>
+          {g.toUpperCase()}
+        </span>
+      ))}
+    </>
+  );
+}
+
+// AB#PAM-14, U-14.1 G-MGT-27 (AC5): the Last Login Date & Time as "M/D/YYYY h:mm AM/PM EST" (or EDT in summer); the dash when none.
+function formatLastLogin(iso: string | undefined): string {
+  const shown = formatDisplayDateTime(iso);
+  const ms = iso === undefined ? Number.NaN : Date.parse(iso);
+  if (Number.isNaN(ms)) return shown;
+  const zone = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'short' })
+    .formatToParts(new Date(ms))
+    .find((p) => p.type === 'timeZoneName')?.value ?? '';
+  return zone === '' ? shown : `${shown} ${zone}`;
+}
+
+// AB#PAM-14, U-14.1 G-MGT-26 (AC4): the User Accounts rows the filters keep, as CSV for the Export link (groups separated by "; ").
+function userAccountsCsv(rows: UserAccountRow[], lastLogins: ReadonlyMap<string, string>): string {
+  const cell = (v: string): string => {
+    // A value a spreadsheet could read as a formula is prefixed with an apostrophe.
+    const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+  const upper = (groups: string[]) => groups.map((g) => g.toUpperCase()).join('; ');
+  const lines = [['Username', 'Status', 'Last Login Date & Time', 'Portfolio Groups', 'Role Groups', 'All Groups'].map(cell).join(',')];
+  for (const a of rows) {
+    lines.push(
+      [
+        a.username,
+        a.status === 'active' ? 'Active' : 'Inactive',
+        formatLastLogin(lastLogins.get(a.username.trim().toLowerCase())),
+        upper(a.portfolioGroups),
+        upper(a.roleGroups),
+        upper(a.allGroups),
+      ]
+        .map(cell)
+        .join(',')
+    );
+  }
+  return lines.join('\r\n');
+}
+
 // AB#ST-002, criteria 1-2: the page's props. accountFilters are the User Accounts grid's Status and Username filters.
 // AB#ST-005, criteria 2-3: activityFilters are the User Activity grid's filters and search.
 // AB#ST-007, criterion 1 (FR-MGT-07): the complete User Metrics view without the page wrapper, so Combined Metrics can embed it.
@@ -431,9 +486,13 @@ export function UserMetricsView({
   const licensesAssigned = licenseBars.reduce((sum, b) => sum + b.count, 0);
   const licensesTotal = Math.max(licenseCapacity ?? licensesAssigned, licensesAssigned);
   const licensesRemaining = licensesTotal - licensesAssigned;
+  // AB#PAM-14, U-14.1 G-MGT-26 (AC4): the User Accounts rows the filters keep; Export downloads those rows as CSV.
+  const accountsCsvHref = `data:text/csv;charset=utf-8,${encodeURIComponent(
+    userAccountsCsv(filterUserAccountRows(data.accounts, accountFilters), lastSuccessfulSignInByUser(data.logins))
+  )}`;
   return (
     <>
-      <UserMetricsSummary data={data} />
+      {/* AB#PAM-14, U-14.1 G-MGT-22 and G-MGT-23 (AC1, AC2): the pill tab row is the first thing under the top bar. */}
       <nav aria-label="User Metrics views" className="view-tabs">
         {USER_METRICS_TABS.map((t) => (
           <a
@@ -446,29 +505,46 @@ export function UserMetricsView({
           </a>
         ))}
       </nav>
+      {/* AB#PAM-14, U-14.1 G-MGT-25 (AC3): the 6-month trend card belongs to the User Account metrics tab only. */}
+      {tab === 'metrics' ? <UserMetricsSummary data={data} /> : null}
+      {/* AB#PAM-14, U-14.1 G-MGT-25 (AC3): one white card titled User Accounts. */}
       {tab === 'accounts' ? (
-        <section aria-labelledby="um-accounts-h">
+        <section className="card" aria-labelledby="um-accounts-h">
           <h2 id="um-accounts-h">User Accounts</h2>
-          {/* AB#ST-003, criteria 1-2 (FR-MGT-03): Status filter (default Active) and Username search; a GET form keeps the tab. */}
-          <form method="get" action={path} role="search" aria-label="Filter User Accounts">
-            <input type="hidden" name="tab" value="accounts" />
-            <div>
-              <label htmlFor="ua-status">Status</label>{' '}
-              <select id="ua-status" name="status" defaultValue={accountFilters.status}>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-                <option value="all">All</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="ua-q">Search by Username</label>{' '}
-              <input id="ua-q" type="search" name="q" defaultValue={accountFilters.username} />
-            </div>
-            <button type="submit">Apply</button>
-          </form>
-          {/* AB#ST-003, criterion 1: the grid and its five column headers always render; empty states are shown in the body. */}
+          {/* AB#ST-003, criteria 1-2 (FR-MGT-03) and AB#PAM-14, U-14.1 G-MGT-26 (AC4): Status filter (default Active) and Username
+              search; Export, Saved filters and Refresh sit at the far right. A GET form keeps the tab. */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+            <form method="get" action={path} role="search" aria-label="Filter User Accounts" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+              <input type="hidden" name="tab" value="accounts" />
+              <div>
+                <label htmlFor="ua-status">Status</label>{' '}
+                <select id="ua-status" name="status" defaultValue={accountFilters.status} style={{ fontWeight: 'bold' }}>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                  <option value="all">All</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ua-q">Search</label>{' '}
+                <input id="ua-q" type="search" name="q" defaultValue={accountFilters.username} />
+              </div>
+              <button type="submit">SEARCH</button>
+            </form>
+            {/* AB#PAM-14, U-14.1 G-MGT-26 (AC4): Export (CSV of the shown rows), Saved filters (Clear Filters) and Refresh sit at the
+                far right, as the shared icon buttons. */}
+            <FilterIconButtons
+              idPrefix="ua"
+              exportHref={accountsCsvHref}
+              exportLabel="Export user accounts to CSV"
+              clearHref={`${path}?tab=accounts`}
+              refreshHref={`${path}?tab=accounts&status=${accountFilters.status}&q=${encodeURIComponent(accountFilters.username)}`}
+            />
+          </div>
+          {/* AB#ST-003, criterion 1 and AB#PAM-14, U-14.1 G-MGT-27 (AC5, AC6): the grid and its six column headers always render; empty
+              states are shown in the body. */}
           {(() => {
             const rows = filterUserAccountRows(data.accounts, accountFilters);
+            const lastLogins = lastSuccessfulSignInByUser(data.logins);
             return (
               <div className="table-scroll">
                 <table>
@@ -477,6 +553,7 @@ export function UserMetricsView({
                     <tr>
                       <th scope="col">Username</th>
                       <th scope="col">Status</th>
+                      <th scope="col">Last Login Date &amp; Time</th>
                       <th scope="col">Portfolio Groups</th>
                       <th scope="col">Role Groups</th>
                       <th scope="col">All Groups</th>
@@ -485,20 +562,28 @@ export function UserMetricsView({
                   <tbody>
                     {data.accounts.length === 0 ? (
                       <tr>
-                        <td colSpan={5} role="status">No user accounts have been recorded.</td>
+                        <td colSpan={6} role="status">No user accounts have been recorded.</td>
                       </tr>
                     ) : rows.length === 0 ? (
                       <tr>
-                        <td colSpan={5} role="status">No user accounts match the filters.</td>
+                        <td colSpan={6} role="status">No user accounts match the filters.</td>
                       </tr>
                     ) : (
                       rows.map((a) => (
                         <tr key={a.username}>
-                          <td>{a.username}</td>
+                          <td>
+                            <a
+                              href={`${path}?tab=accounts&status=${accountFilters.status}&q=${encodeURIComponent(a.username)}`}
+                              style={{ textDecoration: 'underline dotted' }}
+                            >
+                              {a.username}
+                            </a>
+                          </td>
                           <td>{a.status === 'active' ? 'Active' : 'Inactive'}</td>
-                          <td>{a.portfolioGroups.join(', ')}</td>
-                          <td>{a.roleGroups.join(', ')}</td>
-                          <td>{a.allGroups.join(', ')}</td>
+                          <td>{formatLastLogin(lastLogins.get(a.username.trim().toLowerCase()))}</td>
+                          <td><GroupLines groups={a.portfolioGroups} /></td>
+                          <td><GroupLines groups={a.roleGroups} /></td>
+                          <td><GroupLines groups={a.allGroups} /></td>
                         </tr>
                       ))
                     )}
@@ -640,7 +725,8 @@ export function UserMetricsView({
         </section>
       ) : null}
       {tab === 'activity' ? (
-        <section aria-labelledby="um-activity-h">
+        // AB#PAM-14, U-14.1 G-MGT-25 (AC3): one white card titled User Activity.
+        <section className="card" aria-labelledby="um-activity-h">
           <h2 id="um-activity-h">User Activity</h2>
           {/* AB#ST-005, criteria 2-3 (FR-MGT-05): Timestamp, Username, Environment, Site URL Stub and Record Type Name filters and
               a search; a GET form keeps the tab. */}
@@ -739,7 +825,8 @@ export function UserMetricsView({
         </section>
       ) : null}
       {tab === 'logins' ? (
-        <section aria-labelledby="um-logins-h">
+        // AB#PAM-14, U-14.1 G-MGT-25 (AC3): one white card titled User Logins.
+        <section className="card" aria-labelledby="um-logins-h">
           <h2 id="um-logins-h">User Logins</h2>
           {/* AB#ST-006, criteria 1-2 (FR-MGT-06): Timestamp, Username and Status filters (default Succeeded); a GET form keeps the tab. */}
           <form method="get" action={path} role="search" aria-label="Filter User Logins">
@@ -827,11 +914,10 @@ export function UserMetricsView({
   );
 }
 
-// AB#ST-002, criteria 1-2: the User Metrics page (its heading and the view).
+// AB#ST-002, criteria 1-2: the User Metrics page (the view). AB#PAM-14, U-14.1 G-MGT-22 (AC1): no page h1; the tab row comes first.
 export function UserMetricsPage(props: Parameters<typeof UserMetricsView>[0]) {
   return (
     <main>
-      <h1>User Metrics</h1>
       <UserMetricsView {...props} />
     </main>
   );

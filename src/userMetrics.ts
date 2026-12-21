@@ -29,7 +29,8 @@ function userActivityModule(): typeof UserActivity {
 
 export type UserMetricsTab = 'accounts' | 'metrics' | 'activity' | 'logins';
 
-export const USER_METRICS_TABS: readonly UserMetricsTab[] = ['accounts', 'metrics', 'activity', 'logins'];
+// AB#PAM-14, U-14.1 G-MGT-23 (AC2): the tab order is USER ACCOUNTS, USER LOGINS, USER ACTIVITY, then User Account metrics (last).
+export const USER_METRICS_TABS: readonly UserMetricsTab[] = ['accounts', 'logins', 'activity', 'metrics'];
 
 export const USER_METRICS_TAB_LABELS: Record<UserMetricsTab, string> = {
   accounts: 'User Accounts',
@@ -38,9 +39,9 @@ export const USER_METRICS_TAB_LABELS: Record<UserMetricsTab, string> = {
   logins: 'User Logins',
 };
 
-// AB#ST-002, criterion 2: the default tab is User Account metrics (the stacked bar chart of criterion 1).
+// AB#PAM-14, U-14.1 G-MGT-23 (AC2): the default tab is USER ACCOUNTS (shown when the page opens).
 export function parseUserMetricsTab(raw: string | null): UserMetricsTab {
-  return raw === 'accounts' || raw === 'activity' || raw === 'logins' ? raw : 'metrics';
+  return raw === 'metrics' || raw === 'activity' || raw === 'logins' ? raw : 'accounts';
 }
 
 export interface AccountStatusBar {
@@ -139,10 +140,24 @@ export function userAccountRows(memberships: { email: string; licenseGroup: stri
     .sort((a, b) => (a.username < b.username ? -1 : a.username > b.username ? 1 : 0));
 }
 
+// AB#PAM-14, U-14.1 G-MGT-27 (AC5): the Last Login Date & Time of each user, the latest successful sign-in (keyed by the lower-case
+// email, the same key as the User Accounts rows). A user with no successful sign-in has no entry.
+export function lastSuccessfulSignInByUser(logins: readonly SignInEventRow[]): Map<string, string> {
+  const last = new Map<string, string>();
+  for (const r of logins) {
+    if (r.event !== 'sign_in' || r.result !== 'success') continue;
+    const key = r.userEmail.trim().toLowerCase();
+    const prev = last.get(key);
+    if (prev === undefined || Date.parse(r.occurredAt) > Date.parse(prev)) last.set(key, r.occurredAt);
+  }
+  return last;
+}
+
 // AB#ST-003, criteria 1-2: the Status filter defaults to Active; the Username search is passed as ?q=.
+// AB#PAM-14, U-14.1 G-MGT-26: the shared select sends an empty value for its "All" choice, so an empty status is All.
 export function userAccountFiltersFrom(params: URLSearchParams): UserAccountFilters {
   const raw = params.get('status');
-  const status: UserAccountStatusFilter = raw === 'inactive' || raw === 'all' ? raw : 'active';
+  const status: UserAccountStatusFilter = raw === 'inactive' || raw === 'all' || raw === '' ? (raw === 'inactive' ? 'inactive' : 'all') : 'active';
   return { status, username: (params.get('q') ?? '').trim().slice(0, 254) };
 }
 
