@@ -1,10 +1,23 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { EMPTY_VALUE } from './emptyValue';
 import { FINANCIAL_FILTERS, financialSummaryRows } from './financialSummary';
 import type { FinancialFilter, PmsFinancialLine } from './financialSummary';
 import type { GrantStoredFinancials } from './contactStore';
 
-const FILTER_LABELS: Record<FinancialFilter, string> = { active: 'Active', all: 'All' };
+const FILTER_LABELS: Record<FinancialFilter, string> = { active: 'ACTIVE', all: 'ALL' };
+
+// AB#PAM-14, U-15.3 G-GDP-09 (AC1): the selected tab is navy filled with white text; the other is plain navy text (no outline).
+const NAVY = '#1f3864';
+const tabStyle = (selected: boolean): CSSProperties => ({
+  display: 'inline-block',
+  padding: '4px 14px',
+  border: selected ? `1px solid ${NAVY}` : '1px solid transparent',
+  borderRadius: 4,
+  background: selected ? NAVY : 'transparent',
+  color: selected ? '#ffffff' : NAVY,
+  fontWeight: 600,
+  textDecoration: 'none',
+});
 
 // AB#PAM-11, criterion 4 (FR-GDP-06): a stored grant amount as US dollars; an en dash when not recorded.
 const amountText = (value: number | null): string =>
@@ -47,9 +60,9 @@ export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveActio
           <dd>{amountText(stored.availableBalance)}</dd>
         </dl>
       )}
-      <nav aria-label="Financial Summary filter">
+      <nav aria-label="Financial Summary filter" style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
         {FINANCIAL_FILTERS.map((f) => (
-          <a key={f} href={hrefFor(f)} aria-current={f === filter ? 'true' : undefined}>
+          <a key={f} href={hrefFor(f)} aria-current={f === filter ? 'true' : undefined} style={tabStyle(f === filter)}>
             {FILTER_LABELS[f]}
           </a>
         ))}
@@ -77,14 +90,17 @@ export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveActio
         </p>
       )}
       {rows.length === 0 ? (
-        <p>No document numbers to show.</p>
+        <p>No items available</p>
       ) : (
         <div style={{ overflowX: 'auto' }}>
           <table>
             <caption>Financial Summary by document number</caption>
             <thead>
               <tr>
-                <th scope="col">Document Number</th>
+                {/* AB#PAM-14, U-15.3 G-GDP-11 (AC2): default sort Document Number descending, shown by a down arrow. */}
+                <th scope="col" aria-sort="descending">
+                  Document Number <span aria-hidden="true">&#x2193;</span>
+                </th>
                 <th scope="col">Alerts</th>
                 <th scope="col">FY</th>
                 <th scope="col">CAN</th>
@@ -126,6 +142,10 @@ export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveActio
               ))}
             </tbody>
           </table>
+          {/* AB#PAM-14, U-15.3 G-GDP-13 (AC4): the item count in bold, bottom right. */}
+          <p style={{ textAlign: 'right' }}>
+            <strong>{rows.length}</strong> items
+          </p>
         </div>
       )}
     </details>

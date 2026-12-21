@@ -84,13 +84,21 @@ export interface FinancialSummaryRow {
   remaining: string;
 }
 
+// AB#PAM-14, U-15.3 G-GDP-12 (AC3): a stored yyyy-mm-dd day as M/D/YYYY (e.g. 7/1/2024). Any other text is shown as stored.
+export function usDateText(value: string): string {
+  const t = value.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : t;
+}
+
 // AB#ST-017, criteria 1-6: the display rows for a toggle value.
 export function financialSummaryRows(lines: readonly PmsFinancialLine[], filter: FinancialFilter): FinancialSummaryRow[] {
   return filterFinancialLines(lines, filter).map((l) => {
+    // AB#PAM-14, U-15.3 G-GDP-12 (AC3): "7/1/2024 - 8/31/2026"; an empty side shows an en dash.
     const period =
       l.obligationStart.trim() === '' && l.obligationEnd.trim() === ''
         ? EMPTY_VALUE
-        : `${orEmptyDash(l.obligationStart)} to ${orEmptyDash(l.obligationEnd)}`;
+        : `${orEmptyDash(usDateText(l.obligationStart))} - ${orEmptyDash(usDateText(l.obligationEnd))}`;
     // BR-MPA-31 (AC3): each grant's PMS status on its own line, in the order of the grant numbers.
     const pmsStatuses = l.grants.length === 0 ? [EMPTY_VALUE] : l.grants.map((g) => orEmptyDash(g.pmsStatus));
     return {
