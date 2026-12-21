@@ -1,5 +1,7 @@
+import type { ReactNode } from 'react';
 import { MAX_INBOX_EMAIL_ROWS } from './paymentReviewInbox';
 import type { PaymentReviewInboxGroup } from './paymentReviewInbox';
+import { ModalFrame } from './ModalFrame';
 import { Pager } from './Pager';
 import type { GridPaging } from './Pager';
 
@@ -25,6 +27,8 @@ export interface PaymentReviewInboxesProps {
   program?: string;
   // AB#PAM-14, G-MGT-40 / AC4: the grant program codes keyed by program name (see grantProgramCodesByName).
   codes?: ReadonlyMap<string, string>;
+  // AB#PAM-14, G-MGT-43 / AC1: the Add Inbox or Update Inbox Address dialog, shown as a modal over the grid (none when absent).
+  dialog?: ReactNode;
 }
 
 // AB#PAM-14, G-MGT-42: the pencil-square icon of the edit button (Bootstrap pencil-square, MIT), drawn as SVG.
@@ -37,6 +41,16 @@ function PencilSquareIcon() {
   );
 }
 
+// AB#PAM-14, G-MGT-46 / AC6: the plus-circle icon of the Add New Email link (Bootstrap plus-circle, MIT), drawn as SVG.
+function PlusCircleIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="currentColor">
+      <path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16" />
+      <path d="M8 4a.5.5 0 0 1 .5.5v3h3a.5.5 0 0 1 0 1h-3v3a.5.5 0 0 1-1 0v-3h-3a.5.5 0 0 1 0-1h3v-3A.5.5 0 0 1 8 4" />
+    </svg>
+  );
+}
+
 // AB#PAM-14, G-MGT-40 / AC4: the Grant Program value shown in the grid, "CODE - NAME" in uppercase. The stored value is the
 // plain name; the code comes from codes (keyed by name). Without a code the uppercase name is shown.
 export function grantProgramLabel(value: string, codes: ReadonlyMap<string, string> = new Map()): string {
@@ -45,7 +59,7 @@ export function grantProgramLabel(value: string, codes: ReadonlyMap<string, stri
 }
 
 // AB#P-12b, criterion 1: the grid of grant programs and owner emails, with keyword search, filter, refresh and an edit icon per row.
-export function PaymentReviewInboxes({ groups, notice, canChange = true, query = '', paging, total, program = '', codes = new Map() }: PaymentReviewInboxesProps) {
+export function PaymentReviewInboxes({ groups, notice, canChange = true, query = '', paging, total, program = '', codes = new Map(), dialog }: PaymentReviewInboxesProps) {
   return (
     <main>
       {/* AB#PAM-14, U-01 G-MGT-36 (AC7-style button): the add button sits at the top right, on the title row. */}
@@ -137,6 +151,7 @@ export function PaymentReviewInboxes({ groups, notice, canChange = true, query =
           />
         )}
       </section>
+      {dialog}
     </main>
   );
 }
@@ -151,27 +166,28 @@ export interface GrantProgramRoutingFormProps {
   emails: string[];
   // Field errors keyed by grantProgram, form, or email-<row index>.
   errors: Record<string, string>;
-  // The allowed email domain (PAM_ALLOWED_EMAIL_DOMAIN) the owner emails must be in.
-  domain: string;
 }
 
-// AB#P-12b, criteria 2-3: the Add Inbox and Update Inbox Address forms. Each Save, Add New Email and remove posts to
-// /payment-review-inboxes/save with a named step; the server re-renders the form.
-export function GrantProgramRoutingForm({ mode, programs, program, emails, errors, domain }: GrantProgramRoutingFormProps) {
+// The page the dialogs close back to (the grid).
+const GRID_HREF = '/payment-review-inboxes';
+
+// AB#PAM-14, G-MGT-43 (AC1, AC2), G-MGT-44 (AC3), G-MGT-45 (AC4, AC5), G-MGT-46 (AC6), G-MGT-47 (AC7): the Add Inbox and
+// Update Inbox Address dialogs, as modals over the grid. Each Save, Add New Email and remove posts to
+// /payment-review-inboxes/save with a named step; the server re-renders the grid with the dialog.
+export function GrantProgramRoutingForm({ mode, programs, program, emails, errors }: GrantProgramRoutingFormProps) {
   const title = mode === 'add' ? 'Add Inbox' : 'Update Inbox Address';
   const programError = errors.grantProgram;
   const formError = errors.form;
   const firstEmailError = emails.findIndex((_, i) => errors[`email-${i}`] !== undefined);
-  const hint = domain !== '' ? `Use an address in the ${domain} domain.` : '';
+  const noPrograms = mode === 'add' && programs.length === 0;
   return (
-    <main>
-      <h1>{title}</h1>
+    <ModalFrame titleId="pri-dialog-title" title={title} closeHref={GRID_HREF}>
       {formError !== undefined && (
         <p role="alert" id="pri-form-error">
           {formError}
         </p>
       )}
-      {mode === 'add' && programs.length === 0 ? (
+      {noPrograms ? (
         <p>Every grant program already has an active Payment Review Inbox.</p>
       ) : (
         <form method="post" action="/payment-review-inboxes/save" noValidate>
@@ -208,75 +224,96 @@ export function GrantProgramRoutingForm({ mode, programs, program, emails, error
               )}
             </p>
           ) : (
+            // AB#PAM-14, G-MGT-44 / AC3: the "Grant Program" label is bold; the program name is in normal weight.
             <p>
-              <span>Grant Program</span>
+              <strong>Grant Program</strong>
               <br />
-              <strong>{program}</strong>
+              {program}
               <input type="hidden" name="grantProgram" value={program} />
             </p>
           )}
-          <fieldset>
-            <legend>Email</legend>
-            {hint !== '' && <p id="pri-email-hint">{hint}</p>}
-            {emails.map((email, i) => {
-              const rowError = errors[`email-${i}`];
-              return (
-                <p key={i}>
-                  <label htmlFor={`pri-email-${i}`}>Owner email {i + 1}</label>
-                  <br />
-                  <input
-                    id={`pri-email-${i}`}
-                    name="email"
-                    type="email"
-                    defaultValue={email}
-                    aria-invalid={rowError !== undefined ? true : undefined}
-                    aria-describedby={rowError !== undefined ? `pri-email-${i}-error` : undefined}
-                    autoFocus={i === firstEmailError && programError === undefined}
-                  />{' '}
-                  {/* AB#P-12b, criterion 2: the red X removes this email; shown when more than one row exists. */}
-                  {emails.length > 1 && (
-                    <button type="submit" name="step" value={`remove:${i}`} title={`Remove email ${i + 1}`}>
-                      <span aria-hidden="true" style={{ color: 'red' }}>
-                        {'✕'}
-                      </span>
-                      <span className="visually-hidden"> Remove email {i + 1}</span>
-                    </button>
-                  )}
-                  {rowError !== undefined && (
-                    <span id={`pri-email-${i}-error`} role="alert">
-                      {' '}
-                      {rowError}
-                    </span>
-                  )}
-                </p>
-              );
-            })}
-            {/* AB#P-12b, criterion 4: the row limit is stated, and Add New Email is disabled when it is reached. */}
-            <p>
-              <button type="submit" name="step" value="add-email" disabled={emails.length >= MAX_INBOX_EMAIL_ROWS}>
-                + Add New Email
-              </button>{' '}
-              <span>Up to {MAX_INBOX_EMAIL_ROWS} email addresses.</span>
-            </p>
-          </fieldset>
+          {/* AB#PAM-14, G-MGT-45 / AC4-AC5: a table with the header "Email"; one text box per row and a red × in its own column.
+              No per-row labels, hint or row-limit text. The box is named by its row through aria-label. */}
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" id="pri-email-header">Email</th>
+                <th scope="col">
+                  <span className="visually-hidden">Remove</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {emails.map((email, i) => {
+                const rowError = errors[`email-${i}`];
+                return (
+                  <tr key={i}>
+                    <td>
+                      <input
+                        id={`pri-email-${i}`}
+                        name="email"
+                        type="email"
+                        aria-labelledby="pri-email-header"
+                        defaultValue={email}
+                        aria-invalid={rowError !== undefined ? true : undefined}
+                        aria-describedby={rowError !== undefined ? `pri-email-${i}-error` : undefined}
+                        autoFocus={i === firstEmailError && programError === undefined}
+                      />
+                      {rowError !== undefined && (
+                        <span id={`pri-email-${i}-error`} role="alert">
+                          {' '}
+                          {rowError}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {/* AB#PAM-14, G-MGT-45 / AC4: the red × removes this email, in its own right column, on every row. */}
+                      <button type="submit" name="step" value={`remove:${i}`} title={`Remove email ${i + 1}`}>
+                        <span aria-hidden="true" style={{ color: 'red' }}>
+                          {'✕'}
+                        </span>
+                        <span className="visually-hidden"> Remove email {i + 1}</span>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {/* AB#PAM-14, G-MGT-46 / AC6: "+ Add New Email" is a link with a plus-circle icon under the rows. It posts the add-row
+              step (the form keeps the typed values), so it is a submit control with the link role. It is disabled when the row
+              limit is reached (the server keeps the rows as they are too). */}
           <p>
-            {/* AB#P-12b, criterion 3 / 2: Cancel closes the form without saving. */}
-            <a href="/payment-review-inboxes" role="button">
-              Cancel
-            </a>{' '}
-            <button type="submit" name="step" value="save">
-              Save
+            <button
+              type="submit"
+              name="step"
+              value="add-email"
+              role="link"
+              disabled={emails.length >= MAX_INBOX_EMAIL_ROWS}
+              style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+            >
+              <PlusCircleIcon />
+              <span>Add New Email</span>
             </button>
           </p>
+          {/* AB#PAM-14, G-MGT-43 / AC2: CANCEL (outlined) at the left and SAVE (navy) at the right, under a rule. */}
+          <footer className="modal-footer">
+            <a href={GRID_HREF} role="button">
+              CANCEL
+            </a>
+            <button type="submit" name="step" value="save">
+              SAVE
+            </button>
+          </footer>
         </form>
       )}
-      {mode === 'add' && programs.length === 0 && (
-        <p>
-          <a href="/payment-review-inboxes" role="button">
-            Close
+      {noPrograms && (
+        <footer className="modal-footer">
+          <a href={GRID_HREF} role="button">
+            CANCEL
           </a>
-        </p>
+        </footer>
       )}
-    </main>
+    </ModalFrame>
   );
 }
