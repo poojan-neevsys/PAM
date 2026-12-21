@@ -1,7 +1,8 @@
-import { Fragment } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { Assignment, GrantActivityEntry } from './contactStore';
 import { EVENT_TYPE_SENT_EMAIL, parseRoles } from './contactStore';
 import { formatStoredDate } from './dataFreshness';
+import { formatDisplayDate } from './displayFormat';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { AlertCards } from './PaymentRequestDetail';
 import { formatEtDateTime } from './PaymentRequestsQueue';
@@ -27,12 +28,18 @@ export interface GrantSummaryData {
   currentDocumentNumber: string;
   currentBudgetStart: string;
   currentBudgetEnd: string;
+  // AB#PAM-14, U-15.2 G-GDP-07 (AC2-AC4): column 2 and column 3 values of the card.
+  gsModule: string;
+  grantProgram: string;
+  programOffice: string;
+  portfolio: string;
+  region: string;
+  // AB#PAM-14, U-15.2 G-GDP-08 (AC4, AC6): the USASpending address of the grant (empty when not recorded).
+  usaspendingUrl: string;
 }
 
 // AB#ST-016, criteria 1-3 (FR-GDP-05): the data of the Grant Detail right rail.
 export interface GrantRailData {
-  // AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card data of the selected grant (the card is shown when given).
-  summary?: GrantSummaryData;
   // Active alerts of the grant (shown as alert cards in BR-ALR-01 order by AlertCards).
   alerts: string[];
   // Recipient of the grant and its State and UEI details, as recorded (empty when not recorded).
@@ -46,8 +53,68 @@ export interface GrantRailData {
   // The latest history events of the grant, newest first.
   activity: GrantActivityEntry[];
   // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending address; empty when not recorded.
+  // AB#PAM-14, U-15.2 G-GDP-08: it is shown in the Grant Summary card (see GrantSummaryCard), not in the rail.
   usaspendingUrl?: string;
 }
+
+// AB#PAM-14, U-15.2 G-GDP-07 (AC1-AC5): the Grant Summary card, drawn in the main column as its first card. Three columns; each
+// value has its bold label above it. An empty value shows an en dash.
+const SUMMARY_COLUMNS_STYLE: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.5rem 1.5rem' };
+const SUMMARY_LABEL_STYLE: CSSProperties = { fontWeight: 'bold' };
+const SUMMARY_VALUE_STYLE: CSSProperties = { margin: 0 };
+
+function SummaryField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt style={SUMMARY_LABEL_STYLE}>{label}</dt>
+      <dd style={SUMMARY_VALUE_STYLE}>{children}</dd>
+    </div>
+  );
+}
+
+export function GrantSummaryCard({ summary }: { summary: GrantSummaryData }) {
+  return (
+    <section aria-labelledby="rail-summary-title" id="rail-summary" className="card">
+      <h2 id="rail-summary-title">Grant Summary</h2>
+      <div style={SUMMARY_COLUMNS_STYLE}>
+        <dl style={{ margin: 0 }}>
+          <SummaryField label="FAIN">{orEmptyDash(summary.fain)}</SummaryField>
+          <SummaryField label="Current Document Number">{orEmptyDash(summary.currentDocumentNumber)}</SummaryField>
+          <SummaryField label="Current PMS Budget Period">{periodText(summary.currentBudgetStart, summary.currentBudgetEnd)}</SummaryField>
+          <SummaryField label="Overall Project Period">{periodText(summary.projectPeriodStart, summary.projectPeriodEnd)}</SummaryField>
+        </dl>
+        <dl style={{ margin: 0 }}>
+          <SummaryField label="GS Module">{orEmptyDash(summary.gsModule)}</SummaryField>
+          <SummaryField label="Grant Program">{orEmptyDash(summary.grantProgram)}</SummaryField>
+          <SummaryField label="ACF Program Office">{orEmptyDash(summary.programOffice)}</SummaryField>
+          <SummaryField label="OGM Portfolio">{orEmptyDash(summary.portfolio)}</SummaryField>
+        </dl>
+        <dl style={{ margin: 0 }}>
+          <SummaryField label="Funding Opportunity Number">{orEmptyDash(summary.fundingOpportunityNumber)}</SummaryField>
+          <SummaryField label="ACF Region">{orEmptyDash(summary.region)}</SummaryField>
+          {/* AB#PAM-14, U-15.2 G-GDP-08 (AC6): the link text is "Open in new tab" (opens a new tab). */}
+          <SummaryField label="USA Spending Link">
+            {summary.usaspendingUrl.trim() === '' ? EMPTY_VALUE : <UsaSpendingLink href={summary.usaspendingUrl} />}
+          </SummaryField>
+        </dl>
+      </div>
+    </section>
+  );
+}
+
+// AB#PAM-14, U-15.2 G-GDP-25 (AC7): one bordered white row per grantor role (role code bold on the left, names right-aligned).
+const PRIMARY_ROW_STYLE: CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'baseline',
+  gap: '0.5rem',
+  background: '#fff',
+  border: '1px solid #c4c4c4',
+  borderRadius: '4px',
+  padding: '0.5rem 0.75rem',
+  marginBottom: '0.5rem',
+};
+const PRIMARY_NAMES_STYLE: CSSProperties = { textAlign: 'right' };
 
 // AB#ST-016, criterion 2: the grantor staff holding one primary role (each name once, alphabetical).
 function namesForRole(assignments: Assignment[], code: string): Assignment[] {
@@ -63,9 +130,14 @@ function namesForRole(assignments: Assignment[], code: string): Assignment[] {
 
 // AB#PAM-10, round 2 (FR-GDP-03): a period as "start - end" (yyyy-mm-dd); an en dash for a side not recorded, and an en dash
 // alone when neither side is recorded.
+// AB#PAM-14, U-15.2 G-GDP-07 (AC5): a yyyy-mm-dd period date is shown as written (7/1/2024), without a time-zone shift.
 export function periodText(start: string, end: string): string {
-  const s = formatStoredDate(start);
-  const e = formatStoredDate(end);
+  const side = (raw: string): string => {
+    const shown = formatDisplayDate(raw);
+    return shown === EMPTY_VALUE ? '' : shown;
+  };
+  const s = side(start);
+  const e = side(end);
   if (s === '' && e === '') return EMPTY_VALUE;
   return `${s || EMPTY_VALUE} - ${e || EMPTY_VALUE}`;
 }
@@ -83,26 +155,6 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
   return (
     // AB#PAM-14, U-15.1 G-GDP-05 (AC3): the right rail takes about 26% of the row (ratio 73:26 with the main column).
     <aside aria-label="Grant details right rail" id="grant-right-rail" style={{ flex: '26 1 0', minWidth: 220, maxWidth: '100%' }}>
-      {/* AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card; a date or value not recorded shows an en dash. */}
-      {rail.summary !== undefined && (
-        <section aria-labelledby="rail-summary-title" id="rail-summary" className="card">
-          <h2 id="rail-summary-title">Grant Summary</h2>
-          <dl>
-            {/* AB#PAM-10, round 2 (screenshot 31): the card's labels and order; each period is one start - end value. */}
-            <dt>FAIN</dt>
-            <dd>{orEmptyDash(rail.summary.fain)}</dd>
-            <dt>Current Document Number</dt>
-            <dd>{orEmptyDash(rail.summary.currentDocumentNumber)}</dd>
-            <dt>Current PMS Budget Period</dt>
-            <dd>{periodText(rail.summary.currentBudgetStart, rail.summary.currentBudgetEnd)}</dd>
-            <dt>Overall Project Period</dt>
-            <dd>{periodText(rail.summary.projectPeriodStart, rail.summary.projectPeriodEnd)}</dd>
-            <dt>Funding Opportunity Number</dt>
-            <dd>{orEmptyDash(rail.summary.fundingOpportunityNumber)}</dd>
-          </dl>
-        </section>
-      )}
-
       {/* AB#ST-016, criterion 1 (BR-ALR-03, BR-ALR-01): every active alert of the grant as an alert card, in display order. */}
       <section aria-labelledby="rail-alerts-title" id="rail-alerts" className="card">
         <h2 id="rail-alerts-title">Grant Alerts</h2>
@@ -112,26 +164,24 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
       {/* AB#ST-016, criterion 2: GMS, GMO, PO and PAO names, each linking to the contact. */}
       <section aria-labelledby="rail-primary-title" id="rail-primary" className="card">
         <h2 id="rail-primary-title">Grantor Primary Assignments</h2>
-        <dl>
-          {PRIMARY_ROLES.map((code) => {
-            const people = namesForRole(assignments, code);
-            return (
-              <Fragment key={code}>
-                <dt>{code}</dt>
-                <dd>
-                  {people.length === 0
-                    ? EMPTY_VALUE
-                    : people.map((a, i) => (
-                        <span key={`${i}-${a.name}-${a.email}`}>
-                          {i > 0 ? ', ' : ''}
-                          <ContactLink name={a.name} email={a.email} role={code} />
-                        </span>
-                      ))}
-                </dd>
-              </Fragment>
-            );
-          })}
-        </dl>
+        {PRIMARY_ROLES.map((code) => {
+          const people = namesForRole(assignments, code);
+          return (
+            <div key={code} className="grantor-primary-row" style={PRIMARY_ROW_STYLE}>
+              <strong>{code}</strong>
+              <span style={PRIMARY_NAMES_STYLE}>
+                {people.length === 0
+                  ? EMPTY_VALUE
+                  : people.map((a, i) => (
+                      <span key={`${i}-${a.name}-${a.email}`}>
+                        {i > 0 ? ', ' : ''}
+                        <ContactLink name={a.name} email={a.email} role={code} />
+                      </span>
+                    ))}
+              </span>
+            </div>
+          );
+        })}
       </section>
 
       {/* AB#ST-016, criterion 2: the recipient (link), its State and its EIN; an empty value shows an en dash. */}
@@ -140,17 +190,15 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
         <dl>
           <dt>Recipient</dt>
           <dd>
-            {rail.recipient.trim() === '' ? EMPTY_VALUE : <ValueLink href={recipientDetailHref(rail.recipient)} value={rail.recipient} />}
+            {/* AB#PAM-14, U-15.2 G-GDP-26 (AC8): the recipient name is shown in uppercase; the link keeps the stored name. */}
+            {rail.recipient.trim() === '' ? EMPTY_VALUE : <ValueLink href={recipientDetailHref(rail.recipient)} value={rail.recipient.toUpperCase()} />}
           </dd>
-          <dt>State</dt>
+          {/* AB#PAM-14, U-15.2 G-GDP-26 (AC8): the label is "State/Territory". */}
+          <dt>State/Territory</dt>
           <dd>{orEmptyDash(rail.recipientState)}</dd>
           <dt>EIN</dt>
           <dd>{orEmptyDash(rail.ein)}</dd>
         </dl>
-        {/* AB#ST-061, criterion 1: the USASpending link of the grant opens in a new tab (shown only when recorded). */}
-        {rail.usaspendingUrl !== undefined && rail.usaspendingUrl.trim() !== '' && (
-          <p><UsaSpendingLink href={rail.usaspendingUrl} /></p>
-        )}
       </section>
 
       {/* AB#ST-016, criterion 2: the UEI, its registration status and its expiration date; an empty value shows an en dash. */}

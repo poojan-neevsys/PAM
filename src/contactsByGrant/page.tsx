@@ -250,6 +250,13 @@ export function ContactsByGrant({
           <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
           <div style={RAIL_LAYOUT_STYLE}>
             <div style={RAIL_MAIN_STYLE}>
+              {/* AB#PAM-14, U-15.2 G-GDP-07 (AC1): the Grant Summary card is the first card of the main column. */}
+              {renderers.summary
+                ? renderers.summary(grantSummaryOf(selected, financials, {
+                    portfolio: portfolios[selected.id] ?? '',
+                    usaspendingUrl: rail?.usaspendingUrl ?? '',
+                  }))
+                : null}
               {tab === 'info' && (
                 <>
                   {/* AB#PAM-10, criterion 1 (FR-GDP-02): PAM Notes, a collapsible card of the grant's notes (grant_note). */}
@@ -294,8 +301,8 @@ export function ContactsByGrant({
               {/* AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab (event log with filters). */}
               {tab === 'history' && history !== undefined && renderers.history ? renderers.history(history) : null}
             </div>
-            {/* AB#FIX-05, criterion 2 (FR-GDP-03): the right rail carries the Grant Summary card of the selected grant. */}
-            {rail !== undefined && renderers.rail ? renderers.rail({ ...rail, summary: grantSummaryOf(selected, financials) }, assignments) : null}
+            {/* AB#ST-016, criteria 1-3 (FR-GDP-05): the right rail (alerts, grantor primary assignments, recipient, UEI, activity). */}
+            {rail !== undefined && renderers.rail ? renderers.rail(rail, assignments) : null}
           </div>
         </section>
       )}

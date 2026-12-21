@@ -6,7 +6,7 @@ import type { Assignment, FfrReportView, GrantContactRow, GrantFilters, GrantNot
 import type { GridPaging } from '../Pager';
 import type { PaymentRequestAlertCardItem } from '../PaymentRequestDetail';
 import type { GrantMetricTileData } from '../grantMetricTiles';
-import type { GrantRailData } from '../GrantDetailRightRail';
+import type { GrantRailData, GrantSummaryData } from '../GrantDetailRightRail';
 import type { PostAwardAmendmentRow } from '../postAwardAmendments';
 import type { NccRow } from '../ncc';
 import type { GrantHistoryView } from '../GrantHistory';
@@ -26,6 +26,8 @@ export interface GrantViewRenderers {
   metricTiles?: (tiles: GrantMetricTileData) => ReactNode;
   // The Grant Detail right rail.
   rail?: (rail: GrantRailData, assignments: Assignment[]) => ReactNode;
+  // AB#PAM-14, U-15.2 G-GDP-07 (AC1): the Grant Summary card, the first card of the Grant Detail main column.
+  summary?: (summary: GrantSummaryData) => ReactNode;
   // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab of Grant Detail.
   history?: (view: GrantHistoryView) => ReactNode;
   // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary of Grant Information.

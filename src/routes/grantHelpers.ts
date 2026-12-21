@@ -9,7 +9,7 @@ import { GRANT_GRID_ID, gridColumnKeysFor, pickerChecked } from '../gridColumns'
 import { ContactStore, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, filterValues } from '../contactStore';
 import { PAYMENT_REQUEST_ALERT_AREA, REFERENCE_LIST, readReferenceLists, readReferencePairs } from '../configTables';
 import type { Assignment, GrantFilters, GrantRow, GroupRecordKind } from '../contactStore';
-import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail } from '../GrantDetailRightRail';
+import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail, GrantSummaryCard } from '../GrantDetailRightRail';
 import type { GrantRailData } from '../GrantDetailRightRail';
 import { GrantHistorySection } from '../GrantHistory';
 import { parseFinancialFilter } from '../financialSummary';
@@ -380,6 +380,8 @@ export const GRANT_VIEW_RENDERERS: GrantViewRenderers = {
   paymentAlerts: (items) => createElement(PaymentRequestAlertCards, { items }),
   metricTiles: (tiles) => createElement(GrantMetricTiles, { tiles }),
   rail: (rail, assignments) => createElement(GrantDetailRightRail, { rail, assignments }),
+  // AB#PAM-14, U-15.2 G-GDP-07 (AC1): the Grant Summary card of the main column.
+  summary: (summary) => createElement(GrantSummaryCard, { summary }),
   history: (view) => createElement(GrantHistorySection, { view }),
   // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary of Grant Information.
   financialSummary: (props) => createElement(FinancialSummary, props),
