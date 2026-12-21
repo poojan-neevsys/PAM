@@ -14,6 +14,8 @@ const FILTER_GRID_STYLE = {
 } as const;
 const FILTER_SEARCH_CELL_STYLE = { flex: '1.5 1 0', minWidth: 0 } as const;
 const FILTER_ROW_ONE_BOX_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
+// AB#PAM-14, U-09.2 G-CON-10: the Contacts By Grant bar rows are grids of equal cells (the columns are set per row).
+const CONTACTS_BAR_STYLE = { display: 'grid', gap: 6, marginBottom: 6, alignItems: 'start', minWidth: 0 } as const;
 
 // AB#PAM-14, criterion 7 (G-GRT-07, AC5): the status text of a value, shown in the box: "Reopened" reads "Re-opened" (Appian).
 const STATUS_LABELS: Record<string, string> = { Reopened: 'Re-opened' };
@@ -36,6 +38,8 @@ export function GrantFilterForm({
   manageHref,
   saveAsHref,
   exportHref,
+  contactsView = false,
+  panelOpen = false,
 }: {
   filters: GrantFilters;
   action: string;
@@ -57,6 +61,9 @@ export function GrantFilterForm({
   manageHref?: string;
   // AB#ST-019, FR-FLT-01: the link that opens the "Save Filters As…" dialog (the item is shown when given).
   saveAsHref?: string;
+  // AB#PAM-14, U-09.2 G-CON-10: the Contacts By Grant bar layout (contactsView) and whether its Assignments panel is open.
+  contactsView?: boolean;
+  panelOpen?: boolean;
 }) {
   return (
     <form method="get" action={action} aria-label="Filters">
@@ -99,6 +106,65 @@ export function GrantFilterForm({
             />
           )
         ));
+        // AB#PAM-14, U-09.2 G-CON-10 (AC3, AC4): the Contacts By Grant bar is full width with five equal cells per row. Row one is
+        // the search, then the boxes, then the icons. With the Assignments panel open, row one is the search, REGION and the
+        // icons, and the other boxes follow in pairs. AB#PAM-14, U-09.2 G-CON-12 (AC7): the funnel menu has no Clear Filters or
+        // Save Filters As… links on this page.
+        if (contactsView) {
+          const boxAt = (i: number) => <div key={fields[i].name}>{cells[i]}</div>;
+          const icons = (
+            <div>
+              <FilterIconButtons
+                idPrefix="grid"
+                exportHref={exportHref}
+                exportLabel="Export grants to Excel"
+                savedFiltersHref={manageHref}
+                refreshHref={refreshHref}
+              />
+            </div>
+          );
+          const searchCell = (
+            <div>
+              <FilterSearchBox id="filter-q" name="q" value={keyword} />
+            </div>
+          );
+          if (panelOpen) {
+            const pairRows: number[][] = [];
+            for (let i = 1; i < cells.length; i += 2) pairRows.push(i + 1 < cells.length ? [i, i + 1] : [i]);
+            return (
+              <>
+                <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(2, minmax(0, 1fr)) auto' }}>
+                  {searchCell}
+                  {boxAt(0)}
+                  {icons}
+                </div>
+                {pairRows.map((row, r) => (
+                  <div key={r} className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                    {row.map(boxAt)}
+                  </div>
+                ))}
+              </>
+            );
+          }
+          const restIdx: number[] = [];
+          for (let i = 4; i < cells.length; i++) restIdx.push(i);
+          const restRows: number[][] = [];
+          for (let i = 0; i < restIdx.length; i += 5) restRows.push(restIdx.slice(i, i + 5));
+          return (
+            <>
+              <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(5, minmax(0, 1fr)) auto' }}>
+                {searchCell}
+                {[0, 1, 2, 3].map(boxAt)}
+                {icons}
+              </div>
+              {restRows.map((row, r) => (
+                <div key={r} className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
+                  {row.map(boxAt)}
+                </div>
+              ))}
+            </>
+          );
+        }
         const rowOne = cells.slice(0, FILTER_ROW_ONE_BOXES);
         const rest = cells.slice(FILTER_ROW_ONE_BOXES);
         const restRows: (typeof cells)[] = [];
