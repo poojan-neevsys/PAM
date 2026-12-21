@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react';
 import { TrendChartPeriod } from './MetricTrend';
 import { EMPTY_VALUE } from './emptyValue';
 import {
+  NO_LICENSE_GROUP,
   USER_LOGIN_STATUS_FILTERS,
   USER_LOGIN_STATUS_LABELS,
   USER_METRICS_TABS,
@@ -29,8 +31,13 @@ import type {
 
 const LOGIN_COLOR = '#1f6feb';
 const USER_COLOR = '#2da44e';
-const ACTIVE_COLOR = '#2da44e';
-const INACTIVE_COLOR = '#9D9D9D';
+// AB#PAM-14, U-13.4 G-MGT-18 and G-MGT-19 (AC3, AC4): teal Active User Account, yellow Inactive User Account, blue licence bars.
+const ACTIVE_COLOR = '#00A3A3';
+const INACTIVE_COLOR = '#F5C518';
+const LICENSE_COLOR = '#1F6FEB';
+const GREY_TEXT = '#6B6B6B';
+const GRID_LINE = '#DDE3EA';
+const AXIS_COLOR = '#9D9D9D';
 const CHART_W = 720;
 const CHART_H = 260;
 const PAD_L = 56; // room for the count scale and its labels
@@ -73,11 +80,22 @@ function AccountStatusChart({ bars }: { bars: AccountStatusBar[] }) {
           return (
             <g key={b.licenseGroup}>
               <rect x={x} y={baseY - inactiveH} width={barW} height={inactiveH} fill={INACTIVE_COLOR}>
-                <title>{`${b.licenseGroup} Inactive: ${b.inactive}`}</title>
+                <title>{`${b.licenseGroup} Inactive User Account: ${b.inactive}`}</title>
               </rect>
               <rect x={x} y={baseY - inactiveH - activeH} width={barW} height={activeH} fill={ACTIVE_COLOR}>
-                <title>{`${b.licenseGroup} Active: ${b.active}`}</title>
+                <title>{`${b.licenseGroup} Active User Account: ${b.active}`}</title>
               </rect>
+              {/* AB#PAM-14, U-13.4 G-MGT-19 (AC4): value labels in the segments (a segment with no accounts has no label). */}
+              {b.inactive > 0 ? (
+                <text x={x + barW / 2} y={baseY - inactiveH / 2} textAnchor="middle" dominantBaseline="middle" fontSize={11}>
+                  {b.inactive}
+                </text>
+              ) : null}
+              {b.active > 0 ? (
+                <text x={x + barW / 2} y={baseY - inactiveH - activeH / 2} textAnchor="middle" dominantBaseline="middle" fontSize={11}>
+                  {b.active}
+                </text>
+              ) : null}
               <text x={x + barW / 2} y={yOf(b.total) - 4} textAnchor="middle" fontSize={11}>
                 {b.total}
               </text>
@@ -91,11 +109,143 @@ function AccountStatusChart({ bars }: { bars: AccountStatusBar[] }) {
       <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0 }}>
         <li>
           <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: ACTIVE_COLOR, marginRight: 6 }} />
-          Active (top segment)
+          Active User Account
         </li>
         <li>
           <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: INACTIVE_COLOR, marginRight: 6 }} />
-          Inactive (bottom segment)
+          Inactive User Account
+        </li>
+      </ul>
+    </>
+  );
+}
+
+// AB#PAM-14, U-13.4 G-MGT-18 and G-MGT-19: a white card with a bold title and a grey subtitle, as on the Metrics Dashboard.
+function UserMetricCard({ id, title, subtitle, children }: { id: string; title: string; subtitle: string; children: ReactNode }) {
+  return (
+    <section className="card" aria-labelledby={id} style={{ margin: 0, background: '#FFFFFF' }}>
+      <h2 id={id} style={{ fontSize: 13, fontWeight: 'bold', margin: 0 }}>
+        {title}
+      </h2>
+      <p style={{ fontSize: 12, color: GREY_TEXT, margin: '2px 0 8px' }}>{subtitle}</p>
+      {children}
+    </section>
+  );
+}
+
+// AB#PAM-14, U-13.4 G-MGT-18 (AC3): one blue bar per licence group, with its count above the bar and the group name under it.
+function LicenseDistributionChart({ bars }: { bars: { licenseGroup: string; count: number }[] }) {
+  if (bars.length === 0) {
+    return <p role="status">No licences have been assigned.</p>;
+  }
+  const yMax = Math.max(1, ...bars.map((b) => b.count));
+  const innerW = CHART_W - PAD_L - PAD_R;
+  const innerH = CHART_H - PAD_T - PAD_B;
+  const slot = innerW / bars.length;
+  const barW = Math.min(80, slot * 0.6);
+  const baseY = PAD_T + innerH;
+  const yOf = (v: number): number => PAD_T + innerH - (v / yMax) * innerH;
+  const yTicks = [...new Set([0, Math.ceil(yMax / 2), yMax])];
+  return (
+    <>
+      <svg role="img" aria-labelledby="um-license-title" focusable="false" width="100%" viewBox={`0 0 ${CHART_W} ${CHART_H}`}>
+        <title id="um-license-title">Licences assigned per licence group</title>
+        {yTicks.map((t) => (
+          <g key={`y-${t}`}>
+            <line x1={PAD_L} x2={CHART_W - PAD_R} y1={yOf(t)} y2={yOf(t)} stroke={GRID_LINE} />
+            <text x={PAD_L - 6} y={yOf(t)} textAnchor="end" dominantBaseline="middle" fontSize={11}>
+              {t}
+            </text>
+          </g>
+        ))}
+        <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={baseY} stroke={AXIS_COLOR} />
+        <line x1={PAD_L} x2={CHART_W - PAD_R} y1={baseY} y2={baseY} stroke={AXIS_COLOR} />
+        {bars.map((b, i) => {
+          const x = PAD_L + i * slot + (slot - barW) / 2;
+          return (
+            <g key={b.licenseGroup}>
+              <rect x={x} y={yOf(b.count)} width={barW} height={baseY - yOf(b.count)} fill={LICENSE_COLOR}>
+                <title>{`${b.licenseGroup}: ${b.count}`}</title>
+              </rect>
+              <text x={x + barW / 2} y={yOf(b.count) - 4} textAnchor="middle" fontSize={11}>
+                {b.count}
+              </text>
+              <text x={x + barW / 2} y={baseY + 16} textAnchor="middle" fontSize={11}>
+                {b.licenseGroup}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0 }}>
+        <li>
+          <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: LICENSE_COLOR, marginRight: 6 }} />
+          # Licenses Assigned per Group
+        </li>
+      </ul>
+    </>
+  );
+}
+
+// AB#PAM-14, U-13.4 G-MGT-20 and G-MGT-21 (AC5, AC6): one line over the months of the window, a data label on every point, and the
+// legend at the bottom. The values are numbers and are rendered as text (React escapes them).
+function MonthlyLineChart({
+  id,
+  title,
+  points,
+  color,
+  legend,
+}: {
+  id: string;
+  title: string;
+  points: { month: string; value: number }[];
+  color: string;
+  legend: string;
+}) {
+  if (points.length === 0) {
+    return <p role="status">No months have been recorded.</p>;
+  }
+  const yMax = Math.max(1, ...points.map((p) => p.value));
+  const innerW = CHART_W - PAD_L - PAD_R;
+  const innerH = CHART_H - PAD_T - PAD_B;
+  const xOf = (i: number): number => (points.length <= 1 ? PAD_L + innerW / 2 : PAD_L + (i / (points.length - 1)) * innerW);
+  const yOf = (v: number): number => PAD_T + innerH - (v / yMax) * innerH;
+  const yTicks = [...new Set([0, Math.ceil(yMax / 2), yMax])];
+  return (
+    <>
+      <svg role="img" aria-labelledby={`${id}-title`} focusable="false" width="100%" viewBox={`0 0 ${CHART_W} ${CHART_H}`}>
+        <title id={`${id}-title`}>{title}</title>
+        {yTicks.map((t) => (
+          <g key={`y-${t}`}>
+            <line x1={PAD_L} x2={CHART_W - PAD_R} y1={yOf(t)} y2={yOf(t)} stroke={GRID_LINE} />
+            <text x={PAD_L - 6} y={yOf(t)} textAnchor="end" dominantBaseline="middle" fontSize={11}>
+              {t}
+            </text>
+          </g>
+        ))}
+        <line x1={PAD_L} x2={PAD_L} y1={PAD_T} y2={PAD_T + innerH} stroke={AXIS_COLOR} />
+        <line x1={PAD_L} x2={CHART_W - PAD_R} y1={PAD_T + innerH} y2={PAD_T + innerH} stroke={AXIS_COLOR} />
+        {points.map((p, i) => (
+          <text key={`x-${p.month}`} x={xOf(i)} y={CHART_H - PAD_B + 16} textAnchor="middle" fontSize={11}>
+            {p.month}
+          </text>
+        ))}
+        {points.length > 1 ? (
+          <polyline fill="none" stroke={color} strokeWidth={2} points={points.map((p, i) => `${xOf(i)},${yOf(p.value)}`).join(' ')} />
+        ) : null}
+        {points.map((p, i) => (
+          <g key={`pt-${p.month}`}>
+            <circle cx={xOf(i)} cy={yOf(p.value)} r={3} fill={color} />
+            <text x={xOf(i)} y={yOf(p.value) - 8} textAnchor="middle" fontSize={11}>
+              {p.value}
+            </text>
+          </g>
+        ))}
+      </svg>
+      <ul className="chart-legend" style={{ listStyle: 'none', paddingLeft: 0 }}>
+        <li>
+          <span aria-hidden="true" style={{ display: 'inline-block', width: 12, height: 12, background: color, marginRight: 6 }} />
+          {legend}
         </li>
       </ul>
     </>
@@ -248,6 +398,7 @@ export function UserMetricsView({
   metricFilters = { date: '', category: '', subCategory: '' },
   activityFilters = { timestamp: '', username: '', environment: '', siteUrlStub: '', recordTypeName: '', search: '' },
   loginFilters = { timestamp: '', username: '', status: 'succeeded' },
+  licenseCapacity,
 }: {
   data: UserMetricsData;
   tab: UserMetricsTab;
@@ -256,6 +407,9 @@ export function UserMetricsView({
   metricFilters?: UserAccountMetricFilters;
   activityFilters?: UserActivityFilters;
   loginFilters?: UserLoginFilters;
+  // AB#PAM-14, U-13.4 G-MGT-18 (AC3): the total licences (M) of the licence-distribution subtitle. Not stored in the data; when the
+  // caller does not supply it, M is the number of licences assigned (so nothing is shown as remaining).
+  licenseCapacity?: number;
 }) {
   // AB#ST-005, criteria 1-3: the User Activity grid rows, the filter choices and the rows that match the filters.
   const activityRows = userActivityGridRows(data.activity);
@@ -269,6 +423,14 @@ export function UserMetricsView({
   const loginRows = userLoginGridRows(data.logins, data.loginActivity ?? []);
   const loginUsernames = userLoginUsernames(loginRows);
   const shownLoginRows = filterUserLoginRows(loginRows, loginFilters);
+  // AB#PAM-14, U-13.4 G-MGT-18 (AC3): licences assigned per group (every account of the group, active or inactive, as the
+  // assigned licences) and the figures of the card subtitle: N assigned, M total, K remaining.
+  const licenseBars = data.accountBars
+    .filter((b) => b.licenseGroup !== NO_LICENSE_GROUP)
+    .map((b) => ({ licenseGroup: b.licenseGroup, count: b.total }));
+  const licensesAssigned = licenseBars.reduce((sum, b) => sum + b.count, 0);
+  const licensesTotal = Math.max(licenseCapacity ?? licensesAssigned, licensesAssigned);
+  const licensesRemaining = licensesTotal - licensesAssigned;
   return (
     <>
       <UserMetricsSummary data={data} />
@@ -349,8 +511,42 @@ export function UserMetricsView({
       ) : null}
       {tab === 'metrics' ? (
         <section aria-labelledby="um-metrics-h" className="card">
-          <h2 id="um-metrics-h">User Account Status by license group</h2>
-          <AccountStatusChart bars={data.accountBars} />
+          <h2 id="um-metrics-h">User Metrics</h2>
+          {/* AB#PAM-14, U-13.4 G-MGT-18 to G-MGT-21 (AC3 to AC6): the four User Metrics cards, in Appian order. */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, marginBottom: 16 }}>
+            <UserMetricCard
+              id="um-license-h"
+              title="User License Distribution"
+              subtitle={`By assigned licence group (Currently ${licensesAssigned} of ${licensesTotal} total licenses assigned; ${licensesRemaining} remaining)`}
+            >
+              <LicenseDistributionChart bars={licenseBars} />
+            </UserMetricCard>
+            <UserMetricCard id="um-status-h" title="User Account Status" subtitle="By assigned licence group, Active vs. Inactive Users">
+              <AccountStatusChart bars={data.accountBars} />
+            </UserMetricCard>
+            <UserMetricCard id="um-logins-month-h" title="User Logins per Month" subtitle="Summary of login counts to PAM">
+              <MonthlyLineChart
+                id="um-logins-month"
+                title="User logins per month"
+                points={data.monthly.map((m) => ({ month: m.month, value: m.logins }))}
+                color={LOGIN_COLOR}
+                legend="User Logins per Month"
+              />
+            </UserMetricCard>
+            <UserMetricCard
+              id="um-distinct-month-h"
+              title="Distinct User Logins per Month"
+              subtitle="Summary of login counts to PAM by distinct users"
+            >
+              <MonthlyLineChart
+                id="um-distinct-month"
+                title="Distinct user logins per month"
+                points={data.monthly.map((m) => ({ month: m.month, value: m.users }))}
+                color={USER_COLOR}
+                legend="Distinct User Logins per Month"
+              />
+            </UserMetricCard>
+          </div>
           {data.accountBars.length === 0 ? null : (
             <div className="table-scroll">
               <table>
