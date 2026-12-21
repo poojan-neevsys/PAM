@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { htmlPage } from '../layout';
 import { formatAmountValue } from '../PaymentRequestDetail';
-import { DECISION_SOURCE_IN_APP, isAlreadySubmittedError, isPaymentRequestOwner, recordPaymentRequestDecision, recordPaymentRequestUpdate } from '../mpaDecision';
+import { DECISION_SOURCE_IN_APP, isAlreadySubmittedError, recordPaymentRequestDecision, recordPaymentRequestUpdate } from '../mpaDecision';
 import { extractAddress } from '../mpaIntake';
 import { isDecidedRequest, validateRejectReason, validateUpdateRequestValues } from '../paymentRequestAlerts';
 import type { UpdateRequestValues } from '../paymentRequestAlerts';
@@ -381,18 +381,17 @@ export async function paymentDecisionRoutes({ req, url, send, store, mailer }: R
     const user = currentUser(req);
     if (!user) return send(401, 'Sign in required.');
     const requestRef = prCancel[1];
-    const row = store.listPaymentRequestQueue(user.email).find((r) => r.requestNumber === requestRef);
+    // AB#PAM-14, G-PRD-35 (D-002), AC6-AC7: anyone in the payment approval group may cancel an open request, including an
+    // overdue Needs Routing request, so the lookup is not limited to the actor's grants (no owner-only check either).
+    const row = store.listAllPaymentRequestQueue().find((r) => r.requestNumber === requestRef);
     if (!row) return send(404, 'Not found');
-    // AB#ST-019, criterion 1 (FR-MPA-10): only an owner of the request may cancel it. Enforced for both the pop-up (GET)
-    // and its submission (POST), not only by hiding the Cancel action.
-    if (!isPaymentRequestOwner(store.path, requestRef, user.email)) return send(403, 'Forbidden');
     const workflow = store.getPaymentRequestWorkflow(requestRef);
     // ST-028 AC4: a decided request takes no further action.
     // AB#ST-065, criterion 6: a POST on a decided request is a second decision, shown as "already submitted".
     if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) {
       return req.method === 'POST' ? send(409, alreadySubmittedPage(requestRef)) : send(403, 'Forbidden');
     }
-    const showCancel =(reason: string, error: string | undefined, code = 200) =>
+    const showCancel = (reason: string, error: string | undefined, code = 200) =>
       send(
         code,
         htmlPage(

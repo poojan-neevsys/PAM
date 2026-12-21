@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { isDecidedRequest, validateUpdateRequestValues } from '../paymentRequestAlerts';
+import { isDecidedRequest, isReturnOfFundsRequestReason, validateUpdateRequestValues } from '../paymentRequestAlerts';
 
 // ST-017 (FR-MPA-08, BR-MPA-28, N-04): a decision on a payment request is saved and, for Approve and Reject, emailed
 // to PMS: To = the PMS requester (original sender), CC = all owners. Cancel sends no email to PMS.
@@ -60,16 +60,27 @@ export function isRequestOverdue(f: RequestActionFacts): boolean {
   return !Number.isNaN(dueMs) && f.nowMs > dueMs;
 }
 
+// Needs Routing: the stored status of a request with no owners yet (not routed).
+function isNeedsRouting(f: RequestActionFacts): boolean {
+  return f.status.trim().toLowerCase() === 'needs routing';
+}
+
 // PERM-17 to PERM-19, criteria 1-3. Returns true only when the action is allowed for the request state:
 // - Approve, Reject, Confirm Return of Funds: not overdue, not decided, reason and amount set.
 // - Update Request, Update Routing: not overdue, not decided.
 // - Cancel: not decided (also allowed when overdue).
+// AB#PAM-14, G-PRD-34 (DEC, FR-MPA-05): a Needs Routing request (not overdue) allows only Update Routing, Update Request and
+// Cancel; Approve and Reject are refused for a Return of Funds reason, so only Confirm Return of Funds is offered there.
+// AB#PAM-14, G-PRD-35 (D-002): Cancel and Confirm Return of Funds are not limited to the owners; the group check is in the route.
 export function requestActionAllowed(action: RequestActionName, f: RequestActionFacts): boolean {
   if (isRequestDecided(f)) return false;
   if (action === 'Cancel') return true;
   if (isRequestOverdue(f)) return false;
+  if (isNeedsRouting(f)) return action === 'Update Request' || action === 'Update Routing';
   if (action === 'Update Request' || action === 'Update Routing') return true;
-  return f.requestReason.trim() !== '' && f.requestedAmount.trim() !== '';
+  if (f.requestReason.trim() === '' || f.requestedAmount.trim() === '') return false;
+  if ((action === 'Approve' || action === 'Reject') && isReturnOfFundsRequestReason(f.requestReason)) return false;
+  return true;
 }
 
 // Reads the state the request action rules need. Runs inside the caller's transaction.

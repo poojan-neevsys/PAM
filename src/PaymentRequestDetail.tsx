@@ -227,13 +227,12 @@ export function requestActions(s: RequestActionState): string[] {
   // AC1: Needs Routing (not overdue).
   if (status === 'needs routing') return ['Update Routing', 'Update Request', 'Cancel'];
   // AC3: Open / In Review with reason Return of Funds.
-  // AB#ST-020, criterion 1: an empty Request Reason also offers Confirm Return of Funds, so the Update Request form
-  // (with "A value is required") is reachable. AB#ST-016, criterion 1: Approve is offered too; its flow opens the
-  // Update Request form first when the Request Reason or Requested Amount is empty. Reject needs the reason (BR-MPA-22).
   const reason = s.requestReason.trim().toLowerCase();
-  // AB#ST-018, criterion 1 (BR-MPA-22): Reject is offered with an empty reason too; its flow opens the Update Request form first.
+  // AB#PAM-14, G-PRD-06 (DEC "reason not Return of Funds"): an empty Request Reason offers no Confirm Return of Funds.
+  // AB#ST-016, criterion 1: Approve is offered; its flow opens the Update Request form first when the Request Reason or
+  // Requested Amount is empty. AB#ST-018, criterion 1 (BR-MPA-22): Reject is offered with an empty reason too.
   if (reason === '') {
-    return ['Approve', 'Reject', 'Confirm Return of Funds', 'Update Routing', 'Update Request', 'Cancel'];
+    return ['Approve', 'Reject', 'Update Routing', 'Update Request', 'Cancel'];
   }
   if (reason === 'return of funds') {
     return ['Confirm Return of Funds', 'Update Routing', 'Update Request', 'Cancel'];
@@ -363,8 +362,82 @@ export function PaymentRequestDetail({
   const shownStatus = displayRequestStatus({ status, decision: row.decision, dueAt: row.dueDate }, new Date(nowValue));
   return (
     <main>
-      <h1>{`Payment Request ${row.requestNumber}`}</h1>
-      {/* FR-MPA-12: banners at the top of the page. */}
+      {/* AB#PAM-14, G-PRD-01 (AC1): the title is the Request ID only, in bold (h1). */}
+      <h1>{row.requestNumber}</h1>
+      {/* AB#PAM-14, G-PRD-02 (AC2): order is title, then the tabs (left) and actions (right) on one row, then the banners,
+          then the two columns. */}
+      {/* AB#PAM-12, U-07 criterion 2: the page tabs and, on the same row at the top right, the action buttons. */}
+      <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
+        {/* AB#PAM-14, U-01 G-CON-03 (AC3): the tab nav takes the free width so the 1px rule under it runs across the row. */}
+        <nav className="view-tabs" aria-label="Payment request sections" style={{ flex: '1 1 auto', minWidth: 0 }}>
+          {DETAIL_TABS.map((t) => (
+            <a
+              key={t.key}
+              href={`${base}?tab=${t.key}`}
+              className={t.key === tab ? 'active' : undefined}
+              aria-current={t.key === tab ? 'page' : undefined}
+            >
+              {t.label}
+            </a>
+          ))}
+        </nav>
+        {/* ST-013 (FR-MPA-05): buttons for the state of the request. Cancel is rendered last (right-most). */}
+        {actions.length > 0 && (
+          // AB#ST-013, criterion 6 / AB#PAM-12, U-07 criterion 1: one flex row of buttons at the top right; Cancel is last (right-most).
+          <div
+            role="group"
+            aria-label="Request actions"
+            id="pr-actions"
+            style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'flex-end', gap: '0.5rem', marginLeft: 'auto' }}
+          >
+            {actions.map((a) =>
+              a === 'Approve' ? (
+                // AB#ST-016, criteria 1-3 (FR-MPA-08, POP-01): opens the Approve flow (server-rendered).
+                <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/approve`}>
+                  {a}
+                </a>
+              ) : a === 'Reject' ? (
+                // AB#ST-018, criteria 1-3 (FR-MPA-09, POP-02): opens the Reject flow (server-rendered).
+                <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/reject`}>
+                  {a}
+                </a>
+              ) : a === 'Confirm Return of Funds' ? (
+                // AB#ST-020, criterion 1: opens the Confirm Return of Funds pop-ups (server-rendered).
+                // AB#PAM-14, U-01 G-PRD-05 (AC7): the tooltip of this action.
+                <a
+                  key={a}
+                  role="button"
+                  href={`/payment-requests/${row.requestNumber}/confirm-return-of-funds`}
+                  title="Confirm Return of Funds - Process a Return of Funds"
+                >
+                  {a}
+                </a>
+              ) : a === 'Update Routing' ? (
+                // AB#ST-015, POP-06: opens the Update Routing Info pop-up (server-rendered).
+                <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/update-routing`}>
+                  {a}
+                </a>
+              ) : a === 'Update Request' ? (
+                // AB#ST-014, POP-08: opens the Update Request pop-up (server-rendered).
+                <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/update-request`}>
+                  {a}
+                </a>
+              ) : a === 'Cancel' ? (
+                // AB#ST-019, criteria 1-3 (FR-MPA-10, POP-03): opens the Confirm Cancellation pop-up (server-rendered).
+                // Cancel is rendered last (right-most).
+                <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/cancel`}>
+                  {a}
+                </a>
+              ) : (
+                <button key={a} type="button">
+                  {a}
+                </button>
+              )
+            )}
+          </div>
+        )}
+      </div>
+      {/* FR-MPA-12: banners at the top of the page, full width, below the tabs and actions row. */}
       <section aria-label="Banners" id="pr-banners">
         {/* AB#ST-004, criteria 2-3: alert cards in display order, with full names. */}
         {alerts.length > 0 && (
@@ -440,77 +513,6 @@ export function PaymentRequestDetail({
           </div>
         )}
       </section>
-      {/* AB#PAM-12, U-07 criterion 2: the page tabs and, on the same row at the top right, the action buttons. */}
-      <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
-        {/* AB#PAM-14, U-01 G-CON-03 (AC3): the tab nav takes the free width so the 1px rule under it runs across the row. */}
-        <nav className="view-tabs" aria-label="Payment request sections" style={{ flex: '1 1 auto', minWidth: 0 }}>
-          {DETAIL_TABS.map((t) => (
-            <a
-              key={t.key}
-              href={`${base}?tab=${t.key}`}
-              className={t.key === tab ? 'active' : undefined}
-              aria-current={t.key === tab ? 'page' : undefined}
-            >
-              {t.label}
-            </a>
-          ))}
-        </nav>
-      {/* ST-013 (FR-MPA-05): buttons for the state of the request. Cancel is rendered last (right-most). */}
-      {actions.length > 0 && (
-        // AB#ST-013, criterion 6 / AB#PAM-12, U-07 criterion 1: one flex row of buttons at the top right; Cancel is last (right-most).
-        <div
-          role="group"
-          aria-label="Request actions"
-          id="pr-actions"
-          style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'flex-end', gap: '0.5rem', marginLeft: 'auto' }}
-        >
-          {actions.map((a) =>
-            a === 'Approve' ? (
-              // AB#ST-016, criteria 1-3 (FR-MPA-08, POP-01): opens the Approve flow (server-rendered).
-              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/approve`}>
-                {a}
-              </a>
-            ) : a === 'Reject' ? (
-              // AB#ST-018, criteria 1-3 (FR-MPA-09, POP-02): opens the Reject flow (server-rendered).
-              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/reject`}>
-                {a}
-              </a>
-            ) : a === 'Confirm Return of Funds' ? (
-              // AB#ST-020, criterion 1: opens the Confirm Return of Funds pop-ups (server-rendered).
-              // AB#PAM-14, U-01 G-PRD-05 (AC7): the tooltip of this action.
-              <a
-                key={a}
-                role="button"
-                href={`/payment-requests/${row.requestNumber}/confirm-return-of-funds`}
-                title="Confirm Return of Funds - Process a Return of Funds"
-              >
-                {a}
-              </a>
-            ) : a === 'Update Routing' ? (
-              // AB#ST-015, POP-06: opens the Update Routing Info pop-up (server-rendered).
-              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/update-routing`}>
-                {a}
-              </a>
-            ) : a === 'Update Request' ? (
-              // AB#ST-014, POP-08: opens the Update Request pop-up (server-rendered).
-              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/update-request`}>
-                {a}
-              </a>
-            ) : a === 'Cancel' ? (
-              // AB#ST-019, criteria 1-3 (FR-MPA-10, POP-03): opens the Confirm Cancellation pop-up (server-rendered).
-              // Cancel is rendered last (right-most).
-              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/cancel`}>
-                {a}
-              </a>
-            ) : (
-              <button key={a} type="button">
-                {a}
-              </button>
-            )
-          )}
-        </div>
-      )}
-      </div>
       {/* AB#PAM-12, U-07 criterion 3: left column (Status Tracker, Request Summary, Original Email); Notes card on the right. */}
       <div className="pr-layout" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '12px' }}>
       <div className="pr-main" style={{ flex: '1 1 360px', minWidth: 0 }}>

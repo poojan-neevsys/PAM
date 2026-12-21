@@ -199,7 +199,8 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
     const user = currentUser(req);
     if (!user) return send(401, 'Sign in required.');
     const requestRef = prConfirm[1];
-    const row = store.listPaymentRequestQueue(user.email).find((r) => r.requestNumber === requestRef);
+    // AB#PAM-14, G-PRD-35 (D-002): any payment approval group member may confirm on any open request (no grant scope).
+    const row = store.listAllPaymentRequestQueue().find((r) => r.requestNumber === requestRef);
     if (!row) return send(404, 'Not found');
     const workflow = store.getPaymentRequestWorkflow(requestRef);
     // ST-028 AC4: a decided request takes no further action.
