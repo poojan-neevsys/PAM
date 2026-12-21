@@ -150,6 +150,19 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
     const rejectionReason = rejected ? readRequestRejectionReason(store.path, row.requestNumber) : '';
     // The latest Reason history event: for a cancelled request this is its Reason for Cancellation (or "Decision via email").
     const cancellationReason = cancelledStatus ? readRequestRejectionReason(store.path, row.requestNumber) : '';
+    // AB#PAM-14, G-PRD-17 (AC3-AC5): the PMS lines of the document number each grant is routed for (one set per grant, no repeats).
+    const financialLines = [
+      ...new Map(
+        grants
+          .filter((g) => g.documentNumber.trim() !== '')
+          .flatMap((g) =>
+            store
+              .listFinancialLines(g.grantId)
+              .filter((l) => l.documentNumber === g.documentNumber)
+          )
+          .map((l) => [`${l.documentNumber}|${l.fy}|${l.can}`, l] as const)
+      ).values(),
+    ];
     const page = renderToStaticMarkup(
       createElement(PaymentRequestDetail, {
         row,
@@ -175,6 +188,7 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
         cancellationReason,
         // AB#PAM-10, criterion 4: the attachments kept with the request (shown on the detail page and the Emails tab).
         attachments: readPaymentRequestAttachments(store.path, row.requestNumber),
+        financialLines,
       })
     );
     // ST-011 AC2: every action ends on this page, so it also tells open queues to refresh.

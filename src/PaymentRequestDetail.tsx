@@ -12,6 +12,9 @@ import type { StatusBannerTone } from './paymentRequestAlerts';
 import { EmailLink, EmailLinks } from './EmailLink';
 import { ValueLink, grantDetailHref, grantProgramHref, recipientDetailHref } from './RecordLinks';
 import type { PaymentRequestAttachment } from './mpaIntake';
+import { EMPTY_VALUE } from './emptyValue';
+import { financialSummaryRows } from './financialSummary';
+import type { PmsFinancialLine } from './financialSummary';
 
 // AB#PAM-14, G-PRD-08, G-PRD-09 (AC3, AC4; BR-ALR-03): detail-page banner cards. Warning, error and success each have a
 // background, an icon colour and a left bar. The text is the normal dark body colour (var(--text)).
@@ -317,7 +320,39 @@ export function requestActions(s: RequestActionState): string[] {
 }
 
 const NOT_AVAILABLE = 'Not available';
-const shown = (v: string): string => (v.trim() === '' ? NOT_AVAILABLE : v);
+// AB#PAM-14, G-PRD-16 (AC2): a missing value shows the en dash.
+const shown = (v: string): string => (v.trim() === '' ? EMPTY_VALUE : v);
+
+// AB#PAM-14, G-PRD-14 / G-PRD-17 (AC1, AC3, AC4): a card's field row, one line that does not wrap.
+const CARD_ROW_STYLE: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+  gap: '16px',
+  margin: '0 0 12px',
+};
+
+// AB#PAM-14, G-PRD-17 (AC3-AC5): one labelled field of the Financial Summary; one value per line (CAN, PMS Status, ...).
+function FinancialField({ label, values }: { label: string; values: string[] }) {
+  const items = values.length === 0 ? [EMPTY_VALUE] : values;
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        {items.map((v, i) => (
+          <span key={`${i}-${v}`} style={{ display: 'block' }}>{v}</span>
+        ))}
+      </dd>
+    </div>
+  );
+}
+
+// AB#PAM-14, G-PRD-18 (AC6): the sender as plain text, "Name <address>" (the address alone when there is no name).
+const fromText = (e: PaymentRequestEmail): string =>
+  e.senderName === '' ? e.senderEmail : `${e.senderName} <${e.senderEmail}>`;
+
+// AB#PAM-14, G-PRD-18 (AC6): a list of addresses (separated by ";" or ",") as plain text, joined by "; ". Empty gives ''.
+const addressListText = (value: string): string =>
+  value.split(/[;,]/).map((a) => a.trim()).filter((a) => a !== '').join('; ');
 
 // AB#ST-003, criterion 5: the sender's address is a mailto link; the sender's name stays as text.
 function FromLink({ e }: { e: PaymentRequestEmail }) {
@@ -388,6 +423,7 @@ export function PaymentRequestDetail({
   row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
   requestReason = '', otherDetail = '', nowMs, returnOfFundsResponse = '',
   decisionUser = '', decisionAt = '', rejectionReason = '', cancellationReason = '', attachments = [],
+  financialLines = [],
 }: {
   row: PaymentQueueRow;
   grants: PaymentRequestGrantLine[];
@@ -419,6 +455,8 @@ export function PaymentRequestDetail({
   cancellationReason?: string;
   // AB#PAM-10, criterion 4: the attachments of the request ([] when none).
   attachments?: PaymentRequestAttachment[];
+  // AB#PAM-14, G-PRD-17 (AC3-AC5): the PMS financial lines of the document numbers the request is routed to ([] when none).
+  financialLines?: PmsFinancialLine[];
 }) {
   const base = `/payment-requests/${row.id}`;
   // AB#ST-025, criterion 1-5 (FR-MPA-15): alerts of the request, shown in the banner and on its related grant.
@@ -435,6 +473,8 @@ export function PaymentRequestDetail({
   });
   // AB#ST-029, criterion 4: Open is shown as In Progress; Overdue and Due Soon are calculated from the due time.
   const shownStatus = displayRequestStatus({ status, decision: row.decision, dueAt: row.dueDate }, new Date(nowValue));
+  // AB#PAM-14, G-PRD-17 (AC3-AC5): the Financial Summary values, one entry per financial line (all lines, CLOSED included).
+  const financial = financialSummaryRows(financialLines, 'all');
   return (
     <main>
       {/* AB#PAM-14, G-PRD-01 (AC1): the title is the Request ID only, in bold (h1). */}
@@ -600,21 +640,38 @@ export function PaymentRequestDetail({
 
       {tab === 'info' && (
         <>
-          <section aria-labelledby="pr-summary">
+          {/* AB#PAM-14, G-PRD-14 (AC1): card "Request Summary", one row of Received Date, Due Date, Request Reason and
+              Requested Amount; Status and Other Detail follow them (decision). */}
+          <section className="card" aria-labelledby="pr-summary">
             <h2 id="pr-summary">Request Summary</h2>
-            <dl>
-              <dt>Status</dt>
-              <dd>{shown(shownStatus)}</dd>
-              <dt>Received Date</dt>
-              <dd>{shown(formatEtDateTime(row.receivedDate))}</dd>
-              <dt>Due Date</dt>
-              <dd>{shown(formatEtDateTime(row.dueDate))}</dd>
-              <dt>Request Reason</dt>
-              <dd>{shown(requestReason)}</dd>
-              <dt>Other Detail</dt>
-              <dd>{shown(otherDetail)}</dd>
-              <dt>Requested Amount</dt>
-              <dd>{shown(formatAmountValue(requestedAmount))}</dd>
+            {/* AB#PAM-14, G-PRD-14 (AC1): the four fields stay on one row (no wrapping). */}
+            <dl style={CARD_ROW_STYLE}>
+              <div>
+                <dt>Received Date</dt>
+                <dd>{shown(formatEtDateTime(row.receivedDate))}</dd>
+              </div>
+              <div>
+                <dt>Due Date</dt>
+                <dd>{shown(formatEtDateTime(row.dueDate))}</dd>
+              </div>
+              <div>
+                <dt>Request Reason</dt>
+                <dd>{shown(requestReason)}</dd>
+              </div>
+              <div>
+                <dt>Requested Amount</dt>
+                <dd>{shown(formatAmountValue(requestedAmount))}</dd>
+              </div>
+            </dl>
+            <dl style={CARD_ROW_STYLE}>
+              <div>
+                <dt>Status</dt>
+                <dd>{shown(shownStatus)}</dd>
+              </div>
+              <div>
+                <dt>Other Detail</dt>
+                <dd>{shown(otherDetail)}</dd>
+              </div>
             </dl>
           </section>
 
@@ -665,57 +722,48 @@ export function PaymentRequestDetail({
             </div>
           </section>
 
-          {/* ST-012 criterion 3 (FR-GDP-06): one line per linked grant. Blocked: the FR-GDP-06 column definitions and the
-              financial data of each grant are not in the repository (AB#ST-012, criterion 3). Only the FAIN and the
-              document number of each line are shown until they are supplied; no figures are invented here. */}
-          <section aria-labelledby="pr-financial">
-            <h2 id="pr-financial">Financial Summary</h2>
-            <p>The FR-GDP-06 financial columns are not available yet.</p>
-            <div className="table-scroll">
-              <table aria-label="Financial Summary">
-                <thead>
-                  <tr>
-                    <th scope="col">FAIN</th>
-                    <th scope="col">Document Number</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {grants.length === 0 ? (
-                    <tr><td colSpan={2}>{NOT_AVAILABLE}</td></tr>
-                  ) : (
-                    grants.map((g) => (
-                      <tr key={g.grantId}>
-                        <td><ValueLink href={grantDetailHref(g.grantId)} value={g.fain} /></td>
-                        <td>{shown(g.documentNumber)}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          {/* AB#PAM-14, G-PRD-17 (AC3-AC5): card "Financial Summary", shown only when the request is routed to a grant.
+              Row 1: Budget Period, PMS Status, CAN (one per line), Remaining Amount. Row 2: Authorized, Charged, Disbursed,
+              Expired. Currency is US dollars (e.g. $84,784,693.00). */}
+          {grants.length > 0 && (
+            <section className="card" aria-labelledby="pr-financial">
+              <h2 id="pr-financial">Financial Summary</h2>
+              {/* AB#PAM-14, G-PRD-17 (AC3): row 1 stays on one line. */}
+              <dl style={CARD_ROW_STYLE}>
+                <FinancialField label="Budget Period" values={financial.map((r) => r.obligationPeriod)} />
+                <FinancialField label="PMS Status" values={financial.flatMap((r) => r.pmsStatuses)} />
+                <FinancialField label="CAN" values={financial.map((r) => r.can)} />
+                <FinancialField label="Remaining Amount" values={financial.map((r) => r.remaining)} />
+              </dl>
+              {/* AB#PAM-14, G-PRD-17 (AC4): row 2 stays on one line. */}
+              <dl style={CARD_ROW_STYLE}>
+                <FinancialField label="Authorized Amount" values={financial.map((r) => r.authorized)} />
+                <FinancialField label="Charged Amount" values={financial.map((r) => r.charged)} />
+                <FinancialField label="Disbursed Amount" values={financial.map((r) => r.disbursed)} />
+                <FinancialField label="Expired Amount" values={financial.map((r) => r.expired)} />
+              </dl>
+            </section>
+          )}
 
-          <section aria-labelledby="pr-original">
+          {/* AB#PAM-14, G-PRD-18 (AC6-AC7): card "Original Email Request"; bold inline labels, then "Body:" and the body as sent. */}
+          <section className="card" aria-labelledby="pr-original">
             <h2 id="pr-original">Original Email Request</h2>
             {originalEmail ? (
               <>
-                <dl>
-                  <dt>From</dt>
-                  <dd><FromLink e={originalEmail} /></dd>
-                  {/* AB#PAM-12, U-07 criterion 4: the date of the original email is labelled Sent and shows the Eastern zone name. */}
-                  <dt>Sent</dt>
-                  <dd>{shown(formatSentDateTime(originalEmail.sentAt))}</dd>
-                  <dt>To</dt>
-                  <dd><EmailLinks value={originalEmail.toAddresses} fallback={NOT_AVAILABLE} /></dd>
-                  <dt>Cc</dt>
-                  <dd><EmailLinks value={originalEmail.ccAddresses} fallback={NOT_AVAILABLE} /></dd>
-                  <dt>Subject</dt>
-                  <dd>{shown(originalEmail.subject)}</dd>
-                </dl>
+                {/* AB#PAM-14, G-PRD-18 (AC6): bold inline labels; each value is plain text on the same line. */}
+                <p><strong>From:</strong> {shown(fromText(originalEmail))}</p>
+                {/* AB#PAM-12, U-07 criterion 4: the date of the original email is labelled Sent and shows the Eastern zone name. */}
+                <p><strong>Sent:</strong> {shown(formatSentDateTime(originalEmail.sentAt))}</p>
+                <p><strong>To:</strong> {shown(addressListText(originalEmail.toAddresses))}</p>
+                {/* AB#PAM-14, G-PRD-16 (AC2): an empty CC shows nothing after "CC:". */}
+                <p><strong>CC:</strong> {addressListText(originalEmail.ccAddresses)}</p>
+                <p><strong>Subject:</strong> {shown(originalEmail.subject)}</p>
+                {/* AB#PAM-14, G-PRD-18 (AC7): bold "Body:" then the body as sent. */}
+                <p><strong>Body:</strong></p>
                 <div className="email-body" style={{ whiteSpace: 'pre-wrap' }}>{originalEmail.body}</div>
               </>
             ) : (
-              <p>{NOT_AVAILABLE}</p>
+              <p>{EMPTY_VALUE}</p>
             )}
           </section>
 
