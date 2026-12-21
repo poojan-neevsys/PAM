@@ -55,15 +55,21 @@ export function parseGrantDetailTab(value: string | null): GrantDetailTab {
   return 'info';
 }
 
+// AB#PAM-14, U-15.5 G-GDP-33 (AC8): one other contact linked to the grant (Grant Associations grid): Name, Phone, Email, Role, Source.
+export interface GrantAssociationContact {
+  role: string;
+  name: string;
+  phone: string;
+  email: string;
+  source: string;
+}
+
 // AB#PAM-10, criterion 4 (FR-GDP-10): the data of the Contacts tab of Grant Detail: the primary assignment cards, the upcoming and
-// expired assignments (Status and Source), and the grant associations (the other grants of the grant's recipient).
+// expired assignments (Status and Source), and the grant associations (the other contacts linked to the grant).
 export interface GrantContactsView {
   primary: Assignment[];
   upcomingExpired: GrantContactRow[];
-  // AB#PAM-10, round 2 (performance): the page of associations shown, with the total of all of them and the pager of the grid.
-  associations: GrantRow[];
-  associationsTotal: number;
-  associationsPaging?: GridPaging;
+  associations: GrantAssociationContact[];
 }
 
 export interface ContactsByGrantProps {

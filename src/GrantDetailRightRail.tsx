@@ -5,12 +5,16 @@ import { formatStoredDate } from './dataFreshness';
 import { formatDisplayDate } from './displayFormat';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { AlertCards } from './PaymentRequestDetail';
-import { formatEtDateTime } from './PaymentRequestsQueue';
+import { pageRangeLabel } from './Pager';
+import type { PageWindow } from './Pager';
 import { ContactLink, UsaSpendingLink, ValueLink, recipientDetailHref } from './RecordLinks';
 
-// AB#ST-016, criterion 3 (FR-HIS-01): the Recent Activity panel shows this many of the latest history events.
-// Assumption: the story gives no count, so the latest 10 events are shown, newest first.
-export const GRANT_ACTIVITY_LIMIT = 10;
+// AB#PAM-14, U-15.5 G-GDP-30 (AC5): the rail reads up to this many of the latest history events (the feed is paged and filtered
+// over them). Assumption: the story gives no read limit; 500 is the grid's row cap, so the rail reads the latest 500 events.
+export const GRANT_ACTIVITY_LIMIT = 500;
+
+// AB#PAM-14, U-15.5 G-GDP-30 (AC5): events per page of the rail history feed.
+export const RAIL_HISTORY_PAGE_SIZE = 5;
 
 // AB#ST-016, criterion 2: the grantor roles of Grantor Primary Assignments, in display order.
 const PRIMARY_ROLES = ['GMS', 'GMO', 'PO', 'PAO'] as const;
@@ -38,6 +42,23 @@ export interface GrantSummaryData {
   usaspendingUrl: string;
 }
 
+// AB#PAM-14, U-15.5 G-GDP-27 / G-GDP-30 (AC1, AC2, AC5): the Recent Activity feed as shown: the current page of events (newest first
+// unless flipped), the event type filter, the total after the filter, and the query fields the feed's forms and pager keep.
+export interface RailActivityView {
+  entries: GrantActivityEntry[];
+  total: number;
+  win: PageWindow;
+  newestFirst: boolean;
+  // The event type the feed is filtered to ('' for all event types) and the choices of the filter.
+  eventType: string;
+  eventTypes: string[];
+  // Query fields kept by the New To Old form (sort) and by the Filters form (filter), and the path the forms post to.
+  sortKeep: [string, string][];
+  filterKeep: [string, string][];
+  formAction: string;
+  hrefFor: (page: number) => string;
+}
+
 // AB#ST-016, criteria 1-3 (FR-GDP-05): the data of the Grant Detail right rail.
 export interface GrantRailData {
   // Active alerts of the grant (shown as alert cards in BR-ALR-01 order by AlertCards).
@@ -50,8 +71,8 @@ export interface GrantRailData {
   uei: string;
   ueiRegistrationStatus: string;
   ueiExpirationDate: string;
-  // The latest history events of the grant, newest first.
-  activity: GrantActivityEntry[];
+  // The history feed of the grant (its latest events, paged, sorted and filtered by the rail's query fields).
+  activity: RailActivityView;
   // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending address; empty when not recorded.
   // AB#PAM-14, U-15.2 G-GDP-08: it is shown in the Grant Summary card (see GrantSummaryCard), not in the rail.
   usaspendingUrl?: string;
@@ -143,11 +164,38 @@ export function periodText(start: string, end: string): string {
 }
 
 // AB#ST-016, criterion 3: the detail text of a history event (a field change, else the new value or comment).
+// AB#PAM-14, U-15.5 G-GDP-29 (AC4): a change reads "DocNumber changed from [old] to [new]." (values in square brackets, a period).
+// The History tab uses the same text.
 export function activityDetail(e: GrantActivityEntry): string {
   const field = (e.field ?? '').trim();
-  if (field !== '') return `${field} changed from ${e.oldValue || EMPTY_VALUE} to ${e.newValue || EMPTY_VALUE}`;
+  if (field !== '') return `${field} changed from [${e.oldValue || EMPTY_VALUE}] to [${e.newValue || EMPTY_VALUE}].`;
   return e.newValue || e.comment || '';
 }
+
+// AB#PAM-14, U-15.5 G-GDP-28 (AC3): the event time as "Sep 24, 2026 2:00 AM" (US Eastern time); an en dash when not a date.
+export function formatRailTime(raw: string): string {
+  const value = raw.trim().replace(' ', 'T');
+  if (value === '') return EMPTY_VALUE;
+  const d = new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(value) ? `${value}Z` : value);
+  if (isNaN(d.getTime())) return EMPTY_VALUE;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(d);
+  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('month')} ${get('day')}, ${get('year')} ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`;
+}
+
+// AB#PAM-14, U-15.5 G-GDP-28 (AC3): one light grey card per history event.
+const FEED_LIST_STYLE: CSSProperties = { listStyle: 'none', padding: 0, margin: 0 };
+const FEED_CARD_STYLE: CSSProperties = { background: '#f2f2f2', borderRadius: '4px', padding: '0.5rem 0.75rem', marginBottom: '0.5rem' };
+const FEED_FORM_STYLE: CSSProperties = { display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.5rem' };
+const FEED_PAGER_STYLE: CSSProperties = { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.5rem' };
 
 // AB#ST-016, criteria 1-3 (FR-GDP-05): the Grant Detail right rail with its panels: Grant Alerts, Grantor Primary Assignments,
 // Recipient Details, Recipient UEI Status and Recent Activity. Each panel is a labelled section.
@@ -215,27 +263,77 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
         </dl>
       </section>
 
-      {/* AB#ST-016, criterion 3 (FR-HIS-01): the latest events, newest first; a Sent Email event links to the sent email. */}
+      {/* AB#ST-016, criterion 3 (FR-HIS-01): the latest events; a Sent Email event links to the sent email.
+          AB#PAM-14, U-15.5 G-GDP-27 (AC1, AC2): New To Old flips the order and Filters filters by event type.
+          AB#PAM-14, U-15.5 G-GDP-30 (AC5): five events a page, with the "1 - 5 of 18" count and < > arrows. */}
       <section aria-labelledby="rail-activity-title" id="rail-activity" className="card">
         <h2 id="rail-activity-title">Recent Activity</h2>
-        {rail.activity.length === 0 ? (
+        <form method="get" action={rail.activity.formAction} style={FEED_FORM_STYLE}>
+          {rail.activity.sortKeep.map(([k, v], i) => (
+            <input key={`sort-${i}-${k}`} type="hidden" name={k} value={v} />
+          ))}
+          <button type="submit" name="feedOrder" value={rail.activity.newestFirst ? 'oldest' : 'newest'}>
+            <span aria-hidden="true">&#8645;</span> New To Old
+          </button>
+        </form>
+        <form method="get" action={rail.activity.formAction} style={FEED_FORM_STYLE}>
+          {rail.activity.filterKeep.map(([k, v], i) => (
+            <input key={`filter-${i}-${k}`} type="hidden" name={k} value={v} />
+          ))}
+          <label htmlFor="rail-feed-type">Event type</label>
+          <select id="rail-feed-type" name="feedType" defaultValue={rail.activity.eventType}>
+            <option value="">All event types</option>
+            {rail.activity.eventTypes.map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+          <button type="submit">
+            {/* AB#PAM-14, U-15.5 G-GDP-27 (AC1): the funnel icon of the Filters button. */}
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" focusable="false" style={{ verticalAlign: '-1px', marginRight: '0.25rem' }}>
+              <path d="M1 2h14L10 8.5V14l-4-2V8.5z" fill="currentColor" />
+            </svg>
+            Filters
+          </button>
+        </form>
+        {rail.activity.total === 0 ? (
           <p>No history events.</p>
         ) : (
-          <ul>
-            {rail.activity.map((e, i) => (
-              <li key={`${e.createdAt}-${i}`}>
-                <span>{formatEtDateTime(e.createdAt)}</span>{' '}
-                <strong>{e.eventType}</strong> by {e.user}
-                {activityDetail(e) !== '' && <> - {activityDetail(e)}</>}
-                {e.eventTypeId === EVENT_TYPE_SENT_EMAIL && e.emailId > 0 && (
-                  <>
-                    {' '}
-                    <a href={`/sent-emails/${e.emailId}`}>View Email</a>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul style={FEED_LIST_STYLE}>
+              {rail.activity.entries.map((e, i) => (
+                <li key={`${e.createdAt}-${i}`} style={FEED_CARD_STYLE}>
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    {/* AB#PAM-14, U-15.5 G-GDP-28 (AC3): the gear icon marks a system event card. */}
+                    <span aria-hidden="true">&#9881;</span>
+                    <div>
+                      <strong>{e.user.trim() === '' ? 'System' : e.user}</strong>
+                      <div>{formatRailTime(e.createdAt)}</div>
+                      {/* AB#PAM-14, U-15.5 G-GDP-29 (AC4): the change text on its own line. */}
+                      <div>{activityDetail(e) || e.eventType}</div>
+                      {e.eventTypeId === EVENT_TYPE_SENT_EMAIL && e.emailId > 0 && (
+                        <div>
+                          <a href={`/sent-emails/${e.emailId}`}>View Email</a>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <nav aria-label="Recent Activity pages" style={FEED_PAGER_STYLE}>
+              {rail.activity.win.page > 1 ? (
+                <a href={rail.activity.hrefFor(rail.activity.win.page - 1)} aria-label="Previous page">&#8249;</a>
+              ) : (
+                <span aria-hidden="true" style={{ color: '#A6A6A6' }}>&#8249;</span>
+              )}
+              <span>{pageRangeLabel(rail.activity.total, rail.activity.win)}</span>
+              {rail.activity.win.page < rail.activity.win.pages ? (
+                <a href={rail.activity.hrefFor(rail.activity.win.page + 1)} aria-label="Next page">&#8250;</a>
+              ) : (
+                <span aria-hidden="true" style={{ color: '#A6A6A6' }}>&#8250;</span>
+              )}
+            </nav>
+          </>
         )}
       </section>
     </aside>

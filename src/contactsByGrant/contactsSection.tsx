@@ -1,10 +1,10 @@
 import { RECIPIENT_CONTACT_ROLES, parseRoles, sortAssignments } from '../contactStore';
 import type { Assignment, GrantRow, GrantStoredFinancials } from '../contactStore';
 import { EmailLink } from '../EmailLink';
-import { ContactLink, grantDetailHref } from '../RecordLinks';
+import { ContactLink } from '../RecordLinks';
 import { formatStoredDate } from '../dataFreshness';
 import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
-import { NoItemsMessage, Pager } from '../Pager';
+import { NoItemsMessage } from '../Pager';
 import type { GrantSummaryData } from '../GrantDetailRightRail';
 import { GrantContactsView } from './types';
 
@@ -33,12 +33,16 @@ export function GrantContactsSection({ assignments, view }: { assignments: Assig
                 <div>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</div>
                 <div>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</div>
                 <div>{orEmptyDash(a.phone)}</div>
+                {/* AB#PAM-14, U-15.5 G-GDP-31 (AC6): the assignment start and end dates of the card. */}
+                <div>Start: {formatStoredDate(a.startDate) || EMPTY_VALUE}</div>
+                <div>End: {formatStoredDate(a.endDate) || EMPTY_VALUE}</div>
               </li>
             ))}
           </ul>
         )}
       </section>
-      {/* AB#PAM-10, criterion 4 (FR-GDP-10): the upcoming and expired assignments, with Status and Source. */}
+      {/* AB#PAM-10, criterion 4 (FR-GDP-10): the upcoming and expired assignments, with Status and Source.
+          AB#PAM-14, U-15.5 G-GDP-32 (AC7): the columns are Name, Phone, Email, Role, Start Date, End Date, Status, Source. */}
       <section aria-labelledby="grant-upcoming-title" id="grant-upcoming">
         <h2 id="grant-upcoming-title">Upcoming and Expired Assignments</h2>
         {upcomingExpired.length === 0 ? (
@@ -48,26 +52,26 @@ export function GrantContactsSection({ assignments, view }: { assignments: Assig
             <caption>Upcoming and expired assignments of the grant</caption>
             <thead>
               <tr>
-                <th scope="col">Status</th>
-                <th scope="col">Role</th>
                 <th scope="col">Name</th>
                 <th scope="col">Phone</th>
                 <th scope="col">Email</th>
+                <th scope="col">Role</th>
                 <th scope="col">Start Date</th>
                 <th scope="col">End Date</th>
+                <th scope="col">Status</th>
                 <th scope="col">Source</th>
               </tr>
             </thead>
             <tbody>
               {upcomingExpired.map((a, i) => (
                 <tr key={`${i}-${a.role}-${a.name}-${a.email}`}>
-                  <td>{a.status}</td>
-                  <td>{orEmptyDash(a.role)}</td>
                   <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
                   <td>{orEmptyDash(a.phone)}</td>
                   <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
+                  <td>{orEmptyDash(a.role)}</td>
                   <td>{formatStoredDate(a.startDate) || EMPTY_VALUE}</td>
                   <td>{formatStoredDate(a.endDate) || EMPTY_VALUE}</td>
+                  <td>{a.status}</td>
                   <td>{orEmptyDash(a.source)}</td>
                 </tr>
               ))}
@@ -75,37 +79,35 @@ export function GrantContactsSection({ assignments, view }: { assignments: Assig
           </table>
         )}
       </section>
-      {/* AB#PAM-10, criterion 4 (FR-GDP-10): the grant associations, the other grants of the grant's recipient. */}
+      {/* AB#PAM-14, U-15.5 G-GDP-33 (AC8): "Other contacts linked to the grant": Name, Phone, Email, Role, Source. */}
       <section aria-labelledby="grant-associations-title" id="grant-associations">
         <h2 id="grant-associations-title">Grant Associations</h2>
         {associations.length === 0 ? (
           <NoItemsMessage />
         ) : (
           <table>
-            <caption>Other grants of the same recipient</caption>
+            <caption>Other contacts linked to the grant</caption>
             <thead>
               <tr>
-                <th scope="col">FAIN</th>
-                <th scope="col">Program Office</th>
-                <th scope="col">Status</th>
-                <th scope="col">Project Period End</th>
+                <th scope="col">Name</th>
+                <th scope="col">Phone</th>
+                <th scope="col">Email</th>
+                <th scope="col">Role</th>
+                <th scope="col">Source</th>
               </tr>
             </thead>
             <tbody>
-              {associations.map((g) => (
-                <tr key={g.id}>
-                  <th scope="row"><a href={grantDetailHref(g.id)}>{g.fain}</a></th>
-                  <td>{orEmptyDash(g.programOffice)}</td>
-                  <td>{orEmptyDash(g.status)}</td>
-                  <td>{formatStoredDate(g.projectPeriodEnd ?? '') || EMPTY_VALUE}</td>
+              {associations.map((a, i) => (
+                <tr key={`${i}-${a.role}-${a.name}-${a.email}`}>
+                  <td>{a.name.trim() === '' ? EMPTY_VALUE : <ContactLink name={a.name} email={a.email} role={a.role} />}</td>
+                  <td>{orEmptyDash(a.phone)}</td>
+                  <td>{a.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} />}</td>
+                  <td>{orEmptyDash(a.role)}</td>
+                  <td>{orEmptyDash(a.source)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        )}
-        {/* AB#PAM-10, round 2 (FR-GDP-10): the associations grid pages in SQL; the pager shows the total of all associations. */}
-        {view !== undefined && view.associationsPaging !== undefined && (
-          <Pager idPrefix="grant-assoc" label="Grant associations pages" total={view.associationsTotal} {...view.associationsPaging} />
         )}
       </section>
       <section aria-labelledby="grant-contacts-title" id="grant-contacts">

@@ -8,9 +8,9 @@ import type { ObligationKey } from '../grantObligationPeriod';
 import { GRANT_GRID_ID, gridColumnKeysFor, pickerChecked } from '../gridColumns';
 import { ContactStore, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, filterValues } from '../contactStore';
 import { PAYMENT_REQUEST_ALERT_AREA, REFERENCE_LIST, readReferenceLists, readReferencePairs } from '../configTables';
-import type { Assignment, GrantFilters, GrantRow, GroupRecordKind } from '../contactStore';
-import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail, GrantSummaryCard } from '../GrantDetailRightRail';
-import type { GrantRailData } from '../GrantDetailRightRail';
+import type { Assignment, GrantActivityEntry, GrantFilters, GrantRow, GroupRecordKind } from '../contactStore';
+import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail, GrantSummaryCard, RAIL_HISTORY_PAGE_SIZE } from '../GrantDetailRightRail';
+import type { GrantRailData, RailActivityView } from '../GrantDetailRightRail';
 import { GrantHistorySection } from '../GrantHistory';
 import { parseFinancialFilter } from '../financialSummary';
 import type { FinancialFilter } from '../financialSummary';
@@ -18,7 +18,7 @@ import { FinancialSummary } from '../FinancialSummaryView';
 import { ObligationPeriodChart } from '../ObligationPeriodChart';
 import { paymentRequestDetailHref } from '../RecordLinks';
 import { AlertBadges } from '../PaymentRequestsQueue';
-import { defaultPageSize, gridPaging, parsePage, parsePageSize } from '../Pager';
+import { defaultPageSize, gridPaging, pageWindow, parsePage, parsePageSize } from '../Pager';
 import { PaymentRequestAlertCards } from '../PaymentRequestDetail';
 import type { PaymentRequestAlertCardItem } from '../PaymentRequestDetail';
 import { currentUser } from './access';
@@ -327,9 +327,47 @@ export function assignmentsOfGrants(store: ContactStore, grantIds: number[]): Ma
   return new Map(grantIds.map((id) => [id, store.listAssignments(id)] as [number, Assignment[]]));
 }
 
+// AB#PAM-14, U-15.5 G-GDP-27 / G-GDP-30 (AC1, AC2, AC5): the Recent Activity feed of the rail, from the page's query string:
+// feedOrder=oldest flips the order (newest first by default), feedType=<event type> keeps one event type, and page= picks the
+// page of RAIL_HISTORY_PAGE_SIZE events. Unknown event types are ignored (all events shown).
+export function railActivityView(entries: GrantActivityEntry[], query: URLSearchParams, path: string): RailActivityView {
+  const newestFirst = query.get('feedOrder') !== 'oldest';
+  const eventTypes = [...new Set(entries.map((e) => e.eventType))]
+    .filter((t) => t.trim() !== '')
+    .sort((a, b) => a.localeCompare(b));
+  const requestedType = query.get('feedType') ?? '';
+  const eventType = eventTypes.includes(requestedType) ? requestedType : '';
+  const filtered = entries.filter((e) => eventType === '' || e.eventType === eventType);
+  const ordered = newestFirst ? filtered : [...filtered].reverse();
+  const win = pageWindow(ordered.length, parsePage(query.get('page')), RAIL_HISTORY_PAGE_SIZE);
+  // The query fields the New To Old form keeps (all but the order and page) and the Filters form keeps (all but the type and page).
+  const keepWithout = (name: string): [string, string][] => {
+    const p = new URLSearchParams(query);
+    p.delete('page');
+    p.delete(name);
+    return Array.from(p.entries());
+  };
+  return {
+    entries: ordered.slice(win.start, win.end),
+    total: ordered.length,
+    win,
+    newestFirst,
+    eventType,
+    eventTypes,
+    sortKeep: keepWithout('feedOrder'),
+    filterKeep: keepWithout('feedType'),
+    formAction: path,
+    hrefFor: (page) => {
+      const p = new URLSearchParams(query);
+      p.set('page', String(page));
+      return `${path}?${p.toString()}`;
+    },
+  };
+}
+
 // AB#ST-016, criteria 1-3 (FR-GDP-05): the Grant Detail right rail of a grant: its active alerts, its recipient's State and
-// UEI, and the latest history events (newest first).
-export function grantRailData(store: ContactStore, grant: GrantRow): GrantRailData {
+// UEI, and the history events (newest first, paged and filtered by the request's query string).
+export function grantRailData(store: ContactStore, grant: GrantRow, url: URL): GrantRailData {
   const details = store.grantRecipientDetails(grant.id);
   return {
     // AB#PAM-10, round 2: the grant's own alerts (read by its id in SQL).
@@ -340,7 +378,7 @@ export function grantRailData(store: ContactStore, grant: GrantRow): GrantRailDa
     uei: details.uei,
     ueiRegistrationStatus: details.ueiRegistrationStatus,
     ueiExpirationDate: details.ueiExpirationDate,
-    activity: store.listGrantActivity(grant.id, GRANT_ACTIVITY_LIMIT),
+    activity: railActivityView(store.listGrantActivity(grant.id, GRANT_ACTIVITY_LIMIT), url.searchParams, url.pathname),
     // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending link (shown only when recorded).
     usaspendingUrl: store.getGrantUsaspendingUrl(grant.id),
   };
@@ -352,24 +390,13 @@ export function grantRailData(store: ContactStore, grant: GrantRow): GrantRailDa
 // AB#PAM-10, criterion 4 / round 2 (performance): the associations are one page read in SQL (LIMIT and OFFSET, the grant itself
 // left out in the query), with the total count of all associations. The page is the grid's ?page= and ?size= (the same paging
 // as the other grids); a page past the end is clamped to the last page, as gridPaging does.
-export function grantContactsViewFor(store: ContactStore, grant: GrantRow, url: URL): GrantContactsView {
-  const hasRecipient = grant.recipient.trim() !== '';
-  const filters: GrantFilters = { recipient: [grant.recipient], status: [] };
-  const size = parsePageSize(url.searchParams.get('size'), defaultPageSize('other'));
-  const requestedOffset = (parsePage(url.searchParams.get('page')) - 1) * size;
-  let found = hasRecipient
-    ? store.listGrantsPage(filters, { limit: size, offset: requestedOffset }, grant.id)
-    : { rows: [] as GrantRow[], total: 0 };
-  const paging = gridPaging(url.searchParams, url.pathname, found.total, size);
-  if (hasRecipient && paging.win.start !== requestedOffset) {
-    found = store.listGrantsPage(filters, { limit: size, offset: paging.win.start }, grant.id);
-  }
+// AB#PAM-14, U-15.5 G-GDP-33 / AC9 (FR-GDP-10): the Grant Associations are the other contacts linked to the grant (Name, Phone,
+// Email, Role, Source), not the recipient's other grants.
+export function grantContactsViewFor(store: ContactStore, grant: GrantRow): GrantContactsView {
   return {
     primary: store.listPrimaryAssignments(grant.id),
     upcomingExpired: store.listUpcomingExpiredAssignments(grant.id),
-    associations: found.rows,
-    associationsTotal: found.total,
-    associationsPaging: paging,
+    associations: store.listGrantAssociationContacts(grant.id),
   };
 }
 

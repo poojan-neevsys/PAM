@@ -242,4 +242,21 @@ export class AssignmentStore extends UeiStore {
       })
       .filter((r) => r.status !== 'Active');
   }
+
+  // AB#PAM-14, U-15.5 G-GDP-33 (AC8): the other contacts linked to a grant (Grant Associations): its assignment rows that do not hold a
+  // primary role (the primary ones are the Primary Assignments cards), one entry per role, with the stored Source. Parameterized.
+  listGrantAssociationContacts(grantId: number): { role: string; name: string; phone: string; email: string; source: string }[] {
+    const rows = this.db
+      .prepare('SELECT role, name, phone, email, source FROM grant_assignment WHERE grant_id = ? ORDER BY id')
+      .all(grantId) as unknown as { role: string; name: string; phone: string; email: string; source: string }[];
+    return expandRoles(rows)
+      .filter((r) => !isPrimaryAssignment(r.role))
+      .map((r) => ({
+        role: String(r.role ?? ''),
+        name: String(r.name ?? ''),
+        phone: String(r.phone ?? ''),
+        email: String(r.email ?? ''),
+        source: String(r.source ?? ''),
+      }));
+  }
 }
