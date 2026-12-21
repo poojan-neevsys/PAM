@@ -96,6 +96,8 @@ export interface ContactsByGrantProps {
   filterNotice?: 'saved' | 'saveError' | 'duplicate';
   // AB#ST-019, FR-FLT-01: the "Save Filters As…" dialog is open (?saveFilter=1).
   saveOpen?: boolean;
+  // AB#PAM-14, U-09.1 G-CON-07 (AC6): the validation message of a refused POST /contacts, shown on Contacts By Grant.
+  contactError?: string;
   // AB#ST-004, criterion 1 (BR-ALR-02): the active alerts of each grant, by grant id (grid badges).
   alertsByGrant?: Map<number, string[]>;
   // AB#ST-015, criterion 1 (FR-GDP-04): the payment request alert cards of the selected grant (Grant Detail only).

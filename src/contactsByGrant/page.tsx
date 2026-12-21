@@ -33,6 +33,7 @@ export function ContactsByGrant({
   detail = false,
   filterNotice,
   saveOpen = false,
+  contactError,
   alertsByGrant = new Map<number, string[]>(),
   paymentRequestAlerts = [],
   metricTiles,
@@ -111,6 +112,8 @@ export function ContactsByGrant({
       {!detail && contactsView && (
         <ContactsViewTabs current="grant" />
       )}
+      {/* AB#PAM-14, U-09.1 G-CON-07 (AC6): a refused POST /contacts shows its message here, not on a separate page. */}
+      {!detail && contactsView && contactError && <p role="alert">{contactError}</p>}
       {/* AB#ST-017, criterion 1 (FR-UI-06): order of the Grants page is the five metric tiles, the Grant Obligation Period Breakdown
           card, then the All Grants card. */}
       {/* AB#PAM-10, round 4 (criterion 2): the Contacts By Grant grid is its own page, so the Grants dashboard sections stay off it. */}
@@ -195,7 +198,14 @@ export function ContactsByGrant({
         );
         // AB#ST-017, criterion 1: on the Grants page the list is the "All Grants" card (not on Grant Detail).
         // AB#PAM-10, criterion 2: the Contacts By Grant page draws the grid without the "All Grants" card.
-        const allGrantsCard = (body: ReactNode) => detail || contactsView ? body : (
+        // AB#PAM-14, U-09.1 G-CON-02 (AC2, AC4): the Contacts By Grant list is a white card titled "Contacts List By Grants".
+        const contactsCard = (body: ReactNode) => (
+          <section aria-labelledby="contacts-by-grant-title" id="contacts-by-grant" className="card">
+            <h2 id="contacts-by-grant-title">Contacts List By Grants</h2>
+            {body}
+          </section>
+        );
+        const allGrantsCard = (body: ReactNode) => detail ? body : contactsView ? contactsCard(body) : (
           // AB#PAM-14, U-08.1 G-GRT-01 (AC2): the All Grants list is its own white card on the grey page.
           <section aria-labelledby="all-grants-title" id="all-grants" className="card">
             <h2 id="all-grants-title">All Grants</h2>

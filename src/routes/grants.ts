@@ -90,6 +90,8 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         savedFilters: savedFiltersFor(store, req),
         // AB#ST-019, FR-FLT-01: the Save Filters As… dialog (?saveFilter=1, or reopened after a refused save) and its notice.
         saveOpen: url.searchParams.get('saveFilter') === '1' || filterNotice !== undefined,
+        // AB#PAM-14, U-09.1 G-CON-07 (AC6): the message of a refused POST /contacts (set by the redirect to this page).
+        contactError: contactsOnly ? url.searchParams.get('contactError') || undefined : undefined,
         filterNotice,
         // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells (the rows shown).
         assignmentsByGrant: assignmentsOfShown,
