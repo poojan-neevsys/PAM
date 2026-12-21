@@ -1,8 +1,9 @@
 import type { ByContactResult, ContactFilters } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
-import { NoItemsMessage, Pager } from './Pager';
+import { NoItemsMessage, Pager, formatCount } from './Pager';
 import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import type { GridPaging } from './Pager';
+import { EmailLink } from './EmailLink';
 import { isContactEditEnabled } from './featureFlags';
 
 export interface ContactsByContactProps {
@@ -14,6 +15,13 @@ export interface ContactsByContactProps {
   // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search (q); the server has already applied it to `result.rows`.
   keyword?: string;
 }
+
+// AB#PAM-14, U-09.6 G-CON-40 (AC5, AC7): the By Contact grid pages 25 rows at a time; there is no rows-per-page choice.
+export const BY_CONTACT_PAGE_SIZE = 25;
+
+// AB#PAM-14, U-09.6 G-CON-37 (AC2): the Name link opens Contact Detail; a grantor contact carries type=grantor.
+export const contactDetailHrefFor = (name: string, email: string, grantor: boolean, scope: 'active' | 'all'): string =>
+  `/contact-detail?name=${encodeURIComponent(name)}&email=${encodeURIComponent(email)}${grantor ? '&type=grantor' : ''}&scope=${scope}`;
 
 // AB#PAM-10, criterion 9 (FR-GRID-01): keyword match over a contact's name, email, phone, job title, organization and source
 // (case-insensitive, part of a value). An empty keyword matches every contact.
@@ -36,17 +44,19 @@ const TEXT_FILTERS: { name: keyof ContactFilters; label: string }[] = [
   { name: 'source', label: 'Source' },
 ];
 
-const COLORS = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2'];
+// AB#PAM-14, U-09.6 G-CON-42 (AC9): the Source System Breakdown palette, in Appian order.
+const DONUT_COLORS = ['#507847', '#82C272', '#00A88F', '#0087AC', '#005FAA', '#26448C', '#323B81'];
 
-// ST-004 AC3: donut drawn with SVG stroke segments; a table gives the same values as text.
+// AB#PAM-14, U-09.6 G-CON-42 (AC9, AC10): the donut is about 140px; its legend sits to the right with a round dot and
+// "Label (count)" per source, and each segment has a hover title "Label count".
 function Donut({ data }: { data: { source: string; count: number }[] }) {
   const total = data.reduce((s, d) => s + d.count, 0);
   const r = 40;
   const c = 2 * Math.PI * r;
   let offset = 0;
   return (
-    <>
-      <svg viewBox="0 0 100 100" width="160" height="160" role="img" aria-label="Source System Breakdown">
+    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '16px' }}>
+      <svg viewBox="0 0 100 100" width="140" height="140" role="img" aria-label="Source System Breakdown" style={{ flex: 'none' }}>
         {total > 0 &&
           data.map((d, i) => {
             const len = (d.count / total) * c;
@@ -57,38 +67,33 @@ function Donut({ data }: { data: { source: string; count: number }[] }) {
                 cy="50"
                 r={r}
                 fill="none"
-                stroke={COLORS[i % COLORS.length]}
+                stroke={DONUT_COLORS[i % DONUT_COLORS.length]}
                 strokeWidth="16"
                 strokeDasharray={`${len} ${c - len}`}
                 strokeDashoffset={-offset}
                 transform="rotate(-90 50 50)"
-              />
+              >
+                <title>{`${orEmptyDash(d.source)} ${d.count}`}</title>
+              </circle>
             );
             offset += len;
             return el;
           })}
       </svg>
-      <table>
-        <caption>Source System Breakdown</caption>
-        <thead>
-          <tr>
-            <th scope="col">Source</th>
-            <th scope="col">Contacts</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.map((d, i) => (
-            <tr key={d.source}>
-              <th scope="row" style={{ whiteSpace: 'nowrap' }}>
-                {/* AB#ST-008, criterion 1: an empty source in the breakdown table shows an en dash. */}
-                <span aria-hidden="true" style={{ color: COLORS[i % COLORS.length] }}>■</span> {orEmptyDash(d.source)}
-              </th>
-              <td>{d.count}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </>
+      <ul style={{ listStyle: 'none', margin: 0, padding: 0, flex: '1 1 120px', minWidth: 0, fontSize: '11px' }}>
+        {data.map((d, i) => (
+          <li key={d.source} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', marginBottom: '4px' }}>
+            <span
+              aria-hidden="true"
+              style={{ flex: 'none', width: '9px', height: '9px', marginTop: '3px', borderRadius: '50%', background: DONUT_COLORS[i % DONUT_COLORS.length] }}
+            />
+            <span style={{ overflowWrap: 'anywhere' }}>
+              {orEmptyDash(d.source)} ({formatCount(d.count)})
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -143,14 +148,13 @@ export function ContactsByContact({
         <section aria-labelledby="contacts-list-heading" style={{ flex: '1 1 0', minWidth: 0 }}>
           <h2 id="contacts-list-heading">Contacts List</h2>
           <form method="get" action="/contacts-by-contact" aria-label="Filters">
-            {/* AB#ST-006, criterion 3 (FR-UI-02, 00-shared.md Filter bar): the Export, Saved filters and Refresh icon buttons at the end of the first row. */}
+            {/* AB#ST-006, criterion 3 (FR-UI-02, 00-shared.md Filter bar): the Saved filters and Refresh icon buttons at the end of the first row.
+                AB#PAM-14, U-09.6 G-CON-34 (AC1): By Contact has no Export icon (no exportHref). */}
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 }}>
               {/* AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search of the grid. */}
               <FilterSearchBox id="contacts-q" name="q" value={keyword} />
               <FilterIconButtons
                 idPrefix="contacts"
-                exportHref={`/contacts-by-contact/export?${exportParams.toString()}`}
-                exportLabel="Export contacts to Excel"
                 savedFiltersHref="/saved-filters"
                 refreshHref={`/contacts-by-contact?${refreshParams.toString()}`}
               />
@@ -186,11 +190,13 @@ export function ContactsByContact({
             ))}
             <button type="submit">Apply filters</button>
           </form>
-          <table style={{ width: '100%' }}>
+          {/* AB#PAM-14, U-09.6 G-CON-40 (AC7): data-no-count keeps the script from adding an "N items" line under the grid. */}
+          <table style={{ width: '100%' }} data-no-count>
             <caption>{scope === 'all' ? 'All contacts' : 'Active contacts'}</caption>
             <thead>
               <tr>
-                <th scope="col">Name</th>
+                {/* AB#PAM-14, U-09.6 G-CON-37 (AC2): the default sort is Name ascending, shown by the up arrow. */}
+                <th scope="col">Name <span aria-hidden="true">↑</span></th>
                 <th scope="col">Phone</th>
                 <th scope="col">Email</th>
                 <th scope="col">Job Title</th>
@@ -203,11 +209,24 @@ export function ContactsByContact({
             <tbody>
               {rows.map((c, i) => (
                 <tr key={i}>
-                  {/* AB#PAM-10, criterion 6: only FAIN and recipient name are links on the Contacts grids; a contact's name, email
-                      and organization are plain text. */}
-                  <td>{c.name.trim() === '' ? EMPTY_VALUE : c.name}</td>
+                  {/* AB#PAM-14, U-09.6 G-CON-37 (AC2): the name opens Contact Detail. */}
+                  <td>
+                    {c.name.trim() === '' ? (
+                      EMPTY_VALUE
+                    ) : (
+                      <a href={contactDetailHrefFor(c.name, c.email, c.contactType === 'Grantor', scope)}>{c.name}</a>
+                    )}
+                  </td>
                   <td>{orEmptyDash(c.phone)}</td>
-                  <td>{orEmptyDash(c.email)}</td>
+                  {/* AB#PAM-14, U-09.6 G-CON-38 (AC3): the email is a mailto link with a dotted underline. */}
+                  <td>
+                    {c.email.trim() === '' ? (
+                      EMPTY_VALUE
+                    ) : (
+                      <EmailLink address={c.email} style={{ textDecoration: 'underline dotted' }} />
+                    )}
+                  </td>
+                  {/* AB#PAM-14, U-09.6 G-CON-39 (AC4): the stored job title, uppercase; an en dash when none. */}
                   <td>{orEmptyDash(c.jobTitle)}</td>
                   <td>{orEmptyDash(c.contactType)}</td>
                   <td>{orEmptyDash(c.organization)}</td>
@@ -221,29 +240,32 @@ export function ContactsByContact({
           </table>
           {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
           {rows.length === 0 && <NoItemsMessage />}
-          {/* AB#ST-013, FR-GRID-03: paging controls and the count of the contacts. */}
-          {paging && <Pager idPrefix="contacts" label="Contacts pages" total={result.rows.length} {...paging} />}
+          {/* AB#ST-013, FR-GRID-03: paging controls. AB#PAM-14, U-09.6 G-CON-40 (AC5-AC7): the Appian footer, bottom right. */}
+          {paging && <Pager idPrefix="contacts" label="Contacts pages" total={result.rows.length} appianFooter {...paging} />}
         </section>
         {/* AB#ST-023, criterion 1: the right stack holds the "Contact Stats" tiles and the "Source System Breakdown" donut.
             AB#PAM-12, AC2: the two cards sit side by side, each about a quarter of the page width (the aside is half of it). */}
         <aside aria-label="Contact Stats" style={{ flex: '0 0 50%', display: 'flex', flexWrap: 'nowrap', alignItems: 'flex-start', gap: '12px', minWidth: 0 }}>
           <section className="card" aria-labelledby="contact-stats-heading" style={{ flex: '1 1 0', minWidth: 0 }}>
             <h2 id="contact-stats-heading">Contact Stats</h2>
-            {/* AB#ST-023, criterion 1 (00-shared.md Metric tile): each stat is its own tile, one per row, across the card width.
-                AB#PAM-12, AC2: the labels do not wrap. */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '12px' }}>
+            {/* AB#PAM-14, U-09.6 G-CON-41 (AC8): the two totals side by side, with thousands separators; the average is a third tile
+                under them (decision). */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '12px' }}>
               {[
-                { label: 'Total Grantor Contacts', value: result.stats.totalGrantorContacts },
-                { label: 'Total Recipient Contacts', value: result.stats.totalRecipientContacts },
-                { label: 'Average Contacts per Recipient', value: result.stats.averageContactsPerRecipient },
+                { label: 'Total Grantor Contacts', value: result.stats.totalGrantorContacts, wide: false },
+                { label: 'Total Recipient Contacts', value: result.stats.totalRecipientContacts, wide: false },
+                { label: 'Average Contacts per Recipient', value: result.stats.averageContactsPerRecipient, wide: true },
               ].map((tile) => (
                 <div
                   key={tile.label}
                   className="stat-tile"
-                  style={{ border: '1px solid #D4D4D4', borderRadius: 0, padding: '10px', minHeight: '84px', boxSizing: 'border-box', background: '#FFFFFF' }}
+                  style={{
+                    border: '1px solid #D4D4D4', borderRadius: 0, padding: '10px', minHeight: '84px', boxSizing: 'border-box', background: '#FFFFFF',
+                    ...(tile.wide ? { gridColumn: '1 / -1' } : {}),
+                  }}
                 >
-                  <div style={{ fontSize: '11px', color: '#6B6B6B', whiteSpace: 'nowrap' }}>{tile.label}</div>
-                  <div style={{ fontSize: '20px', fontWeight: 700, color: '#264A64' }}>{tile.value}</div>
+                  <div style={{ fontSize: '11px', color: '#6B6B6B' }}>{tile.label}</div>
+                  <div style={{ fontSize: '20px', fontWeight: 700, color: '#264A64' }}>{formatCount(tile.value)}</div>
                 </div>
               ))}
             </div>

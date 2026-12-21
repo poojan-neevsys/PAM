@@ -4,7 +4,7 @@ import { CONTACTS_BY_GRANT_PATH } from '../ContactsByGrant';
 import { readExportMaxRows } from '../xlsxExport';
 import type { XlsxCell } from '../xlsxExport';
 import { recordUserActivity } from '../userActivity';
-import { ContactsByContact, contactMatchesKeyword } from '../ContactsByContact';
+import { BY_CONTACT_PAGE_SIZE, ContactsByContact, contactMatchesKeyword } from '../ContactsByContact';
 import { ContactDetail } from '../ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from '../AddRecipientContact';
 import type { AddRecipientContactProps, WizardOrigin, WizardState } from '../AddRecipientContact';
@@ -14,7 +14,7 @@ import { ContactStore, validateContact, validateRecipientContact } from '../cont
 import type { ContactFilters } from '../contactStore';
 import { isContactEditEnabled } from '../featureFlags';
 import { htmlPage } from '../layout';
-import { LOAD_MORE_STEP, defaultPageSize, gridPaging, parseLoadMoreShown } from '../Pager';
+import { LOAD_MORE_STEP, gridPaging, parseLoadMoreShown } from '../Pager';
 import { currentUser, navContextStorage } from './access';
 import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook, textOrDash } from './context';
 
@@ -101,8 +101,11 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
     const all = store.listContacts(filters, scope);
     // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search narrows the rows; the stats keep every contact.
     const result = keyword.trim() === '' ? all : { ...all, rows: all.rows.filter((c) => contactMatchesKeyword(c, keyword)) };
-    // AB#ST-013, FR-GRID-03: the contacts grid pages 20 rows at a time by default.
-    const paging = gridPaging(url.searchParams, url.pathname, result.rows.length, defaultPageSize('other'));
+    // AB#ST-013, FR-GRID-03: the contacts grid pages 25 rows at a time (AB#PAM-14, U-09.6 G-CON-40, AC5/AC7): there is no
+    // rows-per-page choice, so any size in the query is ignored.
+    const pagingQuery = new URLSearchParams(url.searchParams);
+    pagingQuery.delete('size');
+    const paging = gridPaging(pagingQuery, url.pathname, result.rows.length, BY_CONTACT_PAGE_SIZE);
     const page = renderToStaticMarkup(
       createElement(ContactsByContact, { result, filters, scope, paging, keyword })
     );

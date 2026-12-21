@@ -107,10 +107,11 @@ export function pageParams(paging: GridPaging | undefined): Record<string, strin
   return paging ? { page: String(paging.win.page), size: String(paging.pageSize) } : {};
 }
 
-function PagerLink({ enabled, name, text, href }: { enabled: boolean; name: string; text: string; href: string }) {
+function PagerLink({ enabled, name, text, href, greyed = false }: { enabled: boolean; name: string; text: string; href: string; greyed?: boolean }) {
   if (!enabled) {
+    // AB#PAM-14, U-09.6 G-CON-40 (AC6): on the Appian footer the disabled first/previous (or next/last) controls are greyed.
     return (
-      <span aria-disabled="true">
+      <span aria-disabled="true" style={greyed ? { color: '#A6A6A6', cursor: 'default' } : undefined}>
         <span className="visually-hidden">{name}</span>
         <span aria-hidden="true">{text}</span>
       </span>
@@ -129,7 +130,7 @@ function PagerLink({ enabled, name, text, href }: { enabled: boolean; name: stri
 // parameters (filters, tab, order) so that the rows-per-page form keeps them; a new size starts on page 1.
 // AB#PAM-12, AC3 (00-shared.md Grid): no Apply button; the page script (layout.ts) submits the form when the size changes.
 export function Pager({
-  idPrefix, label, total, win, pageSize, formAction, hrefFor, keep, showCount = true,
+  idPrefix, label, total, win, pageSize, formAction, hrefFor, keep, showCount = true, appianFooter = false,
 }: {
   idPrefix: string;
   label: string;
@@ -141,8 +142,27 @@ export function Pager({
   keep: [string, string][];
   // AB#PAM-12, U-03b criterion 2 (AC2): a grid that shows its own "N items" count turns the range label off (showCount={false}).
   showCount?: boolean;
+  // AB#PAM-14, U-09.6 G-CON-40 (AC5-AC7): the Appian footer, bottom right: « ‹ "1 – 25" (bold) "of 19,172" › », the first and
+  // previous controls greyed on page 1, and no rows-per-page control.
+  appianFooter?: boolean;
 }) {
   const { page, pages } = win;
+  if (appianFooter) {
+    const range = total === 0 ? '0' : `${formatCount(win.start + 1)} – ${formatCount(win.end)}`;
+    return (
+      <nav aria-label={label} className="pager" style={{ textAlign: 'right' }}>
+        <p>
+          <PagerLink greyed enabled={page > 1} name="First page" text="«" href={hrefFor(1, pageSize)} />{' '}
+          <PagerLink greyed enabled={page > 1} name="Previous page" text="‹" href={hrefFor(page - 1, pageSize)} />{' '}
+          <span className="pager-count">
+            <strong>{range}</strong> of {formatCount(total)}
+          </span>{' '}
+          <PagerLink greyed enabled={page < pages} name="Next page" text="›" href={hrefFor(page + 1, pageSize)} />{' '}
+          <PagerLink greyed enabled={page < pages} name="Last page" text="»" href={hrefFor(pages, pageSize)} />
+        </p>
+      </nav>
+    );
+  }
   return (
     <nav aria-label={label} className="pager">
       <p>
