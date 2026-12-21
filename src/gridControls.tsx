@@ -49,12 +49,13 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-summary::-webkit-details-marker{display:none;}
 .pam-filter-summary .pam-filter-value{flex:1 1 auto;}
 .pam-filter-summary .pam-filter-text{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:700;text-transform:none;color:#222222;}
-.pam-filter-panel{position:absolute;top:100%;left:-1px;right:-1px;z-index:20;box-sizing:border-box;padding:6px;background:#FFFFFF;border:1px solid #D4D4D4;box-shadow:0 2px 6px rgba(0,0,0,0.15);font-size:11px;font-weight:400;text-transform:none;}
+.pam-filter-panel{position:absolute;top:100%;left:-1px;min-width:calc(100% + 2px);width:max-content;max-width:420px;z-index:20;box-sizing:border-box;padding:6px;background:#FFFFFF;border:1px solid #D4D4D4;box-shadow:0 2px 6px rgba(0,0,0,0.15);font-size:11px;font-weight:400;text-transform:none;}
 .pam-filter-search{position:relative;margin:0 0 4px;}
 .pam-filter-search svg{position:absolute;left:7px;top:50%;transform:translateY(-50%);color:#264A64;pointer-events:none;}
 .pam-filter-search input[type="search"]{width:100%;box-sizing:border-box;height:24px;margin:0;padding:0 6px 0 24px;border:1px solid #D4D4D4;background:#FFFFFF;font-family:inherit;font-size:11px;color:#222222;}
+.pam-filter-search input:focus{outline:none;border-color:#264A64;}
 .pam-filter-search input::placeholder,.pam-keyword-input::placeholder{font-style:italic;color:#9B9C9B;opacity:1;}
-.pam-filter-list{max-height:200px;overflow-y:auto;}
+.pam-filter-list{max-height:308px;overflow-y:auto;scrollbar-width:thin;}
 .pam-filter-option{position:relative;display:flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 6px;border:1px solid transparent;font-size:12px;line-height:26px;color:#222222;white-space:nowrap;cursor:pointer;}
 .pam-filter-option:hover{background:#F2F2F2;border-color:#D4D4D4;}
 .pam-filter-option:focus-within{outline:1px dotted #264A64;outline-offset:-2px;}
@@ -148,7 +149,7 @@ const FILTER_TODAY_SCRIPT = `(function(){if(window.pamFilterToday)return;window.
 // AB#ST-006, criterion 2: the clear icon on a selected value. It empties the filter and submits the form it belongs to (the
 // queue's own submit handler keeps the page in step). Installed once per page: the guard stops a second copy from adding a
 // second listener. A multi-select is a details element: its checkboxes are cleared (AB#PAM-12, criterion 2).
-const FILTER_CLEAR_SCRIPT = `(function(){if(window.pamFilterClear)return;window.pamFilterClear=true;document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-filter-clear]'):null;if(!b)return;e.preventDefault();var s=document.getElementById(b.getAttribute('data-filter-clear'));if(!s)return;if(s.tagName==='DETAILS'){var cb=s.querySelectorAll('input[type=checkbox]');for(var i=0;i<cb.length;i++)cb[i].checked=false;}else if(s.multiple){for(var j=0;j<s.options.length;j++)s.options[j].selected=false;}else{s.value='';}var f=s.form||(s.closest?s.closest('form'):null);if(f){if(f.requestSubmit)f.requestSubmit();else f.submit();}});})();`;
+const FILTER_CLEAR_SCRIPT = `(function(){if(window.pamFilterClear)return;window.pamFilterClear=true;document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-filter-clear]'):null;if(!b)return;e.preventDefault();var s=document.getElementById(b.getAttribute('data-filter-clear'));if(!s)return;if(s.tagName==='DETAILS'){var cb=s.querySelectorAll('input[type=checkbox]');for(var i=0;i<cb.length;i++)cb[i].checked=false;var di=s.querySelectorAll('input[type=date]');for(var k=0;k<di.length;k++)di[k].value='';}else if(s.multiple){for(var j=0;j<s.options.length;j++)s.options[j].selected=false;}else{s.value='';}var f=s.form||(s.closest?s.closest('form'):null);if(f){if(f.requestSubmit)f.requestSubmit();else f.submit();}});})();`;
 
 // AB#ST-026, criterion 1: the one filter select of the pages. Single-valued filters (Home) show an "All" choice first;
 // multi-valued filters (the queue and the Recipients grid) list their values in a checklist.
@@ -163,7 +164,7 @@ const FILTER_SEARCH_SCRIPT = `(function(){if(window.pamFilterSearch)return;windo
 // AB#PAM-14, criterion 9 (AC9) and G-PRQ-07 / G-GRT-12 / G-REC-10: picking or unpicking a value submits the filter form at once
 // (no Apply button). A single select (the "All" choice) applies at once too.
 // Installed once per page, like the scripts above.
-const FILTER_UPDATE_SCRIPT = `(function(){if(window.pamFilterUpdate)return;window.pamFilterUpdate=true;function sub(f){if(!f)return;if(f.requestSubmit)f.requestSubmit();else f.submit();}document.addEventListener('change',function(e){var t=e.target;if(!t||!t.closest)return;if(t.tagName==='SELECT'){var sb=t.closest('.pam-filter-box');if(sb&&sb.getAttribute('data-multiple')!=='true')sub(t.form);return;}if(t.type!=='checkbox')return;var d=t.closest('details.pam-filter-details');if(!d||!d.parentNode)return;var box=d.parentNode;var cbs=d.querySelectorAll('input[type=checkbox]');var names=[];for(var i=0;i<cbs.length;i++){if(cbs[i].checked)names.push(cbs[i].getAttribute('data-filter-label')||cbs[i].value);}box.setAttribute('data-empty',names.length?'false':'true');var txt=d.querySelector('.pam-filter-text');if(txt)txt.textContent=names.join(', ');sub(t.form);});})();`;
+const FILTER_UPDATE_SCRIPT = `(function(){if(window.pamFilterUpdate)return;window.pamFilterUpdate=true;function sub(f){if(!f)return;if(f.requestSubmit)f.requestSubmit();else f.submit();}document.addEventListener('change',function(e){var t=e.target;if(!t||!t.closest)return;if(t.type==='date'){sub(t.form);return;}if(t.tagName==='SELECT'){var sb=t.closest('.pam-filter-box');if(sb&&sb.getAttribute('data-multiple')!=='true')sub(t.form);return;}if(t.type!=='checkbox')return;var d=t.closest('details.pam-filter-details');if(!d||!d.parentNode)return;var box=d.parentNode;var cbs=d.querySelectorAll('input[type=checkbox]');var names=[];for(var i=0;i<cbs.length;i++){if(cbs[i].checked)names.push(cbs[i].getAttribute('data-filter-label')||cbs[i].value);}box.setAttribute('data-empty',names.length?'false':'true');var txt=d.querySelector('.pam-filter-text');if(txt)txt.textContent=names.join(', ');sub(t.form);});})();`;
 
 // AB#PAM-14, criterion 6 (AC6) / G-PRQ-09 and G-HOME-10: the magnifier icon (an SVG, not a text glyph).
 function MagnifierIcon({ size = 12 }: { size?: number }) {
