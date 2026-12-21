@@ -124,7 +124,12 @@ export function ContactsByContact({
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.5rem' }}>
         <h1 style={{ margin: 0 }}>Contacts - By Contact</h1>
         <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
-          {isContactEditEnabled() && <a href="/recipient-contacts/new">Add Recipient Contact</a>}
+          {/* AB#PAM-14, U-01 G-CON-06 (AC10): the outlined button with the tooltip; shown only when the contact-edit switch is on. */}
+          {isContactEditEnabled() && (
+            <a href="/recipient-contacts/new" className="btn-outline" title="Add Recipient Contact">
+              ADD RECIPIENT CONTACT
+            </a>
+          )}
         </div>
       </div>
       {/* AB#ST-021, criterion 1 (FR-UI-08): BY GRANT, BY RECIPIENT and BY CONTACT tabs replace the sidebar links. */}

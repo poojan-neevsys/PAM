@@ -155,7 +155,8 @@ export function GrantActionLinks({ grant }: { grant: GrantRow }) {
           <a href={`/grants/${grant.id}/edit-assignment`}>Edit Grantor Assignment</a>{' '}
         </>
       )}
-      <a href={`/send-email?grant=${grant.id}`}>Send Email</a>{' '}
+      {/* AB#PAM-14, U-01 G-GDP-03 (AC9): SEND EMAIL is a white button with a navy border; hover adds a light shadow. */}
+      <a href={`/send-email?grant=${grant.id}`} className="btn-outline btn-outline-brand">SEND EMAIL</a>{' '}
     </>
   );
 }

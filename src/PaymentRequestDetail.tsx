@@ -488,7 +488,8 @@ export function PaymentRequestDetail({
       </section>
       {/* AB#PAM-12, U-07 criterion 2: the page tabs and, on the same row at the top right, the action buttons. */}
       <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
-        <nav className="view-tabs" aria-label="Payment request sections">
+        {/* AB#PAM-14, U-01 G-CON-03 (AC3): the tab nav takes the free width so the 1px rule under it runs across the row. */}
+        <nav className="view-tabs" aria-label="Payment request sections" style={{ flex: '1 1 auto', minWidth: 0 }}>
           {DETAIL_TABS.map((t) => (
             <a
               key={t.key}
@@ -522,7 +523,13 @@ export function PaymentRequestDetail({
               </a>
             ) : a === 'Confirm Return of Funds' ? (
               // AB#ST-020, criterion 1: opens the Confirm Return of Funds pop-ups (server-rendered).
-              <a key={a} role="button" href={`/payment-requests/${row.requestNumber}/confirm-return-of-funds`}>
+              // AB#PAM-14, U-01 G-PRD-05 (AC7): the tooltip of this action.
+              <a
+                key={a}
+                role="button"
+                href={`/payment-requests/${row.requestNumber}/confirm-return-of-funds`}
+                title="Confirm Return of Funds - Process a Return of Funds"
+              >
                 {a}
               </a>
             ) : a === 'Update Routing' ? (

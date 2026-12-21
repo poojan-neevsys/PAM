@@ -2,6 +2,8 @@
 // the cancellation text and the Reason for Cancellation (8-255 characters, the VAL-04 message when it is not valid). Confirm
 // posts the reason; Cancel returns to the request without a decision.
 
+import { ModalFrame } from './ModalFrame';
+
 export const CANCEL_CONFIRM_TEXT =
   'Payment requests should only be cancelled if the request was created erroneously. The payment request will be marked as "Cancelled" and no email correspondence will be sent out.';
 
@@ -17,8 +19,8 @@ export function CancelDialog({ requestRef, reason, error }: CancelDialogProps) {
   const base = `/payment-requests/${requestRef}`;
   return (
     <main>
-      <section role="dialog" aria-modal="true" aria-labelledby="cn-title">
-        <h1 id="cn-title">Confirm Cancellation</h1>
+      {/* AB#PAM-14, U-01 G-PRD-22 (AC11, AC12): the dialog uses the shared modal frame; Cancel is the secondary action at the left. */}
+      <ModalFrame titleId="cn-title" title="Confirm Cancellation" closeHref={base}>
         <p>{CANCEL_CONFIRM_TEXT}</p>
         <form method="post" action={`${base}/cancel`}>
           <input type="hidden" name="step" value="confirm" />
@@ -42,14 +44,14 @@ export function CancelDialog({ requestRef, reason, error }: CancelDialogProps) {
               </span>
             )}
           </p>
-          <p>
+          <footer className="modal-footer">
             <a href={base} role="button">
               Cancel
-            </a>{' '}
+            </a>
             <button type="submit">Confirm</button>
-          </p>
+          </footer>
         </form>
-      </section>
+      </ModalFrame>
     </main>
   );
 }
