@@ -56,6 +56,13 @@ CREATE TABLE IF NOT EXISTS GMPA_METRIC (
   METRIC_COUNT INTEGER NOT NULL,
   PRIMARY KEY (METRIC_DATE, ALERT_TYPE_CODE)
 );
+CREATE TABLE IF NOT EXISTS GMPA_METRIC_LEVEL (
+  METRIC_DATE TEXT NOT NULL,
+  ALERT_TYPE_CODE TEXT NOT NULL,
+  GROUP_LEVEL TEXT NOT NULL,
+  METRIC_COUNT INTEGER NOT NULL,
+  PRIMARY KEY (METRIC_DATE, ALERT_TYPE_CODE, GROUP_LEVEL)
+);
 CREATE TABLE IF NOT EXISTS GMPA_MPA_METRIC (
   METRIC_DATE TEXT NOT NULL,
   MPA_METRIC_CODE TEXT NOT NULL,
@@ -122,6 +129,26 @@ export function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string, 
     'INSERT INTO GMPA_METRIC (METRIC_DATE, ALERT_TYPE_CODE, METRIC_COUNT) VALUES (?, ?, ?)'
   );
   for (const row of alertCounts) insertAlertCount.run(metricDate, row.code, Number(row.total));
+
+  // AB#ST-001, criterion 2 (AC2): the same alert type counted per group level. APPLICATION counts the alerts on an application;
+  // GRANT counts the alerts that belong to a grant (GRANT_FAIN). NCC and PAA show both levels (alertMetrics.ts).
+  db.prepare('DELETE FROM GMPA_METRIC_LEVEL WHERE METRIC_DATE = ?').run(metricDate);
+  const insertLevelCount = db.prepare(
+    'INSERT INTO GMPA_METRIC_LEVEL (METRIC_DATE, ALERT_TYPE_CODE, GROUP_LEVEL, METRIC_COUNT) VALUES (?, ?, ?, ?)'
+  );
+  const applicationCounts = db
+    .prepare(
+      `SELECT ALERT_TYPE_CODE AS code, COUNT(*) AS total FROM GMPA_ALERT WHERE SUBJECT_KIND = 'APPLICATION' GROUP BY ALERT_TYPE_CODE`
+    )
+    .all() as unknown as AlertTypeCountRow[];
+  for (const row of applicationCounts) insertLevelCount.run(metricDate, row.code, 'APPLICATION', Number(row.total));
+  const grantCounts = db
+    .prepare(
+      `SELECT ALERT_TYPE_CODE AS code, COUNT(*) AS total FROM GMPA_ALERT
+       WHERE GRANT_FAIN IS NOT NULL AND TRIM(GRANT_FAIN) <> '' GROUP BY ALERT_TYPE_CODE`
+    )
+    .all() as unknown as AlertTypeCountRow[];
+  for (const row of grantCounts) insertLevelCount.run(metricDate, row.code, 'GRANT', Number(row.total));
 
   // Criterion 2 (BR-MET-06): MPA status counts, total active and decisions, using the Payment Request Alerts report rules
   // (the shown status and the decided state, calculated at the capture time).
