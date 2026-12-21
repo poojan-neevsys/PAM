@@ -10,7 +10,8 @@ import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab }
 import { CarryoverAlertsReport } from '../CarryoverAlertsReport';
 import { carryoverAlertRows, carryoverFiltersFrom, carryoverTile, carryoverTotals, filterCarryoverRows } from '../carryoverAlerts';
 import { CloseoutAlertsReport } from '../CloseoutAlertsReport';
-import { closeoutAlertRows, closeoutTiles } from '../closeoutAlerts';
+import { CLOSEOUT_TILES, closeoutAlertRows, closeoutFiltersFrom, closeoutTiles, filterCloseoutRows } from '../closeoutAlerts';
+import type { CloseoutAlertRow, CloseoutFilters } from '../closeoutAlerts';
 import { DrawdownAlertsReport } from '../DrawdownAlertsReport';
 import { drawdownAlertRows, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from '../drawdownAlerts';
 import type { DrawdownAlertFilters, DrawdownTab } from '../drawdownAlerts';
@@ -64,6 +65,7 @@ import type { Sf425AlertRow } from '../sf425Alerts';
 function assignmentAlertFiltersFrom(p: URLSearchParams): AssignmentAlertFilters {
   const alert = multiParam(p, 'alert');
   return {
+    portfolio: multiParam(p, 'portfolio'),
     region: multiParam(p, 'region'),
     grantProgram: multiParam(p, 'grantProgram'),
     programOffice: multiParam(p, 'programOffice'),
@@ -82,6 +84,7 @@ function assignmentAlertFiltersFrom(p: URLSearchParams): AssignmentAlertFilters 
 function assignmentAlertOptions(grants: AssignmentAlertGrant[], lists: ReturnType<typeof reportFilterLists>): Record<string, string[]> {
   const values = (pick: (g: AssignmentAlertGrant) => string[]) => distinctSorted(grants.flatMap(pick));
   return {
+    portfolio: lists.portfolio,
     region: lists.region,
     grantProgram: lists.grantProgram,
     programOffice: lists.programOffice,
@@ -302,6 +305,39 @@ function carryoverCells(r: CarryoverAlertRow): XlsxCell[] {
   ];
 }
 
+// AB#PAM-14, U-11.1 (AC7), G-RPT-32: the Closeout columns, as the screen shows them (the Export holds the same rows and columns).
+const CLOSEOUT_HEADERS = [
+  'FAIN', 'Alerts', 'Recipient', 'Budget Period', 'Project Period', 'Days Until Project Period End Date', 'Status', 'GMS', 'GMO', 'PO', 'PAO',
+];
+function closeoutCells(r: CloseoutAlertRow): XlsxCell[] {
+  return [
+    textOrDash(r.fain), textOrDash(r.alerts.join(', ')), textOrDash(r.recipient),
+    textOrDash(formatDisplayPeriod(r.budgetPeriodStart, r.budgetPeriodEnd)),
+    textOrDash(formatDisplayPeriod(r.projectPeriodStart, r.projectPeriodEnd)),
+    r.daysUntilEnd === null ? EMPTY_VALUE : String(r.daysUntilEnd), textOrDash(r.status.trim().toUpperCase()),
+    textOrDash(r.people.GMS.join(', ')), textOrDash(r.people.GMO.join(', ')), textOrDash(r.people.PO.join(', ')), textOrDash(r.people.PAO.join(', ')),
+  ];
+}
+
+// AB#PAM-14, U-11.1 (AC6): the choices of each Closeout filter box: Portfolio, Region, Grant Program, Program Office and GMM/MGM from the
+// reference lists; the others from the rows; the ALERT box lists the three closeout alerts.
+function closeoutOptions(rows: CloseoutAlertRow[], lists: ReturnType<typeof reportFilterLists>): Record<string, string[]> {
+  const values = (pick: (r: CloseoutAlertRow) => string[]) => distinctSorted(rows.flatMap(pick));
+  return {
+    portfolio: lists.portfolio,
+    region: lists.region,
+    grantProgram: lists.grantProgram,
+    programOffice: lists.programOffice,
+    recipient: values((r) => [r.recipient]),
+    gsModule: lists.gsModule,
+    gms: values((r) => r.people.GMS),
+    gmo: values((r) => r.people.GMO),
+    po: values((r) => r.people.PO),
+    pao: values((r) => r.people.PAO),
+    alert: CLOSEOUT_TILES.map((t) => t.alert),
+  };
+}
+
 export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
   const { req, url, send, store } = ctx;
   // AB#ST-028, criterion 1 (PERM-25): Reports (read-only). Every SF-425 report of every grant is listed, with no
@@ -324,10 +360,11 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
     const tab: AssignmentAlertTab = parseAssignmentAlertTab(url.searchParams.get('tab'));
     const alertsByGrant = grantAlertsByGrant(store);
+    const portfolios = store.grantPortfolios();
     // An explicit empty status (status: []) keeps every status, closed grants included (the All tab).
     const scope: AssignmentAlertGrant[] = store
       .listGrants(tab === 'all' ? { status: [] } : {})
-      .map((g) => ({ ...g, alerts: alertsByGrant.get(g.id) ?? [] }));
+      .map((g) => ({ ...g, alerts: alertsByGrant.get(g.id) ?? [], portfolio: portfolios[g.id] ?? '' }));
     const filters = assignmentAlertFiltersFrom(url.searchParams);
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
@@ -394,20 +431,34 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         controls: reportControls(store, user, REPORT_GRIDS.carryover, url),
       })
     );
-    return send(200, htmlPage('Carryover Alerts', page, '/reports/carryover-alerts'));
+    return send(200, htmlPage('Carryover', page, '/reports/carryover-alerts'));
   }
 
   // AB#ST-004, criteria 1-2 (FR-RPT-03, BR-ALR-21 to 23): the Closeout Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
   // Rows are the not-closed grants with a closeout alert; the three tiles are counted over those rows, with their trends.
   if (req.method === 'GET' && url.pathname === '/reports/closeout-alerts') {
+    // AB#PAM-10, FR-FLT-03: the default saved filter applies when the report is opened with no filters.
+    const user = currentUser(req);
+    const defaultHref = reportDefaultHref(store, user, REPORT_GRIDS.closeout, url);
+    if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
     const today = new Date().toISOString().slice(0, 10);
-    const rows = closeoutAlertRows(store.listGrants({}), grantAlertsByGrant(store), today);
+    const allRows = closeoutAlertRows(store.listGrants({}), grantAlertsByGrant(store), today, store.grantPortfolios());
+    // AB#PAM-14, U-11.1 (AC3, AC4): the filter boxes narrow the rows, then the keyword search; the export holds the same rows (before paging).
+    const filters: CloseoutFilters = closeoutFiltersFrom(url.searchParams);
+    const keyword = reportKeywordFrom(url.searchParams);
+    const rows = filterCloseoutRows(allRows, filters).filter((r) => reportRowMatches(closeoutCells(r), keyword));
+    // AB#PAM-14, U-11.1 (AC7), G-RPT-32: the Export icon downloads the grid's rows.
+    if (url.searchParams.get('export') === '1') return sendReportExport(ctx, REPORT_GRIDS.closeout, CLOSEOUT_HEADERS, rows, closeoutCells);
     const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
     const page = renderToStaticMarkup(
       createElement(CloseoutAlertsReport, {
         rows,
-        tiles: closeoutTiles(rows, store.listActiveGrantAlerts(), today),
+        tiles: closeoutTiles(allRows, store.listActiveGrantAlerts(), today),
+        filters,
+        options: closeoutOptions(allRows, reportFilterLists(store)),
         paging,
+        path: url.pathname,
+        controls: reportControls(store, user, REPORT_GRIDS.closeout, url),
       })
     );
     return send(200, htmlPage('Closeout Alerts', page, '/reports/closeout-alerts'));

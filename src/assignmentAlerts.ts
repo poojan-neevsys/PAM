@@ -11,9 +11,10 @@ export function parseAssignmentAlertTab(raw: string | null | undefined): Assignm
   return raw === 'all' ? 'all' : 'active';
 }
 
-// AB#ST-001, FR-RPT-01: the filters of the report. The common set (Region, Grant Program, Program Office, Recipient,
+// AB#ST-001, FR-RPT-01: the filters of the report. The common set (Portfolio, Region, Grant Program, Program Office, Recipient,
 // GMM/MGM) plus GMS, GMO, PO, PAO and Alert. Within one filter the values combine with OR; the filters combine with AND.
 export interface AssignmentAlertFilters {
+  portfolio: string[];
   region: string[];
   grantProgram: string[];
   programOffice: string[];
@@ -26,7 +27,9 @@ export interface AssignmentAlertFilters {
   alert: string[];
 }
 
+// AB#PAM-14, U-11.1 (AC1): the filter boxes in the order of the spec, starting with PORTFOLIO.
 export const ASSIGNMENT_ALERT_FILTERS: { name: keyof AssignmentAlertFilters; label: string }[] = [
+  { name: 'portfolio', label: 'Portfolio' },
   { name: 'region', label: 'Region' },
   { name: 'grantProgram', label: 'Grant Program' },
   { name: 'programOffice', label: 'Program Office' },
@@ -40,7 +43,8 @@ export const ASSIGNMENT_ALERT_FILTERS: { name: keyof AssignmentAlertFilters; lab
 ];
 
 // A grant of the report: its grid fields and its active alerts.
-export type AssignmentAlertGrant = GrantRow & { alerts: string[] };
+// AB#PAM-14, U-11.1 (AC1): portfolio is the grant's Portfolio (blank when not given).
+export type AssignmentAlertGrant = GrantRow & { alerts: string[]; portfolio?: string };
 
 const norm = (v: string): string => v.trim().toLowerCase();
 const wanted = (values: readonly string[]): string[] => values.map(norm).filter((v) => v !== '');
@@ -79,6 +83,7 @@ export function assignmentAlertRows(grants: readonly AssignmentAlertGrant[], fil
     const alerts = g.alerts.map(norm);
     return (
       alertSet.some((a) => alerts.includes(a)) &&
+      fieldIn(g.portfolio ?? '', wanted(filters.portfolio)) &&
       fieldIn(g.region, wanted(filters.region)) &&
       fieldIn(g.grantProgram, wanted(filters.grantProgram)) &&
       fieldIn(g.programOffice, wanted(filters.programOffice)) &&

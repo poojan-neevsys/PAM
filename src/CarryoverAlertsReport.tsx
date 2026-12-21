@@ -99,7 +99,7 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, to
   };
   return (
     <main>
-      {/* AB#PAM-12, criterion 4 (AC4): the page title equals its menu label. */}<h1>Carryover Alerts</h1>
+      {/* AB#PAM-14, G-RPT-29 (AC2): the page title is "Carryover", as in the Appian PAM. */}<h1>Carryover</h1>
       <div className="report-cols">
       <div className="report-main">
       <section className="card" aria-labelledby="carryover-grid-h">

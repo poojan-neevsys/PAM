@@ -1,14 +1,15 @@
+import type { ReactNode } from 'react';
+import { MultiFilterSelect } from './ContactsByGrant';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { MetricTrendLine } from './MetricTrend';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
-import { CLOSEOUT_TILES } from './closeoutAlerts';
-import type { CloseoutAlertRow, CloseoutTile } from './closeoutAlerts';
+import { CLOSEOUT_FILTER_FIELDS, CLOSEOUT_TILES } from './closeoutAlerts';
+import type { CloseoutAlertRow, CloseoutFilters, CloseoutTile } from './closeoutAlerts';
 import { TREND_DAYS_DEFAULT } from './metricTrends';
-import { FilterIconButtons, FilterSearchBox, GridFilterSelect } from './gridControls';
-import { FILTER_ROW_STYLE, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
-import type { ReportSort } from './ReportGridControls';
+import { ReportFilterForm, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
+import type { ReportControls, ReportSort } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
 import { AlertBadges } from './PaymentRequestsQueue';
 import { formatDisplayPeriod } from './displayFormat';
@@ -28,71 +29,49 @@ const CLOSEOUT_SORT_VALUES: Record<string, (r: CloseoutAlertRow) => string | num
   PAO: (r) => r.people.PAO.join(', '),
 };
 
-// AB#ST-025, criterion 1 (spec 16-reports-closeout.md): the filter boxes of the card, in the order of the spec.
-// Row 1 holds the first five boxes, row 2 the rest (the ALERT box is last).
-const FILTER_ROW_1 = ['Portfolio', 'Region', 'Grant Program', 'Program Office', 'Recipient'] as const;
-const FILTER_ROW_2 = ['GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO'] as const;
-
-// Distinct, non-empty values of a list, sorted, for the choices of a filter box.
-const choicesOf = (values: readonly string[]): string[] =>
-  [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
-
-// AB#ST-025, criterion 1 (spec): the ALERT box opens on the three closeout alerts.
-const ALERT_CHOICES: string[] = CLOSEOUT_TILES.map((t) => t.alert);
+// AB#PAM-14, U-11.1 (AC4, AC5): the filter boxes of the card. Row 1 holds the first five boxes (Portfolio to Recipient) after the
+// search box; row 2 holds GMM/MGM to ALERT. The Export, Saved filters and Refresh icons sit at the end of row 1.
+const FILTER_ROWS: string[][] = [
+  CLOSEOUT_FILTER_FIELDS.slice(0, 5).map((f) => f.key),
+  CLOSEOUT_FILTER_FIELDS.slice(5).map((f) => f.key),
+];
 
 export interface CloseoutAlertsReportProps {
   rows: CloseoutAlertRow[];
   tiles: CloseoutTile[];
+  // The selected values of each filter box (by filter key); the ALERT box shows the three closeout alerts when none is selected.
+  filters: CloseoutFilters;
+  // The choices of each filter box (by filter key).
+  options: Record<string, string[]>;
   paging: GridPaging;
+  // The path the report is served on; the filter form submits to it.
+  path: string;
+  // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
+  controls: ReportControls;
 }
 
 // AB#ST-025, criterion 1 (FR-UI-11): the Closeout report. Two columns: the "All Closeouts" card (about 73%) holds the filters and
-// the grid; the "Closeout Alerts" card (about 26%) holds the three full-width tiles, each with its trend. Read-only; the values are
-// rendered as React text (escaped).
-// Assumption: the filter boxes show the choices found in the rows; their values are not yet applied to the grid.
-export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsReportProps) {
+// the grid; the "Closeout Alerts" card (about 26%) holds the three full-width tiles, each with its trend. The rows are the filtered
+// rows; the values are rendered as React text (escaped).
+// AB#PAM-14, U-11.1 (AC3): the filter boxes narrow the grid (the route applies them); the keyword search and saved filters are the
+// shared grid controls.
+export function CloseoutAlertsReport({ rows, tiles, filters, options, paging, path, controls }: CloseoutAlertsReportProps) {
   // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by FAIN, ascending, unless the link names another column.
-  const sortBase: string = REPORT_GRIDS.closeout.path;
+  const sortBase = controls.returnTo || path;
   const sort: ReportSort = reportSortFrom(sortBase, 'fain', 'asc');
   const shown = sortReportRows(rows, sort, CLOSEOUT_SORT_VALUES).slice(paging.win.start, paging.win.end);
-  const choices: Record<(typeof FILTER_ROW_1 | typeof FILTER_ROW_2)[number] | 'Alert', string[]> = {
-    Portfolio: [],
-    Region: [],
-    'Grant Program': [],
-    'Program Office': [],
-    Recipient: choicesOf(rows.map((r) => r.recipient)),
-    'GMM/MGM': [],
-    GMS: choicesOf(rows.flatMap((r) => r.people.GMS)),
-    GMO: choicesOf(rows.flatMap((r) => r.people.GMO)),
-    PO: choicesOf(rows.flatMap((r) => r.people.PO)),
-    PAO: choicesOf(rows.flatMap((r) => r.people.PAO)),
-    Alert: ALERT_CHOICES,
-  };
-  const filterId = (label: string) => `closeout-filter-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-  // AB#PAM-12, criterion 1 and 3 (AC1, AC3): the shared filter boxes (GridFilterSelect); the ALERT box is a checklist that opens on
-  // the closeout alerts (screen 16), and the other boxes open on Any.
-  const renderFilter = (label: string) => (
-    label === 'Alert' ? (
-      <GridFilterSelect
-        key={label}
-        id={filterId(label)}
-        name={filterId(label)}
-        label={label}
-        multiple
-        options={choices.Alert.map((c) => ({ value: c, label: c }))}
-        selected={ALERT_CHOICES}
+  const boxes: Record<string, ReactNode> = {};
+  for (const f of CLOSEOUT_FILTER_FIELDS) {
+    boxes[f.key] = (
+      <MultiFilterSelect
+        key={f.key}
+        name={f.key}
+        label={f.label}
+        selected={filters[f.key] ?? []}
+        options={options[f.key] ?? []}
       />
-    ) : (
-      <GridFilterSelect
-        key={label}
-        id={filterId(label)}
-        name={filterId(label)}
-        label={label}
-        options={choices[label as keyof typeof choices].map((c) => ({ value: c, label: c }))}
-        selected=""
-      />
-    )
-  );
+    );
+  }
   return (
     <main>
       <h1>Closeout</h1>
@@ -100,23 +79,18 @@ export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsRepo
       <div className="report-main">
       <section className="card" aria-labelledby="closeout-grid-h">
         <h2 id="closeout-grid-h">All Closeouts</h2>
-        {/* AB#PAM-12, criterion 1 and 2 (AC1, AC2): the filter rows use the shared row, search box and icon buttons (Export is omitted:
-            this report has no export). */}
+        {/* AB#PAM-14, U-11.1 (AC3-AC5): the filters are in a form, row 1 then row 2, with the search box and the shared icon buttons. */}
+        {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
         <div role="group" aria-label="Closeout filters">
-          <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
-            <FilterSearchBox id="closeout-search" value="" name="q" />
-            {FILTER_ROW_1.map((label) => renderFilter(label))}
-            <FilterIconButtons
-              idPrefix={REPORT_GRIDS.closeout.key}
-              exportLabel="Export Closeout to Excel"
-              savedFiltersHref={`/saved-filters?grid=${encodeURIComponent(REPORT_GRIDS.closeout.key)}`}
-              refreshHref={REPORT_GRIDS.closeout.path}
-            />
-          </div>
-          <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
-            {FILTER_ROW_2.map((label) => renderFilter(label))}
-            {renderFilter('Alert')}
-          </div>
+          <ReportFilterForm
+            gridKey={REPORT_GRIDS.closeout.key}
+            gridName={REPORT_GRIDS.closeout.name}
+            path={path}
+            clearHref={path}
+            controls={controls}
+            rows={FILTER_ROWS}
+            boxes={boxes}
+          />
         </div>
         {/* AB#ST-025, criterion 1: the grid columns of the spec. */}
         <table>
