@@ -212,6 +212,10 @@ export interface RecipientRow {
 export interface RecipientContactSummary {
   name: string;
   email: string;
+  // AB#PAM-14, U-16.2 (G-RDP-09, G-RDP-10): the contact's phone, job title and source (empty when not recorded).
+  phone: string;
+  jobTitle: string;
+  source: string;
   // The contact's roles on the recipient's grants (role codes, in role order).
   roles: string[];
   // The number of the recipient's grants that are not CLOSED and that carry the contact.

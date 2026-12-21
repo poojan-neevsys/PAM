@@ -17,13 +17,18 @@ export class ContactDataStore extends AssignmentStore {
     }
     const rows = this.db
       .prepare(
-        `SELECT a.name AS name, a.email AS email, a.role AS role, g.id AS grantId, g.status AS status
+        `SELECT a.name AS name, a.email AS email, a.phone AS phone, a.job_title AS jobTitle, a.source AS source,
+                a.role AS role, g.id AS grantId, g.status AS status
            FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
           WHERE ${clauses.join(' AND ')}
           ORDER BY a.name, a.id`
       )
-      .all(...params) as unknown as { name: string; email: string; role: string; grantId: number; status: string }[];
-    const groups = new Map<string, { name: string; email: string; recipientSide: boolean; roles: Set<string>; grants: Set<number> }>();
+      .all(...params) as unknown as {
+        name: string; email: string; phone: string; jobTitle: string; source: string; role: string; grantId: number; status: string;
+      }[];
+    const groups = new Map<string, {
+      name: string; email: string; phone: string; jobTitle: string; source: string; recipientSide: boolean; roles: Set<string>; grants: Set<number>;
+    }>();
     for (const r of expandRoles(rows)) {
       const role = grantRoleCode(r.role);
       if (role === '') continue;
@@ -31,7 +36,11 @@ export class ContactDataStore extends AssignmentStore {
       const key = `${recipientSide ? 'R' : 'G'}\u0000${r.name}\u0000${r.email}`;
       let group = groups.get(key);
       if (group === undefined) {
-        group = { name: r.name, email: r.email, recipientSide, roles: new Set<string>(), grants: new Set<number>() };
+        // AB#PAM-14, U-16.2 (G-RDP-09, G-RDP-10): phone, job title and source are those of the first stored assignment of the contact.
+        group = {
+          name: r.name, email: r.email, phone: r.phone ?? '', jobTitle: r.jobTitle ?? '', source: r.source ?? '',
+          recipientSide, roles: new Set<string>(), grants: new Set<number>(),
+        };
         groups.set(key, group);
       }
       group.roles.add(role);
@@ -40,6 +49,9 @@ export class ContactDataStore extends AssignmentStore {
     const summaries = [...groups.values()].map((g) => ({
       name: g.name,
       email: g.email,
+      phone: g.phone,
+      jobTitle: g.jobTitle,
+      source: g.source,
       roles: [...g.roles].sort((a, b) => roleSortOrder(a) - roleSortOrder(b) || a.localeCompare(b)),
       activeGrants: g.grants.size,
       recipientSide: g.recipientSide,
