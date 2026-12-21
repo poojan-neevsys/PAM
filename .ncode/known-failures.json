@@ -1,4 +1,7 @@
 [
+  "Grant Detail rail card is titled Alerts",
+  "Recipient Details uses the requested labels and uppercase linked recipient name",
   "SF-425 and NCC share percentages are whole numbers",
+  "grantor primary assignments render one bordered row per role with names",
   "two white chart cards include requested text, download glyph, labels and legends"
 ]

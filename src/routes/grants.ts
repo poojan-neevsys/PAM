@@ -273,7 +273,7 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         // user who can open Grant Detail. The Request ID link goes to the Payment Request Detail, which keeps its FEATURE_MPA check.
         paymentRequestAlerts: paymentRequestAlertCardsFor(store, selected.id),
         // AB#ST-016, criteria 1-3 (FR-GDP-05): the right rail (alerts, recipient and UEI details, recent activity).
-        rail: grantRailData(store, selected),
+        rail: grantRailData(store, selected, url),
         // AB#PAM-10, criterion 1 (FR-GDP-02): the PAM notes of the grant (Grant Information only), newest first; one page is read
         // in SQL (LIMIT and OFFSET), with the total and the pager of the notes.
         notes: onInfoTab ? store.listGrantNotes(selected.id, notesPaging.pageSize, notesPaging.win.start) : undefined,
@@ -298,7 +298,7 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         // AB#PAM-10, criterion 4 (FR-GDP-10): the Contacts tab (primary cards, upcoming and expired assignments, grant associations);
         // read only on that tab.
         grantContacts: parseGrantDetailTab(url.searchParams.get('tab')) === 'contacts'
-          ? grantContactsViewFor(store, selected, url)
+          ? grantContactsViewFor(store, selected)
           : undefined,
         // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab's event log (all events of the grant, newest first) with its
         // Start Date, End Date and Event Type filters; read only on the History tab.
