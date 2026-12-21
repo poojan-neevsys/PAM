@@ -1,7 +1,9 @@
 import { GRANT_ROLES, filterValues } from './contactStore';
 import { isContactEditEnabled } from './featureFlags';
-import { grantDetailHref, recipientDetailHref } from './RecordLinks';
+import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import { CloseIconLink, ContactsViewTabs, ITEM_COUNT_STYLE, MultiFilterSelect, assignmentRoleLabel } from './ContactsByGrant';
+import { ASSIGNMENT_EMAIL_LINK_STYLE, ASSIGNMENT_NAME_LINK_STYLE, ASSIGNMENTS_TOOLBAR_STYLE } from './contactsByGrant/panels';
+import { EmailLink } from './EmailLink';
 import { FilterIconButtons, FilterSearchBox } from './gridControls';
 import { formatStoredDate } from './dataFreshness';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
@@ -362,22 +364,27 @@ export function ContactsByRecipient({
         <a href={`/recipient-contacts/new?recipient=${encodeURIComponent(selected)}`}>Add Recipient Contact</a>
       )}{' '}
       <a href={`/send-email?recipient=${encodeURIComponent(selected)}`}>Send Email</a>{' '}
-      {/* AB#PAM-10, criterion 7: the panel's own export, keyword search and refresh. */}
-      <a href={`${CONTACTS_BY_RECIPIENT_EXPORT_PATH}${queryFor({}, [], selected, panelExportBase)}`} aria-label="Export assignments" title="Export">
-        <span aria-hidden="true">&#x2B07;</span> Export
-      </a>
-      <form method="get" action={path} aria-label="Search assignments">
+      {/* AB#PAM-14, U-09.4 G-CON-25 (AC1): one toolbar row: the search and SEARCH, then the Export, Saved filters and Refresh icons.
+          AB#PAM-10, criterion 7: the panel's own export, keyword search and refresh. */}
+      <form method="get" action={path} aria-label="Search assignments" style={ASSIGNMENTS_TOOLBAR_STYLE}>
         {panelHiddenParams.map(([k, v], i) => (
           <input key={`${i}-${k}`} type="hidden" name={k} value={v} />
         ))}
         <FilterSearchBox id="assignments-q" name="aq" value={assignmentKeyword} />
-        <FilterIconButtons idPrefix="assignments" refreshHref={panelHref} />
+        <FilterIconButtons
+          idPrefix="assignments"
+          exportHref={`${CONTACTS_BY_RECIPIENT_EXPORT_PATH}${queryFor({}, [], selected, panelExportBase)}`}
+          exportLabel="Export assignments"
+          savedFiltersHref="/saved-filters"
+          refreshHref={panelHref}
+        />
       </form>
       {/* AB#ST-022, AC1 (10-13 spec, From BY RECIPIENT): the columns are FAIN, Name, Phone, Email, Role; default sort FAIN ascending. */}
       <table>
         <thead>
           <tr>
-            <th scope="col">FAIN</th>
+            {/* AB#PAM-14, U-09.4 G-CON-29 (AC4): the FAIN column is sorted ascending, so its header shows an up arrow. */}
+            <th scope="col">FAIN &#x2191;</th>
             <th scope="col">Name</th>
             <th scope="col">Phone</th>
             <th scope="col">Email</th>
@@ -391,10 +398,16 @@ export function ContactsByRecipient({
           {panelGroups.flatMap((grp) => grp.assignments.map((a, i) => (
             <tr key={`${grp.fain}-${i}`}>
               <td>{grantIdByFain.has(grp.fain) ? <a href={grantDetailHref(grantIdByFain.get(grp.fain) ?? 0)}>{grp.fain}</a> : orEmptyDash(grp.fain)}</td>
-              {/* AB#PAM-10, criterion 6: names and emails are plain text in the panel. */}
-              <td>{a.name.trim() === '' ? EMPTY_VALUE : a.name}</td>
+              {/* AB#PAM-14, U-09.4 G-CON-27 / G-CON-28: the Name links to Contact Detail; the Email is a mailto link. */}
+              <td>
+                {a.name.trim() === '' ? EMPTY_VALUE : (
+                  <ContactLink name={a.name} email={a.email ?? ''} role={a.role} style={ASSIGNMENT_NAME_LINK_STYLE} />
+                )}
+              </td>
               <td>{orEmptyDash(a.phone)}</td>
-              <td>{orEmptyDash(a.email)}</td>
+              <td>
+                {(a.email ?? '').trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} style={ASSIGNMENT_EMAIL_LINK_STYLE} />}
+              </td>
               <td>{orEmptyDash(assignmentRoleLabel(a.role))}</td>
               <td>{formatStoredDate(a.startDate) || EMPTY_VALUE}</td>
               <td>{formatStoredDate(a.endDate) || EMPTY_VALUE}</td>
@@ -405,7 +418,8 @@ export function ContactsByRecipient({
       {panelGroups.every((grp) => grp.assignments.length === 0) && <NoItemsMessage />}
       {/* 10-13 spec: the item count sits bottom right. */}
       {panelGroups.some((grp) => grp.assignments.length > 0) && (
-        <p style={ITEM_COUNT_STYLE}>
+        // AB#PAM-12, AC3: the grid-count class stops the shared grid script (layout.ts) from printing a second count.
+        <p className="grid-count" style={ITEM_COUNT_STYLE}>
           <strong>{panelGroups.reduce((n, grp) => n + grp.assignments.length, 0)}</strong> items
         </p>
       )}
