@@ -16,7 +16,7 @@ type GridFilterSelectProps = {
   label: string;
   options: GridFilterOption[];
   // AB#PAM-11, criterion 6 (AC6): a search box above the list that narrows the options as the user types (people filters).
-  // A multi-select always has the search box (AB#PAM-12, AC2).
+  // AB#PAM-14, AC5: only a filter flagged search has the search box (short lists have none).
   search?: boolean;
 } & (
   // Multi-select: a checklist of selected values, no "All" choice (nothing selected means the filter is not applied).
@@ -26,15 +26,19 @@ type GridFilterSelectProps = {
 );
 
 // AB#ST-006, criterion 1 and FR-UI-02 (00-shared.md, Filter bar): the look of one filter box. A 1px #D4D4D4 border, 28px high,
-// the label in 9px bold UPPERCASE #222222 with a thin divider, the value, "Any" in italic #9B9C9B when nothing is selected,
+// the label in 9px bold UPPERCASE #222222, a " | " divider, the value, "Any" in italic #9B9C9B when nothing is selected,
 // and a caret at the right edge. Styles are classes because the select's markup is fixed by the filter tests.
 // AB#PAM-12, criterion 2: a multi-select is one line too; its checklist opens below it (a native details element, no listbox).
+// AB#PAM-14, criteria 3-5 and 8: the option rows (28px, 12px text, faint check, hover box, navy picked row), the search field
+// with a magnifier, the keyword placeholder in italic grey, the SEARCH button outside the keyword box, and the Saved filters menu.
 const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position:relative;flex:1 1 180px;min-width:0;height:28px;box-sizing:border-box;border:1px solid #D4D4D4;background:#FFFFFF;padding:0 6px 0 8px;font-family:"Open Sans","Segoe UI",Arial,sans-serif;font-size:9px;font-weight:700;text-transform:uppercase;color:#222222;}
-.pam-filter-box>label,.pam-filter-box .pam-filter-label{flex:none;white-space:nowrap;line-height:26px;padding-right:6px;margin-right:6px;border-right:1px solid #D4D4D4;}
+.pam-filter-box>label,.pam-filter-box .pam-filter-label{flex:none;white-space:nowrap;line-height:26px;}
+.pam-filter-box .pam-filter-divider{flex:none;white-space:pre;font-size:11px;font-weight:400;text-transform:none;line-height:26px;color:#222222;}
 .pam-filter-box .pam-filter-value{position:relative;flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;}
 .pam-filter-box select{width:100%;min-width:0;height:100%;border:0;background:transparent;font-family:inherit;font-size:11px;font-weight:700;text-transform:none;color:#222222;padding:0;appearance:none;-webkit-appearance:none;text-overflow:ellipsis;}
 .pam-filter-box[data-empty="true"] select{color:transparent;}
-.pam-filter-box[data-empty="true"] .pam-filter-text,.pam-filter-box[data-empty="true"] .pam-filter-clear{display:none;}
+.pam-filter-box[data-empty="true"] .pam-filter-text{display:none;}
+.pam-filter-box[data-empty="true"] .pam-filter-clear{display:none;}
 .pam-filter-box[data-empty="false"] .pam-filter-any{display:none;}
 .pam-filter-box .pam-filter-any{position:absolute;left:0;top:50%;transform:translateY(-50%);font-size:11px;font-style:italic;font-weight:400;text-transform:none;color:#9B9C9B;pointer-events:none;white-space:nowrap;}
 .pam-filter-box .pam-filter-clear{flex:none;width:14px;height:14px;margin-left:4px;padding:0;border:0;border-radius:50%;background:#6B6B6B;color:#FFFFFF;font-size:9px;line-height:14px;text-align:center;cursor:pointer;}
@@ -43,12 +47,25 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-details{position:relative;flex:1 1 auto;min-width:0;height:100%;}
 .pam-filter-summary{display:flex;align-items:center;height:100%;padding:0 6px 0 8px;cursor:pointer;list-style:none;min-width:0;}
 .pam-filter-summary::-webkit-details-marker{display:none;}
+.pam-filter-summary .pam-filter-value{flex:1 1 auto;}
 .pam-filter-summary .pam-filter-text{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:700;text-transform:none;color:#222222;}
 .pam-filter-panel{position:absolute;top:100%;left:-1px;right:-1px;z-index:20;box-sizing:border-box;padding:6px;background:#FFFFFF;border:1px solid #D4D4D4;box-shadow:0 2px 6px rgba(0,0,0,0.15);font-size:11px;font-weight:400;text-transform:none;}
-.pam-filter-panel input[type="search"]{width:100%;box-sizing:border-box;margin:0 0 4px;font-family:inherit;font-size:11px;}
+.pam-filter-search{position:relative;margin:0 0 4px;}
+.pam-filter-search svg{position:absolute;left:7px;top:50%;transform:translateY(-50%);color:#264A64;pointer-events:none;}
+.pam-filter-search input[type="search"]{width:100%;box-sizing:border-box;height:24px;margin:0;padding:0 6px 0 24px;border:1px solid #D4D4D4;background:#FFFFFF;font-family:inherit;font-size:11px;color:#222222;}
+.pam-filter-search input::placeholder,.pam-keyword-input::placeholder{font-style:italic;color:#9B9C9B;opacity:1;}
 .pam-filter-list{max-height:200px;overflow-y:auto;}
-.pam-filter-option{display:flex;align-items:center;gap:6px;line-height:18px;color:#222222;white-space:nowrap;cursor:pointer;}
-.pam-filter-option[hidden]{display:none;}`;
+.pam-filter-option{position:relative;display:flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 6px;border:1px solid transparent;font-size:12px;line-height:26px;color:#222222;white-space:nowrap;cursor:pointer;}
+.pam-filter-option:hover{background:#F2F2F2;border-color:#D4D4D4;}
+.pam-filter-option:focus-within{outline:1px dotted #264A64;outline-offset:-2px;}
+.pam-filter-option input[type="checkbox"]{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;}
+.pam-filter-option .pam-filter-check{flex:none;width:12px;font-size:12px;color:#BFBFBF;text-align:center;}
+.pam-filter-option:has(input:checked){background:#264A64;border-color:#264A64;color:#FFFFFF;}
+.pam-filter-option:has(input:checked) .pam-filter-check{color:#FFFFFF;}
+.pam-filter-option[hidden]{display:none;}
+.pam-keyword-input{flex:1 1 auto;min-width:0;border:0;outline:none;background:transparent;font-family:inherit;font-size:11px;color:#222222;}
+.pam-filter-menu>summary{list-style:none;}
+.pam-filter-menu>summary::-webkit-details-marker{display:none;}`;
 
 // AB#ST-006, criterion 2: the clear icon on a selected value. It empties the filter and submits the form it belongs to (the
 // queue's own submit handler keeps the page in step). Installed once per page: the guard stops a second copy from adding a
@@ -64,8 +81,36 @@ const FILTER_CLEAR_SCRIPT = `(function(){if(window.pamFilterClear)return;window.
 const FILTER_SEARCH_SCRIPT = `(function(){if(window.pamFilterSearch)return;window.pamFilterSearch=true;document.addEventListener('input',function(e){var t=e.target;var sid=t&&t.getAttribute?t.getAttribute('data-filter-search'):null;if(!sid)return;var s=document.getElementById(sid);if(!s)return;var q=(t.value||'').trim().toLowerCase();var items=s.options?s.options:s.querySelectorAll('[data-filter-option]');for(var i=0;i<items.length;i++){var o=items[i];var txt=(o.text||o.textContent||'').toLowerCase();o.hidden=q!==''&&txt.indexOf(q)<0;}});})();`;
 
 // AB#PAM-12, criterion 1 and 2: when a checkbox changes, the box shows the checked values (cut with an ellipsis), or "Any"
-// when none is checked, and the clear icon follows. Installed once per page, like the scripts above.
-const FILTER_UPDATE_SCRIPT = `(function(){if(window.pamFilterUpdate)return;window.pamFilterUpdate=true;document.addEventListener('change',function(e){var t=e.target;if(!t||t.type!=='checkbox'||!t.closest)return;var d=t.closest('details.pam-filter-details');if(!d||!d.parentNode)return;var box=d.parentNode;var cbs=d.querySelectorAll('input[type=checkbox]');var names=[];for(var i=0;i<cbs.length;i++){if(cbs[i].checked)names.push(cbs[i].getAttribute('data-filter-label')||cbs[i].value);}box.setAttribute('data-empty',names.length?'false':'true');var txt=d.querySelector('.pam-filter-text');if(txt)txt.textContent=names.join(', ');});})();`;
+// when none is checked, and the clear icon follows.
+// AB#PAM-14, criterion 9 (AC9) and G-PRQ-07 / G-GRT-12 / G-REC-10: picking or unpicking a value submits the filter form at once
+// (no Apply button). A single select (the "All" choice) applies at once too.
+// Installed once per page, like the scripts above.
+const FILTER_UPDATE_SCRIPT = `(function(){if(window.pamFilterUpdate)return;window.pamFilterUpdate=true;function sub(f){if(!f)return;if(f.requestSubmit)f.requestSubmit();else f.submit();}document.addEventListener('change',function(e){var t=e.target;if(!t||!t.closest)return;if(t.tagName==='SELECT'){var sb=t.closest('.pam-filter-box');if(sb&&sb.getAttribute('data-multiple')!=='true')sub(t.form);return;}if(t.type!=='checkbox')return;var d=t.closest('details.pam-filter-details');if(!d||!d.parentNode)return;var box=d.parentNode;var cbs=d.querySelectorAll('input[type=checkbox]');var names=[];for(var i=0;i<cbs.length;i++){if(cbs[i].checked)names.push(cbs[i].getAttribute('data-filter-label')||cbs[i].value);}box.setAttribute('data-empty',names.length?'false':'true');var txt=d.querySelector('.pam-filter-text');if(txt)txt.textContent=names.join(', ');sub(t.form);});})();`;
+
+// AB#PAM-14, criterion 6 (AC6) / G-PRQ-09 and G-HOME-10: the magnifier icon (an SVG, not a text glyph).
+function MagnifierIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" style={{ flex: 'none' }}>
+      <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.5" />
+      <path d="M15.5 15.5L21 21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+// AB#PAM-14, criteria 5-6 (G-PRQ-11, G-GRT-20, G-REC-20): the search box of a long list, a magnifier and the placeholder "Search".
+function FilterSearchField({ filterId, label }: { filterId: string; label: string }) {
+  return (
+    <div className="pam-filter-search">
+      <MagnifierIcon />
+      <input
+        type="search"
+        data-filter-search={filterId}
+        aria-label={`Search ${label}`}
+        placeholder="Search"
+      />
+    </div>
+  );
+}
 
 export function GridFilterSelect(props: GridFilterSelectProps) {
   const { id, name, label, options } = props;
@@ -73,15 +118,17 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
 
   if (props.multiple) {
     // AB#PAM-12, criterion 2: one line (label, selected values cut with an ellipsis or "Any", clear icon, caret); the
-    // checklist with its search box opens below it. Checked boxes submit the same name/value pairs a multi-select did.
+    // checklist opens below it (with its search box only when the filter is flagged search). Checked boxes submit the same
+    // name/value pairs a multi-select did.
     const chosen = props.selected;
     const chosenText = options.filter((o) => chosen.includes(o.value)).map((o) => o.label).join(', ');
     return (
       <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'} data-multiple="true">
-        <style>{FILTER_BAR_CSS}</style>
+        <style dangerouslySetInnerHTML={{ __html: FILTER_BAR_CSS }} />
         <details id={id} className="pam-filter-details">
           <summary className="pam-filter-summary">
             <span className="pam-filter-label">{label}</span>
+            <span className="pam-filter-divider" aria-hidden="true">{' | '}</span>
             <span className="pam-filter-value">
               <span className="pam-filter-any" aria-hidden="true">Any</span>
               <span className="pam-filter-text">{chosenText}</span>
@@ -92,16 +139,12 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
             <span className="pam-filter-caret" aria-hidden="true">&#x25BE;</span>
           </summary>
           <div className="pam-filter-panel">
-            <input
-              type="search"
-              data-filter-search={id}
-              aria-label={`Search ${label}`}
-              placeholder={`Search ${label}`}
-            />
+            {props.search && <FilterSearchField filterId={id} label={label} />}
             <div className="pam-filter-list">
               {options.map((o) => (
                 <label key={o.value} className="pam-filter-option" data-filter-option>
                   <input type="checkbox" name={name} value={o.value} data-filter-label={o.label} defaultChecked={chosen.includes(o.value)} />
+                  <span className="pam-filter-check" aria-hidden="true">&#x2713;</span>
                   <span>{o.label}</span>
                 </label>
               ))}
@@ -109,22 +152,12 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
           </div>
         </details>
         <script dangerouslySetInnerHTML={{ __html: FILTER_CLEAR_SCRIPT }} />
-        <script dangerouslySetInnerHTML={{ __html: FILTER_SEARCH_SCRIPT }} />
+        {props.search && <script dangerouslySetInnerHTML={{ __html: FILTER_SEARCH_SCRIPT }} />}
         <script dangerouslySetInnerHTML={{ __html: FILTER_UPDATE_SCRIPT }} />
       </div>
     );
   }
 
-  const searchBox = props.search ? (
-    <input
-      type="search"
-      id={`${id}-search`}
-      data-filter-search={id}
-      aria-label={`Search ${label}`}
-      placeholder={`Search ${label}`}
-      style={{ width: '100%', boxSizing: 'border-box', marginBottom: 2, fontSize: 11, fontFamily: 'inherit' }}
-    />
-  ) : null;
   const select = (
     <select id={id} name={name} defaultValue={props.selected}>
       <option value="">All</option>
@@ -137,9 +170,10 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
     <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'} data-multiple="false">
       <style>{FILTER_BAR_CSS}</style>
       <label htmlFor={id}>{label}</label>
+      <span className="pam-filter-divider" aria-hidden="true">{' | '}</span>
       <span className="pam-filter-value">
         {empty && <span className="pam-filter-any" aria-hidden="true">Any</span>}
-        {searchBox}
+        {props.search && <FilterSearchField filterId={id} label={label} />}
         {select}
       </span>
       {!empty && (
@@ -150,28 +184,33 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
       <span className="pam-filter-caret" aria-hidden="true">&#x25BE;</span>
       <script dangerouslySetInnerHTML={{ __html: FILTER_CLEAR_SCRIPT }} />
       {props.search && <script dangerouslySetInnerHTML={{ __html: FILTER_SEARCH_SCRIPT }} />}
+      <script dangerouslySetInnerHTML={{ __html: FILTER_UPDATE_SCRIPT }} />
     </div>
   );
 }
 
-// AB#ST-006, criteria 1-2 (00-shared.md, Filter bar): the search box, a magnifier icon, the italic placeholder and the SEARCH
-// button. The keyword travels as the "keyword" query parameter unless the page names it otherwise (name).
+// AB#ST-006, criteria 1-2 (00-shared.md, Filter bar) / AB#PAM-14, criteria 7-8 (G-HOME-10, G-PRQ-09): the keyword box is a
+// bordered input with a magnifier and the italic grey placeholder "Search using keywords...". The SEARCH button sits outside
+// the box (white, navy border and text). The keyword travels as the "keyword" query parameter unless the page names it otherwise (name).
 export function FilterSearchBox({ id, value, name = 'keyword', style }: { id: string; value: string; name?: string; style?: CSSProperties }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', flex: '1 1 240px', minWidth: 0, height: 28, boxSizing: 'border-box', border: '1px solid #D4D4D4', background: '#FFFFFF', padding: '0 6px', gap: 6, ...style }}>
-      <span aria-hidden="true" style={{ color: '#264A64', fontSize: 11, flex: 'none' }}>&#x2315;</span>
-      <input
-        id={id}
-        type="search"
-        name={name}
-        defaultValue={value}
-        placeholder="Search using keywords..."
-        aria-label="Search using keywords"
-        style={{ flex: '1 1 auto', minWidth: 0, border: 0, outline: 'none', background: 'transparent', fontFamily: 'inherit', fontSize: 11, color: '#222222' }}
-      />
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 240px', minWidth: 0, ...style }}>
+      <style>{FILTER_BAR_CSS}</style>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 auto', minWidth: 0, height: 28, boxSizing: 'border-box', border: '1px solid #D4D4D4', background: '#FFFFFF', padding: '0 6px', color: '#264A64' }}>
+        <MagnifierIcon />
+        <input
+          id={id}
+          type="search"
+          name={name}
+          defaultValue={value}
+          placeholder="Search using keywords..."
+          aria-label="Search using keywords"
+          className="pam-keyword-input"
+        />
+      </div>
       <button
         type="submit"
-        style={{ flex: 'none', height: 20, padding: '0 6px', border: '1px solid #264A64', background: '#FFFFFF', color: '#264A64', fontFamily: 'inherit', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', cursor: 'pointer' }}
+        style={{ flex: 'none', height: 28, padding: '0 10px', boxSizing: 'border-box', border: '1px solid #264A64', background: '#FFFFFF', color: '#264A64', fontFamily: 'inherit', fontSize: 10, fontWeight: 700, textTransform: 'uppercase', cursor: 'pointer' }}
       >
         SEARCH
       </button>
@@ -192,32 +231,63 @@ const FILTER_ICON_BUTTON_STYLE: CSSProperties = {
   fontSize: 13, textDecoration: 'none',
 };
 const SR_ONLY_STYLE: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+// AB#PAM-14, criterion 13-14 (G-PRQ-15, G-GRT-21, G-REC-21, G-CON-13): the Saved filters menu items.
+const MENU_ITEM_STYLE: CSSProperties = {
+  display: 'block', padding: '5px 10px', fontSize: 11, color: '#222222', textDecoration: 'none', whiteSpace: 'nowrap',
+  fontFamily: '"Open Sans","Segoe UI",Arial,sans-serif',
+};
 
 export function FilterIconButtons({
-  idPrefix, exportHref, exportLabel = 'Export to Excel', savedFiltersHref, refreshHref,
+  idPrefix, exportHref, exportLabel = 'Export to Excel', savedFiltersHref, clearHref, saveAsHref, refreshHref,
 }: {
   idPrefix: string;
   exportHref?: string;
   // The label of the Export link (its accessible name), for example "Export payment requests to Excel".
   exportLabel?: string;
+  // AB#PAM-14, criterion 13-14: the Manage My Filters link (shown in the Saved filters menu when given).
   savedFiltersHref?: string;
+  // AB#PAM-14, criterion 14: the Clear Filters and Save Filters As… items of the Saved filters menu (shown when given).
+  clearHref?: string;
+  saveAsHref?: string;
   refreshHref?: string;
 }) {
+  const showMenu = savedFiltersHref !== undefined || clearHref !== undefined || saveAsHref !== undefined;
   return (
     <div style={FILTER_ICON_GROUP_STYLE}>
+      <style>{FILTER_BAR_CSS}</style>
       {exportHref !== undefined && (
         <a id={`${idPrefix}-export`} href={exportHref} aria-label={exportLabel} title="Export to Excel" style={FILTER_ICON_BUTTON_STYLE}>
           <span aria-hidden="true">&#x2B07;</span>
           <span style={SR_ONLY_STYLE}>Export</span>
         </a>
       )}
-      {savedFiltersHref !== undefined && (
-        <a id={`${idPrefix}-saved-filters`} href={savedFiltersHref} aria-label="Saved filters" title="Saved filters" style={FILTER_ICON_BUTTON_STYLE}>
-          <svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24">
-            <path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" fill="currentColor" />
-          </svg>
-          <span style={SR_ONLY_STYLE}>Saved filters</span>
-        </a>
+      {showMenu && (
+        // AB#PAM-14, criteria 13-14 (02-payment-requests.md, "Saved filters (funnel with caret)"): a 28px square funnel with a
+        // small caret; clicking it opens the menu (Clear Filters, Save Filters As…, Manage My Filters).
+        <details className="pam-filter-menu" style={{ position: 'relative', flex: 'none' }}>
+          <summary
+            id={`${idPrefix}-saved-filters`}
+            aria-label="Saved filters"
+            title="Saved filters"
+            style={{ ...FILTER_ICON_BUTTON_STYLE, gap: 2, cursor: 'pointer' }}
+          >
+            <svg aria-hidden="true" focusable="false" width="13" height="13" viewBox="0 0 24 24">
+              <path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" fill="currentColor" />
+            </svg>
+            <span aria-hidden="true" style={{ fontSize: 8, lineHeight: 1 }}>&#x25BE;</span>
+          </summary>
+          <div style={{ position: 'absolute', top: '100%', right: 0, zIndex: 20, marginTop: 2, minWidth: 180, padding: '4px 0', background: '#FFFFFF', border: '1px solid #D4D4D4', boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}>
+            {clearHref !== undefined && (
+              <a id={`${idPrefix}-clear-filters`} href={clearHref} style={MENU_ITEM_STYLE}>Clear Filters</a>
+            )}
+            {saveAsHref !== undefined && (
+              <a id={`${idPrefix}-save-as`} href={saveAsHref} style={MENU_ITEM_STYLE}>Save Filters As…</a>
+            )}
+            {savedFiltersHref !== undefined && (
+              <a id={`${idPrefix}-manage-filters`} href={savedFiltersHref} style={MENU_ITEM_STYLE}>Manage My Filters</a>
+            )}
+          </div>
+        </details>
       )}
       {refreshHref !== undefined && (
         <a id={`${idPrefix}-refresh`} href={refreshHref} aria-label="Refresh" title="Refresh" style={FILTER_ICON_BUTTON_STYLE}>

@@ -596,6 +596,9 @@ export function PaymentRequestsQueue({
             exportHref={`/payment-requests/export?${exportParams.toString()}`}
             exportLabel="Export payment requests to Excel"
             savedFiltersHref="/saved-filters"
+            clearHref={`/payment-requests?tab=${tab}`}
+            // AB#PAM-14, criterion 14 (AC14): the menu's Save Filters As… item is given for this queue too.
+            saveAsHref={`/payment-requests?tab=${tab}&saveFilter=1`}
             refreshHref={queueHref(tab, filters, undefined, undefined, order, requestId)}
           />
         </div>
@@ -624,10 +627,6 @@ export function PaymentRequestsQueue({
               />
             </>
           )}
-          <div style={FILTER_ICON_GROUP_STYLE}>
-            <button type="submit">Filter</button>
-            <a id="pr-clear" href={`/payment-requests?tab=${tab}`}>Clear Filters</a>
-          </div>
         </div>
       </form>
       <div className="table-scroll" id="pr-list">

@@ -1,7 +1,7 @@
 import { GRANT_STATUS_DEFAULTS, filterValues } from '../contactStore';
 import type { GrantFilters } from '../contactStore';
 import { FilterIconButtons, FilterSearchBox } from '../gridControls';
-import { FILTER_FIELDS, PROJECT_END_FIELD, SavedFilter, savedFilterApplied, savedFilterToggled } from './filters';
+import { FILTER_FIELDS, PROJECT_END_FIELD, SavedFilter } from './filters';
 import type { FilterField } from './filters';
 import { MultiFilterSelect } from './grid';
 
@@ -36,8 +36,6 @@ export function GrantFilterForm({
   fields = FILTER_FIELDS,
   clearHref,
   refreshHref,
-  savedFilters = [],
-  savedFilterHref,
   manageHref,
   saveAsHref,
   exportHref,
@@ -70,40 +68,8 @@ export function GrantFilterForm({
       ))}
       {/* AB#ST-012, criterion 1: the form always sends status, so a status cleared by the user is not replaced by the defaults. */}
       <input type="hidden" name="status" value="" />
-      {/* AB#ST-020, criteria 1-3 (FR-FLT-02): the "Filters" row of saved filters above the search box. */}
-      {savedFilters.length > 0 && savedFilterHref !== undefined && (
-        <p id="saved-filters" role="group" aria-labelledby="saved-filters-title">
-          <span id="saved-filters-title">Filters</span>{' '}
-          {savedFilters.map((s) => {
-            const applied = savedFilterApplied(filters, s.filters);
-            return (
-              <a
-                key={s.id}
-                href={savedFilterHref(savedFilterToggled(filters, s.filters))}
-                aria-current={applied ? 'true' : undefined}
-                className={applied ? 'saved-filter saved-filter-applied' : 'saved-filter'}
-              >
-                {s.name}
-                {applied ? ' (applied)' : ''}
-              </a>
-            );
-          })}
-        </p>
-      )}
-      {/* AB#PAM-12, AC2 (00-shared.md Filter bar): the filters are visible on the page without a toggle, so the Save Filters As…
-          and Manage My Filters links are shown directly (no "Filter menu" summary). */}
-      {(saveAsHref !== undefined || manageHref !== undefined) && (
-        <p id="filter-menu">
-          {saveAsHref !== undefined && (
-            <a id="grid-save-as" href={saveAsHref}>Save Filters As…</a>
-          )}
-          {saveAsHref !== undefined && manageHref !== undefined && ' '}
-          {manageHref !== undefined && (
-            <a id="saved-filters-manage" href={manageHref}>Manage My Filters</a>
-          )}
-        </p>
-      )}
-      {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the keyword search (SEARCH button), the
+      {/* AB#PAM-14, criteria 15-16 (G-GRT-09, G-GRT-10): no saved-filter chip row and no Save Filters As… / Manage My Filters
+          links above the filter bar; they live in the Saved filters menu of the icon row. AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the keyword search (SEARCH button), the
           filter boxes and, at its end, the Export, Saved filters and Refresh icon buttons. AB#ST-011, criterion 1 (FR-GRID-01):
           the keyword travels as "q". */}
       <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
@@ -131,13 +97,11 @@ export function GrantFilterForm({
           exportHref={exportHref}
           exportLabel="Export grants to Excel"
           savedFiltersHref={manageHref}
+          clearHref={clearHref}
+          saveAsHref={saveAsHref}
           refreshHref={refreshHref}
         />
       </div>
-      {/* AB#FIX-10, criterion 3: the button label is "Apply Filters" (00-shared.md Filter bar). Clear Filters sits beside it,
-          so both buttons are always visible. */}
-      <button type="submit">Apply Filters</button>{' '}
-      <a id="grant-clear" href={clearHref}>Clear Filters</a>
     </form>
   );
 }
