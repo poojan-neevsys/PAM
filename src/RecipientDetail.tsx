@@ -9,6 +9,7 @@ import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref } from './RecordLinks';
 import { daysFromExpiration } from './recipientGrid';
+import { isContactEditEnabled } from './featureFlags';
 
 // AB#PAM-10, criteria 2-3 (FR-REC-03): the summary card values of one recipient, read from its grants' records.
 export interface RecipientSummary {
@@ -161,11 +162,51 @@ export function RecipientInformation({
   );
 }
 
-// One contact grid (recipient or grantor contacts): name, email, roles and the active grant count.
-function ContactGrid({ id, caption, rows }: { id: string; caption: string; rows: RecipientContactSummary[] }) {
+// AB#PAM-14, U-16.2 (G-RDP-09, G-RDP-10): one column of a contact grid, its header and its cell text.
+interface ContactColumn {
+  header: string;
+  cell: (r: RecipientContactSummary) => ReactNode;
+  // The name is the row header (a th), as on the other grids.
+  rowHeader?: boolean;
+}
+
+// AB#PAM-14, U-16.2 G-RDP-09 (FR-REC-04): Recipient Contacts columns.
+const RECIPIENT_CONTACT_COLUMNS: ContactColumn[] = [
+  { header: 'Name', cell: (r) => r.name, rowHeader: true },
+  { header: 'Phone', cell: (r) => orEmptyDash(r.phone) },
+  { header: 'Email', cell: (r) => orEmptyDash(r.email) },
+  { header: 'Job Title', cell: (r) => orEmptyDash(r.jobTitle) },
+  { header: 'Active Grants', cell: (r) => r.activeGrants },
+  { header: 'Source', cell: (r) => orEmptyDash(r.source) },
+];
+
+// AB#PAM-14, U-16.2 G-RDP-10 (FR-REC-04): Grantor Contacts columns.
+const GRANTOR_CONTACT_COLUMNS: ContactColumn[] = [
+  { header: 'Name', cell: (r) => r.name, rowHeader: true },
+  { header: 'Phone', cell: (r) => orEmptyDash(r.phone) },
+  { header: 'Email', cell: (r) => orEmptyDash(r.email) },
+  { header: 'Role', cell: (r) => orEmptyDash(r.roles.join(', ')) },
+  { header: 'Active Grants', cell: (r) => r.activeGrants },
+];
+
+// One contact grid (recipient or grantor contacts), with the given columns and the active grant count.
+function ContactGrid({
+  id,
+  caption,
+  rows,
+  columns,
+  action,
+}: {
+  id: string;
+  caption: string;
+  rows: RecipientContactSummary[];
+  columns: ContactColumn[];
+  action?: ReactNode;
+}) {
   return (
     <section aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>{caption}</h2>
+      {action}
       {rows.length === 0 ? (
         <NoItemsMessage />
       ) : (
@@ -173,19 +214,21 @@ function ContactGrid({ id, caption, rows }: { id: string; caption: string; rows:
           <caption>{caption}</caption>
           <thead>
             <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Email</th>
-              <th scope="col">Roles</th>
-              <th scope="col">Active Grants</th>
+              {columns.map((c) => (
+                <th key={c.header} scope="col">{c.header}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {rows.map((r, i) => (
               <tr key={`${i}-${r.email}-${r.name}`}>
-                <th scope="row">{r.name}</th>
-                <td>{orEmptyDash(r.email)}</td>
-                <td>{orEmptyDash(r.roles.join(', '))}</td>
-                <td>{r.activeGrants}</td>
+                {columns.map((c) =>
+                  c.rowHeader ? (
+                    <th key={c.header} scope="row">{c.cell(r)}</th>
+                  ) : (
+                    <td key={c.header}>{c.cell(r)}</td>
+                  )
+                )}
               </tr>
             ))}
           </tbody>
@@ -196,11 +239,25 @@ function ContactGrid({ id, caption, rows }: { id: string; caption: string; rows:
 }
 
 // AB#PAM-10, criterion 4 (FR-REC-04): the Contacts tab, with separate recipient and grantor contact grids.
+// AB#PAM-14, U-16.2 G-RDP-11 (FR-REC-04): "Add Recipient Contact" shows only when pam.feature.contactEdit is on (D-011; PERM-14).
 export function RecipientContactsSection({ contacts }: { contacts: RecipientContacts }) {
+  // The button opens the Add Recipient Contact wizard (route /recipient-contacts/new), with the recipients origin.
+  const addButton = isContactEditEnabled() ? (
+    <form method="get" action="/recipient-contacts/new" style={{ marginBottom: 6 }}>
+      <input type="hidden" name="origin" value="recipients" />
+      <button type="submit">Add Recipient Contact</button>
+    </form>
+  ) : null;
   return (
     <>
-      <ContactGrid id="recipient-contacts" caption="Recipient Contacts" rows={contacts.recipientContacts} />
-      <ContactGrid id="grantor-contacts" caption="Grantor Contacts" rows={contacts.grantorContacts} />
+      <ContactGrid
+        id="recipient-contacts"
+        caption="Recipient Contacts"
+        rows={contacts.recipientContacts}
+        columns={RECIPIENT_CONTACT_COLUMNS}
+        action={addButton}
+      />
+      <ContactGrid id="grantor-contacts" caption="Grantor Contacts" rows={contacts.grantorContacts} columns={GRANTOR_CONTACT_COLUMNS} />
     </>
   );
 }
