@@ -66,9 +66,13 @@ function addMonths(day: string, months: number): string {
   return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d, lastDay))).toISOString().slice(0, 10);
 }
 
-// AB#ST-010, criterion 2 (chart): the axis label of a trend point, e.g. "Oct 2026".
+// AB#ST-010, criterion 2 (chart) / AB#PAM-14, G-RPT-56 (AC3): the axis label of a trend point, e.g. "Oct '26" (month, then a
+// two-digit year after an apostrophe).
 export function trendMonthLabel(day: string): string {
-  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const d = new Date(`${day}T00:00:00Z`);
+  const month = d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  const yy = String(d.getUTCFullYear() % 100).padStart(2, '0');
+  return `${month} '${yy}`;
 }
 
 // One row of the UEI grid.
