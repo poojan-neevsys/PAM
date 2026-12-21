@@ -587,6 +587,15 @@ tbody tr{background:var(--card-bg)}
 tbody tr[aria-selected="true"]{background:var(--brand);color:#fff}
 tbody tr[aria-selected="true"] a{color:#fff}
 tbody tr[aria-selected="true"] td{border-bottom-color:var(--brand)}
+/* AB#PAM-14, U-09.2 G-CON-08 (Shared row behavior, AC1): a hovered row has a light grey background, a thin navy outline round
+   the row and thin vertical cell lines. */
+tbody tr:hover td{background:#F2F2F2;border-top:1px solid var(--brand);border-bottom:1px solid var(--brand);border-right:1px solid var(--row-line)}
+tbody tr:hover td:first-child{border-left:1px solid var(--brand)}
+tbody tr:hover td:last-child{border-right:1px solid var(--brand)}
+/* AB#PAM-14, U-09.2 G-CON-08: a selected row keeps its navy background when hovered. */
+tbody tr[aria-selected="true"]:hover td{background:var(--brand);border-color:var(--brand)}
+/* AB#PAM-14, U-09.2 G-CON-09 (AC2): a link inside the selected navy row is underlined white on hover. */
+tbody tr[aria-selected="true"] a:hover{color:#fff;text-decoration:underline}
 tbody tr[data-selectable-row]{cursor:pointer}
 /* AB#ST-007, AC3 (00-shared.md Grid): "N items" bottom right of the grid, the number in bold. */
 /* AB#PAM-14, U-04 G-PRQ-26 (AC3, AC4): the grid footer is a light grey bar; "N selected" sits at the left, the bold count at the right. */

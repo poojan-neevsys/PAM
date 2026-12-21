@@ -68,6 +68,8 @@ export const CONTACTS_BY_RECIPIENT_EXPORT_PATH = '/contacts-by-recipient/export'
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
 const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
+// AB#PAM-14, U-09.2 G-CON-11 (AC5, AC6): the Contacts By Recipient bar rows are grids of equal cells (the columns are set per row).
+const CONTACTS_BAR_STYLE = { display: 'grid', gap: 6, marginBottom: 6, alignItems: 'start', minWidth: 0 } as const;
 
 // AB#ST-012, FR-GRID-02: each Recipients filter is a multi-select.
 const FILTER_FIELDS: { name: keyof RecipientFilters; label: string }[] = [
@@ -202,6 +204,22 @@ export function ContactsByRecipient({
   // The panel's export keeps the panel's keyword search and the open recipient only.
   const panelExportBase: Record<string, string> = assignmentKeyword === '' ? {} : { aq: assignmentKeyword };
   const panelHiddenParams = Array.from(new URLSearchParams(panelHref.split('?')[1] ?? '').entries()).filter(([k]) => k !== 'aq');
+  // AB#PAM-14, U-09.2 G-CON-11 (AC5, AC6): the Contacts By Recipient bar is shown on the Contacts By Recipient page only.
+  const isContactsPath = path === CONTACTS_BY_RECIPIENT_PATH;
+  // AB#PAM-14, U-09.2 G-CON-11 / G-CON-12: the Contacts filter boxes (RECIPIENT, REGION, GRANT PROGRAM, PROGRAM OFFICE).
+  const contactsBoxes = CONTACTS_BY_RECIPIENT_FILTER_FIELDS.map((f) => (
+    <MultiFilterSelect
+      key={f.name}
+      name={f.name}
+      label={f.label}
+      selected={filterValues(filters[f.name])}
+      options={options[f.name] ?? []}
+    />
+  ));
+  // The icon buttons at the end of the filter bar; Refresh reloads the grid with its current filters and keyword.
+  const recipientIcons = (
+    <FilterIconButtons idPrefix="recipients" refreshHref={`${path}${queryFor(filters, expanded, selected, base)}`} />
+  );
 
   // The list of recipients: metric tiles, filters, grid and paging.
   const listBlock = (
@@ -212,30 +230,52 @@ export function ContactsByRecipient({
       <form method="get" action={path} aria-label="Filters">
         {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): the filter boxes, and at the end of the first row the
             Export, Saved filters and Refresh icon buttons. */}
-        <div style={FILTER_ROW_STYLE}>
-          {/* AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search of the grid. */}
-          <FilterSearchBox id="recipients-q" name="q" value={keyword} />
-          {(path === CONTACTS_BY_RECIPIENT_PATH ? CONTACTS_BY_RECIPIENT_FILTER_FIELDS : FILTER_FIELDS).map((f) => (
-            <MultiFilterSelect
-              key={f.name}
-              name={f.name}
-              label={f.label}
-              selected={filterValues(filters[f.name])}
-              options={options[f.name] ?? []}
-            />
-          ))}
-          <FilterIconButtons
-            idPrefix="recipients"
-            exportHref={`/recipients/export${queryFor(filters, [])}`}
-            exportLabel="Export recipients to Excel"
-            savedFiltersHref="/saved-filters"
-            refreshHref={`${path}${queryFor(filters, expanded, selected, base)}`}
-          />
-        </div>
-        {/* AB#FIX-10, criterion 3: the button label is "Apply Filters" (00-shared.md Filter bar). */}
-        <button type="submit">Apply Filters</button>{' '}
-        {/* AB#ST-012, criterion 4: Clear Filters returns to the page without filters. */}
-        <a id="recipients-clear" href="/recipients">Clear Filters</a>
+        {isContactsPath ? (
+          // AB#PAM-14, U-09.2 G-CON-11 (AC5, AC6), G-CON-12 (AC8): one row (search, RECIPIENT, REGION, GRANT PROGRAM, PROGRAM OFFICE,
+          // icons). With the Assignments panel open: row one is the search, RECIPIENT, REGION and the icons; row two is GRANT
+          // PROGRAM and PROGRAM OFFICE. The filters apply on choice, so the bar has no Apply Filters or Clear Filters link.
+          selected !== undefined ? (
+            <>
+              <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(3, minmax(0, 1fr)) auto' }}>
+                <div><FilterSearchBox id="recipients-q" name="q" value={keyword} /></div>
+                {contactsBoxes[0]}
+                {contactsBoxes[1]}
+                <div>{recipientIcons}</div>
+              </div>
+              <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+                {contactsBoxes[2]}
+                {contactsBoxes[3]}
+              </div>
+            </>
+          ) : (
+            <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(5, minmax(0, 1fr)) auto' }}>
+              <div><FilterSearchBox id="recipients-q" name="q" value={keyword} /></div>
+              {contactsBoxes}
+              <div>{recipientIcons}</div>
+            </div>
+          )
+        ) : (
+          <>
+            <div style={FILTER_ROW_STYLE}>
+              {/* AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search of the grid. */}
+              <FilterSearchBox id="recipients-q" name="q" value={keyword} />
+              {FILTER_FIELDS.map((f) => (
+                <MultiFilterSelect
+                  key={f.name}
+                  name={f.name}
+                  label={f.label}
+                  selected={filterValues(filters[f.name])}
+                  options={options[f.name] ?? []}
+                />
+              ))}
+              {recipientIcons}
+            </div>
+            {/* AB#FIX-10, criterion 3: the button label is "Apply Filters" (00-shared.md Filter bar). */}
+            <button type="submit">Apply Filters</button>{' '}
+            {/* AB#ST-012, criterion 4: Clear Filters returns to the page without filters. */}
+            <a id="recipients-clear" href="/recipients">Clear Filters</a>
+          </>
+        )}
       </form>
       <table>
         <caption>Recipients with grants that are not closed</caption>

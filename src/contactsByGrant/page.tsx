@@ -153,6 +153,9 @@ export function ContactsByGrant({
               labels={labels}
               // AB#PAM-11, criterion 6 (AC6): the Contacts By Grant page has its own filters, in its order.
               fields={contactsView ? CONTACTS_BY_GRANT_FILTER_FIELDS : FILTER_FIELDS}
+              // AB#PAM-14, U-09.2 G-CON-10: the Contacts By Grant bar has its own layout; it changes when the panel is open.
+              contactsView={contactsView}
+              panelOpen={selected !== undefined}
               clearHref={`${basePath}?clear=1`}
               refreshHref={`${basePath}${queryFor(filters, gridGrantId, { ...pagingBase, ...obligationBase }, keyword)}`}
               savedFilters={savedFilters}
