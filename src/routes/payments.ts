@@ -173,7 +173,8 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
       })
     );
     // ST-011 AC2: every action ends on this page, so it also tells open queues to refresh.
-    return send(200, homeShell(`Payment Request ${row.requestNumber}`, page, `<script>${QUEUE_CHANGE_SCRIPT}</script>`));
+    // AB#PAM-14, G-PRD-01 (AC1): the page title is the Request ID only.
+    return send(200, homeShell(row.requestNumber, page, `<script>${QUEUE_CHANGE_SCRIPT}</script>`));
   }
 
   // ST-017 (FR-MPA-08, N-04): Approve, Reject or Cancel a payment request. The actor is the signed-in user; the
