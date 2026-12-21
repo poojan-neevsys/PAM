@@ -78,7 +78,8 @@ export function readAlertMetricRows(dbPath: string, range: AlertMetricRange): Al
 }
 
 export interface AlertMetricFilters {
-  date: string; // yyyy-mm-dd, or '' for every date
+  dateFrom: string; // yyyy-mm-dd (first day of the range, inclusive), or '' for no start
+  dateTo: string; // yyyy-mm-dd (last day of the range, inclusive), or '' for no end
   category: string; // '' for every category
   subCategory: string; // '' for every sub-category
   search: string; // text searched in Category and Sub-Category, '' for none
@@ -86,12 +87,19 @@ export interface AlertMetricFilters {
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-// AB#ST-001, criteria 2-3: the Filters and the search of the grid, read from the query string. A date that is not a yyyy-mm-dd day
-// is ignored (no date filter).
+// AB#ST-001, criteria 2-3 (U-13.1, AC5, AC7): the Filters and the search of the grid, read from the query string. The date range
+// is "dateFrom" and "dateTo"; a date that is not a yyyy-mm-dd day is ignored (no bound). A range given back to front is swapped.
 export function alertMetricFiltersFrom(p: URLSearchParams): AlertMetricFilters {
-  const date = (p.get('date') ?? '').trim();
+  const pick = (key: string): string => {
+    const v = (p.get(key) ?? '').trim();
+    return DATE_PATTERN.test(v) ? v : '';
+  };
+  let dateFrom = pick('dateFrom');
+  let dateTo = pick('dateTo');
+  if (dateFrom !== '' && dateTo !== '' && dateFrom > dateTo) [dateFrom, dateTo] = [dateTo, dateFrom];
   return {
-    date: DATE_PATTERN.test(date) ? date : '',
+    dateFrom,
+    dateTo,
     category: (p.get('category') ?? '').trim().slice(0, 200),
     subCategory: (p.get('subCategory') ?? '').trim().slice(0, 200),
     search: (p.get('q') ?? '').trim().slice(0, 100),
@@ -103,7 +111,8 @@ export function filterAlertMetricRows(rows: readonly AlertMetricRow[], f: AlertM
   const q = f.search.toLowerCase();
   return rows.filter(
     (r) =>
-      (f.date === '' || r.date === f.date) &&
+      (f.dateFrom === '' || r.date >= f.dateFrom) &&
+      (f.dateTo === '' || r.date <= f.dateTo) &&
       (f.category === '' || r.category === f.category) &&
       (f.subCategory === '' || r.subCategory === f.subCategory) &&
       (q === '' || r.category.toLowerCase().includes(q) || r.subCategory.toLowerCase().includes(q))
