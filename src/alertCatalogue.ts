@@ -81,6 +81,39 @@ export function alertGridTag(name: string): string {
   return catalogue ? catalogue.gridTag : name;
 }
 
+// AB#ST-001, criterion 1 (Appian Alert Metrics, G-MGT-09): the Sub-Category display name of each alert type, as the Alert Metrics
+// Sub-Category list shows it. Alert types not listed here keep their name.
+// Assumption: "Closeout Period" is shown as "Closeout Available" and "UEI Exp 120 Days" as "UEI Expiring in 120 Days".
+const ALERT_SUB_CATEGORY: Readonly<Record<string, string>> = {
+  'UEI Exp 60 Days': 'UEI Expiring in 60 Days',
+  'UEI Exp 30 Days': 'UEI Expiring in 30 Days',
+  'UEI Exp 120 Days': 'UEI Expiring in 120 Days',
+  'Full Draw 120 Days': 'Full Drawdown in 120 Days',
+  'Closeout Period': 'Closeout Available',
+};
+
+// AB#ST-001, criterion 4 (G-MGT-09): the Sub-Category display name of an alert named in the catalogue or calculated by PAM.
+export function alertSubCategory(name: string): string {
+  return ALERT_SUB_CATEGORY[name] ?? name;
+}
+
+// AB#ST-001, criterion 1 (G-MGT-08): the Category (alert group) of an alert. NCC and PAA alerts belong to an application-level
+// group and to the grant-level group "Grants - Application Alerts" (see alertCategories).
+// Assumption: the grant groups are Drawdown, Closeout, SF-425, UEI and Assignment (No GMO, No GMS, No PO, No PAO) by alert type.
+export function alertCategories(name: string): string[] {
+  if (/^NCC /.test(name)) return ['Application Alerts - NCC', 'Grants - Application Alerts'];
+  if (/^PAA /.test(name)) return ['Application Alerts - PAA', 'Grants - Application Alerts'];
+  if (/^No (GMO|GMS|PO|PAO)$/.test(name)) return ['Grants - Assignment Alerts'];
+  if (/^(No Draw|Full Draw)/.test(name)) return ['Grants - Drawdown Alerts'];
+  if (name === 'Carryover Available') return ['Grants - Carryover Alerts'];
+  if (/^Closeout /.test(name)) return ['Grants - Closeout Alerts'];
+  if (/^SF-425 /.test(name)) return ['Grants - SF-425 Alerts'];
+  if (/^UEI /.test(name)) return ['Grants - UEI Alerts'];
+  if (name === 'New Recipient') return ['Recipient Alerts'];
+  if (/^PmtReq /.test(name)) return ['Payment Requests'];
+  return [name];
+}
+
 // AB#ST-024, criterion 2 (BR-ALR-33): the SF-425 report tiles. Each tile counts the same alert as its equivalent:
 // Submissions Overdue = Delinquent, Submissions Overdue 14+ Days = Delinquent 14+ Days, Approvals Overdue = Review,
 // Approvals Overdue 14+ Days = Review 14+ Days.
