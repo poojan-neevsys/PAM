@@ -32,6 +32,7 @@ export interface PaymentRequestAlertsReportProps {
     region: string[];
     grantProgram: string[];
     programOffice: string[];
+    recipient: string[];
     gsModule: string[];
     status: string[];
     gms: string[];
@@ -70,8 +71,8 @@ export function PaymentRequestAlertsReport({
   const archive = tab === 'all';
   return (
     <main>
-      {/* AB#PAM-12, criterion 4 (AC4): the page title equals its menu label, "Payment Request Alerts". */}
-      <h1>Payment Request Alerts</h1>
+      {/* AB#PAM-14, G-RPT-44 (AC1): the page title is "Payment Requests". */}
+      <h1>Payment Requests</h1>
       {/* AB#ST-011, criterion 1 (00-shared.md Two-column page): the main card (about 73%) holds the grid; the summary stack (about 26%) holds the tiles and the two donuts. */}
       <div className="report-cols">
       <div className="report-main">
@@ -100,12 +101,15 @@ export function PaymentRequestAlertsReport({
         clearHref={`${path}?tab=${tab}`}
         controls={controls}
       >
+        {/* AB#PAM-14, G-RPT-45 (AC2): row 1 is PORTFOLIO, REGION, GRANT PROGRAM, PROGRAM OFFICE; row 2 is RECIPIENT, GMM/MGM, GMS, GMO, ALERT.
+            There is no Status filter (AC3). */}
         <MultiFilterSelect name="portfolio" label="Portfolio" selected={filters.portfolio} options={options.portfolio} />
         <MultiFilterSelect name="region" label="Region" selected={filters.region} options={options.region} />
         <MultiFilterSelect name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={options.grantProgram} />
         <MultiFilterSelect name="programOffice" label="Program Office" selected={filters.programOffice} options={options.programOffice} />
+        {/* A report opened without recipient choices or selections shows an empty RECIPIENT box instead of failing. */}
+        <MultiFilterSelect name="recipient" label="Recipient" selected={filters.recipient ?? []} options={options.recipient ?? []} />
         <MultiFilterSelect name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={options.gsModule} />
-        <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
         <MultiFilterSelect name="gms" label="GMS" selected={filters.gms} options={options.gms} />
         <MultiFilterSelect name="gmo" label="GMO" selected={filters.gmo} options={options.gmo} />
         <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
@@ -170,14 +174,14 @@ export function PaymentRequestAlertsReport({
       <div className="report-side">
       <section className="card" aria-labelledby="pr-alerts-metrics-h">
         <h2 id="pr-alerts-metrics-h">Payment Requests Alerts</h2>
-        {/* AB#PAM-12, criterion 2 (AC2): the report-tiles rules in layout.ts put two tiles per row; a "Total" tile spans the full width above them. */}
+        {/* AB#PAM-14, G-RPT-47 (AC5): 2 by 2 equal tiles; the Total tile is not full width. */}
         <ul
           className="report-tiles"
           aria-label="Payment request alert totals"
           style={{ listStyle: 'none', paddingLeft: 0 }}
         >
           {tiles.map((t) => (
-            <li key={t.label} className={t.label.startsWith('Total ') ? 'tile-total' : undefined}>
+            <li key={t.label}>
               <span className="tile-label">{t.label}</span>{' '}
               <strong className="tile-count">{Number(t.count).toLocaleString('en-US')}</strong>
             </li>

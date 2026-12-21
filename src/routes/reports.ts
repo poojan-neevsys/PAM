@@ -31,7 +31,7 @@ import type { RecipientAlertsView, UeiAlertRow } from '../recipientAlerts';
 import { trendDaysFor } from '../metricTrends';
 import { formatDisplayPeriod } from '../displayFormat';
 import { PaymentRequestAlertsReport } from '../PaymentRequestAlertsReportView';
-import { PR_ALERT_DECISIONS, dateFilterValue, filterPaymentRequestAlertRows, parsePaymentRequestAlertsTab, paymentRequestAlertRows, paymentRequestAlertTabRows, paymentRequestAlertTiles, paymentRequestDecisionBreakdown, paymentRequestStatusBreakdown } from '../paymentRequestAlertsReport';
+import { PR_ALERT_DECISIONS, PR_DEFAULT_ALERTS, dateFilterValue, filterPaymentRequestAlertRows, parsePaymentRequestAlertsTab, paymentRequestAlertRows, paymentRequestAlertTabRows, paymentRequestAlertTiles, paymentRequestDecisionBreakdown, paymentRequestStatusBreakdown } from '../paymentRequestAlertsReport';
 import type { PaymentRequestAlertFilters, PaymentRequestAlertRow, PaymentRequestAlertsTab } from '../paymentRequestAlertsReport';
 import { formatEtDateTime } from '../PaymentRequestsQueue';
 import type { ChartItem } from '../AlertCharts';
@@ -866,10 +866,14 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       grantProgram: multiParam(url.searchParams, 'grantProgram'),
       programOffice: multiParam(url.searchParams, 'programOffice'),
       gsModule: multiParam(url.searchParams, 'gsModule'),
+      // AB#PAM-14, G-RPT-45 (AC2): the RECIPIENT box.
+      recipient: multiParam(url.searchParams, 'recipient'),
       status: multiParam(url.searchParams, 'status'),
       gms: multiParam(url.searchParams, 'gms'),
       gmo: multiParam(url.searchParams, 'gmo'),
-      alert: multiParam(url.searchParams, 'alert'),
+      // AB#PAM-14, G-RPT-46 (AC4): the ALERT box opens on the PmtReq alerts when the request has no Alert parameter; an empty
+      // value (the form's hidden field, or Clear) removes that default.
+      alert: url.searchParams.has('alert') ? multiParam(url.searchParams, 'alert') : [...PR_DEFAULT_ALERTS],
       // AB#ST-009, criterion 3: the decision filters apply on the All tab only (see filterPaymentRequestAlertRows).
       decision: tab === 'all' ? multiParam(url.searchParams, 'decision') : [],
       decisionBy: tab === 'all' ? multiParam(url.searchParams, 'decisionBy') : [],
@@ -905,9 +909,10 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     };
     const selectedIn = (values: string[], label: string) =>
       values.some((v) => v.trim().toLowerCase() === label.toLowerCase());
+    // AB#PAM-14, G-RPT-48: the chart links filter on the status name (the label carries the PmtReq name).
     const statusChart: ChartItem[] = paymentRequestStatusBreakdown(tabRows).map((item) => {
-      const selected = selectedIn(filters.status, item.label);
-      return { label: item.label, value: item.value, href: chartHref('status', item.label, selected, tab), selected };
+      const selected = selectedIn(filters.status, item.status);
+      return { label: item.label, value: item.value, href: chartHref('status', item.status, selected, tab), selected };
     });
     const decisionChart: ChartItem[] = paymentRequestDecisionBreakdown(allRows).map((item) => {
       const selected = selectedIn(filters.decision, item.label);
@@ -928,6 +933,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
           ...reportFilterLists(store),
           // AB#PAM-11, criterion 2 (AC2): the Status choices are the payment request status reference list (payment-request-status).
           status: readReferenceList(store.path, REFERENCE_LIST.paymentRequestStatus),
+          // AB#PAM-14, G-RPT-45 (AC2): the other choices are the rows' own values.
+          recipient: distinctSorted(allRows.flatMap((r) => r.recipients)),
           gms: distinctSorted(allRows.flatMap((r) => r.gms)),
           gmo: distinctSorted(allRows.flatMap((r) => r.gmo)),
           decision: [...PR_ALERT_DECISIONS],
@@ -937,7 +944,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         path: url.pathname,
       })
     );
-    return send(200, htmlPage('Payment Request Alerts', page, '/reports/payment-request-alerts'));
+    // AB#PAM-14, G-RPT-44 (AC1): the page title is "Payment Requests".
+    return send(200, htmlPage('Payment Requests', page, '/reports/payment-request-alerts'));
   }
 
   // AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report, read-only, ALL_USERS (see ALL_USERS_PAGES).

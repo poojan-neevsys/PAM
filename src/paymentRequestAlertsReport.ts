@@ -8,7 +8,7 @@ export function parsePaymentRequestAlertsTab(raw: string | null | undefined): Pa
   return raw === 'all' ? 'all' : 'active';
 }
 
-// AB#ST-009, criterion 1 (breakdown by status): the status names counted and offered by the Status filter.
+// AB#PAM-14, G-RPT-48 (AC6): the statuses counted in the Payment Requests Breakdown donut, in order.
 export const PR_ALERT_STATUSES: readonly string[] = [
   'In Progress',
   'Needs Routing',
@@ -17,7 +17,19 @@ export const PR_ALERT_STATUSES: readonly string[] = [
   'Approved',
   'Rejected',
   'Cancelled',
-  'Return of Funds',
+];
+// AB#PAM-14, G-RPT-48 (AC6): the breakdown labels of the three alert statuses (the PmtReq names); other statuses keep their name.
+const PR_BREAKDOWN_LABELS: Record<string, string> = {
+  'Needs Routing': PMT_REQ_TAGS.needsRouting,
+  Overdue: PMT_REQ_TAGS.overdue,
+  'Due Soon': PMT_REQ_TAGS.dueSoon,
+};
+// AB#PAM-14, G-RPT-46 (AC4): the ALERT box opens on these tags when the request has no Alert parameter.
+export const PR_DEFAULT_ALERTS: readonly string[] = [
+  PMT_REQ_TAGS.needsRouting,
+  PMT_REQ_TAGS.overdue,
+  PMT_REQ_TAGS.dueSoon,
+  PMT_REQ_TAGS.pending,
 ];
 // AB#ST-009, criterion 1 (Archived – Decision Breakdown): the decided statuses.
 export const PR_ALERT_DECISIONS: readonly string[] = ['Approved', 'Rejected', 'Cancelled', 'Return of Funds'];
@@ -29,6 +41,8 @@ export interface PaymentRequestAlertFilters {
   region: string[];
   grantProgram: string[];
   programOffice: string[];
+  // AB#PAM-14, G-RPT-45 (AC2): the RECIPIENT box (row 2).
+  recipient: string[];
   gsModule: string[];
   status: string[];
   gms: string[];
@@ -158,6 +172,7 @@ export function filterPaymentRequestAlertRows(
   const region = pick(f.region);
   const grantProgram = pick(f.grantProgram);
   const programOffice = pick(f.programOffice);
+  const recipient = pick(f.recipient ?? []);
   const gsModule = pick(f.gsModule);
   const status = pick(f.status);
   const gms = pick(f.gms);
@@ -179,6 +194,7 @@ export function filterPaymentRequestAlertRows(
       anyOf(region, [r.region]) &&
       anyOf(grantProgram, [r.grantProgram]) &&
       anyOf(programOffice, [r.programOffice]) &&
+      anyOf(recipient, r.recipients) &&
       anyOf(gsModule, [r.gsModule]) &&
       anyOf(status, [r.status]) &&
       anyOf(gms, r.gms) &&
@@ -195,21 +211,25 @@ export interface PaymentRequestAlertTile {
   count: number;
 }
 
-// AB#ST-009, criterion 1 (tiles 2x2): Total Active Payment Requests, Needs Routing, Overdue and Due Soon, over the undecided requests.
+// AB#PAM-14, G-RPT-47 (AC5): tiles 2x2: Total Active Payment Requests, Needs Routing, Overdue and Due Soon, over the undecided requests.
 export function paymentRequestAlertTiles(rows: readonly PaymentRequestAlertRow[]): PaymentRequestAlertTile[] {
   const active = rows.filter((r) => !r.decided);
   const count = (tag: string) => active.filter((r) => r.tags.includes(tag)).length;
   return [
     { label: 'Total Active Payment Requests', count: active.length },
-    { label: 'Needs Routing', count: count(PMT_REQ_TAGS.needsRouting) },
-    { label: 'Overdue', count: count(PMT_REQ_TAGS.overdue) },
-    { label: 'Due Soon', count: count(PMT_REQ_TAGS.dueSoon) },
+    { label: 'Payment Requests Needs Routing', count: count(PMT_REQ_TAGS.needsRouting) },
+    { label: 'Payment Requests Overdue', count: count(PMT_REQ_TAGS.overdue) },
+    { label: 'Payment Requests Due Soon', count: count(PMT_REQ_TAGS.dueSoon) },
   ];
 }
 
-// AB#ST-009, criterion 1 (breakdown counts by status): the rows of the tab counted under each status shown.
-export function paymentRequestStatusBreakdown(rows: readonly PaymentRequestAlertRow[]): { label: string; value: number }[] {
-  return PR_ALERT_STATUSES.map((label) => ({ label, value: rows.filter((r) => r.status === label).length }));
+// AB#PAM-14, G-RPT-48 (AC6): the breakdown counts by status. label is the chart label; status is the status the row carries.
+export function paymentRequestStatusBreakdown(rows: readonly PaymentRequestAlertRow[]): { label: string; value: number; status: string }[] {
+  return PR_ALERT_STATUSES.map((status) => ({
+    label: PR_BREAKDOWN_LABELS[status] ?? status,
+    status,
+    value: rows.filter((r) => r.status === status).length,
+  }));
 }
 
 // AB#ST-009, criterion 1 (Archived – Decision Breakdown): the decided requests counted under each decided status.
