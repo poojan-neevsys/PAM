@@ -55,7 +55,7 @@ export function trendChartPeriodLabel(audience: TrendChartAudience, now: Date = 
 export interface MetricTrend {
   // "↓" for a decrease, "↑" for an increase, "" when the count did not change.
   arrow: '↓' | '↑' | '';
-  // Text shown on the tile, e.g. "↓ 3,116 (−55%) vs. 30 days ago".
+  // Text shown on the tile, e.g. "↓ 3,116 (55%) vs. 30 days ago" (AB#PAM-14, U-08.1 G-GRT-05: no sign inside the brackets).
   text: string;
 }
 
@@ -65,9 +65,9 @@ export function metricTrend(today: number, earlier: number, days: number): Metri
   const change = today - earlier;
   const arrow: MetricTrend['arrow'] = change < 0 ? '↓' : change > 0 ? '↑' : '';
   const changeText = Math.abs(change).toLocaleString('en-US');
-  const sign = change < 0 ? '−' : change > 0 ? '+' : '';
+  // AB#PAM-14, U-08.1 G-GRT-05 (AC5): the arrow carries the direction; the percent in brackets has no sign.
   const percent = earlier === 0 ? null : Math.round((Math.abs(change) / earlier) * 100);
-  const percentText = percent === null ? '' : ` (${sign}${percent}%)`;
+  const percentText = percent === null ? '' : ` (${percent}%)`;
   const prefix = arrow === '' ? '' : `${arrow} `;
   return { arrow, text: `${prefix}${changeText}${percentText} vs. ${days} days ago` };
 }

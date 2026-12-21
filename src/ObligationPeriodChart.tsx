@@ -27,7 +27,8 @@ export function ObligationPeriodChart({
 }) {
   const total = OBLIGATION_BUCKETS.reduce((n, b) => n + counts[b.key], 0);
   return (
-    <section aria-labelledby="obligation-title" id="obligation-period">
+    // AB#PAM-14, U-08.1 G-GRT-01 (AC2): the obligation breakdown is its own white card on the grey page.
+    <section aria-labelledby="obligation-title" id="obligation-period" className="card">
       <h2
         id="obligation-title"
         style={{ margin: 0, paddingBottom: 12, borderBottom: '1px solid #E5E5E5', marginBottom: 12, fontSize: 18, fontWeight: 600, color: '#264A64' }}
