@@ -3,7 +3,8 @@ import type { GrantRow, PostAwardAmendmentRecord } from './contactStore';
 import { daysSinceReceived, shownDaysSinceReceived } from './postAwardAmendments';
 
 // AB#ST-006, criterion 1 (PAA Alert Breakdown): the alert names of the chart. Assumption: the stored alert names are these texts.
-export const PAA_ALERT_TYPES: readonly string[] = ['Active 45+ Days', 'Active 1+ Year', 'Past End Date'];
+// AB#PAM-14, G-RPT-21 (AC2): the PAA alert names, the same as the alert catalogue and the grid tags.
+export const PAA_ALERT_TYPES: readonly string[] = ['PAA Past End Date', 'PAA Active 45+ Days', 'PAA Active 1+ Year'];
 
 // AB#ST-006, criterion 1 (PAA In-Progress Status Breakdown): the substatus values of the in-progress chart and the Substatus filter.
 export const PAA_SUBSTATUSES: readonly string[] = [
@@ -165,16 +166,23 @@ export function filterAmendmentRows(
 export interface AmendmentTile {
   label: string;
   count: number;
+  // AB#PAM-14, G-RPT-25 (AC6): the share line under the count (only the first tile has one).
+  share?: string;
 }
 
-export function amendmentTiles(rows: readonly AmendmentAlertRow[]): AmendmentTile[] {
-  const active = rows.filter((r) => !r.completed).length;
+// AB#PAM-14, G-RPT-25 (AC6): the share of the active grants that have an active amendment. Assumption: the share counts the distinct
+// grants with an active amendment, over the active (not CLOSED) grants.
+export function amendmentTiles(rows: readonly AmendmentAlertRow[], activeGrantTotal: number): AmendmentTile[] {
+  const activeRows = rows.filter((r) => !r.completed);
+  const active = activeRows.length;
+  const grantsWithActive = new Set(activeRows.map((r) => r.grantId)).size;
+  const share = activeGrantTotal > 0 ? Math.round((grantsWithActive / activeGrantTotal) * 100) : 0;
   const recent = rows.filter((r) => {
     const days = r.receivedDays !== undefined ? r.receivedDays : r.daysSinceReceived;
     return r.completed && days !== null && days >= 0 && days <= RECENT_COMPLETED_DAYS;
   }).length;
   return [
-    { label: 'Total Active Amendments', count: active },
+    { label: 'Total Active Amendments (PAA)', count: active, share: `${share}% of all Active Grants` },
     { label: 'Completed in the Last 30 Days', count: recent },
   ];
 }

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
-import { formatDisplayDate } from './displayFormat';
+import { formatDisplayDate, formatDisplayDateTime } from './displayFormat';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
@@ -28,6 +28,22 @@ const PAA_SORT_VALUES: Record<string, (r: AmendmentAlertRow) => string | number>
   PO: (r) => r.people.PO.join(', '),
   PAO: (r) => r.people.PAO.join(', '),
 };
+
+// AB#PAM-14, G-RPT-22 (AC3): the zone name of the US Eastern time (EST or EDT, by the date).
+const EASTERN_ZONE = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'short' });
+
+// AB#PAM-14, G-RPT-22 (AC3): the Date Received as "12/15/2026 9:52 AM EST" (date, time and zone). A date-only value shows the date alone.
+// A value that is missing or not a date shows the empty dash of the shared date format.
+function formatReceivedDate(value: string): string {
+  const t = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return formatDisplayDate(t);
+  // A date-time without a zone is read as UTC, the same as the shared display format.
+  const withZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(t) ? `${t}Z` : t;
+  const d = new Date(withZone);
+  if (t === '' || isNaN(d.getTime())) return formatDisplayDateTime(t);
+  const zone = EASTERN_ZONE.formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? '';
+  return `${formatDisplayDateTime(d)} ${zone}`.trim();
+}
 
 // AB#ST-006, criterion 3: the two tabs, in order.
 const TABS: { tab: AmendmentTab; label: string }[] = [
@@ -149,8 +165,8 @@ export function AmendmentAlertsReport({
               <ReportSortTh label="Application Number" sortKey="applicationNumber" sort={sort} base={sortBase} />
               <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
               <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
-              <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
               <ReportSortTh label="PAA Type" sortKey="paaType" sort={sort} base={sortBase} />
+              <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
               <ReportSortTh label="Date Received" sortKey="dateReceived" sort={sort} base={sortBase} />
               <ReportSortTh label="Days Since Received" sortKey="daysSinceReceived" sort={sort} base={sortBase} />
               <ReportSortTh label="Substatus" sortKey="substatus" sort={sort} base={sortBase} />
@@ -167,11 +183,13 @@ export function AmendmentAlertsReport({
                 {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. */}
                 <td><AlertBadges alerts={r.alerts} all /></td>
                 <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
-                <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
                 <td>{orEmptyDash(r.paaType)}</td>
-                <td>{formatDisplayDate(r.dateReceived)}</td>
+                <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
+                {/* AB#PAM-14, G-RPT-22 (AC3): the Date Received with its time and zone when the value has a time. */}
+                <td>{formatReceivedDate(r.dateReceived)}</td>
                 <td>{r.daysSinceReceived === null ? EMPTY_VALUE : String(r.daysSinceReceived)}</td>
-                <td>{orEmptyDash(r.substatus)}</td>
+                {/* AB#PAM-14, G-RPT-23 (AC4): the Substatus on the right side of the column, uppercase, wrapping. */}
+                <td style={{ textAlign: 'right', textTransform: 'uppercase', whiteSpace: 'normal' }}>{orEmptyDash(r.substatus)}</td>
                 <td>{orEmptyDash(r.people.GMS.join(', '))}</td>
                 <td>{orEmptyDash(r.people.GMO.join(', '))}</td>
                 <td>{orEmptyDash(r.people.PO.join(', '))}</td>
@@ -199,6 +217,10 @@ export function AmendmentAlertsReport({
             <li key={t.label} style={{ flex: 'none' }}>
               <span className="tile-label">{t.label}</span>{' '}
               <strong className="tile-count">{Number(t.count).toLocaleString('en-US')}</strong>
+              {/* AB#PAM-14, G-RPT-25 (AC6): the share line, small, italic and grey. */}
+              {t.share !== undefined && (
+                <div className="tile-share" style={{ fontSize: '0.85em', fontStyle: 'italic', color: '#6B6B6B' }}>{t.share}</div>
+              )}
             </li>
           ))}
         </ul>

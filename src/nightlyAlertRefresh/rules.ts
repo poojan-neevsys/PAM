@@ -128,7 +128,8 @@ export const ALERT_RULES: readonly AlertRule[] = [
   // stored on the application number, so the Amendments report shows it with the amendment's alerts.
   {
     code: 'PAA_ACTIVE_45',
-    name: 'Active 45+ Days',
+    // AB#PAM-14, G-RPT-21 (AC2): the PAA alert name (the alert catalogue name).
+    name: 'PAA Active 45+ Days',
     subjectKind: 'APPLICATION',
     evaluate: (db, now = new Date()) =>
       paaActive45Candidates(
@@ -146,7 +147,8 @@ export const ALERT_RULES: readonly AlertRule[] = [
   // application number, like PAA_ACTIVE_45.
   {
     code: 'PAA_ACTIVE_1YR',
-    name: 'Active 1+ Year',
+    // AB#PAM-14, G-RPT-21 (AC2): the PAA alert name (the alert catalogue name).
+    name: 'PAA Active 1+ Year',
     subjectKind: 'APPLICATION',
     evaluate: (db, now = new Date()) =>
       paaActive1YearCandidates(
@@ -164,7 +166,8 @@ export const ALERT_RULES: readonly AlertRule[] = [
   // application number, like the other PAA rules, so the Amendments report shows it with the amendment's alerts.
   {
     code: 'PAA_PAST_END',
-    name: 'Past End Date',
+    // AB#PAM-14, G-RPT-21 (AC2): the PAA alert name (the alert catalogue name).
+    name: 'PAA Past End Date',
     subjectKind: 'APPLICATION',
     evaluate: (db, now = new Date()) =>
       paaPastEndCandidates(
