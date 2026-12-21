@@ -17,10 +17,12 @@ import {
 import { readSupportMailbox } from './signIn';
 import { readExportMaxRows } from './xlsxExport';
 import { readBusinessDaysToDue, readDueHourEt, readExcludeHolidays } from './mpaRouting/dueTime';
+import { MAILBOX_POLL_JOB, NIGHTLY_CHAIN_STEPS } from './nightlyChain/steps';
+import { DATA_LOAD_MONITOR_PATH } from './dataLoadMonitor';
 
 type Env = Record<string, string | undefined>;
 
-export type SettingKind = 'switch' | 'mailbox' | 'addresses' | 'threshold';
+export type SettingKind = 'switch' | 'mailbox' | 'addresses' | 'threshold' | 'text' | 'time';
 
 export interface SettingDef {
   key: string; // the pam.* name shown on the screen
@@ -29,6 +31,40 @@ export interface SettingDef {
   kind: SettingKind;
   required: boolean; // a mailbox that must have an address
   current: (env: Env) => string; // the value the configuration reader gives now (before any saved change)
+}
+
+// AB#PAM-14, U-14.5 G-ADM-01 (10-mpa-settings.md section 2): the value a setting has when its configuration name is not set.
+function switchOf(raw: string | undefined, fallback: boolean): string {
+  const v = (raw ?? '').trim();
+  return v === 'true' || v === 'false' ? v : String(fallback);
+}
+
+function textOf(raw: string | undefined, fallback: string): string {
+  const v = (raw ?? '').trim();
+  return v === '' ? fallback : v;
+}
+
+function wholeNumberOf(raw: string | undefined, fallback: number): string {
+  const v = (raw ?? '').trim();
+  return /^\d{1,7}$/.test(v) && Number(v) > 0 ? String(Number(v)) : String(fallback);
+}
+
+// AB#PAM-14, U-14.5 G-ADM-01: builders for the settings that have no reader of their own yet (the value is kept in PAM_SETTING and
+// applied to the configuration name, as the other settings are).
+function thresholdSetting(key: string, label: string, envName: string, fallback: number): SettingDef {
+  return { key, label, envName, kind: 'threshold', required: true, current: (env) => wholeNumberOf(env[envName], fallback) };
+}
+
+function mailboxSetting(key: string, label: string, envName: string, required: boolean): SettingDef {
+  return { key, label, envName, kind: 'mailbox', required, current: (env) => (env[envName] ?? '').trim() };
+}
+
+function textSetting(key: string, label: string, envName: string, required: boolean, fallback: string): SettingDef {
+  return { key, label, envName, kind: 'text', required, current: (env) => textOf(env[envName], fallback) };
+}
+
+function switchSetting(key: string, label: string, envName: string, fallback: boolean): SettingDef {
+  return { key, label, envName, kind: 'switch', required: true, current: (env) => switchOf(env[envName], fallback) };
 }
 
 // AB#ST-014, criterion 1: the settings the Settings screen lists (switches, mailbox addresses, test lists and thresholds).
@@ -58,7 +94,7 @@ export const SETTINGS: readonly SettingDef[] = [
     current: (env) => String(isUpstreamWritebackEnabled(env)),
   },
   {
-    key: 'pam.feature.usageCapture',
+    key: 'pam.metrics.capture',
     label: 'Daily usage capture',
     envName: 'PAM_FEATURE_USAGECAPTURE',
     kind: 'switch',
@@ -82,8 +118,8 @@ export const SETTINGS: readonly SettingDef[] = [
     current: (env) => (env.PAM_EMAIL_BCC ?? '').trim(),
   },
   {
-    key: 'pam.email.testAdmins',
-    label: 'Test mode recipients (system administrators)',
+    key: 'pam.mpa.testRecipients',
+    label: 'Test recipients (test mode list)',
     envName: 'PAM_EMAIL_ADMINS',
     kind: 'addresses',
     required: false,
@@ -118,7 +154,7 @@ export const SETTINGS: readonly SettingDef[] = [
   // AB#ST-035, criterion 1 (NFR-MNT-04.2): the test mode switch. On: every email goes only to the test list (PAM_EMAIL_ADMINS).
   // Off does not send to real recipients outside production (see isTestModeOn). Read per send, so no deployment is needed.
   {
-    key: 'pam.mode.test',
+    key: 'pam.email.testMode',
     label: 'Test mode',
     envName: 'PAM_TEST_MODE',
     kind: 'switch',
@@ -162,9 +198,72 @@ export const SETTINGS: readonly SettingDef[] = [
     required: true,
     current: (env) => String(readExcludeHolidays(env)),
   },
+  // AB#PAM-14, U-14.5 G-ADM-01 (AC1; 10-mpa-settings.md section 2): the rest of the settings. Defaults are the values today.
+  switchSetting('pam.mpa.acceptingEmails', 'Accept intake emails', 'PAM_MPA_ACCEPTING_EMAILS', true),
+  switchSetting('pam.mpa.testMode', 'Send all MPA emails to the test list only', 'PAM_MPA_TEST_MODE', false),
+  mailboxSetting('pam.mpa.intakeAddress', 'MPA intake mailbox', 'PAM_MPA_INTAKE_ADDRESS', false),
+  mailboxSetting('pam.mpa.decisionAddress', 'Mailbox for email decisions', 'PAM_MPA_DECISION_ADDRESS', false),
+  mailboxSetting('pam.mpa.deadLetterMailbox', 'Needs-routing mailbox', 'PAM_MPA_DEAD_LETTER_MAILBOX', false),
+  textSetting('pam.mpa.allowedSenderDomains', 'Domains accepted for intake and decisions', 'PAM_MPA_ALLOWED_SENDER_DOMAINS', false, ''),
+  textSetting('pam.mpa.inbox.allowedDomain', 'Domain required for Payment Review Inbox emails', 'PAM_MPA_INBOX_ALLOWED_DOMAIN', true, 'acf.hhs.gov'),
+  {
+    key: 'pam.mpa.reminderTime',
+    label: 'Daily notification time (ET, HH:mm)',
+    envName: 'PAM_MPA_REMINDER_TIME',
+    kind: 'time',
+    required: true,
+    current: (env) => textOf(env.PAM_MPA_REMINDER_TIME, '08:00'),
+  },
+  thresholdSetting('pam.mpa.reminderWindowHours', 'Reminder window (hours)', 'PAM_MPA_REMINDER_WINDOW_HOURS', 24),
+  thresholdSetting('pam.mpa.queueRefreshSeconds', 'Queue auto-refresh (seconds)', 'PAM_MPA_QUEUE_REFRESH_SECONDS', 30),
+  mailboxSetting('pam.email.noReply', 'No-reply system sender address', 'PAM_EMAIL_NO_REPLY', false),
+  thresholdSetting('pam.email.batchSize', 'Email batch size', 'PAM_EMAIL_BATCH_SIZE', 4),
+  thresholdSetting('pam.email.waitMinutes', 'Wait between email batches (minutes)', 'PAM_EMAIL_WAIT_MINUTES', 2),
+  thresholdSetting('pam.email.subjectCharCutoff', 'Email subject character cutoff', 'PAM_EMAIL_SUBJECT_CHAR_CUTOFF', 30),
+  thresholdSetting('pam.writeback.retryLimit', 'Retries on upstream writeback failure', 'PAM_WRITEBACK_RETRY_LIMIT', 3),
+  thresholdSetting('pam.accounts.warningDays', 'Inactivity warning after (days)', 'PAM_ACCOUNTS_WARNING_DAYS', 30),
+  thresholdSetting('pam.accounts.disableDays', 'Account deactivation after (days)', 'PAM_ACCOUNTS_DISABLE_DAYS', 45),
+  thresholdSetting('pam.metrics.trendDays', 'Metric trend comparison (days)', 'PAM_METRICS_TREND_DAYS', 30),
+  thresholdSetting('pam.metrics.trendDays.uei', 'UEI metric trend comparison (days)', 'PAM_METRICS_TREND_DAYS_UEI', 80),
+  thresholdSetting('pam.reports.trendMonths', 'Reports trend chart (months)', 'PAM_REPORTS_TREND_MONTHS', 3),
+  thresholdSetting('pam.grid.maxLoadMore', 'Maximum rows loaded by Load More', 'PAM_GRID_MAX_LOAD_MORE', 500),
+  textSetting('pam.history.excludedGrantEvents', 'Event IDs hidden on grant History', 'PAM_HISTORY_EXCLUDED_GRANT_EVENTS', false, '1, 2, 3, 13'),
+  textSetting(
+    'pam.history.excludedRecipientEvents',
+    'Event IDs hidden on recipient History',
+    'PAM_HISTORY_EXCLUDED_RECIPIENT_EVENTS',
+    false,
+    '1, 2, 3, 6, 7, 9'
+  ),
+  thresholdSetting('pam.sync.batchSize', 'Upstream page size', 'PAM_SYNC_BATCH_SIZE', 750),
+  thresholdSetting('pam.sync.retryLimit', 'Upstream retries', 'PAM_SYNC_RETRY_LIMIT', 3),
+  thresholdSetting('pam.sync.waitMinutes', 'Wait before an upstream retry (minutes)', 'PAM_SYNC_WAIT_MINUTES', 1),
+  textSetting(
+    'pam.quickLinks',
+    'Quick Links (names of the public links)',
+    'PAM_QUICK_LINKS',
+    false,
+    'GrantSolutions, PMS, Grants.gov, SAM.gov, USASpending.gov'
+  ),
 ];
 
+// AB#PAM-14, U-14.5 G-ADM-01 (FR-JOB-07; 10-mpa-settings.md section 2 pam.job.[name].enabled): one row per scheduled job, the mailbox
+// poll included, with its default (on). The on/off choice is kept by the Data load monitor (UPV2_JOB_SWITCH), so these rows link
+// there and are not saved on this screen (a second store for the same switch would disagree with the monitor).
+export const JOB_ENABLED_SETTINGS: readonly { key: string; name: string }[] = [...NIGHTLY_CHAIN_STEPS, MAILBOX_POLL_JOB].map(
+  (job) => ({ key: `pam.job.${job.code}.enabled`, name: job.name })
+);
+
+// AB#PAM-14, U-14.5 G-ADM-01 (AC2): the keys renamed to their Appian names. A value saved under an old key is applied to the new key.
+export const LEGACY_SETTING_KEYS: Readonly<Record<string, string>> = {
+  'pam.feature.usageCapture': 'pam.metrics.capture',
+  'pam.email.testAdmins': 'pam.mpa.testRecipients',
+  'pam.mode.test': 'pam.email.testMode',
+};
+
 const EMAIL_PATTERN = /^[^\s@<>"'`,;]+@[^\s@<>"'`,;]+\.[^\s@<>"'`,;]+$/;
+// AB#PAM-14, U-14.5 G-ADM-01: a domain name such as acf.hhs.gov (no @, no spaces).
+const DOMAIN_PATTERN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 
 // AB#ST-014, criterion 2: checks one submitted value (server side). Returns the value to store or the message to show.
 function validate(def: SettingDef, raw: string): { value: string } | { error: string } {
@@ -183,6 +282,40 @@ function validate(def: SettingDef, raw: string): { value: string } | { error: st
       .filter((a) => a !== '');
     if (list.every((a) => a.length <= 254 && EMAIL_PATTERN.test(a))) return { value: list.join(', ') };
     return { error: 'Enter email addresses separated by commas. Each must be a valid email address.' };
+  }
+  // AB#PAM-14, U-14.5 G-ADM-01 (AC1, AC3): the text and time settings have their own checks, so an admin can save them (and each save is audited).
+  if (def.kind === 'time') {
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(v)
+      ? { value: v }
+      : { error: 'Enter a time as HH:mm, Eastern time (00:00 to 23:59).' };
+  }
+  if (def.kind === 'text') {
+    if (v === '') return def.required ? { error: 'Enter a value.' } : { value: '' };
+    if (v.length > 2000) return { error: 'Enter at most 2000 characters.' };
+    // AB#PAM-14, U-14.5 G-ADM-01: domain lists (sender domains, the Payment Review Inbox domain).
+    if (def.key === 'pam.mpa.allowedSenderDomains') {
+      const list = v
+        .split(/[,;]/)
+        .map((d) => d.trim())
+        .filter((d) => d !== '');
+      return list.every((d) => DOMAIN_PATTERN.test(d))
+        ? { value: list.join(', ') }
+        : { error: 'Enter domains separated by commas, for example agency.gov, contractor.com.' };
+    }
+    if (def.key === 'pam.mpa.inbox.allowedDomain') {
+      return DOMAIN_PATTERN.test(v) ? { value: v } : { error: 'Enter a domain, for example acf.hhs.gov.' };
+    }
+    // AB#PAM-14, U-14.5 G-ADM-01: the Event ID lists (History) are whole numbers separated by commas.
+    if (def.key === 'pam.history.excludedGrantEvents' || def.key === 'pam.history.excludedRecipientEvents') {
+      const list = v
+        .split(/[,;]/)
+        .map((n) => n.trim())
+        .filter((n) => n !== '');
+      return list.every((n) => /^\d{1,9}$/.test(n))
+        ? { value: list.join(', ') }
+        : { error: 'Enter event IDs as whole numbers separated by commas.' };
+    }
+    return { value: v };
   }
   // AB#PAM-14, U-07 G-PRD-36 (AC19, AC20): the due-time settings accept only the values their readers use (mpaRouting/dueTime.ts),
   // so every saved value is the value applied.
@@ -296,7 +429,10 @@ export function applySavedSettings(dbPath: string, env: Env = process.env): void
       .prepare('SELECT setting_key AS key, setting_value AS value FROM PAM_SETTING')
       .all() as unknown as { key: string; value: string }[];
     for (const row of rows) {
-      const def = SETTINGS.find((s) => s.key === String(row.key));
+      // AB#PAM-14, U-14.5 G-ADM-01 (AC2): a value saved under a renamed key is applied to the new key.
+      const storedKey = String(row.key);
+      const key = LEGACY_SETTING_KEYS[storedKey] ?? storedKey;
+      const def = SETTINGS.find((s) => s.key === key);
       if (def) env[def.envName] = String(row.value);
     }
   } finally {
@@ -342,10 +478,15 @@ export function settingsPage(view: SettingsView = {}, env: Env = process.env): s
     }
     return `<tr><th scope="row"><label for="${id}">${esc(def.label)}</label></th><td>${name}</td><td>${control}${errorText}</td></tr>`;
   }).join('');
+  // AB#PAM-14, U-14.5 G-ADM-01 (AC1): the job switches are listed with their default; the Data load monitor holds the choice.
+  const jobRows = JOB_ENABLED_SETTINGS.map(
+    (job) =>
+      `<tr><th scope="row">${esc(job.name)} job (on or off)</th><td>${esc(job.key)}</td><td>Default: on. <a href="${esc(DATA_LOAD_MONITOR_PATH)}">Turn the job on or off on the Data load monitor</a></td></tr>`
+  ).join('');
   const alert = Object.keys(errors).length > 0 ? '<p role="alert">Correct the highlighted settings and save again.</p>' : '';
   const notice = view.notice === 'saved' ? '<p role="status">Settings saved.</p>' : '';
   const body = `<main><h1>Settings</h1>${alert}${notice}
 <p>Each change is saved and recorded in the audit log.</p>
-<form method="post" action="/admin/settings" aria-label="Settings"><table><caption>Settings</caption><thead><tr><th scope="col">Setting</th><th scope="col">Key</th><th scope="col">Value</th></tr></thead><tbody>${rows}</tbody></table><button type="submit">Save settings</button></form></main>`;
+<form method="post" action="/admin/settings" aria-label="Settings"><table><caption>Settings</caption><thead><tr><th scope="col">Setting</th><th scope="col">Key</th><th scope="col">Value</th></tr></thead><tbody>${rows}${jobRows}</tbody></table><button type="submit">Save settings</button></form></main>`;
   return htmlPage('Settings', body, '/admin/settings');
 }
