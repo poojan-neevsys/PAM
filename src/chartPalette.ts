@@ -21,9 +21,22 @@ const PAA_ALERT_COLORS: Record<string, string> = {
   'PAA Active 1+ Year': '#26448C',
 };
 
+// AB#PAM-14, G-RPT-48 / G-RPT-49 (AC6, AC7): the Payment Requests Breakdown and Archived - Decision Breakdown segments.
+// Assumption: the record gives no colour for PmtReq Due Soon ("thin") or Return of Funds; they take #005FAA and #26448C here.
+const PR_DONUT_COLORS: Record<string, string> = {
+  'In Progress': '#507847',
+  'PmtReq Needs Routing': '#82C272',
+  'PmtReq Overdue': '#00A88F',
+  'PmtReq Due Soon': '#005FAA',
+  Approved: '#2E6276',
+  Rejected: '#0087AC',
+  'Return of Funds': '#26448C',
+};
+
 export function chartColor(label: string, index: number, lineChart = false): string {
   if (lineChart && FIXED_LINE_COLORS[label] !== undefined) return FIXED_LINE_COLORS[label];
   if (PAA_ALERT_COLORS[label] !== undefined) return PAA_ALERT_COLORS[label];
+  if (PR_DONUT_COLORS[label] !== undefined) return PR_DONUT_COLORS[label];
   if (/cancelled|past end date/i.test(label)) return GREY;
   return CHART_PALETTE[index % CHART_PALETTE.length];
 }
