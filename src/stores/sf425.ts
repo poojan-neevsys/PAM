@@ -1,5 +1,30 @@
 import { ApplicationStore } from './applications';
 import { FfrReportView, GridPage, normalizePage } from './grantModel';
+import { isSf425Delinquent, isSf425Delinquent14Days, isSf425Review, isSf425Review14Days } from '../nightlyAlertRefresh/sf425';
+
+// AB#PAM-14, U-15.4 G-GDP-20 (AC6): the SF-425 alert names of one report row.
+const SF425_ROW_ALERTS = {
+  delinquent: 'SF-425 Delinquent',
+  delinquent14: 'SF-425 Delinquent 14+ Days',
+  review: 'SF-425 Review',
+  review14: 'SF-425 Review 14+ Days',
+} as const;
+
+// AB#PAM-14, U-15.4 G-GDP-20 (AC6): the SF-425 alerts of one report, from the report's own dates (the same BR-ALR-30 to BR-ALR-33
+// rules the nightly refresh applies, but per report row rather than per document number). Today is the Eastern day.
+function sf425RowAlerts(submitDate: string, dueDate: string, agencyReviewDate: string, status: string, today: string): string[] {
+  const alerts: string[] = [];
+  if (isSf425Delinquent(submitDate, dueDate, today)) alerts.push(SF425_ROW_ALERTS.delinquent);
+  if (isSf425Delinquent14Days(submitDate, dueDate, today)) alerts.push(SF425_ROW_ALERTS.delinquent14);
+  if (isSf425Review(submitDate, dueDate, agencyReviewDate, status, today)) alerts.push(SF425_ROW_ALERTS.review);
+  if (isSf425Review14Days(submitDate, dueDate, agencyReviewDate, status, today)) alerts.push(SF425_ROW_ALERTS.review14);
+  return alerts;
+}
+
+// The Eastern calendar day (yyyy-mm-dd), as the nightly refresh reads it.
+function easternToday(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
 
 // SF-425 (FFR) reports and document budgets.
 export class Sf425Store extends ApplicationStore {
@@ -45,41 +70,50 @@ export class Sf425Store extends ApplicationStore {
         r.daysInReview ?? null, (r.complianceStatus ?? '').trim());
   }
 
-  // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of a grant for the Grant Information grid. Open reports are the ones
-  // not yet submitted; includeAll (the "All" toggle) adds the past (submitted) reports. Each report carries the active alerts
-  // recorded on its document number. Parameterized; the grant id is a bound value.
+  // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of a grant for the Grant Information grid. The ACTIVE view (default)
+  // lists the reports not yet submitted and the submitted reports that carry an SF-425 alert (AB#PAM-14, U-15.4 G-GDP-18, AC5);
+  // includeAll (the "ALL" tab) lists every report. Each report carries the SF-425 alerts of its own row (AB#PAM-14, U-15.4
+  // G-GDP-20, AC6). The rows are sorted by document number, descending (AB#PAM-14, U-15.4 G-GDP-19, AC3).
+  // Parameterized; the grant id is a bound value.
   listFfrReports(grantId: number, includeAll = false): FfrReportView[] {
+    const today = easternToday();
     const rows = this.db
       .prepare(
         `SELECT document_number AS documentNumber, reporting_period AS reportingPeriod, reporting_frequency AS frequency,
                 due_date AS dueDate, submitted, submit_date AS submitDate, agency_review_date AS agencyReviewDate, status,
                 received_date AS receivedDate, review_status AS reviewStatus, reviewer, days_in_review AS daysInReview,
                 compliance_status AS complianceStatus
-         FROM grant_ffr_report WHERE grant_id = ? AND (? = 1 OR submitted = 0) ORDER BY due_date, id`
+         FROM grant_ffr_report WHERE grant_id = ? ORDER BY document_number DESC, id`
       )
-      .all(grantId, includeAll ? 1 : 0) as unknown as {
+      .all(grantId) as unknown as {
         documentNumber: string; reportingPeriod: string; frequency: string; dueDate: string; submitted: number;
         submitDate: string; agencyReviewDate: string; status: string; receivedDate: string; reviewStatus: string;
         reviewer: string; daysInReview: number | null; complianceStatus: string;
       }[];
-    // AB#FIX-02, criterion 1: the document alerts of the grant, read from GMPA_ALERT (see activeAlertRows).
-    const alertRows = this.activeAlertRows([grantId]).filter((a) => a.documentNumber !== '');
-    return rows.map((r) => ({
-      documentNumber: String(r.documentNumber ?? ''),
-      reportingPeriod: String(r.reportingPeriod ?? ''),
-      frequency: String(r.frequency ?? ''),
-      dueDate: String(r.dueDate ?? ''),
-      submitted: Number(r.submitted) === 1,
-      submitDate: String(r.submitDate ?? ''),
-      agencyReviewDate: String(r.agencyReviewDate ?? ''),
-      status: String(r.status ?? ''),
-      receivedDate: String(r.receivedDate ?? ''),
-      reviewStatus: String(r.reviewStatus ?? ''),
-      reviewer: String(r.reviewer ?? ''),
-      daysInReview: r.daysInReview === null || r.daysInReview === undefined ? null : Number(r.daysInReview),
-      complianceStatus: String(r.complianceStatus ?? ''),
-      alerts: [...new Set(alertRows.filter((a) => a.documentNumber === r.documentNumber).map((a) => a.alert))],
-    }));
+    return rows
+      .map((r) => {
+        const submitDate = String(r.submitDate ?? '');
+        const dueDate = String(r.dueDate ?? '');
+        const agencyReviewDate = String(r.agencyReviewDate ?? '');
+        const status = String(r.status ?? '');
+        return {
+          documentNumber: String(r.documentNumber ?? ''),
+          reportingPeriod: String(r.reportingPeriod ?? ''),
+          frequency: String(r.frequency ?? ''),
+          dueDate,
+          submitted: Number(r.submitted) === 1,
+          submitDate,
+          agencyReviewDate,
+          status,
+          receivedDate: String(r.receivedDate ?? ''),
+          reviewStatus: String(r.reviewStatus ?? ''),
+          reviewer: String(r.reviewer ?? ''),
+          daysInReview: r.daysInReview === null || r.daysInReview === undefined ? null : Number(r.daysInReview),
+          complianceStatus: String(r.complianceStatus ?? ''),
+          alerts: sf425RowAlerts(submitDate, dueDate, agencyReviewDate, status, today),
+        };
+      })
+      .filter((r) => includeAll || !r.submitted || r.alerts.length > 0);
   }
 
   // AB#P-01, criterion 1 and 3 (FR-GRID-03): the number of SF-425 reports the Reports page lists (every grant, no restriction).

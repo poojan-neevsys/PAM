@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import type { EventLogEntry, PaymentQueueRow, PaymentRequestEmail, PaymentRequestGrantLine } from './contactStore';
 import { formatEtDateTime, sortAlertsByDisplayOrder } from './PaymentRequestsQueue';
 import {
@@ -38,28 +39,18 @@ const STATUS_BANNER_STYLE: Record<StatusBannerTone, ReturnType<typeof bannerStyl
   red: bannerStyle('red'),
 };
 
-// AB#ST-004, criterion 2 (BR-ALR-03, detail-page alert cards): background, icon and icon colour per card.
-interface AlertCardStyle {
-  background: string;
-  icon: 'info-circle' | 'exclamation-triangle' | 'exclamation-circle';
-  iconColor: string;
-}
-const CARD_INFO: AlertCardStyle = { background: '#EAF6F8', icon: 'info-circle', iconColor: '#336A90' };
-const CARD_WARNING: AlertCardStyle = { background: '#FFFBF4', icon: 'exclamation-triangle', iconColor: '#FFA800' };
-const CARD_ERROR: AlertCardStyle = { background: '#FFF5F5', icon: 'exclamation-circle', iconColor: '#DE0037' };
-const CARD_SUCCESS: AlertCardStyle = { background: '#ECF3EC', icon: 'info-circle', iconColor: '#005C0F' };
-const CARD_NEUTRAL: AlertCardStyle = { background: '#E9E9E9', icon: 'info-circle', iconColor: '#555555' };
-const CARD_CLOSEOUT_PAST_DUE: AlertCardStyle = { background: '#FFF5F5', icon: 'exclamation-triangle', iconColor: '#DE0037' };
-const ALERT_CARD_STYLE: ReadonlyMap<string, AlertCardStyle> = new Map<string, AlertCardStyle>([
-  ...['SF-425 Delinquent', 'SF-425 Review', 'UEI Exp 30 Days', 'No Drawdown 180+ Days', 'PmtReq Pending', 'PmtReq Due Soon']
-    .map((n): [string, AlertCardStyle] => [n, CARD_WARNING]),
-  ...['SF-425 Delinquent 14+ Days', 'SF-425 Review 14+ Days', 'UEI Expired', 'PmtReq Overdue'].map((n): [string, AlertCardStyle] => [n, CARD_ERROR]),
-  ['Closeout Ready', CARD_SUCCESS],
-  ...['Closeout Period', 'UEI Exp 120 Days', 'No Drawdown 90 Days'].map((n): [string, AlertCardStyle] => [n, CARD_NEUTRAL]),
-  ['Closeout Past Due', CARD_CLOSEOUT_PAST_DUE],
-]);
-// AB#ST-004, criterion 2 (BR-ALR-03): alerts not listed use the info (blue) default card.
-const alertCardStyle = (alert: string): AlertCardStyle => ALERT_CARD_STYLE.get(alert) ?? CARD_INFO;
+// AB#PAM-14, U-15.4 G-GDP-24 (AC9): every alert row has the same treatment (BR-ALR-03 error): light red background #FFF5F5,
+// red left border and a red filled circle icon (#DE0037) with a white "!".
+const ALERT_ROW_COLOR = '#DE0037';
+const ALERT_ROW_STYLE: CSSProperties = {
+  background: '#FFF5F5',
+  borderLeft: `4px solid ${ALERT_ROW_COLOR}`,
+  padding: '0.5rem 0.75rem',
+  marginBottom: '0.5rem',
+  display: 'flex',
+  alignItems: 'center',
+  gap: '0.5rem',
+};
 
 // AB#ST-004, criterion 3: the full alert names used on detail-page cards (grids use the short names).
 // Assumption: only the two examples in the story are given; the other names follow the same pattern.
@@ -74,37 +65,27 @@ const ALERT_FULL_NAME: ReadonlyMap<string, string> = new Map([
 ]);
 const alertFullName = (alert: string): string => ALERT_FULL_NAME.get(alert) ?? alert;
 
-const ALERT_CARD_ICON: Record<AlertCardStyle['icon'], string> = {
-  'info-circle': 'ⓘ',
-  'exclamation-triangle': '⚠',
-  'exclamation-circle': '❗',
-};
+// AB#PAM-14, U-15.4 G-GDP-24 (AC9): the icon is a red filled circle with a white "!".
+function AlertIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" data-icon="exclamation-circle" style={{ flexShrink: 0 }}>
+      <circle cx="8" cy="8" r="8" fill={ALERT_ROW_COLOR} />
+      <rect x="7" y="3.5" width="2" height="6" rx="1" fill="#ffffff" />
+      <circle cx="8" cy="11.9" r="1.1" fill="#ffffff" />
+    </svg>
+  );
+}
 
 // AB#ST-004, criteria 2-3 (BR-ALR-01, BR-ALR-03): one alert card per alert, in display order, with its full name.
 export function AlertCards({ alerts }: { alerts: readonly string[] }) {
   return (
     <>
-      {sortAlertsByDisplayOrder(alerts).map((a, i) => {
-        const s = alertCardStyle(a);
-        return (
-          <div
-            key={`${i}-${a}`}
-            className="alert-card"
-            style={{
-              background: s.background,
-              borderLeft: `4px solid ${s.iconColor}`,
-              padding: '0.5rem 0.75rem',
-              marginBottom: '0.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-            }}
-          >
-            <span aria-hidden="true" data-icon={s.icon} style={{ color: s.iconColor }}>{ALERT_CARD_ICON[s.icon]}</span>
-            <span>{alertFullName(a)}</span>
-          </div>
-        );
-      })}
+      {sortAlertsByDisplayOrder(alerts).map((a, i) => (
+        <div key={`${i}-${a}`} className="alert-card" style={ALERT_ROW_STYLE}>
+          <AlertIcon />
+          <span>{alertFullName(a)}</span>
+        </div>
+      ))}
     </>
   );
 }
@@ -124,21 +105,9 @@ export const PAYMENT_REQUEST_ALERT_CARD_LIMIT = 3;
 
 export function PaymentRequestAlertCards({ items }: { items: readonly PaymentRequestAlertCardItem[] }) {
   if (items.length > PAYMENT_REQUEST_ALERT_CARD_LIMIT) {
-    const s = alertCardStyle(items[0]?.alert ?? '');
     return (
-      <div
-        className="alert-card"
-        style={{
-          background: s.background,
-          borderLeft: `4px solid ${s.iconColor}`,
-          padding: '0.5rem 0.75rem',
-          marginBottom: '0.5rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-        }}
-      >
-        <span aria-hidden="true" data-icon={s.icon} style={{ color: s.iconColor }}>{ALERT_CARD_ICON[s.icon]}</span>
+      <div className="alert-card" style={ALERT_ROW_STYLE}>
+        <AlertIcon />
         <span>
           {items.length} Payment Request alerts <a href="/payment-requests">View Payment Requests</a>
         </span>
@@ -147,29 +116,14 @@ export function PaymentRequestAlertCards({ items }: { items: readonly PaymentReq
   }
   return (
     <>
-      {items.map((item) => {
-        const s = alertCardStyle(item.alert);
-        return (
-          <div
-            key={`${item.requestId}-${item.alert}`}
-            className="alert-card"
-            style={{
-              background: s.background,
-              borderLeft: `4px solid ${s.iconColor}`,
-              padding: '0.5rem 0.75rem',
-              marginBottom: '0.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-            }}
-          >
-            <span aria-hidden="true" data-icon={s.icon} style={{ color: s.iconColor }}>{ALERT_CARD_ICON[s.icon]}</span>
-            <span>
-              {alertFullName(item.alert)} Request ID: <a href={item.href}>{item.requestId}</a>
-            </span>
-          </div>
-        );
-      })}
+      {items.map((item) => (
+        <div key={`${item.requestId}-${item.alert}`} className="alert-card" style={ALERT_ROW_STYLE}>
+          <AlertIcon />
+          <span>
+            {alertFullName(item.alert)} Request ID: <a href={item.href}>{item.requestId}</a>
+          </span>
+        </div>
+      ))}
     </>
   );
 }

@@ -157,7 +157,8 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
     <aside aria-label="Grant details right rail" id="grant-right-rail" style={{ flex: '26 1 0', minWidth: 220, maxWidth: '100%' }}>
       {/* AB#ST-016, criterion 1 (BR-ALR-03, BR-ALR-01): every active alert of the grant as an alert card, in display order. */}
       <section aria-labelledby="rail-alerts-title" id="rail-alerts" className="card">
-        <h2 id="rail-alerts-title">Grant Alerts</h2>
+        {/* AB#PAM-14, U-15.4 G-GDP-23 (AC8): the card title is "Alerts". */}
+        <h2 id="rail-alerts-title">Alerts</h2>
         {rail.alerts.length === 0 ? <p>No active alerts.</p> : <AlertCards alerts={rail.alerts} />}
       </section>
 

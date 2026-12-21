@@ -8,7 +8,7 @@ const FILTER_LABELS: Record<FinancialFilter, string> = { active: 'ACTIVE', all: 
 
 // AB#PAM-14, U-15.3 G-GDP-09 (AC1): the selected tab is navy filled with white text; the other is plain navy text (no outline).
 const NAVY = '#1f3864';
-const tabStyle = (selected: boolean): CSSProperties => ({
+export const tabStyle = (selected: boolean): CSSProperties => ({
   display: 'inline-block',
   padding: '4px 14px',
   border: selected ? `1px solid ${NAVY}` : '1px solid transparent',
