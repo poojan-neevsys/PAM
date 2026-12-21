@@ -135,7 +135,7 @@ export function NccAlertsReport({
             <li key={t.label}>
               <span className="tile-label">{t.label}</span>{' '}
               <strong className="tile-count">{`${t.percent}%`}</strong>{' '}
-              <span className="tile-detail">{`(${t.count} of ${t.total} NCCs active)`}</span>
+              <span className="tile-detail">{`(${Number(t.count).toLocaleString('en-US')} of ${Number(t.total).toLocaleString('en-US')} NCCs active)`}</span>
             </li>
           ))}
         </ul>

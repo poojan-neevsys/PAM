@@ -357,16 +357,18 @@ document.addEventListener('keydown',function(e){if(e.key!=='Enter'&&e.key!==' ')
 if(!t||!t.matches||!t.matches(SEL))return;e.preventDefault();
 if(t.hasAttribute('data-open-panel')){var h=t.getAttribute('data-open-href');if(h){window.location.href=h;return;}var a=t.querySelector('td a');if(a){a.click();return;}}
 selectRow(t);});
-document.addEventListener('change',function(e){var t=e.target;if(t&&t.form&&t.form.classList&&t.form.classList.contains('pager-size'))t.form.submit();});
+document.addEventListener('change',function(e){var t=e.target;if(t&&t.form&&t.form.classList&&t.form.classList.contains('pager-size'))t.form.submit();
+// AB#PAM-14, U-04 G-PRQ-26 (AC4): keep the "N selected" count of a checkbox grid up to date.
+if(t&&t.matches&&t.matches('table tbody input[type=checkbox]')){var tb=t.closest('table');if(tb&&tb._gridSel){tb._gridSel.textContent=tb.querySelectorAll('tbody input[type=checkbox]:checked').length.toLocaleString('en-US')+' selected';}}});
 function enhance(){
 var tables=document.querySelectorAll('table');
 for(var t=0;t<tables.length;t++){var table=tables[t];
 if(!table.tHead||table.hasAttribute('data-no-grid'))continue;
-var data=0,hasEmpty=false,ncols=table.tHead.rows.length?table.tHead.rows[0].cells.length:0;
+var data=0,hasEmpty=false,homeEmpty=false,ncols=table.tHead.rows.length?table.tHead.rows[0].cells.length:0;
 var bodies=table.tBodies;
 for(var b=0;b<bodies.length;b++){var rows=bodies[b].rows;
 for(var r=0;r<rows.length;r++){var tr=rows[r];
-if(tr.querySelector('.grid-empty')){hasEmpty=true;continue;}
+if(tr.querySelector('.grid-empty')){hasEmpty=true;if(tr.hasAttribute('data-home-empty'))homeEmpty=true;continue;}
 if(tr.cells.length===0)continue;
 data++;
 if(!tr.hasAttribute('data-selectable-row'))tr.setAttribute('data-selectable-row','true');
@@ -383,8 +385,16 @@ if(next&&next.classList.contains('grid-count'))continue;
 var total=data;
 var pc=next&&next.querySelector?next.querySelector('.pager-count'):null;
 if(pc){var m=/ of ([\\d,]+)$/.exec(pc.textContent||'');if(m)total=parseInt(m[1].replace(/,/g,''),10);}
-var cp=document.createElement('p');cp.className='grid-count';var cs=document.createElement('strong');cs.textContent=total.toLocaleString('en-US');
-cp.appendChild(cs);cp.appendChild(document.createTextNode(' items'));table.parentNode.insertBefore(cp,table.nextSibling);
+// AB#PAM-14, U-04 G-HOME-03, G-HOME-34, G-HOME-36 (AC3): only the two Home grids (their empty row is marked data-home-empty) keep
+// the grey footer bar with no item count; every other empty grid shows "0 items".
+var emptyGrid=hasEmpty&&total===0&&homeEmpty;
+var cp=document.createElement('p');cp.className='grid-count';
+if(!emptyGrid){var cs=document.createElement('strong');cs.textContent=total.toLocaleString('en-US');
+cp.appendChild(cs);cp.appendChild(document.createTextNode(' items'));}
+// AB#PAM-14, U-04 G-PRQ-26 (AC4): a grid with checkboxes shows "N selected" at the left of the same footer bar.
+// The grid is a checkbox grid by its structure (data-checkbox-grid or a checkbox in the header or body), so an empty grid counts too.
+if(table.hasAttribute('data-checkbox-grid')||table.querySelector('thead input[type=checkbox],tbody input[type=checkbox]')){var sel=document.createElement('span');sel.className='grid-selected';sel.textContent='0 selected';cp.insertBefore(sel,cp.firstChild);table._gridSel=sel;}
+table.parentNode.insertBefore(cp,table.nextSibling);
 }}
 enhance();
 })();`;
@@ -483,7 +493,8 @@ export const PAM_CSS = `
 /* AB#ST-004, criterion 3 (FR-UI-01, 00-shared.md Card): every card title is 18px semibold #264A64, with a 1px #E5E5E5 rule under it and a 12px gap. */
 .card h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
 /* AB#ST-025, AC1 (NFR-USE-03): alert badges take their colour inline from gridAlertStyle (BR-ALR-02 tag colours); this is the default. */
-.badge{display:inline-block;background:#E7F6F8;color:#2E6276;border-radius:8px;padding:0 var(--s1);margin-right:4px;font-size:12px}
+/* AB#PAM-14, U-04 G-RPT-05 (AC9, AC10): alert tags are 9px semibold, 2px 4px padding, 2px radius; colours stay inline (BR-ALR-02). */
+.badge{display:inline-block;background:#E7F6F8;color:#2E6276;border-radius:2px;padding:2px 4px;margin-right:4px;font-size:9px;font-weight:600}
 .home-left section{background:var(--card-bg);border:0;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin-bottom:12px}
 /* AB#ST-001, criterion 4 (00-shared.md Card): 18px semibold card title in the brand colour, then a 1px rule. */
 .home-left section h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
@@ -529,7 +540,8 @@ h1{margin:0 0 var(--s2);font-size:20px;font-weight:700;color:var(--title)}
 h2{font-size:18px;font-weight:600;margin:0 0 var(--s2)}
 h3{font-size:16px;margin:var(--s2) 0 var(--s1)}
 table{width:100%;border-collapse:collapse;margin:var(--s2) 0}
-caption{text-align:left;color:var(--muted);padding-bottom:var(--s1)}
+/* AB#PAM-14, U-04 G-GRT-14, G-REC-13, G-CON-17, G-CDP-10 (AC5, AC6): grid captions are kept for screen readers but not shown. */
+caption{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 th,td{padding:var(--s1) var(--s2);text-align:left;border-bottom:1px solid var(--row-line)}
 /* AB#ST-007, AC1 (FR-UI-02, 00-shared.md Grid): no header background; 11px bold #222222 header with a 1px #E5E5E5 line under it. */
 thead th{background:transparent;color:var(--text);font-weight:700;font-size:11px}
@@ -537,6 +549,11 @@ thead th.sortable{padding:0}
 thead th.sortable:hover{background:transparent}
 thead th.sortable button.sort-button{width:100%;text-align:left;border:0;border-radius:0;background:transparent;color:inherit;cursor:pointer;padding:var(--s1) var(--s2)}
 thead th.sortable button.sort-button:hover{filter:none;background:transparent}
+/* AB#PAM-14, U-04 G-PRQ-24, G-PRQ-25 (AC1): a sortable header is a link; hover shows a light grey box, and the sort arrow sits at the right edge. */
+thead th.sortable a.sort-button{display:flex;justify-content:space-between;align-items:center;gap:var(--s1);border:1px solid transparent;color:inherit;text-decoration:none;padding:var(--s1) var(--s2)}
+thead th.sortable a.sort-button:hover{background:#F5F5F5;border-color:#D4D4D4}
+/* AB#PAM-14, U-04 G-PRQ-23 (AC1): the thin sort arrow. */
+.sort-arrow{font-weight:300;margin-left:auto}
 /* AB#ST-007, AC1 (00-shared.md Grid): 11px cells, row lines, no zebra stripes; record links #336A90 without underline. */
 table td{font-size:11px}
 table a{color:var(--link);text-decoration:none}
@@ -547,7 +564,9 @@ tbody tr[aria-selected="true"] a{color:#fff}
 tbody tr[aria-selected="true"] td{border-bottom-color:var(--brand)}
 tbody tr[data-selectable-row]{cursor:pointer}
 /* AB#ST-007, AC3 (00-shared.md Grid): "N items" bottom right of the grid, the number in bold. */
-.grid-count{display:flex;justify-content:flex-end;align-items:baseline;gap:4px;margin:var(--s1) 0 0;font-size:11px;color:var(--text)}
+/* AB#PAM-14, U-04 G-PRQ-26 (AC3, AC4): the grid footer is a light grey bar; "N selected" sits at the left, the bold count at the right. */
+.grid-count{display:flex;justify-content:flex-end;align-items:baseline;gap:4px;margin:0;padding:var(--s1) var(--s2);background:#F0F0F0;font-size:11px;color:var(--text)}
+.grid-count .grid-selected{margin-right:auto}
 .grid-count strong{font-weight:700}
 /* AB#ST-007, AC4 (00-shared.md Grid): "No items available" centred, 11px. */
 .grid-empty{margin:0;text-align:center;font-size:11px}
@@ -618,10 +637,13 @@ main.recipients-page .list-title{font-size:18px;font-weight:600;color:var(--bran
 .record-tabs a[aria-current=page]::after{content:"";position:absolute;left:50%;bottom:-7px;transform:translateX(-50%);border-left:6px solid transparent;border-right:6px solid transparent;border-top:6px solid var(--brand)}
 .report-tiles{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:var(--s2);margin:0 0 var(--s2)}
 /* AB#PAM-12, criterion 2 (AC2, 00-shared.md Metric tile): summary tiles sit two per row (16px gap); a total tile (.tile-total) spans the full width above them. */
-.report-tiles li{flex:0 0 calc(50% - 8px);min-width:0;border:1px solid var(--border);border-radius:8px;padding:var(--s2);background:var(--card-bg)}
+/* AB#PAM-14, U-04 G-RPT-06 (AC11): metric tile is a white box, 1px #D4D4D4 border, no radius, 10px padding, 84px min height. */
+.report-tiles li{flex:0 0 calc(50% - 8px);min-width:0;min-height:84px;border:1px solid #D4D4D4;border-radius:0;padding:10px;background:var(--card-bg)}
 .report-tiles li.tile-total{flex:0 0 100%}
-/* AB#PAM-12, AC1 (00-shared.md Metric tile): tile value 20px bold. */
+/* AB#PAM-14, U-04 G-RPT-06 (AC12): tile label 11px #6B6B6B on top; value 20px bold #264A64 under it; detail line 9px italic #9B9C9B. */
+.report-tiles .tile-label{display:block;font-size:11px;color:var(--muted)}
 .report-tiles .tile-count{display:block;font-size:20px;font-weight:700;color:var(--brand)}
+.report-tiles .tile-detail{display:block;font-size:9px;font-style:italic;color:var(--text-faint)}
 /* AB#PAM-11, criteria 1-2 (FR-MGT-01): the bar of a Dashboard Metrics list, drawn beside its count (the width is set inline). */
 .dm-bar{display:block;height:10px;min-width:2px;background:var(--link);border-radius:2px}
 /* AB#PAM-12, AC1 (00-shared.md Filter bar): filter labels are 9px bold uppercase. */
@@ -629,7 +651,7 @@ main.recipients-page form[aria-label=Filters] label{font-size:9px;font-weight:70
 /* AB#ST-023, criterion 3 (NFR-USE-01): input borders are --muted (#6B6B6B, 5.3:1 on white), above the 3:1 non-text contrast. */
 main.recipients-page form[aria-label=Filters] input{border-radius:2px;border-color:var(--muted);padding:4px 6px;font-size:12px}
 main.recipients-page button,main.recipients-page form button{background:var(--card-bg);color:var(--brand);border:1px solid var(--brand);border-radius:3px;font-size:11px;font-weight:600;text-transform:uppercase;padding:4px 8px}
-main.recipients-page caption{display:none}
+main.recipients-page caption{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 /* AB#PAM-12, AC1 (00-shared.md Grid): grid header 11px bold, grid cell 11px. */
 main.recipients-page thead th{background:var(--card-bg);color:var(--text);font-weight:700;font-size:11px;border-bottom:1px solid #ccc}
 main.recipients-page th,main.recipients-page td{padding:8px 8px;font-size:11px;border-bottom:1px solid var(--row-line)}

@@ -175,7 +175,8 @@ export function sf425AlertTiles(
   const alertsOfActive = activeAlerts.filter((a) => activeIds.has(a.grantId) && isSf425Alert(a.alert));
   const grantsWithAlerts = new Set(alertsOfActive.map((a) => a.grantId)).size;
   const activeGrants = activeIds.size;
-  const percent = activeGrants === 0 ? 0 : Math.round((grantsWithAlerts / activeGrants) * 1000) / 10;
+  // AB#PAM-14, U-04 G-RPT-08 (AC15): the share line is a whole-number percent (BR-MET-01).
+  const percent = activeGrants === 0 ? 0 : Math.round((grantsWithAlerts / activeGrants) * 100);
   return {
     grantsWithAlerts,
     activeGrants,

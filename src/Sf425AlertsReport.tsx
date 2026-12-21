@@ -251,7 +251,7 @@ export function Sf425AlertsReport({
             <ul className="report-tiles" aria-label="SF-425 alert totals" style={{ listStyle: 'none', padding: 0 }}>
               <li>
                 <span className="tile-label">Total Active Grants with SF-425 Alerts</span>{' '}
-                <strong className="tile-count">{String(tiles.grantsWithAlerts)}</strong>{' '}
+                <strong className="tile-count">{Number(tiles.grantsWithAlerts).toLocaleString('en-US')}</strong>{' '}
                 <span className="tile-detail">{`${tiles.percent}% of Active Grants`}</span>
               </li>
             </ul>
@@ -259,7 +259,7 @@ export function Sf425AlertsReport({
               {tiles.reportTiles.map((t) => (
                 <li key={t.tile}>
                   <span className="tile-label">{t.tile}</span>{' '}
-                  <strong className="tile-count">{String(t.count)}</strong>
+                  <strong className="tile-count">{Number(t.count).toLocaleString('en-US')}</strong>
                 </li>
               ))}
             </ul>

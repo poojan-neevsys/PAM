@@ -163,7 +163,7 @@ export function CloseoutAlertsReport({ rows, tiles, paging }: CloseoutAlertsRepo
             return (
               <li key={spec.label} style={{ flex: 'none' }}>
                 <span className="tile-label">{tile.label}</span>{' '}
-                <strong className="tile-count">{tile.today}</strong>
+                <strong className="tile-count">{Number(tile.today).toLocaleString('en-US')}</strong>
                 <MetricTrendLine today={tile.today} earlier={tile.earlier} days={TREND_DAYS_DEFAULT} />
               </li>
             );

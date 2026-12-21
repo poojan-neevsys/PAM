@@ -1,5 +1,4 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { CHART_NOTE } from './AlertCharts';
 import { NoItemsMessage } from './Pager';
 import { RECIPIENT_METRICS_NOTE } from './recipientMetrics';
 import type { MetricCount, RecipientMetricsData } from './recipientMetrics';
@@ -97,12 +96,13 @@ export function RecipientMetricsPanel({ metrics }: { metrics: RecipientMetricsDa
       {/* AB#ST-023, ST-023-AC2 / MSG-04 and FR-GEN-06: the fine print and the hover note, shown once. */}
       <p className="chart-note" style={{ margin: '0 0 12px', fontSize: 10 }}>
         <span aria-hidden="true" style={{ color: 'var(--brand)', marginRight: 6 }}>&#9432;</span>
-        {`${RECIPIENT_METRICS_NOTE} ${CHART_NOTE}`}
+        {/* AB#PAM-14, U-04 AC17: the hover note is not shown on report charts. */}
+        {RECIPIENT_METRICS_NOTE}
       </p>
       <ul style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, listStyle: 'none', padding: 0, margin: '0 0 12px' }}>
         <li style={TILE_STYLE}>
           <p style={TILE_LABEL_STYLE}>Total Recipients</p>
-          <p style={TILE_VALUE_STYLE}>{metrics.total}</p>
+          <p style={TILE_VALUE_STYLE}>{/* AB#PAM-14, U-04 G-REC-03 (AC14): thousands separator. */}{Number(metrics.total).toLocaleString('en-US')}</p>
         </li>
         <li style={TILE_STYLE}>
           <p style={TILE_LABEL_STYLE}>Average Grants per Recipient</p>

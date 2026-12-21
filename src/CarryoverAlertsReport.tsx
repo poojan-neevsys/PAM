@@ -157,7 +157,7 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, to
           </li>
           <li>
             <span className="tile-label">{TILE_LABEL}</span>{' '}
-            <strong className="tile-count">{tile.today}</strong>
+            <strong className="tile-count">{Number(tile.today).toLocaleString('en-US')}</strong>
             <MetricTrendLine today={tile.today} earlier={tile.earlier} days={TREND_DAYS_DEFAULT} />
           </li>
         </ul>

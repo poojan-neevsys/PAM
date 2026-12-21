@@ -1,5 +1,7 @@
 [
+  "AC4: date-time values are rendered in Eastern time with date and 12-hour time",
   "archive queue export includes its decision columns and values",
   "formats a date-time in US Eastern time with ET",
+  "original email Sent date-time displays the Eastern zone abbreviation",
   "queue export table includes the active grid headers and displayed row values"
 ]

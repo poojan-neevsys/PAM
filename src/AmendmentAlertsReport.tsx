@@ -51,7 +51,7 @@ export function AmendmentAlertsReport({
           {tiles.map((t) => (
             <li key={t.label}>
               <span className="tile-label">{t.label}</span>{' '}
-              <strong className="tile-count">{t.count}</strong>
+              <strong className="tile-count">{Number(t.count).toLocaleString('en-US')}</strong>
             </li>
           ))}
         </ul>

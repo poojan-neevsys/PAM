@@ -226,13 +226,14 @@ function anyMatch(wanted: string[], have: string[]): boolean {
   return wanted.length === 0 || wanted.some((w) => have.includes(w));
 }
 
-// ST-010 AC3/AC6, AB#PAM-12, criterion 3 and U-06 AC4: "M/D/YYYY h:mm AM/PM ET" (US Eastern time). A date-only value has no
-// time of day, so it is the start of that day (12:00 AM ET), as the spec's date-time form requires.
+// ST-010 AC3/AC6, AB#PAM-12, criterion 3 and U-06 AC4: "M/D/YYYY h:mm AM/PM" (US Eastern time, no zone text; AB#PAM-14 U-04
+// G-PRQ-18). A date-only value has no time of day, so it is the start of that day (12:00 AM), as the spec's date-time form requires.
 export function formatEtDateTime(value: string): string {
   const v = value.trim();
   if (v === '') return '';
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
-  if (dateOnly) return `${Number(dateOnly[2])}/${Number(dateOnly[3])}/${dateOnly[1]} 12:00 AM ET`;
+  // AB#PAM-14, U-04 G-PRQ-18, G-PRD-15 (AC7, AC8): date-only values show 12:00 AM with no zone text.
+  if (dateOnly) return `${Number(dateOnly[2])}/${Number(dateOnly[3])}/${dateOnly[1]} 12:00 AM`;
   const t = Date.parse(v);
   if (Number.isNaN(t)) return '';
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -245,7 +246,8 @@ export function formatEtDateTime(value: string): string {
     hour12: true,
   }).formatToParts(new Date(t));
   const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return `${part('month')}/${part('day')}/${part('year')} ${part('hour')}:${part('minute')} ${part('dayPeriod').toUpperCase()} ET`;
+  // AB#PAM-14, U-04 G-PRQ-18, G-PRD-15 (AC7, AC8): "M/D/YYYY h:mm AM/PM" with no zone text.
+  return `${part('month')}/${part('day')}/${part('year')} ${part('hour')}:${part('minute')} ${part('dayPeriod').toUpperCase()}`;
 }
 
 // ST-010 AC1 / BR-MPA-40: tab membership. The approved queue-status rules were not supplied with the story, so these
@@ -538,7 +540,10 @@ export function PaymentRequestsQueue({
     return options(names, (v) => labels[v] ?? v);
   };
   const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
-  const matching = sortQueueRows(queueRowsFor(rows, tab, filters, nowMs), sort, dir);
+  // AB#PAM-14, U-04 G-PRQ-23 (AC2): the default sort is Received Date (ascending; descending on Archive) until a header is clicked.
+  const effSort: QueueSortKey = sort ?? 'receivedDate';
+  const effDir: 'asc' | 'desc' = sort === undefined ? (tab === 'archive' ? 'desc' : 'asc') : (dir ?? 'asc');
+  const matching = sortQueueRows(queueRowsFor(rows, tab, filters, nowMs), effSort, effDir);
   const size = pageSize ?? defaultPageSize('paymentRequests');
   const win = pageWindow(matching.length, page, size);
   const shown = matching.slice(win.start, win.end);
@@ -636,20 +641,21 @@ export function PaymentRequestsQueue({
             <tr>
               {/* AB#ST-014, criteria 1-2: a header click sorts ascending, then descending; the sorted header shows an arrow. */}
               {columns.map((c) => {
-                const active = sort !== undefined && c.sort === sort;
-                const next = active && dir !== 'desc' ? 'desc' : 'asc';
+                const active = c.sort === effSort;
+                const next = active && effDir !== 'desc' ? 'desc' : 'asc';
                 return (
                   <th
                     key={c.label}
                     scope="col"
                     className="sortable"
                     style={c.align ? { textAlign: c.align } : undefined}
-                    aria-sort={active ? (dir === 'desc' ? 'descending' : 'ascending') : 'none'}
+                    aria-sort={active ? (effDir === 'desc' ? 'descending' : 'ascending') : 'none'}
                   >
                     <a href={queueHref(tab, filters, undefined, undefined, `${c.sort}:${next}`, requestId)} className="sort-button">
                       {c.label}
                       {/* AB#PAM-12, U-03b criterion 3 (AC3, 00-shared.md Grid): a thin arrow only on the sorted column. */}
-                      {active && <span aria-hidden="true"> {dir === 'desc' ? '↓' : '↑'}</span>}
+                      {/* AB#PAM-14, U-04 G-PRQ-24 (AC1): the arrow sits at the right edge of the header cell. */}
+                      {active && <span className="sort-arrow" aria-hidden="true">{effDir === 'desc' ? '↓' : '↑'}</span>}
                     </a>
                   </th>
                 );
