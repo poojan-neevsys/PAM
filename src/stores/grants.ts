@@ -7,6 +7,26 @@ import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_STORE_
 // AB#PAM-10, FR-RPT-01: the Type shown for a grant note on the Notes report (the keyword search matches it too).
 export const GRANT_NOTE_TYPE = 'Grant note';
 
+// AB#PAM-14, U-08.3 (G-GRT-15, G-GRT-16, AC2-AC3, FR-GRID-04): the sortable grid columns and their SQL columns. The names come from
+// this fixed map, never from input. Project Period sorts by its end date, then its start date.
+const GRANT_SORT_COLUMNS: ReadonlyMap<string, string[]> = new Map([
+  ['fain', ['g.fain']],
+  ['recipient', ['g.recipient']],
+  ['grantProgram', ['g.grant_program']],
+  ['programOffice', ['g.program_office']],
+  ['projectPeriod', ['g.project_period_end', 'g.project_period_start']],
+  ['status', ['g.status']],
+]);
+
+// AB#PAM-14, U-08.3 (AC1-AC3): the ORDER BY of the grid: the chosen column in the chosen direction, then FAIN and the grant id.
+// FAIN ascending when no sort is given (or the sort key is unknown).
+function grantOrderSql(filters: GrantFilters): string {
+  const key = filters.sort !== undefined && GRANT_SORT_COLUMNS.has(filters.sort) ? filters.sort : 'fain';
+  const dir = filters.sortDir === 'desc' ? 'DESC' : 'ASC';
+  const columns = [...new Set([...(GRANT_SORT_COLUMNS.get(key) ?? ['g.fain']), 'g.fain', 'g.id'])];
+  return columns.map((c) => `${c} ${dir}`).join(', ');
+}
+
 // Grant grid, grant record, grid columns and grant financials.
 export class GrantStore extends EmailStore {
   // AB#ST-017, FR-GDP-06 (criteria 1, 3): the PMS document number lines of a grant, in stored order. Each line lists the grants
@@ -411,11 +431,13 @@ export class GrantStore extends EmailStore {
   // Grant rows of the filters (or of one grant id), CLOSED grants left out by the status defaults.
   protected grantRows(filters: GrantFilters, grantId?: number, page?: GridPage, exceptId?: number): GrantRow[] {
     const { where, params } = this.grantWhere(filters, grantId, exceptId);
+    // AB#PAM-14, U-08.3 (AC3): the order is set in SQL, so a page is cut from the sorted list.
+    const order = grantOrderSql(filters);
     // AB#ST-039, criterion 1 (TR-ARC-03): a page is limited in SQL (LIMIT and OFFSET) in the same order as the full list.
     const p = page === undefined ? undefined : normalizePage(page);
     const limitSql = p === undefined ? '' : ' LIMIT ? OFFSET ?';
     const gridParams: unknown[] = p === undefined ? params : [...params, p.limit, p.offset];
-    const scope = { sql: `SELECT g.id FROM grant_record g WHERE ${where} ORDER BY g.fain, g.id${limitSql}`, params: gridParams };
+    const scope = { sql: `SELECT g.id FROM grant_record g WHERE ${where} ORDER BY ${order}${limitSql}`, params: gridParams };
     const grants = this.db
       .prepare(
         `SELECT g.id AS id, g.fain AS fain, g.recipient AS recipient, g.region AS region, g.grant_program AS grantProgram,
@@ -423,7 +445,7 @@ export class GrantStore extends EmailStore {
                 g.recipient_state AS recipientState, g.business_type AS businessType,
                 g.project_period_end AS projectPeriodEnd, g.budget_period_end AS budgetPeriodEnd,
                 g.project_period_start AS projectPeriodStart, g.funding_opportunity_number AS fundingOpportunityNumber
-         FROM grant_record g WHERE ${where} ORDER BY g.fain, g.id${limitSql}`
+         FROM grant_record g WHERE ${where} ORDER BY ${order}${limitSql}`
       )
       .all(...gridParams) as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
     const currentBudget = this.currentBudgetByGrant(undefined, scope);
