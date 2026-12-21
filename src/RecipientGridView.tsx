@@ -120,12 +120,12 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
               exportHref={`/recipients/export?${refreshQuery}`}
               exportLabel="Export recipients to Excel"
               savedFiltersHref="/saved-filters"
+              clearHref={`${path}?tab=${tab}`}
+              // AB#PAM-14, criterion 14 (AC14): the menu's Save Filters As… item is given for this grid too.
+              saveAsHref={`${path}?tab=${tab}&saveFilter=1`}
               refreshHref={`${path}?${refreshQuery}`}
             />
           </div>
-          {/* AB#FIX-10, criterion 3: the button label is "Apply Filters" (00-shared.md Filter bar). */}
-          <button type="submit">Apply Filters</button>{' '}
-          <a id="recipient-grid-clear" href={`${path}?tab=${tab}`}>Clear Filters</a>
         </form>
         <table>
           <caption>{tab === 'all' ? 'All recipients' : 'Recipients with at least one active grant'}</caption>
