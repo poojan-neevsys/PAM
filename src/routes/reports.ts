@@ -20,7 +20,7 @@ import { PAA_ALERT_TYPES, PAA_DEFAULT_ALERTS, PAA_SUBSTATUSES, amendmentAlertRow
 import { isClosedGrantStatus } from '../postAwardAmendments';
 import type { AmendmentAlertFilters, AmendmentTab } from '../amendmentAlerts';
 import { NccAlertsReport } from '../NccAlertsReport';
-import { NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from '../nccAlerts';
+import { NCC_ALERT_TYPES, NCC_DEFAULT_ALERTS, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from '../nccAlerts';
 import type { NccAlertFilters, NccAlertTab } from '../nccAlerts';
 import { Sf425AlertsReport } from '../Sf425AlertsReport';
 import { filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425FilterOptions, sf425ReviewTrend, sf425StatusBreakdown, sf425TrendRange } from '../sf425Alerts';
@@ -649,12 +649,25 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const allRows = nccAlertRows(
       store.listGrants({ status: [] }),
       (grantId) => store.listNonCompetingContinuations(grantId),
-      today
+      today,
+      store.grantPortfolios()
     );
+    // AB#PAM-14, G-RPT-37 (AC3): every filter box narrows the rows (values inside one box combine with OR).
+    // AB#PAM-14, G-RPT-38 (AC4): the Alert box opens on the NCC alerts when the request has no Alert parameter; an empty Alert value
+    // (the form's hidden field, or Clear) removes that default.
     const filters: NccAlertFilters = {
-      alert: multiParam(url.searchParams, 'alert'),
+      portfolio: multiParam(url.searchParams, 'portfolio'),
+      region: multiParam(url.searchParams, 'region'),
+      grantProgram: multiParam(url.searchParams, 'grantProgram'),
+      programOffice: multiParam(url.searchParams, 'programOffice'),
+      recipient: multiParam(url.searchParams, 'recipient'),
+      gsModule: multiParam(url.searchParams, 'gsModule'),
       substatus: multiParam(url.searchParams, 'substatus'),
-      status: tab === 'all' ? multiParam(url.searchParams, 'status') : [],
+      gms: multiParam(url.searchParams, 'gms'),
+      gmo: multiParam(url.searchParams, 'gmo'),
+      po: multiParam(url.searchParams, 'po'),
+      pao: multiParam(url.searchParams, 'pao'),
+      alert: url.searchParams.has('alert') ? multiParam(url.searchParams, 'alert') : [...NCC_DEFAULT_ALERTS],
     };
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
@@ -691,21 +704,33 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       const selected = activeFilterValue(filters.substatus, item.label);
       return { label: item.label, value: item.value, href: chartHref('substatus', item.label, selected), selected };
     });
+    const lists = reportFilterLists(store);
     const page = renderToStaticMarkup(
       createElement(NccAlertsReport, {
         rows,
-        tiles: nccAlertTiles(allRows),
+        // AB#PAM-14, G-RPT-42 (AC8): the active grants (not CLOSED) are the share's denominator.
+        tiles: nccAlertTiles(allRows, store.listGrants({ status: [] }).filter((g) => !isClosedGrantStatus(g.status)).length),
         alertChart,
         substatusChart,
         tab,
         tabHref,
-        filters,
+        selected: { ...filters },
         controls: reportControls(store, user, REPORT_GRIDS.ncc, url),
         options: {
-          // AB#PAM-11, criterion 4 (AC4): every alert type, from the reference list.
-          alert: reportFilterLists(store).alert,
+          // AB#PAM-11, criteria 2, 4 (AC2, AC4): the choices that come from the reference lists (every alert type).
+          portfolio: lists.portfolio,
+          region: lists.region,
+          grantProgram: lists.grantProgram,
+          programOffice: lists.programOffice,
+          gsModule: lists.gsModule,
+          alert: lists.alert,
+          // AB#PAM-14, G-RPT-37: the other choices are the rows' own values.
+          recipient: distinctSorted(allRows.map((r) => r.recipient)),
           substatus: [...NCC_SUBSTATUSES],
-          status: distinctSorted(allRows.map((r) => r.status)),
+          gms: distinctSorted(allRows.flatMap((r) => r.people.GMS)),
+          gmo: distinctSorted(allRows.flatMap((r) => r.people.GMO)),
+          po: distinctSorted(allRows.flatMap((r) => r.people.PO)),
+          pao: distinctSorted(allRows.flatMap((r) => r.people.PAO)),
         },
         paging,
         path: url.pathname,

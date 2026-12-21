@@ -1,17 +1,19 @@
+import type { ReactNode } from 'react';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
-import { MultiFilterSelect } from './ContactsByGrant';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
-import type { NccAlertFilters, NccAlertRow, NccAlertTab, NccAlertTile } from './nccAlerts';
+import type { NccAlertRow, NccAlertTab, NccAlertTile } from './nccAlerts';
 import { AlertBadges } from './PaymentRequestsQueue';
+import { GridFilterSelect } from './gridControls';
 import { ReportFilterForm, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
+import { formatReceivedDate } from './AmendmentAlertsReport';
 
-// AB#PAM-14, G-RPT-10 (AC9): the value each sortable column sorts by (the text the column shows).
+// AB#PAM-14, G-RPT-10 (AC8, AC9): the value each sortable column sorts by (the text the column shows).
 const NCC_SORT_VALUES: Record<string, (r: NccAlertRow) => string | number> = {
   applicationNumber: (r) => String(r.applicationNumber ?? ''),
   alerts: (r) => r.alerts.join(', '),
@@ -33,6 +35,30 @@ const TABS: { tab: NccAlertTab; label: string }[] = [
   { tab: 'all', label: 'All' },
 ];
 
+// AB#PAM-14, G-RPT-37 (AC1-AC2): the filter boxes of the card, row by row, in the order of the spec (row one starts with the
+// keyword search).
+const FILTER_ROWS: string[][] = [
+  ['portfolio', 'region', 'grantProgram', 'programOffice'],
+  ['recipient', 'gsModule', 'substatus', 'gms', 'gmo'],
+  ['po', 'pao', 'alert'],
+];
+
+// The label of each filter box (drawn uppercase by the filter box style).
+const FILTER_LABELS: Record<string, string> = {
+  portfolio: 'Portfolio',
+  region: 'Region',
+  grantProgram: 'Grant Program',
+  programOffice: 'Program Office',
+  recipient: 'Recipient',
+  gsModule: 'GMM/MGM',
+  substatus: 'Substatus',
+  gms: 'GMS',
+  gmo: 'GMO',
+  po: 'PO',
+  pao: 'PAO',
+  alert: 'Alert',
+};
+
 export interface NccAlertsReportProps {
   rows: NccAlertRow[];
   tiles: NccAlertTile[];
@@ -41,9 +67,10 @@ export interface NccAlertsReportProps {
   tab: NccAlertTab;
   // The link of each tab (keeps the filters).
   tabHref: (tab: NccAlertTab) => string;
-  filters: NccAlertFilters;
-  // The choices of each filter.
-  options: { alert: string[]; substatus: string[]; status: string[] };
+  // The values picked in each filter box, by the box's name.
+  selected: Record<string, string[]>;
+  // The choices of each filter box, by the box's name.
+  options: Record<string, string[]>;
   paging: GridPaging;
   // The path the report is served on; the filter form submits to it.
   path: string;
@@ -53,12 +80,26 @@ export interface NccAlertsReportProps {
 
 // AB#ST-027, FR-UI-13 (criterion 1): the NCC report. Read-only; the values are rendered as React text (escaped).
 export function NccAlertsReport({
-  rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path, controls,
+  rows, tiles, alertChart, substatusChart, tab, tabHref, selected, options, paging, path, controls,
 }: NccAlertsReportProps) {
   // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by Date Received, descending, unless the link names another column.
   const sortBase = controls.returnTo || path;
   const sort = reportSortFrom(sortBase, 'dateReceived', 'desc');
   const shown = sortReportRows(rows, sort, NCC_SORT_VALUES).slice(paging.win.start, paging.win.end);
+  // AB#PAM-14, G-RPT-37: one filter box per key of the rows.
+  const boxes: Record<string, ReactNode> = {};
+  for (const key of FILTER_ROWS.flat()) {
+    boxes[key] = (
+      <GridFilterSelect
+        id={`ncc-filter-${key.toLowerCase()}`}
+        name={key}
+        label={FILTER_LABELS[key] ?? key}
+        multiple
+        options={(options[key] ?? []).map((v) => ({ value: v, label: v }))}
+        selected={selected[key] ?? []}
+      />
+    );
+  }
   return (
     <main>
       <h1>Non-Competing Continuations (NCC)</h1>
@@ -80,28 +121,18 @@ export function NccAlertsReport({
           </a>
         ))}
       </nav>
-      {/* AB#ST-027, criterion 1: three filter rows. The Status filter is shown on the All tab only (AB#ST-007, criterion 3). */}
-      {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls; the three filter rows are its boxes. */}
+      {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls; the filter rows are its boxes.
+          An empty hidden Alert value lets an empty selection clear the default. */}
       <ReportFilterForm
         gridKey={REPORT_GRIDS.ncc.key}
         gridName={REPORT_GRIDS.ncc.name}
         path={path}
-        hidden={{ tab }}
-        clearHref={`${path}?tab=${tab}`}
+        hidden={{ tab, alert: '' }}
+        clearHref={`${path}?tab=${tab}&alert=`}
         controls={controls}
-      >
-        <div role="group" aria-label="Filter row 1" style={FILTER_ROW_STYLE}>
-          <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
-        </div>
-        <div role="group" aria-label="Filter row 2" style={FILTER_ROW_STYLE}>
-          <MultiFilterSelect name="substatus" label="Substatus" selected={filters.substatus} options={options.substatus} />
-        </div>
-        <div role="group" aria-label="Filter row 3" style={FILTER_ROW_STYLE}>
-          {tab === 'all' && (
-            <MultiFilterSelect name="status" label="Status" selected={filters.status} options={options.status} />
-          )}
-        </div>
-      </ReportFilterForm>
+        rows={FILTER_ROWS}
+        boxes={boxes}
+      />
       {/* AB#ST-007, criteria 2-3: one row per NCC, with the listed columns; Status only on the All tab. */}
       <table>
         <caption>{tab === 'all' ? 'All NCCs with NCC alerts' : 'Active NCCs with NCC alerts'}</caption>
@@ -129,7 +160,8 @@ export function NccAlertsReport({
               <td><AlertBadges alerts={r.alerts} all /></td>
               <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
               <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
-              <td>{orEmptyDash(r.dateReceived)}</td>
+              {/* AB#PAM-14, G-RPT-40 (AC6): the Date Received with its time and zone, as "10/1/2026 12:53 PM EDT". */}
+              <td>{formatReceivedDate(r.dateReceived)}</td>
               <td>{r.daysSinceReceived === null ? EMPTY_VALUE : String(r.daysSinceReceived)}</td>
               <td>{orEmptyDash(r.substatus)}</td>
               {tab === 'all' && <td>{orEmptyDash(r.status)}</td>}
@@ -155,8 +187,9 @@ export function NccAlertsReport({
           {tiles.map((t) => (
             <li key={t.label}>
               <span className="tile-label">{t.label}</span>{' '}
-              <strong className="tile-count">{`${t.percent}%`}</strong>{' '}
-              <span className="tile-detail">{`(${Number(t.count).toLocaleString('en-US')} of ${Number(t.total).toLocaleString('en-US')} NCCs active)`}</span>
+              <strong className="tile-count">{Number(t.count).toLocaleString('en-US')}</strong>
+              {/* AB#PAM-14, G-RPT-42 (AC8): the share line, small, italic and grey. */}
+              <div className="tile-share" style={{ fontSize: '0.85em', fontStyle: 'italic', color: '#6B6B6B' }}>{t.share}</div>
             </li>
           ))}
         </ul>
@@ -168,6 +201,3 @@ export function NccAlertsReport({
     </main>
   );
 }
-
-// AB#ST-027, criterion 1: each filter row sits on its own line of the filter form.
-const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap' as const, alignItems: 'flex-end', gap: 16, width: '100%' };

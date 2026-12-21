@@ -34,7 +34,7 @@ const EASTERN_ZONE = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_Y
 
 // AB#PAM-14, G-RPT-22 (AC3): the Date Received as "12/15/2026 9:52 AM EST" (date, time and zone). A date-only value shows the date alone.
 // A value that is missing or not a date shows the empty dash of the shared date format.
-function formatReceivedDate(value: string): string {
+export function formatReceivedDate(value: string): string {
   const t = value.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return formatDisplayDate(t);
   // A date-time without a zone is read as UTC, the same as the shared display format.
