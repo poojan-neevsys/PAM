@@ -13,9 +13,9 @@ const EVENT_TYPE_INBOX_MODIFIED = 102;
 
 export const INBOX_ID_SEPARATOR = '###';
 
-// AB#ST-008, criterion 1 (FR-MGT-08) / AB#P-12b, criterion 4: the fallback owner email domain when PAM_ALLOWED_EMAIL_DOMAIN is
-// not set. It matches the default of signIn.ts readAllowedEmailDomain (the same setting sign-in uses).
-export const INBOX_DEFAULT_DOMAIN = 'neevsys.com';
+// AB#PAM-14, G-MGT-47 (SET; A05 "Only government email addresses are allowed as owners"): the owner email domain is the setting
+// pam.mpa.inbox.allowedDomain = acf.hhs.gov. Its configuration name is PAM_MPA_INBOX_ALLOWED_DOMAIN. The fallback is acf.hhs.gov.
+export const INBOX_DEFAULT_DOMAIN = 'acf.hhs.gov';
 
 // AB#ST-008, criterion 1 (AC1): the message for an invalid email or an email outside the agency domain.
 export function inboxEmailMessage(domain: string): string {
@@ -53,10 +53,10 @@ export function inboxId(grantProgram: string, email: string): string {
   return `${grantProgram}${INBOX_ID_SEPARATOR}${email}`;
 }
 
-// AB#P-12b, criterion 4 / AB#ST-008, criterion 1 (AC4): owner emails must be in PAM_ALLOWED_EMAIL_DOMAIN (lower case,
+// AB#PAM-14, G-MGT-47 / AC7: owner emails must be in pam.mpa.inbox.allowedDomain (PAM_MPA_INBOX_ALLOWED_DOMAIN; lower case,
 // no leading @). The route passes this domain to saveGrantProgramInboxes, which refuses any other domain.
 export function readInboxEmailDomain(env: Record<string, string | undefined> = process.env): string {
-  const domain = (env.PAM_ALLOWED_EMAIL_DOMAIN ?? '').trim().replace(/^@/, '').toLowerCase();
+  const domain = (env.PAM_MPA_INBOX_ALLOWED_DOMAIN ?? '').trim().replace(/^@/, '').toLowerCase();
   return domain === '' ? INBOX_DEFAULT_DOMAIN : domain;
 }
 
