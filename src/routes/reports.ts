@@ -15,7 +15,7 @@ import { DrawdownAlertsReport } from '../DrawdownAlertsReport';
 import { drawdownAlertRows, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from '../drawdownAlerts';
 import type { DrawdownAlertFilters, DrawdownTab } from '../drawdownAlerts';
 import { AmendmentAlertsReport } from '../AmendmentAlertsReport';
-import { PAA_ALERT_TYPES, PAA_DEFAULT_SUBSTATUS, PAA_SUBSTATUSES, amendmentAlertRows, amendmentTiles, filterAmendmentRows, paaAlertBreakdown, paaSubstatusBreakdown, parseAmendmentTab } from '../amendmentAlerts';
+import { PAA_ALERT_TYPES, PAA_DEFAULT_ALERTS, PAA_SUBSTATUSES, amendmentAlertRows, amendmentTiles, filterAmendmentRows, paaAlertBreakdown, paaSubstatusBreakdown, parseAmendmentTab } from '../amendmentAlerts';
 import type { AmendmentAlertFilters, AmendmentTab } from '../amendmentAlerts';
 import { NccAlertsReport } from '../NccAlertsReport';
 import { NCC_ALERT_TYPES, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from '../nccAlerts';
@@ -476,20 +476,29 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const allRows = amendmentAlertRows(
       store.listGrants({ status: [] }),
       (grantId) => store.listPostAwardAmendments(grantId),
-      today
+      today,
+      store.grantPortfolios()
     );
-    // AB#ST-006, criterion 3: an empty hidden Substatus value sent by the form clears the default (no substatus restriction).
-    // AB#ST-006, AC4: a fresh Active open applies no substatus restriction, so the grid matches the Total Active Amendments tile.
+    // AB#PAM-14, G-RPT-17 (AC4-AC6): every filter box narrows the rows (values inside one box combine with OR).
+    // AB#PAM-14, G-RPT-18 (AC7): the Alert box opens on the PAA alerts when the request has no Alert parameter; an empty Alert value
+    // (the form's hidden field, or Clear) removes that default.
+    // AB#PAM-14, G-RPT-19 (AC8): the Substatus box opens on Any (no Substatus parameter = no substatus restriction, on both tabs).
     const filters: AmendmentAlertFilters = {
+      portfolio: multiParam(url.searchParams, 'portfolio'),
+      region: multiParam(url.searchParams, 'region'),
+      grantProgram: multiParam(url.searchParams, 'grantProgram'),
+      programOffice: multiParam(url.searchParams, 'programOffice'),
+      recipient: multiParam(url.searchParams, 'recipient'),
+      gsModule: multiParam(url.searchParams, 'gsModule'),
       paaType: multiParam(url.searchParams, 'paaType'),
-      substatus: url.searchParams.has('substatus') ? multiParam(url.searchParams, 'substatus') : [],
+      substatus: multiParam(url.searchParams, 'substatus'),
+      gms: multiParam(url.searchParams, 'gms'),
+      gmo: multiParam(url.searchParams, 'gmo'),
+      po: multiParam(url.searchParams, 'po'),
+      pao: multiParam(url.searchParams, 'pao'),
       status: tab === 'all' ? multiParam(url.searchParams, 'status') : [],
-      alert: multiParam(url.searchParams, 'alert'),
+      alert: url.searchParams.has('alert') ? multiParam(url.searchParams, 'alert') : [...PAA_DEFAULT_ALERTS],
     };
-    // AB#ST-006, criterion 3: the Substatus selection shown starts at Submitted (Post Award) on the Active tab (display only).
-    const substatusShown = url.searchParams.has('substatus')
-      ? filters.substatus
-      : tab === 'active' ? [PAA_DEFAULT_SUBSTATUS] : [];
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
     const rows = filterAmendmentRows(allRows, tab, filters).filter((r) => reportRowMatches(amendmentCells(r), keyword));
@@ -523,6 +532,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       const selected = activeFilterValue(filters.substatus, item.label);
       return { label: item.label, value: item.value, href: chartHref('substatus', item.label, selected), selected };
     });
+    const lists = reportFilterLists(store);
     const page = renderToStaticMarkup(
       createElement(AmendmentAlertsReport, {
         rows,
@@ -531,20 +541,31 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         substatusChart,
         tab,
         tabHref,
-        filters: { ...filters, substatus: substatusShown },
+        selected: { ...filters },
         controls: reportControls(store, user, REPORT_GRIDS.amendment, url),
         options: {
+          // AB#PAM-11, criteria 2, 4 (AC2, AC4): the choices that come from the reference lists (every alert type).
+          portfolio: lists.portfolio,
+          region: lists.region,
+          grantProgram: lists.grantProgram,
+          programOffice: lists.programOffice,
+          gsModule: lists.gsModule,
+          alert: lists.alert,
+          // AB#PAM-14, G-RPT-17: the other choices are the rows' own values.
+          recipient: distinctSorted(allRows.map((r) => r.recipient)),
           paaType: distinctSorted(allRows.map((r) => r.paaType)),
           substatus: [...PAA_SUBSTATUSES],
+          gms: distinctSorted(allRows.flatMap((r) => r.people.GMS)),
+          gmo: distinctSorted(allRows.flatMap((r) => r.people.GMO)),
+          po: distinctSorted(allRows.flatMap((r) => r.people.PO)),
+          pao: distinctSorted(allRows.flatMap((r) => r.people.PAO)),
           status: distinctSorted(allRows.map((r) => r.status)),
-          // AB#PAM-11, criterion 4 (AC4): every alert type, from the reference list.
-          alert: reportFilterLists(store).alert,
         },
         paging,
         path: url.pathname,
       })
     );
-    return send(200, htmlPage('Amendment (PAA) Alerts', page, '/reports/amendment-alerts'));
+    return send(200, htmlPage('Amendment Alerts (PAA)', page, '/reports/amendment-alerts'));
   }
 
   // AB#ST-007, criteria 1-3 (FR-RPT-06): the NCC Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).

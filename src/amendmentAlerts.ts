@@ -17,6 +17,9 @@ export const PAA_SUBSTATUSES: readonly string[] = [
 // AB#ST-006, criterion 3: the Substatus filter of the Active tab starts with Submitted (Post Award).
 export const PAA_DEFAULT_SUBSTATUS = 'SUBMITTED (POST AWARD)';
 
+// AB#PAM-14, G-RPT-18 (AC7, BR-ALR-01): the Alert filter opens on the PAA alerts, in the BR-ALR-01 order (catalogue names).
+export const PAA_DEFAULT_ALERTS: readonly string[] = ['PAA Past End Date', 'PAA Active 1+ Year', 'PAA Active 45+ Days'];
+
 // Assumption: the status of a completed amendment is "Complete" (the story's COMPLETE); "Completed" is read the same way.
 const COMPLETE_STATUSES: readonly string[] = ['complete', 'completed'];
 // AB#ST-006, criterion 1: the look-back of "Completed in the Last 30 Days", in days.
@@ -32,9 +35,21 @@ export function parseAmendmentTab(raw: string | null | undefined): AmendmentTab 
 }
 
 // AB#ST-006, criterion 2 (filters): PAA Type, Substatus, Status (All tab only) and Alert. Values inside one filter combine with OR.
+// AB#PAM-14, G-RPT-17 (AC4-AC6): the grant filters (Portfolio, Region, Grant Program, Program Office, Recipient, GMM/MGM) and the
+// people filters (GMS, GMO, PO, PAO) also narrow the rows; the filters combine with AND.
 export interface AmendmentAlertFilters {
+  portfolio: string[];
+  region: string[];
+  grantProgram: string[];
+  programOffice: string[];
+  recipient: string[];
+  gsModule: string[];
   paaType: string[];
   substatus: string[];
+  gms: string[];
+  gmo: string[];
+  po: string[];
+  pao: string[];
   status: string[];
   alert: string[];
 }
@@ -44,6 +59,11 @@ export interface AmendmentAlertRow {
   grantId: number;
   fain: string;
   recipient: string;
+  portfolio: string;
+  region: string;
+  grantProgram: string;
+  programOffice: string;
+  gsModule: string;
   people: GrantRow['people'];
   applicationNumber: string;
   alerts: string[];
@@ -62,7 +82,9 @@ export interface AmendmentAlertRow {
 export function amendmentAlertRows(
   grants: readonly GrantRow[],
   amendmentsOf: (grantId: number) => readonly PostAwardAmendmentRecord[],
-  today: Date
+  today: Date,
+  // AB#PAM-14, G-RPT-17: the portfolio of each grant, by grant id (the grant row does not carry it).
+  portfolioOf: Readonly<Record<number, string>> = {}
 ): AmendmentAlertRow[] {
   const rows: AmendmentAlertRow[] = [];
   for (const g of grants) {
@@ -72,6 +94,11 @@ export function amendmentAlertRows(
         grantId: g.id,
         fain: g.fain,
         recipient: g.recipient,
+        portfolio: portfolioOf[g.id] ?? '',
+        region: g.region,
+        grantProgram: g.grantProgram,
+        programOffice: g.programOffice,
+        gsModule: g.gsModule,
         people: g.people,
         applicationNumber: p.applicationNumber,
         alerts: [...p.alerts],
@@ -100,13 +127,36 @@ export function filterAmendmentRows(
   const substatus = wanted(filters.substatus);
   const status = tab === 'all' ? wanted(filters.status) : [];
   const alert = wanted(filters.alert);
+  // AB#PAM-14, G-RPT-17 (AC6): a field filter keeps the rows whose field is one of the picked values (none picked keeps all).
+  const fieldIn = (field: string, want: string[]) => want.length === 0 || want.includes(norm(field));
+  const personIn = (names: readonly string[], want: string[]) => want.length === 0 || names.some((n) => want.includes(norm(n)));
+  const portfolio = wanted(filters.portfolio);
+  const region = wanted(filters.region);
+  const grantProgram = wanted(filters.grantProgram);
+  const programOffice = wanted(filters.programOffice);
+  const recipient = wanted(filters.recipient);
+  const gsModule = wanted(filters.gsModule);
+  const gms = wanted(filters.gms);
+  const gmo = wanted(filters.gmo);
+  const po = wanted(filters.po);
+  const pao = wanted(filters.pao);
   return rows.filter(
     (r) =>
       (tab === 'all' || !r.completed) &&
       (paaType.length === 0 || paaType.includes(norm(r.paaType))) &&
       (substatus.length === 0 || substatus.includes(norm(r.substatus))) &&
       (status.length === 0 || status.includes(norm(r.status))) &&
-      (alert.length === 0 || r.alerts.some((a) => alert.includes(norm(a))))
+      (alert.length === 0 || r.alerts.some((a) => alert.includes(norm(a)))) &&
+      fieldIn(r.portfolio, portfolio) &&
+      fieldIn(r.region, region) &&
+      fieldIn(r.grantProgram, grantProgram) &&
+      fieldIn(r.programOffice, programOffice) &&
+      fieldIn(r.recipient, recipient) &&
+      fieldIn(r.gsModule, gsModule) &&
+      personIn(r.people.GMS, gms) &&
+      personIn(r.people.GMO, gmo) &&
+      personIn(r.people.PO, po) &&
+      personIn(r.people.PAO, pao)
   );
 }
 
