@@ -1,6 +1,5 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ContactsPage, contactGridRows } from '../ContactsPage';
 import { CONTACTS_BY_GRANT_PATH } from '../ContactsByGrant';
 import { readExportMaxRows } from '../xlsxExport';
 import type { XlsxCell } from '../xlsxExport';
@@ -24,36 +23,6 @@ function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'ema
   const [col, d] = (p.get('order') ?? '').split(':');
   const sort = col === 'lastName' || col === 'email' ? col : p.get('sort') === 'email' && !col ? 'email' : 'firstName';
   return { sort, dir: d === 'desc' ? 'desc' : 'asc' };
-}
-
-function render(
-  store: ContactStore,
-  props: {
-    mode?: 'add' | 'edit';
-    selectedId?: number;
-    error?: string;
-    query?: string;
-    sort?: 'firstName' | 'lastName' | 'email';
-    dir?: 'asc' | 'desc';
-    // AB#ST-013, FR-GRID-03: the request's query string carries the page and rows per page of the Contacts grid.
-    search?: URLSearchParams;
-  }
-): string {
-  const { search = new URLSearchParams(), ...rest } = props;
-  // AB#ST-014, criterion 1: the filter and sort run once here, and only the requested page of rows goes to the page.
-  const contacts = store.list();
-  const matching = contactGridRows(contacts, rest.query ?? '', rest.sort ?? 'firstName', rest.dir ?? 'asc');
-  const paging = gridPaging(search, '/', matching.length, defaultPageSize('other'));
-  const page = renderToStaticMarkup(
-    createElement(ContactsPage, {
-      contacts,
-      ...rest,
-      pageRows: matching.slice(paging.win.start, paging.win.end),
-      total: matching.length,
-      pagingFor: () => paging,
-    })
-  );
-  return htmlPage('Contacts', page, '/');
 }
 
 // ST-007 AC1: type-ahead for step 1; builds the suggestion list with DOM text nodes (no raw HTML).
@@ -428,7 +397,8 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
     const id = match[1] ? Number(match[1]) : undefined;
     const error = validateContact(input);
     if (error) {
-      return send(400, render(store, { mode: id ? 'edit' : 'add', selectedId: id, error }));
+      // AB#PAM-14, U-09.1 G-CON-07 (AC6): a refused POST shows its message on Contacts By Grant, not on a separate page.
+      return send(303, '', { Location: `${CONTACTS_BY_GRANT_PATH}?contactError=${encodeURIComponent(error)}` });
     }
     // ST-001 AC2: contact is saved to the PAM database.
     // AB#ST-009, criterion 1: the contact history row records the signed-in user.
