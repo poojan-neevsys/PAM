@@ -386,27 +386,28 @@ export class ContactDataStore extends AssignmentStore {
   ): ByContactResult {
     const raw = this.db
       .prepare(
-        `SELECT a.name AS name, a.phone AS phone, a.email AS email, a.role AS jobTitle, a.source AS source,
+        `SELECT a.name AS name, a.phone AS phone, a.email AS email, a.role AS role, a.job_title AS storedJobTitle, a.source AS source,
                 a.end_date AS endDate, a.start_date AS startDate, g.recipient AS recipient, g.program_office AS programOffice,
                 g.portfolio AS portfolio, g.region AS region, g.grant_program AS grantProgram, g.status AS grantStatus
          FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
          ORDER BY a.name, a.id`
       )
-      .all() as unknown as (Omit<ContactRow, 'contactType' | 'organization' | 'status' | 'statusColor'> & { endDate: string; startDate: string; grantStatus: string })[];
+      .all() as unknown as (Omit<ContactRow, 'contactType' | 'organization' | 'status' | 'statusColor' | 'jobTitle'> & { role: string; storedJobTitle: string; endDate: string; startDate: string; grantStatus: string })[];
     const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
     const seen = new Set<string>();
     const rows: ContactRow[] = [];
-    for (const r of expandRoles(raw.map((x) => ({ ...x, role: x.jobTitle })))) {
-      r.jobTitle = r.role;
+    // AB#PAM-14, U-09.6 G-CON-39 (AC4): the role (expanded per held role) decides Recipient or Grantor; the Job Title shown
+    // is the stored job title, uppercase, or empty (shown as "–").
+    for (const r of expandRoles(raw)) {
       // Active: started (no start date or not after today) and not ended.
       if (scope === 'active' && ((r.endDate !== '' && r.endDate < today) || (r.startDate !== '' && r.startDate > today))) {
         continue;
       }
-      const contactType: ContactType = RECIPIENT_ROLES.includes(r.jobTitle) ? 'Recipient' : 'Grantor';
+      const contactType: ContactType = RECIPIENT_ROLES.includes(r.role) ? 'Recipient' : 'Grantor';
       const organization = contactType === 'Recipient' ? r.recipient : r.programOffice;
       const status = assignmentStatus(r, r.grantStatus, today);
       // ST-024: assignments with different statuses stay separate rows so each keeps its own status.
-      const key = [r.email === '' ? r.name : r.email, r.jobTitle, organization, r.source, status].join('|');
+      const key = [r.email === '' ? r.name : r.email, r.role, organization, r.source, status].join('|');
       if (seen.has(key)) continue;
       if (
         !(
@@ -429,7 +430,7 @@ export class ContactDataStore extends AssignmentStore {
         name: r.name,
         phone: r.phone,
         email: r.email,
-        jobTitle: r.jobTitle,
+        jobTitle: (r.storedJobTitle ?? '').trim().toUpperCase(),
         contactType,
         organization,
         source: r.source,

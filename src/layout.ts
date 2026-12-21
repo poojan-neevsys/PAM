@@ -380,6 +380,8 @@ var tb=bodies.length?bodies[0]:table.createTBody();
 var tr2=document.createElement('tr');var td2=document.createElement('td');td2.colSpan=ncols;
 var p2=document.createElement('p');p2.className='grid-empty';p2.setAttribute('role','status');p2.textContent='No items available';
 td2.appendChild(p2);tr2.appendChild(td2);tb.appendChild(tr2);}
+// AB#PAM-14, U-09.6 G-CON-40 (AC7): a grid marked data-no-count (By Contact) gets no "N items" line; its footer is the pager.
+if(table.hasAttribute('data-no-count'))continue;
 var next=table.nextElementSibling;
 if(next&&next.classList.contains('grid-count'))continue;
 var total=data;
