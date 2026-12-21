@@ -2,6 +2,7 @@ import { ASSIGNMENT_STATUS_COLORS, assignmentStatus, expandRoles, grantRoleCode,
 import { AssignmentStore } from './assignments';
 import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, ContactRow, ContactType, EditContactInput, EditableContact, ExistingContact, RECIPIENT_CONTACT_ROLES, RECIPIENT_ROLES, RecipientContactInput, formatPhone, splitName, validateRecipientContact } from './contactModel';
 import { RecipientContactSummary, grantStatusValue } from './grantModel';
+import { formatDisplayPeriod } from '../displayFormat';
 
 // Contacts: the contact grid, contact detail and recipient contact add/edit.
 export class ContactDataStore extends AssignmentStore {
@@ -483,7 +484,9 @@ export class ContactDataStore extends AssignmentStore {
     const raw = this.db
       .prepare(
         `SELECT a.role AS role, a.phone AS phone, a.source AS source, a.start_date AS startDate, a.end_date AS endDate,
-                a.updated_at AS updatedAt, g.fain AS fain, g.status AS pmsStatus, g.recipient AS recipient, g.program_office AS programOffice
+                a.updated_at AS updatedAt, a.job_title AS jobTitle, a.department AS department, a.comment AS comment,
+                g.fain AS fain, g.status AS pmsStatus, g.recipient AS recipient, g.program_office AS programOffice,
+                g.project_period_start AS projectPeriodStart, g.project_period_end AS projectPeriodEnd
          FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
          WHERE a.name = ? AND a.email = ?
          ORDER BY g.fain, a.id`
@@ -498,6 +501,11 @@ export class ContactDataStore extends AssignmentStore {
       pmsStatus: string;
       recipient: string;
       programOffice: string;
+      jobTitle: string;
+      department: string;
+      comment: string;
+      projectPeriodStart: string;
+      projectPeriodEnd: string;
       updatedAt?: string;
     }[];
     const recipientRows = expandRoles(raw)
@@ -507,8 +515,9 @@ export class ContactDataStore extends AssignmentStore {
     if (recipientRows.length === 0) return undefined;
     const first = recipientRows[0];
     const uniq = (v: string[]) => [...new Set(v.filter((x) => x !== ''))].sort((x, y) => x.localeCompare(y));
-    const period = (r: { startDate: string; endDate: string }) =>
-      r.startDate === '' && r.endDate === '' ? '' : `${r.startDate} - ${r.endDate}`;
+    // AB#PAM-14, G-CDP-06 (criterion 6): the grant's project period as M/D/YYYY-M/D/YYYY (the dash when not recorded).
+    const period = (r: { projectPeriodStart: string; projectPeriodEnd: string }) =>
+      formatDisplayPeriod(r.projectPeriodStart, r.projectPeriodEnd);
     const assignments = recipientRows
       .filter((r) => scope === 'all' || !((r.endDate !== '' && r.endDate < today) || (r.startDate !== '' && r.startDate > today)))
       .map((r) => {
@@ -529,9 +538,11 @@ export class ContactDataStore extends AssignmentStore {
       name,
       email,
       phone: first.phone,
-      jobTitle: uniq(recipientRows.map((r) => r.role)).join(', '),
+      // AB#PAM-14, G-CDP-01 / G-CDP-02 / G-CDP-03: the stored job title, department and comment of the contact.
+      jobTitle: first.jobTitle,
+      comment: first.comment,
       recipients: uniq(recipientRows.map((r) => r.recipient)),
-      departments: uniq(recipientRows.map((r) => r.programOffice)),
+      departments: uniq(recipientRows.map((r) => r.department)),
       sources: uniq(recipientRows.map((r) => r.source)),
       // Latest recorded update across the contact's assignments; empty when none is recorded.
       lastUpdated: recipientRows.map((r) => r.updatedAt ?? '').reduce((m, v) => (v > m ? v : m), ''),

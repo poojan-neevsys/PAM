@@ -4,6 +4,8 @@ import { EmailLink } from './EmailLink';
 import { FainLink, RecipientLinks } from './RecordLinks';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { LOAD_MORE_STEP, LoadMore } from './Pager';
+import { assignmentRoleLabel } from './contactsByGrant/filters';
+import { formatDisplayDate, formatDisplayDateTime } from './displayFormat';
 
 export interface ContactDetailProps {
   detail: Detail;
@@ -37,18 +39,27 @@ export function ContactDetail({
     p.set('assocLimit', String(assoc));
     return `/contact-detail?${p.toString()}`;
   };
+  // AB#PAM-14, G-CDP-08: the ACTIVE / ALL tabs are links to the same Contact Detail with the other scope.
+  const scopeHref = (s: 'active' | 'all') => {
+    const p = new URLSearchParams({ name: detail.name, email: detail.email, scope: s });
+    if (grantor) p.set('type', 'grantor');
+    return `/contact-detail?${p.toString()}`;
+  };
   return (
     <main>
       {/* AB#ST-008, criterion 1: an empty name in the detail heading shows an en dash. */}
       <h1>Contact Detail - {dash(detail.name)}</h1>
-      <section aria-labelledby="summary-h">
+      {/* AB#PAM-14, G-CDP-09 (AC9): each card is a white .card section on the grey page. */}
+      <section className="card" aria-labelledby="summary-h">
         <h2 id="summary-h">Contact Summary</h2>
         <dl>
+          {/* AB#PAM-14, G-CDP-01: the stored job title of the contact. */}
           <dt>Job Title</dt>
           <dd>{dash(detail.jobTitle)}</dd>
           <dt>Recipient(s)</dt>
           {/* AB#ST-003, criterion 6: each recipient name opens Recipient Detail. */}
           <dd>{detail.recipients.length === 0 ? EMPTY_VALUE : <RecipientLinks names={detail.recipients} />}</dd>
+          {/* AB#PAM-14, G-CDP-02: the stored department of the contact. */}
           <dt>Department</dt>
           <dd>{dash(detail.departments.join(', '))}</dd>
           <dt>Source</dt>
@@ -57,52 +68,46 @@ export function ContactDetail({
           <dd>{detail.email.trim() === '' ? EMPTY_VALUE : <EmailLink address={detail.email} />}</dd>
           <dt>Phone</dt>
           <dd>{dash(detail.phone)}</dd>
+          {/* AB#PAM-14, G-CDP-07: Last Updated as a date-time, M/D/YYYY h:mm AM/PM. */}
           <dt>Last Updated</dt>
-          <dd>{dash(detail.lastUpdated)}</dd>
+          <dd>{formatDisplayDateTime(detail.lastUpdated)}</dd>
         </dl>
         {/* ST-006 AC1: grantor detail has no Edit button and no Comment card. */}
-        {!grantor && (
-          <p>
-            {/* ST-005 AC3: Edit is always present; D-011 keeps it inert where contact edits are off. */}
-            {/* ST-008: Edit opens Edit Recipient Contact when the contact edit switch is on. */}
-            {isContactEditEnabled() ? (
-              <form method="get" action="/recipient-contacts/edit">
-                <input type="hidden" name="name" value={detail.name} />
-                <input type="hidden" name="email" value={detail.email} />
-                <button type="submit">Edit</button>
-              </form>
-            ) : (
-              <>
-                <button type="button" disabled aria-describedby="edit-off">Edit</button>{' '}
-                <span id="edit-off">Contact editing is currently turned off.</span>
-              </>
-            )}
-          </p>
+        {/* AB#PAM-14, G-CDP-04 (AC4): Edit is shown only while pam.feature.contactEdit is on (FR-CON-00, PERM-15). */}
+        {!grantor && isContactEditEnabled() && (
+          <form method="get" action="/recipient-contacts/edit">
+            <input type="hidden" name="name" value={detail.name} />
+            <input type="hidden" name="email" value={detail.email} />
+            <button type="submit">Edit</button>
+          </form>
         )}
       </section>
       {!grantor && (
-        <section aria-labelledby="comment-h">
+        <section className="card" aria-labelledby="comment-h">
           <h2 id="comment-h">Comment</h2>
-          <p>No comments.</p>
+          {/* AB#PAM-14, G-CDP-03: the stored comment of the contact. */}
+          <p>{dash(detail.comment)}</p>
         </section>
       )}
-      <section aria-labelledby="assign-h">
+      <section className="card" aria-labelledby="assign-h">
         <h2 id="assign-h">Primary Assignments</h2>
-        <form method="get" action="/contact-detail" aria-label="Assignment scope">
-          <input type="hidden" name="name" value={detail.name} />
-          <input type="hidden" name="email" value={detail.email} />
-          {grantor && <input type="hidden" name="type" value="grantor" />}
-          <fieldset>
-            <legend>Show</legend>
-            <label>
-              <input type="radio" name="scope" value="active" defaultChecked={scope === 'active'} /> Active
-            </label>{' '}
-            <label>
-              <input type="radio" name="scope" value="all" defaultChecked={scope === 'all'} /> All
-            </label>
-          </fieldset>
-          <button type="submit">Apply</button>
-        </form>
+        {/* AB#PAM-14, G-CDP-08: grid-level ACTIVE / ALL tabs sit inside the card above the grid; no radio buttons or Apply. */}
+        <nav className="view-tabs" aria-label="Assignments">
+          <a
+            href={scopeHref('active')}
+            className={scope === 'active' ? 'active' : undefined}
+            aria-current={scope === 'active' ? 'page' : undefined}
+          >
+            ACTIVE
+          </a>
+          <a
+            href={scopeHref('all')}
+            className={scope === 'all' ? 'active' : undefined}
+            aria-current={scope === 'all' ? 'page' : undefined}
+          >
+            ALL
+          </a>
+        </nav>
         <table>
           <caption>{scope === 'all' ? 'All assignments' : 'Active assignments'}</caption>
           <thead>
@@ -120,13 +125,15 @@ export function ContactDetail({
           <tbody>
             {detail.assignments.slice(0, assignShown).map((a, i) => (
               <tr key={i}>
-                <td>{dash(a.role)}</td>
+                {/* AB#PAM-14, G-CDP-05: the LOV label of the role (GMS Assignment, Grant PI/PD, AO, ...). */}
+                <td>{dash(assignmentRoleLabel(a.role))}</td>
                 {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
                 <td>{a.fain.trim() === '' ? EMPTY_VALUE : <FainLink fain={a.fain} />}</td>
                 <td>{dash(a.projectPeriod)}</td>
                 <td>{dash(a.pmsStatus)}</td>
-                <td>{dash(a.startDate)}</td>
-                <td>{dash(a.endDate)}</td>
+                {/* AB#PAM-14, G-CDP-07: Start and End dates as M/D/YYYY. */}
+                <td>{formatDisplayDate(a.startDate)}</td>
+                <td>{formatDisplayDate(a.endDate)}</td>
                 <td>
                   <span aria-hidden="true" style={{ color: a.statusColor }}>●</span> {dash(a.status)}
                 </td>
@@ -143,7 +150,7 @@ export function ContactDetail({
           hrefFor={(n) => detailHref(n, assocShown)}
         />
       </section>
-      <section aria-labelledby="assoc-h">
+      <section className="card" aria-labelledby="assoc-h">
         <h2 id="assoc-h">Grant Associations</h2>
         <table>
           <caption>Grant Associations</caption>
@@ -160,7 +167,8 @@ export function ContactDetail({
               <tr key={i}>
                 {/* AB#ST-008, criterion 1: empty association fields show an en dash. */}
                 <td>{g.fain.trim() === '' ? EMPTY_VALUE : <FainLink fain={g.fain} />}</td>
-                <td>{dash(g.role)}</td>
+                {/* AB#PAM-14, G-CDP-05: the LOV label of the role. */}
+                <td>{dash(assignmentRoleLabel(g.role))}</td>
                 <td>{dash(g.projectPeriod)}</td>
                 <td>{dash(g.pmsStatus)}</td>
               </tr>
