@@ -16,12 +16,17 @@ export function ExternalLink({ href, children }: { href: string; children: React
 // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's USASpending link, opening in a new tab. Only an absolute
 // https address is linked; a missing or other value shows nothing.
 // The check is a pattern (not the URL class) so it behaves the same wherever this module is loaded.
+// AB#PAM-14, U-15.2 G-GDP-08 (AC6): the link text is "Open in new tab" with a dotted underline.
 const HTTPS_ADDRESS = /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[^\s<>"']*)?$/i;
 export function UsaSpendingLink({ href }: { href: string }) {
   const v = href.trim();
   if (v === '' || v.length > 2000) return null;
   if (!HTTPS_ADDRESS.test(v)) return null;
-  return <ExternalLink href={v}>USASpending</ExternalLink>;
+  return (
+    <a href={v} {...EXTERNAL_LINK_PROPS} style={{ textDecoration: 'underline dotted' }}>
+      Open in new tab
+    </a>
+  );
 }
 
 // Grant Detail by the grant's id (the By Grant view with the grant selected).

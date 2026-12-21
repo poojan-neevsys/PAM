@@ -149,7 +149,13 @@ export function GrantContactsSection({ assignments, view }: { assignments: Assig
 // AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card data of the selected grant (empty values show an en dash).
 // AB#PAM-11, criterion 4: the stored project and current budget periods of the grant record are read when recorded; the
 // budget row values are kept when the grant record holds none.
-export function grantSummaryOf(g: GrantRow, stored?: GrantStoredFinancials): GrantSummaryData {
+// AB#PAM-14, U-15.2 G-GDP-07 / G-GDP-08 (AC2-AC4, AC6): the card's GS Module, Grant Program, ACF Program Office, ACF Region, OGM
+// Portfolio (the Portfolio is read by the caller) and USA Spending Link (empty when not recorded).
+export function grantSummaryOf(
+  g: GrantRow,
+  stored?: GrantStoredFinancials,
+  extra: { portfolio?: string; usaspendingUrl?: string } = {}
+): GrantSummaryData {
   return {
     fain: g.fain,
     fundingOpportunityNumber: g.fundingOpportunityNumber ?? '',
@@ -158,5 +164,11 @@ export function grantSummaryOf(g: GrantRow, stored?: GrantStoredFinancials): Gra
     currentDocumentNumber: g.currentDocumentNumber ?? '',
     currentBudgetStart: stored?.currentBudgetStart || (g.currentBudgetStart ?? ''),
     currentBudgetEnd: stored?.currentBudgetEnd || (g.currentBudgetEnd ?? ''),
+    gsModule: g.gsModule ?? '',
+    grantProgram: g.grantProgram ?? '',
+    programOffice: g.programOffice ?? '',
+    portfolio: extra.portfolio ?? '',
+    region: g.region ?? '',
+    usaspendingUrl: extra.usaspendingUrl ?? '',
   };
 }
