@@ -35,7 +35,7 @@ export class GrantStore extends EmailStore {
   listFinancialLines(grantId: number): PmsFinancialLine[] {
     const rows = this.db
       .prepare(
-        'SELECT document_number AS documentNumber, document_status AS documentStatus, fy, can, obligation_start AS obligationStart, obligation_end AS obligationEnd, authorized, charged, disbursed, expired FROM grant_pms_fco_line WHERE grant_id = ? ORDER BY id'
+        'SELECT document_number AS documentNumber, document_status AS documentStatus, fy, can, obligation_start AS obligationStart, obligation_end AS obligationEnd, authorized, charged, disbursed, expired FROM grant_pms_fco_line WHERE grant_id = ? ORDER BY document_number DESC, id'
       )
       .all(grantId) as unknown as Omit<PmsFinancialLine, 'alerts' | 'grants'>[];
     const grantRows = this.db
