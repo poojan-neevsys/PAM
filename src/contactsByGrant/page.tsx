@@ -116,7 +116,15 @@ export function ContactsByGrant({
       {/* AB#PAM-10, round 4 (criterion 2): the Contacts By Grant grid is its own page, so the Grants dashboard sections stay off it. */}
       {!detail && !contactsView && metricTiles !== undefined && renderers.metricTiles ? (
         <>
-          <p>The metrics below are based on active grants. Hover over the data visualizations to view tooltips containing labels and their associated values.</p>
+          {/* AB#PAM-14, U-08.1 G-GRT-02 (info-circle icon): the info line under the title, drawn with the Home info-line style. */}
+          <p className="home-info">
+            <svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" />
+              <path d="M12 11v6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              <circle cx="12" cy="7.5" r="1.3" fill="currentColor" />
+            </svg>
+            <span>The metrics below are based on active grants. Hover over the data visualizations to view tooltips containing labels and their associated values.</span>
+          </p>
           {renderers.metricTiles(metricTiles)}
         </>
       ) : null}
@@ -188,7 +196,8 @@ export function ContactsByGrant({
         // AB#ST-017, criterion 1: on the Grants page the list is the "All Grants" card (not on Grant Detail).
         // AB#PAM-10, criterion 2: the Contacts By Grant page draws the grid without the "All Grants" card.
         const allGrantsCard = (body: ReactNode) => detail || contactsView ? body : (
-          <section aria-labelledby="all-grants-title" id="all-grants">
+          // AB#PAM-14, U-08.1 G-GRT-01 (AC2): the All Grants list is its own white card on the grey page.
+          <section aria-labelledby="all-grants-title" id="all-grants" className="card">
             <h2 id="all-grants-title">All Grants</h2>
             {body}
           </section>
