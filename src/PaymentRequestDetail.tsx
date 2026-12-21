@@ -1,13 +1,11 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { EventLogEntry, PaymentQueueRow, PaymentRequestEmail, PaymentRequestGrantLine } from './contactStore';
 import { formatEtDateTime, sortAlertsByDisplayOrder } from './PaymentRequestsQueue';
 import {
   displayRequestStatus,
   isDecidedRequest,
   paymentRequestAlertList,
-  RETURN_OF_FUNDS_ACTION_REQUIRED_TEXT,
   RETURN_OF_FUNDS_BANNER_TITLE,
-  RETURN_OF_FUNDS_REOPEN_OPTION,
   statusBanners,
 } from './paymentRequestAlerts';
 import type { StatusBannerTone } from './paymentRequestAlerts';
@@ -15,28 +13,67 @@ import { EmailLink, EmailLinks } from './EmailLink';
 import { ValueLink, grantDetailHref, grantProgramHref, recipientDetailHref } from './RecordLinks';
 import type { PaymentRequestAttachment } from './mpaIntake';
 
-// AB#PAM-12, U-07 criterion 3: banner colours from 00-shared.md (alert palette: background / text) and the card spacing
-// (12px padding, 12px gap). Used by every banner on the detail page.
-const BANNER_COLORS = {
-  yellow: { background: '#FAF3D1', text: '#7A591A' },
-  blue: { background: '#E7F6F8', text: '#2E6276' },
-  red: { background: '#F4E3DB', text: '#B50909' },
-  green: { background: '#ECF3EC', text: '#005C0F' },
+// AB#PAM-14, G-PRD-08, G-PRD-09 (AC3, AC4; BR-ALR-03): detail-page banner cards. Warning, error and success each have a
+// background, an icon colour and a left bar. The text is the normal dark body colour (var(--text)).
+const BANNER_KINDS = {
+  warning: { background: '#FFFBF4', icon: '#FFA800', bar: '#FFA800' },
+  error: { background: '#FFF5F5', icon: '#DE0037', bar: '#DE0037' },
+  success: { background: '#ECF3EC', icon: '#005C0F', bar: '#005C0F' },
 } as const;
-type BannerColor = keyof typeof BANNER_COLORS;
-const bannerStyle = (c: BannerColor) => ({
-  background: BANNER_COLORS[c].background,
-  color: BANNER_COLORS[c].text,
-  borderLeft: `4px solid ${BANNER_COLORS[c].text}`,
+type BannerKind = keyof typeof BANNER_KINDS;
+const bannerStyle = (k: BannerKind): CSSProperties => ({
+  background: BANNER_KINDS[k].background,
+  color: 'var(--text)',
+  borderLeft: `4px solid ${BANNER_KINDS[k].bar}`,
   padding: '12px',
   marginBottom: '12px',
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: '0.5rem',
 });
 
-// AB#ST-021 (FR-MPA-12, BAN-01 to BAN-04): status banners (yellow, blue, red).
-const STATUS_BANNER_STYLE: Record<StatusBannerTone, ReturnType<typeof bannerStyle>> = {
-  yellow: bannerStyle('yellow'),
-  blue: bannerStyle('blue'),
-  red: bannerStyle('red'),
+// AB#PAM-14, G-PRD-09 (AC3): the warning icon is a triangle with "!", the error icon a circle with "!", the success icon a check.
+function BannerIcon({ kind }: { kind: BannerKind }) {
+  const color = BANNER_KINDS[kind].icon;
+  if (kind === 'warning') {
+    return (
+      <svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 16 16" data-icon="exclamation-triangle" style={{ flexShrink: 0, marginTop: '2px' }}>
+        <path d="M8 1 L15.5 14.5 H0.5 Z" fill={color} />
+        <rect x="7" y="5.5" width="2" height="5" rx="1" fill="#ffffff" />
+        <circle cx="8" cy="12.2" r="1" fill="#ffffff" />
+      </svg>
+    );
+  }
+  if (kind === 'error') {
+    return (
+      <svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 16 16" data-icon="exclamation-circle" style={{ flexShrink: 0, marginTop: '2px' }}>
+        <circle cx="8" cy="8" r="8" fill={color} />
+        <rect x="7" y="3.5" width="2" height="6" rx="1" fill="#ffffff" />
+        <circle cx="8" cy="11.9" r="1.1" fill="#ffffff" />
+      </svg>
+    );
+  }
+  return (
+    <svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 16 16" data-icon="check" style={{ flexShrink: 0, marginTop: '2px' }}>
+      <path d="M2.5 8.5 L6.5 12.5 L13.5 4" fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// AB#PAM-14, G-PRD-08, G-PRD-09: one banner card (role status) with its icon and content.
+function Banner({ kind, className, children }: { kind: BannerKind; className?: string; children: ReactNode }) {
+  return (
+    <div role="status" className={className} style={bannerStyle(kind)}>
+      <BannerIcon kind={kind} />
+      <div>{children}</div>
+    </div>
+  );
+}
+
+// AB#ST-021 (FR-MPA-12, BAN-01 to BAN-04): status banners. Yellow is a warning, red an error.
+const STATUS_BANNER_KIND: Record<StatusBannerTone, BannerKind> = {
+  yellow: 'warning',
+  red: 'error',
 };
 
 // AB#PAM-14, U-15.4 G-GDP-24 (AC9): every alert row has the same treatment (BR-ALR-03 error): light red background #FFF5F5,
@@ -146,7 +183,7 @@ export function parseDetailTab(value: string | null): DetailTab {
 // ST-012 AC2: Status Tracker steps in order. Completed steps are green, the current step is highlighted and later
 // steps are grey. A cancelled request shows Cancelled.
 export const TRACKER_STEPS = ['Request Received', 'Needs Routing / Routed', 'In Review', 'Decision'] as const;
-export type TrackerState = 'completed' | 'current' | 'later';
+export type TrackerState = 'completed' | 'current' | 'later' | 'problem';
 
 // ST-012 AC2: position of a request in the tracker from its stored status (PAM_WF_PAYMENT_REQUEST.STATUS) and its
 // decision (payment_request.decision). Needs Routing = step 2 (index 1), Open (routed) = In Review (index 2),
@@ -164,17 +201,40 @@ export function trackerPosition(status: string, decision: string): { currentInde
   return { currentIndex: 0, cancelled: false };
 }
 
+// AB#PAM-14, G-PRD-12 (AC6-AC8): always four steps. When problem is true (Needs Routing), the current step is a problem
+// step (orange "!"). Assumption: a cancelled request keeps the four steps, all later (no current step); the Cancelled
+// banner shows the cancellation.
 export function trackerStates(
   currentIndex: number,
-  cancelled: boolean
+  cancelled: boolean,
+  problem = false
 ): { label: string; state: TrackerState }[] {
-  if (cancelled) {
-    return [...TRACKER_STEPS.map((label) => ({ label, state: 'later' as TrackerState })), { label: 'Cancelled', state: 'current' }];
-  }
   return TRACKER_STEPS.map((label, i) => ({
     label,
-    state: i < currentIndex ? 'completed' : i === currentIndex ? 'current' : 'later',
+    state: cancelled
+      ? 'later'
+      : i < currentIndex ? 'completed' : i === currentIndex ? (problem ? 'problem' : 'current') : 'later',
   }));
+}
+
+// AB#PAM-14, G-PRD-12 (AC6-AC8): the icon inside a step circle. Done is a white check, a problem step a white "!".
+function TrackerMarker({ state }: { state: TrackerState }) {
+  if (state === 'completed') {
+    return (
+      <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16">
+        <path d="M3 8.5 L6.5 12 L13 4.5" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (state === 'problem') {
+    return (
+      <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16">
+        <rect x="7" y="3.5" width="2" height="6" rx="1" fill="#ffffff" />
+        <circle cx="8" cy="11.9" r="1.1" fill="#ffffff" />
+      </svg>
+    );
+  }
+  return null;
 }
 
 // ST-012 AC5: amounts are shown as currency. A value is an amount when the changed field is an amount field.
@@ -447,84 +507,71 @@ export function PaymentRequestDetail({
         )}
         {/* AB#ST-021, criteria 1-4 (BAN-01 to BAN-04): routing and due / overdue banners of an undecided request. */}
         {statusBanners({ status, decision: row.decision, dueAt: row.dueDate }, new Date(nowValue)).map((b) => (
-          <div
-            key={b.text}
-            role="status"
-            className={`status-banner status-banner-${b.tone}`}
-            style={STATUS_BANNER_STYLE[b.tone]}
-          >
+          <Banner key={b.text} kind={STATUS_BANNER_KIND[b.tone]} className={`status-banner status-banner-${b.tone}`}>
             <p>{b.text}</p>
-          </div>
+          </Banner>
         ))}
-        {/* AB#ST-020, criterion 7 (BAN-08, BR-MPA-27): blue banner for Return of Funds; reopen adds the GrantSolutions reminder. */}
+        {/* AB#ST-020, criterion 7 (BAN-08, BR-MPA-27) / AB#PAM-14, G-PRD-11 (AC5): green success banner for Return of Funds:
+            bold title, the Note with the chosen response, By the user and On the date; reopen adds the GrantSolutions reminder. */}
         {status.trim().toLowerCase() === 'return of funds' && (
-          <div
-            role="status"
-            className="return-of-funds-banner"
-            style={bannerStyle('blue')}
-          >
+          <Banner kind="success" className="return-of-funds-banner">
             <p><strong>{RETURN_OF_FUNDS_BANNER_TITLE}</strong></p>
-            {returnOfFundsResponse !== '' && <p>{returnOfFundsResponse}</p>}
-            {returnOfFundsResponse === RETURN_OF_FUNDS_REOPEN_OPTION && <p>{RETURN_OF_FUNDS_ACTION_REQUIRED_TEXT}</p>}
-          </div>
+            <p>{`Note: ${shown(returnOfFundsResponse)}`}</p>
+            <p>{`By: ${shown(decisionUser)}`}</p>
+            <p>{`On: ${shown(formatEtDate(decisionAt))}`}</p>
+          </Banner>
         )}
         {/* AB#ST-016, criterion 3 (BAN-05): green banner once the request is Approved. */}
         {status.trim().toLowerCase() === 'approved' && (
-          <div
-            role="status"
-            className="approved-banner"
-            style={bannerStyle('green')}
-          >
+          <Banner kind="success" className="approved-banner">
             <p>
               <strong>
                 {`Payment Request Approved By: ${shown(decisionUser)} On: ${shown(formatEtDate(decisionAt))}`}
               </strong>
             </p>
-          </div>
+          </Banner>
         )}
         {/* AB#ST-018, criterion 4 (BAN-06, BR-MPA-23): red banner once the request is Rejected, with the reason. */}
         {status.trim().toLowerCase() === 'rejected' && (
-          <div
-            role="status"
-            className="rejected-banner"
-            style={bannerStyle('red')}
-          >
+          <Banner kind="error" className="rejected-banner">
             <p>
               <strong>
                 {`Payment Request Rejected By: ${shown(decisionUser)} On: ${shown(formatEtDate(decisionAt))}`}
               </strong>
             </p>
             <p>{`Reason for Rejection: ${shown(rejectionReason)}`}</p>
-          </div>
+          </Banner>
         )}
-        {/* AB#ST-019, criterion 3 (BAN-07, BR-MPA-23): blue banner once the request is Cancelled, with the reason. */}
+        {/* AB#ST-019, criterion 3 (BAN-07, BR-MPA-23): warning banner once the request is Cancelled, with the reason.
+            Assumption: the story gives no Cancelled colour, so the warning style is used. */}
         {status.trim().toLowerCase() === 'cancelled' && (
-          <div
-            role="status"
-            className="cancelled-banner"
-            style={bannerStyle('blue')}
-          >
+          <Banner kind="warning" className="cancelled-banner">
             <p>
               <strong>
                 {`Payment Request Cancelled By: ${shown(decisionUser)} On: ${shown(formatEtDate(decisionAt))}`}
               </strong>
             </p>
             <p>{`Note: ${shown(cancellationReason)}`}</p>
-          </div>
+          </Banner>
         )}
       </section>
       {/* AB#PAM-12, U-07 criterion 3: left column (Status Tracker, Request Summary, Original Email); Notes card on the right. */}
       <div className="pr-layout" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '12px' }}>
       <div className="pr-main" style={{ flex: '1 1 360px', minWidth: 0 }}>
-      <nav aria-label="Status Tracker" id="pr-tracker">
+      {/* AB#PAM-14, G-PRD-12 (AC6-AC8): card titled Status Tracker; four circles on one line joined by a line. */}
+      <nav className="card" aria-labelledby="pr-tracker-title" id="pr-tracker">
+        <h2 id="pr-tracker-title">Status Tracker</h2>
         <ol className="tracker">
-          {trackerStates(currentIndex, cancelled).map((s) => (
+          {trackerStates(currentIndex, cancelled, status.trim().toLowerCase() === 'needs routing').map((s) => (
             <li
               key={s.label}
               className={`tracker-step tracker-${s.state}`}
               aria-current={s.state === 'current' ? 'step' : undefined}
             >
-              {s.label}
+              <span className="tracker-circle" aria-hidden="true">
+                <TrackerMarker state={s.state} />
+              </span>
+              <span className="tracker-label">{s.label}</span>
             </li>
           ))}
         </ol>

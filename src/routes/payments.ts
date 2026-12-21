@@ -141,7 +141,12 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
     const rejected = (workflow?.status ?? '').trim().toLowerCase() === 'rejected';
     // AB#ST-019, criterion 3 (BAN-07): the same user and time, and the reason, for a Cancelled request.
     const cancelledStatus = (workflow?.status ?? '').trim().toLowerCase() === 'cancelled';
-    const stamp = approved || rejected || cancelledStatus ? readRequestDecisionStamp(store.path, row.requestNumber) : { user: '', at: '' };
+    // AB#PAM-14, G-PRD-11 (AC5): the same user and time for a Return of Funds request ("By:" and "On:" lines of its banner).
+    const returnOfFunds = (workflow?.status ?? '').trim().toLowerCase() === 'return of funds';
+    const stamp =
+      approved || rejected || cancelledStatus || returnOfFunds
+        ? readRequestDecisionStamp(store.path, row.requestNumber)
+        : { user: '', at: '' };
     const rejectionReason = rejected ? readRequestRejectionReason(store.path, row.requestNumber) : '';
     // The latest Reason history event: for a cancelled request this is its Reason for Cancellation (or "Decision via email").
     const cancellationReason = cancelledStatus ? readRequestRejectionReason(store.path, row.requestNumber) : '';
