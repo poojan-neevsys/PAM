@@ -1,4 +1,26 @@
 
+// AB#PAM settings, criterion 1-3 (10-mpa-settings.md:63-65; D-003): pam.mpa.dueHourET = 20, pam.mpa.businessDaysToDue = 3,
+// pam.mpa.excludeHolidays = off. They are read from PAM_MPA_DUE_HOUR_ET, PAM_MPA_BUSINESS_DAYS_TO_DUE and
+// PAM_MPA_EXCLUDE_HOLIDAYS (read here). A missing or invalid value gives the default.
+export const DEFAULT_DUE_HOUR_ET = 20;
+export const DEFAULT_BUSINESS_DAYS_TO_DUE = 3;
+type DueEnv = Record<string, string | undefined>;
+
+export function readDueHourEt(env: DueEnv = process.env): number {
+  const v = (env.PAM_MPA_DUE_HOUR_ET ?? '').trim();
+  return /^\d{1,2}$/.test(v) && Number(v) <= 23 ? Number(v) : DEFAULT_DUE_HOUR_ET;
+}
+
+export function readBusinessDaysToDue(env: DueEnv = process.env): number {
+  const v = (env.PAM_MPA_BUSINESS_DAYS_TO_DUE ?? '').trim();
+  return /^\d{1,2}$/.test(v) && Number(v) > 0 ? Number(v) : DEFAULT_BUSINESS_DAYS_TO_DUE;
+}
+
+// The holiday setting is built but off (D-003). No holiday calendar is defined, so the business days stay Monday to Friday.
+export function readExcludeHolidays(env: DueEnv = process.env): boolean {
+  return (env.PAM_MPA_EXCLUDE_HOLIDAYS ?? '').trim() === 'true';
+}
+
 // ST-008 (PF-02 / N-01): "A decision is due within three (3) business days." Business days are Monday to Friday;
 // no holiday calendar is defined in this repository, so holidays are not skipped.
 // AB#ST-044, criterion 2: the calendar days are the US Eastern dates of the start instant, so weekdays are evaluated on
@@ -22,8 +44,6 @@ export function addBusinessDays(start: Date, days: number): Date {
 // are Monday to Friday. Federal holidays are not excluded (open decision D-003: not decided here, a question for the BA).
 // The decision is made on the Eastern wall clock, not on the server (GMT) hour.
 const DUE_TIME_ZONE = 'America/New_York';
-
-const DUE_HOUR_ET = 20;
 
 const DAY_MS = 86400000;
 
@@ -76,10 +96,11 @@ export function etDateString(instant: Date): string {
 
 // AB#ST-006, criteria 1-4: the due time (8:00 PM ET) of a request received at receivedAt.
 // Examples: Thu 11/19 5:00 PM ET -> Tue 11/24 8:00 PM ET; Thu 11/19 9:00 PM ET -> Wed 11/25 8:00 PM ET.
-export function calculateDueTime(receivedAt: Date): Date {
+export function calculateDueTime(receivedAt: Date, env: DueEnv = process.env): Date {
+  const dueHour = readDueHourEt(env);
   const received = etWallClock(receivedAt);
-  // AC1 (before 8:00 PM ET): 3 business days. AC2 (at or after 8:00 PM ET): 4 business days.
-  const businessDays = received.hour >= DUE_HOUR_ET ? 4 : 3;
+  // AC1 (before the due hour, 8:00 PM ET by default): N business days. AC2 (at or after it): N + 1 business days.
+  const businessDays = received.hour >= dueHour ? readBusinessDaysToDue(env) + 1 : readBusinessDaysToDue(env);
   // Business days are counted on the Eastern calendar date of receipt (UTC arithmetic on a date-only value).
   let day = Date.UTC(received.year, received.month - 1, received.day);
   let left = businessDays;
@@ -89,5 +110,5 @@ export function calculateDueTime(receivedAt: Date): Date {
     if (weekday !== 0 && weekday !== 6) left -= 1;
   }
   const due = new Date(day);
-  return etWallClockToInstant(due.getUTCFullYear(), due.getUTCMonth() + 1, due.getUTCDate(), DUE_HOUR_ET);
+  return etWallClockToInstant(due.getUTCFullYear(), due.getUTCMonth() + 1, due.getUTCDate(), dueHour);
 }

@@ -39,6 +39,9 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-box[data-empty="true"] select{color:transparent;}
 .pam-filter-box[data-empty="true"] .pam-filter-text{display:none;}
 .pam-filter-box[data-empty="true"] .pam-filter-clear{display:none;}
+.pam-filter-box[data-empty="true"] input[type="date"]{color:transparent;}
+.pam-filter-box .pam-filter-range{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;height:100%;}
+.pam-filter-box .pam-filter-range input[type="date"]{flex:1 1 0;min-width:0;width:100%;height:100%;border:0;background:transparent;font-family:inherit;font-size:11px;font-weight:700;color:#222222;padding:0;}
 .pam-filter-box[data-empty="false"] .pam-filter-any{display:none;}
 .pam-filter-box .pam-filter-any{position:absolute;left:0;top:50%;transform:translateY(-50%);font-size:11px;font-style:italic;font-weight:400;text-transform:none;color:#9B9C9B;pointer-events:none;white-space:nowrap;}
 .pam-filter-box .pam-filter-clear{flex:none;width:14px;height:14px;margin-left:4px;padding:0;border:0;border-radius:50%;background:#6B6B6B;color:#FFFFFF;font-size:9px;line-height:14px;text-align:center;cursor:pointer;}
@@ -268,6 +271,37 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
   );
 }
 
+// AB#PAM-14, U-07 G-PRQ-27 (AC9): a date range filter in one filter box, "LABEL | Any - Any" when empty. The two dates are
+// inclusive; a change submits the filter form (FILTER_UPDATE_SCRIPT), and each date keeps its own name for the query string.
+export function FilterDateRange({
+  label, fromId, fromName, from, toId, toName, to,
+}: {
+  label: string;
+  fromId: string;
+  fromName: string;
+  from: string;
+  toId: string;
+  toName: string;
+  to: string;
+}) {
+  const empty = from === '' && to === '';
+  return (
+    <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'} data-multiple="false">
+      <style>{FILTER_BAR_CSS}</style>
+      <label htmlFor={fromId}>{label}</label>
+      <span className="pam-filter-divider" aria-hidden="true">{' | '}</span>
+      <span className="pam-filter-value pam-filter-range">
+        {empty && <span className="pam-filter-any" aria-hidden="true">Any - Any</span>}
+        <input id={fromId} type="date" name={fromName} defaultValue={from} aria-label={`${label} from`} />
+        <span aria-hidden="true">-</span>
+        <input id={toId} type="date" name={toName} defaultValue={to} aria-label={`${label} to`} />
+      </span>
+      <span className="pam-filter-caret" aria-hidden="true">&#x25BE;</span>
+      <script dangerouslySetInnerHTML={{ __html: FILTER_UPDATE_SCRIPT }} />
+    </div>
+  );
+}
+
 // AB#ST-006, criteria 1-2 (00-shared.md, Filter bar) / AB#PAM-14, criteria 7-8 (G-HOME-10, G-PRQ-09): the keyword box is a
 // bordered input with a magnifier and the italic grey placeholder "Search using keywords...". The SEARCH button sits outside
 // the box (white, navy border and text). The keyword travels as the "keyword" query parameter unless the page names it otherwise (name).
@@ -317,9 +351,11 @@ const MENU_ITEM_STYLE: CSSProperties = {
 };
 
 export function FilterIconButtons({
-  idPrefix, exportHref, exportLabel = 'Export to Excel', savedFiltersHref, clearHref, saveAsHref, refreshHref,
+  idPrefix, exportHref, exportLabel = 'Export to Excel', savedFiltersHref, clearHref, saveAsHref, refreshHref, style,
 }: {
   idPrefix: string;
+  // AB#PAM-14, U-07 G-PRQ-04: a page with fewer boxes in row one (the queue) places the group in the next free column.
+  style?: CSSProperties;
   exportHref?: string;
   // The label of the Export link (its accessible name), for example "Export payment requests to Excel".
   exportLabel?: string;
@@ -332,7 +368,7 @@ export function FilterIconButtons({
 }) {
   const showMenu = savedFiltersHref !== undefined || clearHref !== undefined || saveAsHref !== undefined;
   return (
-    <div style={FILTER_ICON_GROUP_STYLE}>
+    <div style={{ ...FILTER_ICON_GROUP_STYLE, ...style }}>
       <style>{FILTER_BAR_CSS}</style>
       {exportHref !== undefined && (
         <a id={`${idPrefix}-export`} href={exportHref} aria-label={exportLabel} title="Export to Excel" style={FILTER_ICON_BUTTON_STYLE}>

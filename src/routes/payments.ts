@@ -40,7 +40,11 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
     const filters: QueueFilters = {
       portfolio: qs('portfolio'), region: qs('region'), grantProgram: qs('grantProgram'), programOffice: qs('programOffice'),
       recipient: qs('recipient'), gsModule: qs('gsModule'), gms: qs('gms'), gmo: qs('gmo'), alert: qs('alert'),
-      decision: qs('decision'), decisionBy: qs('decisionBy'), decisionOn: qs('decisionOn'),
+      decision: qs('decision'), decisionBy: qs('decisionBy'),
+      // AB#PAM-14, U-07 G-PRQ-27 (AC9): DECISION ON is a date range (inclusive).
+      decisionOnFrom: qs('decisionOnFrom'), decisionOnTo: qs('decisionOnTo'),
+      // AB#PAM-14, U-07 G-PRQ-08 (AC8): the SEARCH keyword narrows the grid.
+      keyword: qs('keyword'),
     };
     const nowMs = Date.now();
     // PERM-01: payment-request rows are data of FEATURE_MPA members; the export of an ALL_USERS member has none.
@@ -70,7 +74,11 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
     const filters: QueueFilters = {
       portfolio: qs('portfolio'), region: qs('region'), grantProgram: qs('grantProgram'), programOffice: qs('programOffice'),
       recipient: qs('recipient'), gsModule: qs('gsModule'), gms: qs('gms'), gmo: qs('gmo'), alert: qs('alert'),
-      decision: qs('decision'), decisionBy: qs('decisionBy'), decisionOn: qs('decisionOn'),
+      decision: qs('decision'), decisionBy: qs('decisionBy'),
+      // AB#PAM-14, U-07 G-PRQ-27 (AC9): DECISION ON is a date range (inclusive).
+      decisionOnFrom: qs('decisionOnFrom'), decisionOnTo: qs('decisionOnTo'),
+      // AB#PAM-14, U-07 G-PRQ-08 (AC8): the SEARCH keyword narrows the grid.
+      keyword: qs('keyword'),
     };
     const nowMs = Date.now();
     // PERM-01: payment-request rows are data of FEATURE_MPA members; an ALL_USERS member without it sees an empty grid.

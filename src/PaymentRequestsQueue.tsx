@@ -147,21 +147,23 @@ export function AlertBadges({ alerts }: { alerts: readonly string[] }) {
 export type QueueTab = 'active' | 'needsRouting' | 'overdue' | 'dueSoon' | 'archive';
 
 // AB#ST-015, criterion 1 (FR-UI-05): the queue tabs in Appian order, each with its live count.
-// AB#PAM-12, U-06 criterion 1: the four tabs of the spec (03-06-payment-requests-queue.md). The Due Soon tab is not offered
-// as a queue tab (assumption: the spec and the tab test list four tabs); its tag rule stays in inQueueTab.
+// AB#PAM-14, U-07 G-PRQ-02 (AC3, AC4): the tabs in Appian order, ACTIVE, NEEDS ROUTING, OVERDUE, DUE SOON, ARCHIVE. The DUE SOON
+// tab is listed only when at least one request is due soon (see the render below).
 export const QUEUE_TABS: { key: QueueTab; label: string }[] = [
   { key: 'active', label: 'Active' },
   { key: 'needsRouting', label: 'Needs Routing' },
   { key: 'overdue', label: 'Overdue' },
+  { key: 'dueSoon', label: 'Due Soon' },
   { key: 'archive', label: 'Archive' },
 ];
 
 // AB#ST-015, criterion 1: the card title shown for each tab.
+// AB#PAM-14, U-07 G-PRQ-03: the Due Soon card title follows its tab.
 export const QUEUE_CARD_TITLES: Record<QueueTab, string> = {
   active: 'Active Payment Requests',
   needsRouting: 'Needs Routing Payment Requests',
   overdue: 'Overdue Payment Requests',
-  dueSoon: 'Due in 1 Day Payment Requests',
+  dueSoon: 'Due Soon Payment Requests',
   archive: 'Archive Payment Requests',
 };
 
@@ -179,7 +181,9 @@ export interface QueueFilters {
   // Archive only (ST-010 AC4).
   decision: string[];
   decisionBy: string[];
-  decisionOn: string[];
+  // AB#PAM-14, U-07 G-PRQ-27 (AC9): DECISION ON is a date range, inclusive, in ET calendar days (YYYY-MM-DD); blank = open end.
+  decisionOnFrom: string[];
+  decisionOnTo: string[];
   // AB#ST-006, criterion 1: the SEARCH box text (one value; blank means no keyword search).
   keyword?: string[];
 }
@@ -187,10 +191,25 @@ export interface QueueFilters {
 // AB#ST-012, AC4: the page defaults. This page has no pre-selected filters, so Clear Filters resets to none selected.
 export const QUEUE_DEFAULT_FILTERS: QueueFilters = {
   portfolio: [], region: [], grantProgram: [], programOffice: [], recipient: [], gsModule: [], gms: [], gmo: [], alert: [],
-  decision: [], decisionBy: [], decisionOn: [], keyword: [],
+  decision: [], decisionBy: [], decisionOnFrom: [], decisionOnTo: [], keyword: [],
 };
 
-const ARCHIVE_FILTER_KEYS: (keyof QueueFilters)[] = ['decision', 'decisionBy', 'decisionOn'];
+const ARCHIVE_FILTER_KEYS: (keyof QueueFilters)[] = ['decision', 'decisionBy', 'decisionOnFrom', 'decisionOnTo'];
+
+// AB#PAM-14, U-07 G-PRQ-28 (AC10): the DECISION values, always listed (lov/payment-request-decisions.csv).
+export const QUEUE_DECISION_CHOICES: string[] = ['Approved', 'Rejected', 'Return of Funds', 'Cancelled'];
+
+// AB#PAM-14, U-07 G-PRQ-27 (AC9): the ET calendar day (YYYY-MM-DD) of a date-time value; '' when it cannot be read.
+function etDayOf(value: string): string {
+  const v = value.trim();
+  if (v === '') return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const t = Date.parse(v);
+  if (Number.isNaN(t)) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(t));
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
 
 // AB#PAM-11, criteria 2-4 (N-02): the choices of the filters that come from the reference lists (queueFilterOptions in
 // routes/grantHelpers.ts). A filter without its list here draws its choices from the rows on screen.
@@ -224,6 +243,15 @@ function selectedValues(v: string[] | string | undefined): string[] {
 // AB#ST-012, criteria 1-2: values inside one filter combine with OR (the row matches any of them); an empty filter matches all rows.
 function anyMatch(wanted: string[], have: string[]): boolean {
   return wanted.length === 0 || wanted.some((w) => have.includes(w));
+}
+
+// AB#PAM-14, U-07 G-PRQ-27 (AC9, FR-RPT-08): an ET calendar day within the inclusive range; a blank end is open. A row
+// with no readable date only matches when no range is set.
+function inDateRange(value: string, from: string, to: string): boolean {
+  if (from === '' && to === '') return true;
+  const day = etDayOf(value);
+  if (day === '') return false;
+  return (from === '' || day >= from) && (to === '' || day <= to);
 }
 
 // ST-010 AC3/AC6, AB#PAM-12, criterion 3 and U-06 AC4: "M/D/YYYY h:mm AM/PM" (US Eastern time, no zone text; AB#PAM-14 U-04
@@ -291,8 +319,10 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
   const alert = want('alert');
   const decision = want('decision');
   const decisionBy = want('decisionBy');
-  const decisionOn = want('decisionOn');
+  const decisionOnFrom = want('decisionOnFrom')[0] ?? '';
+  const decisionOnTo = want('decisionOnTo')[0] ?? '';
   // AB#ST-006, criterion 1: the SEARCH text matches any of the request's shown values (case-insensitive).
+  // AB#PAM-14, U-07 G-PRQ-08 (AC8): the grid values are searched too: grant fields, the decision fields and the dates as shown.
   const keyword = (want('keyword')[0] ?? '').trim().toLowerCase();
   const keywordMatch = (r: PaymentQueueRow) => keyword === '' || [
     String(r.requestNumber),
@@ -300,7 +330,19 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
     listOf(r.fainValues, r.fain).join(' '),
     listOf(r.recipientValues, r.recipient).join(' '),
     String(r.owners),
-  ].some((v) => v.toLowerCase().includes(keyword));
+    r.portfolio,
+    r.region,
+    r.grantProgram,
+    r.programOffice,
+    r.gsModule,
+    r.gms,
+    r.gmo,
+    r.decision,
+    r.decisionBy,
+    formatEtDateTime(r.receivedDate),
+    formatEtDateTime(r.dueDate),
+    formatEtDateTime(r.decisionOn),
+  ].some((v) => String(v ?? '').toLowerCase().includes(keyword));
   return rows.filter((r) =>
     keywordMatch(r) &&
     anyMatch(portfolio, [r.portfolio]) &&
@@ -313,7 +355,7 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
     anyMatch(gmo, r.gmo.split(', ')) &&
     anyMatch(alert, [r.alert, ...(r.alertTags ?? [])]) &&
     (tab !== 'archive' ||
-      (anyMatch(decision, [r.decision]) && anyMatch(decisionBy, [r.decisionBy]) && anyMatch(decisionOn, [r.decisionOn]))));
+      (anyMatch(decision, [r.decision]) && anyMatch(decisionBy, [r.decisionBy]) && inDateRange(r.decisionOn, decisionOnFrom, decisionOnTo))));
 }
 
 // Rows of one tab after the filters; a tab's count is the length of this list (BR-MPA-40).
@@ -349,7 +391,8 @@ const BASE_COLUMNS: QueueColumn[] = [
   { label: 'Alerts', sort: 'alert' },
   { label: 'FAIN', sort: 'fain' },
   { label: 'Recipient', sort: 'recipient' },
-  { label: 'Received', sort: 'receivedDate' },
+  // AB#PAM-14, U-07 G-PRQ-16 (AC11): the header reads "Received Date" on screen and in the export.
+  { label: 'Received Date', sort: 'receivedDate' },
   { label: 'Due Date', sort: 'dueDate' },
   { label: 'Owner(s)', sort: 'owners', align: 'right' },
 ];
@@ -431,9 +474,9 @@ function options(values: string[], label: (v: string) => string = (v) => v): { v
 // Rows without the per-value lists (older data) fall back to the single value.
 // AB#PAM-12, U-06 criterion 3: several values show one per line (each value is a block).
 const LINE_STYLE: CSSProperties = { display: 'block' };
-function ValueList({ values, hrefFor }: { values: string[]; hrefFor: (v: string) => string }) {
-  // AB#ST-007, AC1: an empty value shows a dash.
-  if (values.length === 0) return <>{GRID_EMPTY_DASH}</>;
+function ValueList({ values, hrefFor, emptyText = GRID_EMPTY_DASH }: { values: string[]; hrefFor: (v: string) => string; emptyText?: string }) {
+  // AB#ST-007, AC1: an empty value shows a dash. AB#PAM-14, U-07 G-PRQ-19 (AC13): a FAIN with no grant shows an empty cell.
+  if (values.length === 0) return <>{emptyText}</>;
   return (
     <>
       {values.map((v, i) => (
@@ -446,9 +489,11 @@ function ValueList({ values, hrefFor }: { values: string[]; hrefFor: (v: string)
 }
 
 // AB#PAM-12, U-06 criterion 3 (AC3): Owner(s) shows one email per line; the list is comma-joined in the row data.
+// AB#PAM-14, U-07 G-PRQ-20 (AC14): Owner(s) shows a plain hyphen when there are no owners (Recipient keeps the en dash).
+const OWNER_EMPTY_TEXT = '-';
 function OwnerLines({ owners }: { owners: string }) {
   const list = owners.split(',').map((o) => o.trim()).filter((o) => o !== '');
-  if (list.length === 0) return <>{GRID_EMPTY_DASH}</>;
+  if (list.length === 0) return <>{OWNER_EMPTY_TEXT}</>;
   return (
     <>
       {list.map((o, i) => (
@@ -486,16 +531,19 @@ export function queueExportTable(rows: PaymentQueueRow[], archive: boolean): str
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): row layout and the 28px square icon buttons at the end of row one.
 // AB#PAM-12, U-01b (AC1, AC2): the same grid as ReportGridControls' FILTER_ROW_STYLE (six equal boxes, then the icon column).
-const FILTER_ROW_STYLE: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(6, minmax(0, 1fr)) minmax(128px, max-content)',
-  alignItems: 'center',
-  gap: 6,
-  marginBottom: 6,
-};
-const FILTER_ICON_GROUP_STYLE: CSSProperties = {
-  display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none', gridColumn: 7, gridRow: 1,
-};
+// AB#PAM-14, U-07 G-PRQ-04 (AC5, AC6): equal boxes in a row (5 on Active, Needs Routing and Overdue; 7 on Archive), then the
+// icon column, which is the last column of row one (see FilterIconButtons). Row two has no icons, so it has no icon column.
+function filterRowStyle(boxes: number, iconColumn = true): CSSProperties {
+  return {
+    display: 'grid',
+    gridTemplateColumns: iconColumn
+      ? `repeat(${boxes}, minmax(0, 1fr)) minmax(128px, max-content)`
+      : `repeat(${boxes}, minmax(0, 1fr))`,
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  };
+}
 
 // AB#PAM-12, U-06 criterion 1 (00-shared.md, Tabs): UPPERCASE 10px bold page tabs, e.g. "ACTIVE (34)".
 const TAB_BAR_STYLE: CSSProperties = { textTransform: 'uppercase', fontSize: 10, fontWeight: 700, marginBottom: 12 };
@@ -528,7 +576,7 @@ export function PaymentRequestsQueue({
 }) {
   const { Pager, NoItemsMessage, defaultPageSize, pageWindow, formatCount } = pagerModule();
   // AB#ST-026, criterion 1: every filter of the queue is the shared multi-select.
-  const { GridFilterSelect, FilterSearchBox, FilterIconButtons } = gridControlsModule();
+  const { GridFilterSelect, FilterSearchBox, FilterIconButtons, FilterDateRange } = gridControlsModule();
   // AB#PAM-11, criteria 2-4 (N-02): a reference-list filter lists its reference values and the values already picked; without
   // reference values the rows on screen are the choices.
   const choice = (key: 'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'gsModule' | 'alert', fromRows: string[]) =>
@@ -552,15 +600,19 @@ export function PaymentRequestsQueue({
   const tabLabel = QUEUE_TABS.find((t) => t.key === tab)?.label ?? '';
   // AB#ST-014, criteria 1-2: the current sort as an "order" parameter (kept by the filters, the header links and the pager).
   const order = sort === undefined ? undefined : `${sort}:${dir === 'desc' ? 'desc' : 'asc'}`;
-  // AB#ST-025, criterion 1: the export downloads the tab's rows after the current filters and sort (the same query as the screen).
-  const exportParams = queueParams(tab, filters);
-  if (order !== undefined) exportParams.set('order', order);
+  // AB#PAM-14, U-07 G-PRQ-02 (AC4): DUE SOON is listed only when at least one request is due soon (not counting the filters).
+  const dueSoonCount = rows.filter((r) => inQueueTab('dueSoon', r, nowMs)).length;
+  const shownTabs = QUEUE_TABS.filter((t) => t.key !== 'dueSoon' || dueSoonCount > 0);
+  // AB#PAM-14, U-07 G-PRQ-04 (AC5, AC6): row one uses five boxes (seven on Archive) and then the icons; row two has five
+  // boxes (six filters on Archive) and no icon column.
+  const filterRow = filterRowStyle(archive ? 7 : 5);
+  const filterRowTwo = filterRowStyle(archive ? 6 : 5, false);
   return (
     <main>
       <h1>Payment Requests Queue</h1>
       <nav id="pr-tabs" className="view-tabs" aria-label="Payment request queues" style={TAB_BAR_STYLE}>
         {/* AB#ST-015, criterion 1: tabs are shown with their live count, even when the count is 0. */}
-        {QUEUE_TABS.map((t) => (
+        {shownTabs.map((t) => (
           <a
             key={t.key}
             href={queueHref(t.key, filters)}
@@ -579,7 +631,7 @@ export function PaymentRequestsQueue({
         {order !== undefined && <input type="hidden" name="order" value={order} />}
         {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box, the first filters and,
             at its end, the Export, Saved filters and Refresh icon buttons. */}
-        <div className="pr-filter-row" style={FILTER_ROW_STYLE}>
+        <div className="pr-filter-row" style={filterRow}>
           <FilterSearchBox id="pq-keyword" value={filters.keyword?.[0] ?? ''} />
           <GridFilterSelect multiple id="pq-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={choice('portfolio', rows.map((r) => r.portfolio))} />
           <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={choice('region', rows.map((r) => r.region))} />
@@ -593,21 +645,21 @@ export function PaymentRequestsQueue({
               <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={choice('gsModule', rows.map((r) => r.gsModule))} />
             </>
           )}
-          {/* AB#ST-025, criteria 1-4 (FR-EXP-01): the Export icon downloads the rows that match the tab, filters and sort.
-              AB#ST-006, criterion 3: the Saved filters icon opens the user's saved filters.
-              AB#ST-016, criterion 1: Refresh reloads the queue at its current URL, so the applied filters stay applied. */}
+          {/* AB#ST-006, criterion 3: the Saved filters icon opens the user's saved filters.
+              AB#ST-016, criterion 1: Refresh reloads the queue at its current URL, so the applied filters stay applied.
+              AB#PAM-14, U-07 G-PRQ-05 (AC7): no Export icon on this page; row one ends with Saved filters and Refresh. */}
           <FilterIconButtons
             idPrefix="pr"
-            exportHref={`/payment-requests/export?${exportParams.toString()}`}
-            exportLabel="Export payment requests to Excel"
             savedFiltersHref="/saved-filters"
             clearHref={`/payment-requests?tab=${tab}`}
             // AB#PAM-14, criterion 14 (AC14): the menu's Save Filters As… item is given for this queue too.
             saveAsHref={`/payment-requests?tab=${tab}&saveFilter=1`}
             refreshHref={queueHref(tab, filters, undefined, undefined, order, requestId)}
+            // AB#PAM-14, U-07 G-PRQ-04: the icon group takes the next free column of row one (no fixed seventh column).
+            style={{ gridColumn: 'auto', gridRow: 'auto' }}
           />
         </div>
-        <div className="pr-filter-row" style={FILTER_ROW_STYLE}>
+        <div className="pr-filter-row" style={filterRowTwo}>
           {/* AB#ST-016, criterion 1 (spec, Active / Needs Routing / Overdue): row two holds RECIPIENT and GMM/MGM. */}
           {!archive && (
             <>
@@ -620,15 +672,18 @@ export function PaymentRequestsQueue({
           <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={choice('alert', rows.flatMap((r) => paymentRequestAlertList(r)))} />
           {archive && (
             <>
-              <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={options(rows.map((r) => r.decision))} />
+              {/* AB#PAM-14, U-07 G-PRQ-28 (AC10): the DECISION values are always listed, in the Appian order (not sorted). */}
+              <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={QUEUE_DECISION_CHOICES.map((v) => ({ value: v, label: v }))} />
               <GridFilterSelect multiple id="pq-decisionBy" name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options(rows.map((r) => r.decisionBy))} />
-              <GridFilterSelect
-                multiple
-                id="pq-decisionOn"
-                name="decisionOn"
+              {/* AB#PAM-14, U-07 G-PRQ-27 (AC9): DECISION ON is a date range (inclusive). */}
+              <FilterDateRange
                 label="Decision On"
-                selected={filters.decisionOn}
-                options={options(rows.map((r) => r.decisionOn), formatEtDateTime)}
+                fromId="pq-decisionOnFrom"
+                fromName="decisionOnFrom"
+                from={filters.decisionOnFrom[0] ?? ''}
+                toId="pq-decisionOnTo"
+                toName="decisionOnTo"
+                to={filters.decisionOnTo[0] ?? ''}
               />
             </>
           )}
@@ -672,8 +727,9 @@ export function PaymentRequestsQueue({
                   <td><a href={`/payment-requests/${r.id}`}>{r.requestNumber}</a></td>
                   <td><AlertBadges alerts={paymentRequestAlertList(r)} /></td>
                   {/* AB#ST-003, criterion 1: each FAIN opens Grant Detail and each recipient opens Recipient Detail. */}
-                  <td>
-                    <ValueList values={listOf(r.fainValues, r.fain)} hrefFor={(v) => `/grant-detail?fain=${encodeURIComponent(v)}`} />
+                  {/* AB#PAM-14, U-07 G-PRQ-19 (AC13): no grant, so the cell stays empty (data-blank keeps the grid's dash off). */}
+                  <td data-blank="true">
+                    <ValueList values={listOf(r.fainValues, r.fain)} hrefFor={(v) => `/grant-detail?fain=${encodeURIComponent(v)}`} emptyText="" />
                   </td>
                   {/* AB#PAM-12, U-06 criterion 2: a request that needs routing shows a dash for Recipient and Owner(s). */}
                   <td>
@@ -684,7 +740,8 @@ export function PaymentRequestsQueue({
                   <td>{formatEtDateTime(r.receivedDate) || GRID_EMPTY_DASH}</td>
                   <td>{formatEtDateTime(r.dueDate) || GRID_EMPTY_DASH}</td>
                   <td style={{ textAlign: 'right' }}>
-                    {(r.alertTags ?? []).includes(PMT_REQ_TAGS.needsRouting) ? GRID_EMPTY_DASH : <OwnerLines owners={String(r.owners)} />}
+                    {/* AB#PAM-14, U-07 G-PRQ-21 / AC14: the routed owners are listed; a hyphen shows only when there are none. */}
+                    <OwnerLines owners={String(r.owners)} />
                   </td>
                   {archive && (
                     <>

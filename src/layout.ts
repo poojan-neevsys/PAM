@@ -373,7 +373,7 @@ if(tr.cells.length===0)continue;
 data++;
 if(!tr.hasAttribute('data-selectable-row'))tr.setAttribute('data-selectable-row','true');
 if(!tr.hasAttribute('tabindex'))tr.setAttribute('tabindex','0');
-for(var c=0;c<tr.cells.length;c++){var td=tr.cells[c];if(td.children.length===0&&td.textContent.trim()===''){td.textContent='–';}}
+for(var c=0;c<tr.cells.length;c++){var td=tr.cells[c];if(td.hasAttribute('data-blank'))continue;if(td.children.length===0&&td.textContent.trim()===''){td.textContent='–';}}
 }}
 if(data===0&&!hasEmpty&&ncols>0){
 var tb=bodies.length?bodies[0]:table.createTBody();
