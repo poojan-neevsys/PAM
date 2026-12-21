@@ -9,7 +9,6 @@ import { percentOver30Days } from './alertCards';
 import { ExternalLink, FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
 import { MetricTrendLine } from './MetricTrend';
 import { trendDaysFor } from './metricTrends';
-import { countLevelLabel } from './grantMetricTiles';
 import { appianVariance } from './alertVariance';
 import { formatDisplayDate, formatDisplayDateTime } from './displayFormat';
 import type { CountLevel } from './grantMetricTiles';
@@ -111,19 +110,78 @@ export const QUICK_LINKS = readQuickLinks();
 // alert lists. The SF-425 items are the four SF-425 catalogue alerts; each is shown under its report tile name
 // (Submissions Overdue, Submissions Overdue 14+ Days, Approvals Overdue, Approvals Overdue 14+ Days).
 export const METRIC_CARDS: { title: string; icon: string; items: string[]; optional?: boolean; level?: CountLevel }[] = [
-  { title: 'Drawdowns', icon: '$', items: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days', 'Full Drawdown 120 Days'], level: 'grant' },
-  { title: 'Amendments (PAA)', icon: '✎', items:['PAA Active 45+ Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'NCC 30 Days Until Close'] },
-  { title: 'SF-425s', icon: '§', items: SF425_REPORT_TILES.map((t) => t.alert), level: 'grant' },
-  { title: 'UEIs', icon: '#', items: ['UEI Exp 120 Days', 'UEI Expired'] },
-  { title: 'Assignments', icon: '⚑', items: ['No GMS', 'No GMO'], optional: true },
-  { title: 'Carryover & Closeout', icon: '↻', items: ['Closeout Ready'], optional: true },
+  // AB#PAM-14, U-06.4 (AC5, AC9, G-HOME-40, G-HOME-44): icon names drawn by CardIcon; UEI rows in the Appian order.
+  { title: 'Drawdowns', icon: 'banknote', items: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days', 'Full Drawdown 120 Days'], level: 'grant' },
+  { title: 'Amendments (PAA)', icon: 'doc-dollar', items:['PAA Active 45+ Days', 'PAA Active 1+ Year', 'NCC 90 Days Until Close', 'NCC 30 Days Until Close'] },
+  { title: 'SF-425s', icon: 'doc-lines', items: SF425_REPORT_TILES.map((t) => t.alert), level: 'grant' },
+  { title: 'UEIs', icon: 'id-card', items: ['UEI Expired', 'UEI Exp 120 Days', 'UEI Exp 60 Days', 'UEI Exp 30 Days'] },
+  { title: 'Assignments', icon: 'flag', items: ['No GMS', 'No GMO'], optional: true },
+  { title: 'Carryover & Closeout', icon: 'refresh', items: ['Closeout Ready'], optional: true },
 ];
+
+// AB#PAM-14, U-06.4 (AC5, G-HOME-40): the large navy solid icon of an alert card. Each icon is drawn in currentColor.
+function CardIcon({ name }: { name: string }) {
+  return (
+    <svg aria-hidden="true" focusable="false" width="56" height="56" viewBox="0 0 48 48" style={{ color: '#264A64', display: 'block', margin: '0 auto 8px' }}>
+      {name === 'banknote' && (
+        <>
+          <rect x="1" y="11" width="46" height="26" rx="2" fill="currentColor" />
+          <circle cx="24" cy="24" r="6" fill="#FFFFFF" />
+          <circle cx="7" cy="24" r="2" fill="#FFFFFF" />
+          <circle cx="41" cy="24" r="2" fill="#FFFFFF" />
+        </>
+      )}
+      {name === 'doc-dollar' && (
+        <>
+          <path d="M10 2h20l10 10v34H10z" fill="currentColor" />
+          <text x="24" y="38" textAnchor="middle" fontSize="24" fontWeight="700" fill="#FFFFFF">$</text>
+        </>
+      )}
+      {name === 'doc-lines' && (
+        <>
+          <path d="M10 2h20l10 10v34H10z" fill="currentColor" />
+          <rect x="15" y="18" width="18" height="3" fill="#FFFFFF" />
+          <rect x="15" y="24" width="18" height="3" fill="#FFFFFF" />
+          <rect x="15" y="30" width="18" height="3" fill="#FFFFFF" />
+          <rect x="15" y="36" width="12" height="3" fill="#FFFFFF" />
+        </>
+      )}
+      {name === 'id-card' && (
+        <>
+          <rect x="2" y="8" width="44" height="32" rx="3" fill="currentColor" />
+          <circle cx="15" cy="22" r="5" fill="#FFFFFF" />
+          <rect x="25" y="18" width="18" height="3" fill="#FFFFFF" />
+          <rect x="25" y="24" width="18" height="3" fill="#FFFFFF" />
+          <rect x="8" y="32" width="32" height="3" fill="#FFFFFF" />
+        </>
+      )}
+      {name === 'flag' && (
+        <>
+          <rect x="8" y="2" width="4" height="44" fill="currentColor" />
+          <path d="M12 4h30l-7 11 7 11H12z" fill="currentColor" />
+        </>
+      )}
+      {name === 'refresh' && (
+        <>
+          <path d="M38 24a14 14 0 1 1-4.1-9.9" fill="none" stroke="currentColor" strokeWidth="5" />
+          <polygon points="30,6 44,8 40,20" fill="currentColor" />
+        </>
+      )}
+      {name === 'check' && (
+        <>
+          <circle cx="24" cy="24" r="22" fill="currentColor" />
+          <path d="M13 25l7 7 14-15" fill="none" stroke="#FFFFFF" strokeWidth="4" />
+        </>
+      )}
+    </svg>
+  );
+}
 
 // AB#ST-004, criterion 1 (FR-HOME-04): the Payment Requests card, from the payment request alert tags (BR-MPA-70).
 // It is shown only when the user has an alerted payment request.
 const PAYMENT_REQUEST_CARD: { title: string; icon: string; items: readonly string[] } = {
   title: 'Payment Requests',
-  icon: '✓',
+  icon: 'check',
   items: [PMT_REQ_TAGS.needsRouting, PMT_REQ_TAGS.overdue, PMT_REQ_TAGS.dueSoon, PMT_REQ_TAGS.pending],
 };
 
@@ -230,8 +288,8 @@ const TOP_NAV: { href: string; label: string }[] = [
 
 export function HomePage({
   assignedCount, paymentRequests, noted, noteError, earlierCounts, allGrants, grants, filters,
-  // AB#ST-005, AC1: My Assigned Grants is sorted by FAIN by default.
-  sort = 'fain', dir = 'asc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
+  // AB#PAM-14, U-06.4 (AC2, G-HOME-32): My Assigned Grants is sorted by Project Period End Date, descending, by default.
+  sort = 'projectPeriodEnd', dir = 'desc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
   showPaymentRequests = true, grantProgress = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 },
   myActivity = [], grantTotal, paymentRequestRows, appianCounts, saveOpen = false, saveState,
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
@@ -453,10 +511,12 @@ export function HomePage({
               <table id="home-grants" data-checkbox-grid="true">
                 <thead>
                   <tr>
-                    <th scope="col"><span className="visually-hidden">Select</span></th>
+                    {/* AB#PAM-14, U-06.4 (AC1, G-HOME-31): the select-all checkbox starts the header row, before FAIN. */}
+                    <th scope="col"><input type="checkbox" id="home-select-all" aria-label="Select all grants" /></th>
                     {COLUMNS.map((c) => (
                       <th key={c.key} scope="col" aria-sort={sortAttr(c.key)}>
-                        <a href={sortHref(c.key)}>{c.label}</a>
+                        {/* AB#PAM-14, U-06.4 (AC3, G-HOME-33): the sorted header shows a thin arrow left of its label. */}
+                        <a href={sortHref(c.key)}>{sort === c.key && <span aria-hidden="true" style={{ marginRight: 4, fontWeight: 300 }}>{dir === 'asc' ? '↑' : '↓'}</span>}{c.label}</a>
                       </th>
                     ))}
                   </tr>
@@ -563,15 +623,14 @@ export function HomePage({
           {alertCards.map((c) => (
             <section className="card" key={c.title} aria-label={c.title} style={{ display: 'flex', alignItems: 'stretch' }}>
               <div style={{ flex: '1 1 0', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '8px 12px' }}>
-                <svg aria-hidden="true" focusable="false" width="56" height="56" viewBox="0 0 20 20" style={{ color: '#264A64' }}>
-                  <circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" strokeWidth="1" />
-                  <text x="10" y="14" textAnchor="middle" fontSize="11" fill="currentColor">{c.icon}</text>
-                </svg>
-                <h2 style={{ fontSize: 18, fontWeight: 700, color: '#264A64', margin: '8px 0 4px' }}>{c.title}</h2>
+                <CardIcon name={c.icon} />
+                {/* AB#PAM-14, U-06.4 (AC6, G-HOME-41): the area name is bold navy about 20px, centred. */}
+                <h2 style={{ fontSize: 20, fontWeight: 700, color: '#264A64', margin: '8px 0 4px' }}>{c.title}</h2>
                 {/* AB#ST-004, criterion 2 (BR-MET-05): the grants with an alert, and the share of them with an alert over 30 days. */}
-                <p style={{ margin: '0 0 2px' }}><strong style={{ fontSize: 20 }}>{c.total}</strong> Grants with Alerts</p>
-                {/* AB#ST-037, criterion 1 (BR-MET-03): the Drawdown and SF-425 cards say which level they count. */}
-                {c.level && <p style={{ margin: '0 0 2px' }}>{countLevelLabel(c.level)}</p>}
+                {/* AB#PAM-14, U-06.4 (AC6, AC7, G-HOME-41, G-HOME-42): the count is big and bold on its own line, then "Grants with Alerts";
+                    no level line is shown on any card. */}
+                <strong style={{ display: 'block', fontSize: 28, lineHeight: 1.2 }}>{c.total}</strong>
+                <p style={{ margin: '0 0 2px' }}>Grants with Alerts</p>
                 <p style={{ margin: 0 }}><strong>{c.over}%</strong> over 30 days</p>
               </div>
               <ul style={{ flex: '1 1 0', minWidth: 0, listStyle: 'none', margin: 0, padding: '8px 0 8px 16px', borderLeft: '1px solid #ccc' }}>
@@ -582,7 +641,8 @@ export function HomePage({
                   return (
                     <li key={i} style={{ marginBottom: 10 }}>
                       {/* AB#ST-004, criterion 3: a sub-count opens My Assigned Grants filtered to its alert. */}
-                      <a href={alertHref(i)}><strong>{n}</strong><br />{cardItemLabel(i)}</a>
+                      {/* AB#PAM-14, U-06.4 (AC8, G-HOME-43): the count and label are dark text, not link colour; the click still filters. */}
+                      <a href={alertHref(i)} style={{ color: '#222222' }}><strong>{n}</strong><br />{cardItemLabel(i)}</a>
                       {check.text !== '' && <><br /><span className="appian-check">{check.text}</span></>}
                       {/* AB#ST-005, criteria 1-3: trend figure when the earlier count is known. */}
                       {earlierCounts && earlierCounts[i] !== undefined && (
@@ -617,12 +677,15 @@ export function HomePage({
 
 export const HOME_SCRIPT = `(function(){
 // AB#PAM-14, G-HOME-13 (AC1): Refresh is a link to the same grid (filters, sort and Load More counts); no script resets it.
-var t=document.getElementById('home-grants'),s=document.getElementById('home-selected'),b=document.getElementById('home-note');
+var t=document.getElementById('home-grants'),b=document.getElementById('home-note');
 var d=document.getElementById('home-note-dialog'),c=document.getElementById('home-note-cancel');
 if(d&&b){var modal=typeof d.showModal==='function';if(!modal)d.style.display='none';
 b.addEventListener('click',function(){if(b.disabled)return;if(modal)d.showModal();else{d.style.display='block';d.setAttribute('open','');}});
 if(c)c.addEventListener('click',function(){if(modal)d.close();else{d.style.display='none';d.removeAttribute('open');}});}
 if(!t||!b)return;
 // AB#PAM-14, U-04 G-PRQ-26 (AC4): the "N selected" count lives in the grid footer bar (layout.ts); this script only enables the note button.
-t.addEventListener('change',function(){var n=t.querySelectorAll('tbody input[type=checkbox]:checked').length;if(s)s.textContent=n+' selected';b.disabled=n===0;});
+t.addEventListener('change',function(){var n=t.querySelectorAll('tbody input[type=checkbox]:checked').length;b.disabled=n===0;});
+// AB#PAM-14, U-06.4 (AC1, G-HOME-31): the header checkbox selects or clears every grid row. Each row gets a change event so the footer count (layout.ts) and the note button update.
+var all=document.getElementById('home-select-all');
+if(all)all.addEventListener('change',function(){t.querySelectorAll('tbody input[type=checkbox]').forEach(function(x){if(x.checked!==all.checked){x.checked=all.checked;x.dispatchEvent(new Event('change',{bubbles:true}));}});});
 })();`;

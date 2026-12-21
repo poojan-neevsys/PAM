@@ -29,8 +29,10 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
     const [col, d] = q('order').split(':');
     const keys: HomeSortKey[] = ['fain', 'alerts', 'recipient', 'portfolio', 'grantProgram', 'programOffice', 'gmo', 'budgetPeriodEnd', 'projectPeriodEnd'];
     // AB#ST-005, AC1 (FR-HOME-05): the default sort of My Assigned Grants is FAIN.
-    const sort = (keys as string[]).includes(col) ? (col as HomeSortKey) : 'fain';
-    const dir = d === 'desc' ? 'desc' : 'asc';
+    // AB#PAM-14, U-06.4 (AC2, G-HOME-32): the default sort of My Assigned Grants is Project Period End Date, descending.
+    const hasOrder = (keys as string[]).includes(col);
+    const sort: HomeSortKey = hasOrder ? (col as HomeSortKey) : 'projectPeriodEnd';
+    const dir = hasOrder ? (d === 'desc' ? 'desc' : 'asc') : 'desc';
     const all = store.listAssignedGrants(user.email);
     // AB#ST-002, criterion 2 (FR-HOME-02): My Assigned Payment Requests is for the payment approval group (FEATURE_MPA) only.
     const inPaymentGroup = currentGroups(req).has('FEATURE_MPA');
