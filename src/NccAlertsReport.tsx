@@ -6,9 +6,26 @@ import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import type { NccAlertFilters, NccAlertRow, NccAlertTab, NccAlertTile } from './nccAlerts';
-import { ReportFilterForm } from './ReportGridControls';
+import { AlertBadges } from './PaymentRequestsQueue';
+import { ReportFilterForm, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
+
+// AB#PAM-14, G-RPT-10 (AC9): the value each sortable column sorts by (the text the column shows).
+const NCC_SORT_VALUES: Record<string, (r: NccAlertRow) => string | number> = {
+  applicationNumber: (r) => String(r.applicationNumber ?? ''),
+  alerts: (r) => r.alerts.join(', '),
+  fain: (r) => String(r.fain ?? ''),
+  recipient: (r) => String(r.recipient ?? ''),
+  dateReceived: (r) => String(r.dateReceived ?? ''),
+  daysSinceReceived: (r) => r.daysSinceReceived ?? -1,
+  substatus: (r) => String(r.substatus ?? ''),
+  status: (r) => String(r.status ?? ''),
+  GMS: (r) => r.people.GMS.join(', '),
+  GMO: (r) => r.people.GMO.join(', '),
+  PO: (r) => r.people.PO.join(', '),
+  PAO: (r) => r.people.PAO.join(', '),
+};
 
 // AB#ST-007, criterion 1: the two tabs, in order.
 const TABS: { tab: NccAlertTab; label: string }[] = [
@@ -38,7 +55,10 @@ export interface NccAlertsReportProps {
 export function NccAlertsReport({
   rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path, controls,
 }: NccAlertsReportProps) {
-  const shown = rows.slice(paging.win.start, paging.win.end);
+  // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by Date Received, descending, unless the link names another column.
+  const sortBase = controls.returnTo || path;
+  const sort = reportSortFrom(sortBase, 'dateReceived', 'desc');
+  const shown = sortReportRows(rows, sort, NCC_SORT_VALUES).slice(paging.win.start, paging.win.end);
   return (
     <main>
       <h1>Non-Competing Continuations (NCC)</h1>
@@ -87,25 +107,26 @@ export function NccAlertsReport({
         <caption>{tab === 'all' ? 'All NCCs with NCC alerts' : 'Active NCCs with NCC alerts'}</caption>
         <thead>
           <tr>
-            <th scope="col">Application Number</th>
-            <th scope="col">Alerts</th>
-            <th scope="col">FAIN</th>
-            <th scope="col">Recipient</th>
-            <th scope="col">Date Received</th>
-            <th scope="col">Days Since Received</th>
-            <th scope="col">Substatus</th>
-            {tab === 'all' && <th scope="col">Status</th>}
-            <th scope="col">GMS</th>
-            <th scope="col">GMO</th>
-            <th scope="col">PO</th>
-            <th scope="col">PAO</th>
+            <ReportSortTh label="Application Number" sortKey="applicationNumber" sort={sort} base={sortBase} />
+            <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
+            <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
+            <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+            <ReportSortTh label="Date Received" sortKey="dateReceived" sort={sort} base={sortBase} />
+            <ReportSortTh label="Days Since Received" sortKey="daysSinceReceived" sort={sort} base={sortBase} />
+            <ReportSortTh label="Substatus" sortKey="substatus" sort={sort} base={sortBase} />
+            {tab === 'all' && <ReportSortTh label="Status" sortKey="status" sort={sort} base={sortBase} />}
+            <ReportSortTh label="GMS" sortKey="GMS" sort={sort} base={sortBase} />
+            <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
+            <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
+            <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
           </tr>
         </thead>
         <tbody>
           {shown.map((r, i) => (
             <tr key={`${r.grantId}-${r.applicationNumber}-${paging.win.start + i}`}>
               <td>{orEmptyDash(r.applicationNumber)}</td>
-              <td>{orEmptyDash(r.alerts.join(', '))}</td>
+              {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. */}
+              <td><AlertBadges alerts={r.alerts} all /></td>
               <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
               <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
               <td>{orEmptyDash(r.dateReceived)}</td>

@@ -7,9 +7,26 @@ import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import type { AmendmentAlertFilters, AmendmentAlertRow, AmendmentTab, AmendmentTile } from './amendmentAlerts';
-import { ReportFilterForm } from './ReportGridControls';
+import { AlertBadges } from './PaymentRequestsQueue';
+import { ReportFilterForm, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
+
+// AB#PAM-14, G-RPT-10 (AC9): the value each sortable column sorts by (the text the column shows).
+const PAA_SORT_VALUES: Record<string, (r: AmendmentAlertRow) => string | number> = {
+  applicationNumber: (r) => String(r.applicationNumber ?? ''),
+  alerts: (r) => r.alerts.join(', '),
+  fain: (r) => String(r.fain ?? ''),
+  recipient: (r) => String(r.recipient ?? ''),
+  paaType: (r) => String(r.paaType ?? ''),
+  dateReceived: (r) => String(r.dateReceived ?? ''),
+  daysSinceReceived: (r) => r.daysSinceReceived ?? '',
+  substatus: (r) => String(r.substatus ?? ''),
+  GMS: (r) => r.people.GMS.join(', '),
+  GMO: (r) => r.people.GMO.join(', '),
+  PO: (r) => r.people.PO.join(', '),
+  PAO: (r) => r.people.PAO.join(', '),
+};
 
 // AB#ST-006, criterion 3: the two tabs, in order.
 const TABS: { tab: AmendmentTab; label: string }[] = [
@@ -39,13 +56,17 @@ export interface AmendmentAlertsReportProps {
 export function AmendmentAlertsReport({
   rows, tiles, alertChart, substatusChart, tab, tabHref, filters, options, paging, path, controls,
 }: AmendmentAlertsReportProps) {
-  const shown = rows.slice(paging.win.start, paging.win.end);
+  // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by Date Received, descending, unless the link names another column.
+  const sortBase = controls.returnTo || path;
+  const sort = reportSortFrom(sortBase, 'dateReceived', 'desc');
+  const shown = sortReportRows(rows, sort, PAA_SORT_VALUES).slice(paging.win.start, paging.win.end);
   return (
     <main>
       {/* AB#PAM-12, criterion 4: the page title equals its menu label. */}
       <h1>Amendment Alerts</h1>
       {/* AB#ST-006, criterion 1: the section with the two tiles and the two charts. */}
-      <section aria-labelledby="paa-metrics-h">
+      {/* AB#PAM-14, G-RPT-01 (AC2): the metrics are their own white card on the grey page. */}
+      <section className="card" aria-labelledby="paa-metrics-h">
         <h2 id="paa-metrics-h">Amendments (PAA) Metrics</h2>
         <ul className="report-tiles" aria-label="Amendment alert totals">
           {tiles.map((t) => (
@@ -93,25 +114,26 @@ export function AmendmentAlertsReport({
         <caption>{tab === 'all' ? 'All amendments with PAA alerts' : 'Active amendments with PAA alerts'}</caption>
         <thead>
           <tr>
-            <th scope="col">Application Number</th>
-            <th scope="col">Alerts</th>
-            <th scope="col">FAIN</th>
-            <th scope="col">Recipient</th>
-            <th scope="col">PAA Type</th>
-            <th scope="col">Date Received</th>
-            <th scope="col">Days Since Received</th>
-            <th scope="col">Substatus</th>
-            <th scope="col">GMS</th>
-            <th scope="col">GMO</th>
-            <th scope="col">PO</th>
-            <th scope="col">PAO</th>
+            <ReportSortTh label="Application Number" sortKey="applicationNumber" sort={sort} base={sortBase} />
+            <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
+            <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
+            <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+            <ReportSortTh label="PAA Type" sortKey="paaType" sort={sort} base={sortBase} />
+            <ReportSortTh label="Date Received" sortKey="dateReceived" sort={sort} base={sortBase} />
+            <ReportSortTh label="Days Since Received" sortKey="daysSinceReceived" sort={sort} base={sortBase} />
+            <ReportSortTh label="Substatus" sortKey="substatus" sort={sort} base={sortBase} />
+            <ReportSortTh label="GMS" sortKey="GMS" sort={sort} base={sortBase} />
+            <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
+            <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
+            <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
           </tr>
         </thead>
         <tbody>
           {shown.map((r, i) => (
             <tr key={`${r.grantId}-${r.applicationNumber}-${paging.win.start + i}`}>
               <td>{orEmptyDash(r.applicationNumber)}</td>
-              <td>{orEmptyDash(r.alerts.join(', '))}</td>
+              {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. */}
+              <td><AlertBadges alerts={r.alerts} all /></td>
               <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
               <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
               <td>{orEmptyDash(r.paaType)}</td>

@@ -31,6 +31,15 @@ export function formatDisplayDate(value: string | Date | null | undefined): stri
   return d === undefined ? EMPTY_DISPLAY : formatEtParts(d, true);
 }
 
+// AB#PAM-14, G-RPT-11 (AC10): a period shown as "M/D/YYYY-M/D/YYYY" (start, a hyphen, end; no spaces). A missing side shows the dash.
+// Empty when both ends are missing.
+export function formatDisplayPeriod(start: string | null | undefined, end: string | null | undefined): string {
+  const s = formatDisplayDate(start);
+  const e = formatDisplayDate(end);
+  if (s === EMPTY_DISPLAY && e === EMPTY_DISPLAY) return EMPTY_DISPLAY;
+  return `${s}-${e}`;
+}
+
 // AB#ST-027, criterion 2 (AB#PAM-12, criterion 3): a date-time shown in US Eastern time as M/D/YYYY h:mm AM/PM.
 export function formatDisplayDateTime(value: string | Date | null | undefined): string {
   if (value === null || value === undefined) return EMPTY_DISPLAY;

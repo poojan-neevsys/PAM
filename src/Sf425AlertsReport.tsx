@@ -1,6 +1,7 @@
 import { AlertCharts } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
-import { ReportFilterForm } from './ReportGridControls';
+import { AlertBadges } from './PaymentRequestsQueue';
+import { ReportFilterForm, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
 import { orEmptyDash } from './emptyValue';
@@ -47,6 +48,21 @@ const RAIL_STYLE = { flex: '0 1 25%', minWidth: 260 } as const;
 const TILE_GRID_STYLE = { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', listStyle: 'none', padding: 0 } as const;
 
 const LINE_COLORS = ['#005FAA', '#C0392B', '#2E7D32', '#7B1FA2'];
+
+// AB#PAM-14, G-RPT-10 (AC9): the value each sortable column sorts by (the text the column shows).
+const SF425_SORT_VALUES: Record<string, (r: Sf425AlertRow) => string> = {
+  documentNumber: (r) => String(r.documentNumber ?? ''),
+  alerts: (r) => r.alerts.join(', '),
+  fain: (r) => String(r.fain ?? ''),
+  recipient: (r) => String(r.recipient ?? ''),
+  reportingPeriod: (r) => String(r.reportingPeriod ?? ''),
+  reportingFrequency: (r) => String(r.reportingFrequency ?? ''),
+  reportStatus: (r) => String(r.reportStatus ?? ''),
+  GMS: (r) => r.people.GMS.join(', '),
+  GMO: (r) => r.people.GMO.join(', '),
+  PO: (r) => r.people.PO.join(', '),
+  PAO: (r) => r.people.PAO.join(', '),
+};
 
 export interface Sf425AlertsReportProps {
   rows: Sf425AlertRow[];
@@ -136,7 +152,10 @@ function Sf425TrendChart({ days, series }: { days: string[]; series: Sf425TrendS
 export function Sf425AlertsReport({
   rows, tiles, statusChart, trendDays, trend, tab, tabHref, filters, options, paging, path, controls,
 }: Sf425AlertsReportProps) {
-  const shown = rows.slice(paging.win.start, paging.win.end);
+  // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by Alerts, descending, unless the link names another column.
+  const sortBase = controls.returnTo || path;
+  const sort = reportSortFrom(sortBase, 'alerts', 'desc');
+  const shown = sortReportRows(rows, sort, SF425_SORT_VALUES).slice(paging.win.start, paging.win.end);
   return (
     <main>
       <h1>SF-425s</h1>
@@ -207,24 +226,25 @@ export function Sf425AlertsReport({
               <caption>{tab === 'all' ? 'All SF-425 reports with SF-425 alerts' : 'Active SF-425 reports with SF-425 alerts'}</caption>
               <thead>
                 <tr>
-                  <th scope="col">Document Number</th>
-                  <th scope="col">Alerts</th>
-                  <th scope="col">FAIN</th>
-                  <th scope="col">Recipient</th>
-                  <th scope="col">Reporting Period</th>
-                  <th scope="col">Reporting Frequency</th>
-                  <th scope="col">Report Status</th>
-                  <th scope="col">GMS</th>
-                  <th scope="col">GMO</th>
-                  <th scope="col">PO</th>
-                  <th scope="col">PAO</th>
+                  <ReportSortTh label="Document Number" sortKey="documentNumber" sort={sort} base={sortBase} />
+                  <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
+                  <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
+                  <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+                  <ReportSortTh label="Reporting Period" sortKey="reportingPeriod" sort={sort} base={sortBase} />
+                  <ReportSortTh label="Reporting Frequency" sortKey="reportingFrequency" sort={sort} base={sortBase} />
+                  <ReportSortTh label="Report Status" sortKey="reportStatus" sort={sort} base={sortBase} />
+                  <ReportSortTh label="GMS" sortKey="GMS" sort={sort} base={sortBase} />
+                  <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
+                  <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
+                  <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
                 </tr>
               </thead>
               <tbody>
                 {shown.map((r, i) => (
                   <tr key={`${r.grantId}-${r.documentNumber}-${paging.win.start + i}`}>
                     <td>{orEmptyDash(r.documentNumber)}</td>
-                    <td>{orEmptyDash(r.alerts.join(', '))}</td>
+                    {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. */}
+                    <td><AlertBadges alerts={r.alerts} all /></td>
                     <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
                     <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
                     <td>{orEmptyDash(r.reportingPeriod)}</td>

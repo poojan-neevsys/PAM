@@ -27,6 +27,7 @@ import { RecipientAlertsReport } from '../RecipientAlertsReport';
 import { UEI_ALERT_TYPES, parseRecipientAlertsView, ueiAlertView } from '../recipientAlerts';
 import type { RecipientAlertsView, UeiAlertRow } from '../recipientAlerts';
 import { trendDaysFor } from '../metricTrends';
+import { formatDisplayPeriod } from '../displayFormat';
 import { PaymentRequestAlertsReport } from '../PaymentRequestAlertsReportView';
 import { PR_ALERT_DECISIONS, dateFilterValue, filterPaymentRequestAlertRows, parsePaymentRequestAlertsTab, paymentRequestAlertRows, paymentRequestAlertTabRows, paymentRequestAlertTiles, paymentRequestDecisionBreakdown, paymentRequestStatusBreakdown } from '../paymentRequestAlertsReport';
 import type { PaymentRequestAlertFilters, PaymentRequestAlertRow, PaymentRequestAlertsTab } from '../paymentRequestAlertsReport';
@@ -185,7 +186,8 @@ function assignmentCells(g: AssignmentAlertGrant): XlsxCell[] {
 
 const DRAWDOWN_HEADERS = ['Document Number', 'Alerts', 'FAIN', 'Recipient', 'Obligation Period', 'GMS', 'GMO', 'PO', 'PAO'];
 function drawdownCells(r: DrawdownAlertRow): XlsxCell[] {
-  const period = r.obligationStart.trim() === '' && r.obligationEnd.trim() === '' ? '' : `${r.obligationStart} to ${r.obligationEnd}`;
+  // AB#PAM-14, G-RPT-11 (AC10): the period as M/D/YYYY-M/D/YYYY, the same as the screen.
+  const period = formatDisplayPeriod(r.obligationStart, r.obligationEnd);
   return [
     textOrDash(r.documentNumber ?? undefined), textOrDash(r.alerts.join(', ')), textOrDash(r.fain), textOrDash(r.recipient), textOrDash(period),
     textOrDash(r.people.GMS.join(', ')), textOrDash(r.people.GMO.join(', ')), textOrDash(r.people.PO.join(', ')), textOrDash(r.people.PAO.join(', ')),
@@ -289,7 +291,8 @@ const CARRYOVER_HEADERS = [
   'FAIN', 'Recipient', 'Project Period', 'Days Until Project Period End Date', 'Remaining Amount', 'Status', 'GMS', 'GMO', 'PO', 'PAO',
 ];
 function carryoverCells(r: CarryoverAlertRow): XlsxCell[] {
-  const period = r.projectPeriodStart.trim() === '' && r.projectPeriodEnd.trim() === '' ? '' : `${r.projectPeriodStart} to ${r.projectPeriodEnd}`;
+  // AB#PAM-14, G-RPT-11 (AC10): the period as M/D/YYYY-M/D/YYYY, the same as the screen.
+  const period = formatDisplayPeriod(r.projectPeriodStart, r.projectPeriodEnd);
   return [
     textOrDash(r.fain), textOrDash(r.recipient), textOrDash(period),
     r.daysUntilEnd === null ? EMPTY_VALUE : String(r.daysUntilEnd), textOrDash(formatUsd(r.remaining)), textOrDash(r.status ?? undefined),

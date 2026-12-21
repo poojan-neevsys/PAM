@@ -351,7 +351,7 @@ const MENU_ITEM_STYLE: CSSProperties = {
 };
 
 export function FilterIconButtons({
-  idPrefix, exportHref, exportLabel = 'Export to Excel', savedFiltersHref, clearHref, saveAsHref, refreshHref, style,
+  idPrefix, exportHref, exportLabel = 'Export to Excel', savedFiltersHref, savedFilterItems = [], clearHref, saveAsHref, refreshHref, style,
 }: {
   idPrefix: string;
   // AB#PAM-14, U-07 G-PRQ-04: a page with fewer boxes in row one (the queue) places the group in the next free column.
@@ -361,12 +361,14 @@ export function FilterIconButtons({
   exportLabel?: string;
   // AB#PAM-14, criterion 13-14: the Manage My Filters link (shown in the Saved filters menu when given).
   savedFiltersHref?: string;
+  // AB#PAM-14, criterion 14: the user's saved filters, listed at the top of the Saved filters menu (each applies its filter).
+  savedFilterItems?: { id: number; name: string; href: string; isDefault: boolean }[];
   // AB#PAM-14, criterion 14: the Clear Filters and Save Filters As… items of the Saved filters menu (shown when given).
   clearHref?: string;
   saveAsHref?: string;
   refreshHref?: string;
 }) {
-  const showMenu = savedFiltersHref !== undefined || clearHref !== undefined || saveAsHref !== undefined;
+  const showMenu = savedFiltersHref !== undefined || clearHref !== undefined || saveAsHref !== undefined || savedFilterItems.length > 0;
   return (
     <div style={{ ...FILTER_ICON_GROUP_STYLE, ...style }}>
       <style>{FILTER_BAR_CSS}</style>
@@ -392,6 +394,12 @@ export function FilterIconButtons({
             <span aria-hidden="true" style={{ fontSize: 8, lineHeight: 1 }}>&#x25BE;</span>
           </summary>
           <div style={{ position: 'absolute', top: '100%', right: 0, zIndex: 20, marginTop: 2, minWidth: 180, padding: '4px 0', background: '#FFFFFF', border: '1px solid #D4D4D4', boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}>
+            {savedFilterItems.map((f) => (
+              <a key={f.id} href={f.href} className="saved-filter" style={MENU_ITEM_STYLE}>
+                {f.name}
+                {f.isDefault ? ' (default)' : ''}
+              </a>
+            ))}
             {clearHref !== undefined && (
               <a id={`${idPrefix}-clear-filters`} href={clearHref} style={MENU_ITEM_STYLE}>Clear Filters</a>
             )}

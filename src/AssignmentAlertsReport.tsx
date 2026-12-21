@@ -7,9 +7,23 @@ import { ASSIGNMENT_ALERT_FILTERS } from './assignmentAlerts';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab, AssignmentAlertTile } from './assignmentAlerts';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
-import { ReportFilterForm } from './ReportGridControls';
+import { AlertBadges } from './PaymentRequestsQueue';
+import { ReportFilterForm, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
+
+// AB#PAM-14, G-RPT-10 (AC8, AC9): the value each sortable column sorts by (the text the column shows).
+const ASSIGNMENT_SORT_VALUES: Record<string, (g: AssignmentAlertGrant) => string> = {
+  fain: (g) => String(g.fain ?? ''),
+  alerts: (g) => g.alerts.join(', '),
+  recipient: (g) => String(g.recipient ?? ''),
+  grantProgram: (g) => String(g.grantProgram ?? ''),
+  gsModule: (g) => String(g.gsModule ?? ''),
+  GMS: (g) => g.people.GMS.join(', '),
+  GMO: (g) => g.people.GMO.join(', '),
+  PO: (g) => g.people.PO.join(', '),
+  PAO: (g) => g.people.PAO.join(', '),
+};
 
 // AB#ST-025, AC1 (NFR-USE-03): the donut on this report charts the four per-type tiles (the Total and the combined tile would
 // count the same grants twice).
@@ -50,7 +64,10 @@ export interface AssignmentAlertsReportProps {
 
 // AB#ST-001, FR-RPT-01 / FR-GRID / FR-FLT: the Assignment Alerts report. Read-only, apart from the Edit Assignment link.
 export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, editAssignmentEnabled = false, controls }: AssignmentAlertsReportProps) {
-  const shown = rows.slice(paging.win.start, paging.win.end);
+  // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by FAIN, ascending, unless the link names another column.
+  const sortBase = controls.returnTo || path;
+  const sort = reportSortFrom(sortBase, 'fain', 'asc');
+  const shown = sortReportRows(rows, sort, ASSIGNMENT_SORT_VALUES).slice(paging.win.start, paging.win.end);
   const chartItems: ChartItem[] = tiles
     .filter((t) => CHART_TILE_LABELS.includes(t.label))
     .map((t) => ({ label: t.label, value: t.count }));
@@ -102,15 +119,15 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
         <caption>{tab === 'all' ? 'All grants with assignment alerts' : 'Active grants with assignment alerts'}</caption>
         <thead>
           <tr>
-            <th scope="col">FAIN</th>
-            <th scope="col">Alerts</th>
-            <th scope="col">Recipient</th>
-            <th scope="col">Grant Program</th>
-            <th scope="col">GMM/MGM</th>
-            <th scope="col">GMS</th>
-            <th scope="col">GMO</th>
-            <th scope="col">PO</th>
-            <th scope="col">PAO</th>
+            <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
+            <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
+            <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+            <ReportSortTh label="Grant Program" sortKey="grantProgram" sort={sort} base={sortBase} />
+            <ReportSortTh label="GMM/MGM" sortKey="gsModule" sort={sort} base={sortBase} />
+            <ReportSortTh label="GMS" sortKey="GMS" sort={sort} base={sortBase} />
+            <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
+            <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
+            <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
             <th scope="col">Action</th>
           </tr>
         </thead>
@@ -118,7 +135,8 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
           {shown.map((g) => (
             <tr key={g.id}>
               <td><ValueLink href={grantDetailHref(g.id)} value={g.fain} /></td>
-              <td>{orEmptyDash(g.alerts.join(', '))}</td>
+              {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. */}
+              <td><AlertBadges alerts={g.alerts} all /></td>
               <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
               <td>{orEmptyDash(g.grantProgram)}</td>
               <td>{orEmptyDash(g.gsModule)}</td>

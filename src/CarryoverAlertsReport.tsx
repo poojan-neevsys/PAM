@@ -9,9 +9,24 @@ import { carryoverTotals } from './carryoverAlerts';
 import type { CarryoverAlertRow, CarryoverFilterKey, CarryoverFilters, CarryoverTile, CarryoverTotals } from './carryoverAlerts';
 import { TREND_DAYS_DEFAULT } from './metricTrends';
 import { GridFilterSelect } from './gridControls';
-import { ReportFilterForm } from './ReportGridControls';
+import { ReportFilterForm, ReportSortTh, reportSortFrom, sortReportRows } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
+import { formatDisplayPeriod } from './displayFormat';
+
+// AB#PAM-14, G-RPT-10 (AC8, AC9): the value each sortable column sorts by (the text the column shows).
+const CARRYOVER_SORT_VALUES: Record<string, (r: CarryoverAlertRow) => string | number> = {
+  fain: (r) => String(r.fain ?? ''),
+  recipient: (r) => String(r.recipient ?? ''),
+  projectPeriod: (r) => String(r.projectPeriodStart ?? ''),
+  daysUntilEnd: (r) => r.daysUntilEnd ?? '',
+  remaining: (r) => r.remaining ?? '',
+  status: (r) => String(r.status ?? ''),
+  GMS: (r) => r.people.GMS.join(', '),
+  GMO: (r) => r.people.GMO.join(', '),
+  PO: (r) => r.people.PO.join(', '),
+  PAO: (r) => r.people.PAO.join(', '),
+};
 
 const TILE_LABEL = 'Grants with Available Carryover';
 
@@ -43,7 +58,10 @@ export interface CarryoverAlertsReportProps {
 // the grid; the "Carryover Alerts" card (about 26%) holds the one full-width tile. Read-only; the values are rendered as React text (escaped).
 // AB#PAM-10, FR-FLT-01 (AC2, AC3): the filter boxes' values are applied to the rows by the route (filterCarryoverRows).
 export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, totals, paging, controls }: CarryoverAlertsReportProps) {
-  const shown = rows.slice(paging.win.start, paging.win.end);
+  // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by FAIN, ascending, unless the link names another column.
+  const sortBase: string = REPORT_GRIDS.carryover.path;
+  const sort = reportSortFrom(sortBase, 'fain', 'asc');
+  const shown = sortReportRows(rows, sort, CARRYOVER_SORT_VALUES).slice(paging.win.start, paging.win.end);
   // AB#PAM-12, criterion 2 (AC2): the Total Remaining Amount is the sum over every row of the current filters (not only this page).
   const remainingTotal = (totals ?? carryoverTotals(rows)).remaining;
   const src = choiceRows ?? rows;
@@ -106,16 +124,16 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, to
           <caption>{`Grants with the ${CARRYOVER_ALERT} alert`}</caption>
           <thead>
             <tr>
-              <th scope="col">FAIN</th>
-              <th scope="col">Recipient</th>
-              <th scope="col">Project Period</th>
-              <th scope="col">Days Until Project Period End Date</th>
-              <th scope="col">Remaining Amount</th>
-              <th scope="col">Status</th>
-              <th scope="col">GMS</th>
-              <th scope="col">GMO</th>
-              <th scope="col">PO</th>
-              <th scope="col">PAO</th>
+              <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
+              <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+              <ReportSortTh label="Project Period" sortKey="projectPeriod" sort={sort} base={sortBase} />
+              <ReportSortTh label="Days Until Project Period End Date" sortKey="daysUntilEnd" sort={sort} base={sortBase} />
+              <ReportSortTh label="Remaining Amount" sortKey="remaining" sort={sort} base={sortBase} />
+              <ReportSortTh label="Status" sortKey="status" sort={sort} base={sortBase} />
+              <ReportSortTh label="GMS" sortKey="GMS" sort={sort} base={sortBase} />
+              <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
+              <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
+              <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
             </tr>
           </thead>
           <tbody>
@@ -123,11 +141,8 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, to
               <tr key={r.grantId}>
                 <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
                 <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
-                <td>
-                  {r.projectPeriodStart.trim() === '' && r.projectPeriodEnd.trim() === ''
-                    ? EMPTY_VALUE
-                    : `${orEmptyDash(r.projectPeriodStart)} to ${orEmptyDash(r.projectPeriodEnd)}`}
-                </td>
+                {/* AB#PAM-14, G-RPT-11 (AC10): the period as M/D/YYYY-M/D/YYYY. */}
+                <td>{formatDisplayPeriod(r.projectPeriodStart, r.projectPeriodEnd)}</td>
                 <td>{r.daysUntilEnd === null ? EMPTY_VALUE : String(r.daysUntilEnd)}</td>
                 <td>{formatUsd(r.remaining)}</td>
                 <td>{orEmptyDash(r.status)}</td>

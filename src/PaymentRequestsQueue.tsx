@@ -113,7 +113,8 @@ export const GRID_BADGE_LIMIT = 2;
 // AB#ST-004, criterion 1 (BR-ALR-02, FR-GEN-04): one alert badge per alert, in display order, with its colours.
 // AB#ST-007, AC3 (00-shared.md, Alert badges): 9px semibold tags, one per line, an empty list shows the dash.
 // AB#PAM-12, U-03b criterion 1 (AC1): at most two badges, then "+N more" for the rest.
-export function AlertBadges({ alerts }: { alerts: readonly string[] }) {
+// AB#PAM-14, G-RPT-04 (AC6, AC7): the report grids pass all=true, so every alert of the row gets its own tag (no "+N more").
+export function AlertBadges({ alerts, all = false }: { alerts: readonly string[]; all?: boolean }) {
   if (alerts.length === 0) return <>{GRID_EMPTY_DASH}</>;
   const sorted = sortAlertsByDisplayOrder(alerts);
   // AB#PAM-12, U-06 criterion 2: the PmtReq Needs Routing and PmtReq Overdue badges are always shown; other alerts fill the rest
@@ -121,7 +122,7 @@ export function AlertBadges({ alerts }: { alerts: readonly string[] }) {
   const isPmtReqBadge = (a: string) => a === PMT_REQ_TAGS.needsRouting || a === PMT_REQ_TAGS.overdue;
   const pmtReq = sorted.filter(isPmtReqBadge);
   const others = sorted.filter((a) => !isPmtReqBadge(a));
-  const limit = Math.max(GRID_BADGE_LIMIT, pmtReq.length);
+  const limit = all ? sorted.length : Math.max(GRID_BADGE_LIMIT, pmtReq.length);
   const shown = sortAlertsByDisplayOrder([...pmtReq, ...others.slice(0, Math.max(0, limit - pmtReq.length))]);
   const hidden = sorted.length - shown.length;
   // One flat list of badges (each on its own line), so the rendered children are the badges themselves.
