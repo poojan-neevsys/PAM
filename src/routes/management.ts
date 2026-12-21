@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AlertMetricsPage } from '../AlertMetricsPage';
 import { UserMetricsPage, UserMetricsView } from '../UserMetricsPage';
 import { CombinedMetricsPage } from '../CombinedMetricsPage';
-import { DashboardMetricsPage } from '../DashboardMetricsPage';
+import { DashboardMetricsPage, POST_AWARD_CARDS } from '../DashboardMetricsPage';
 import { readDashboardMetrics } from '../dashboardMetrics';
+import { alertSubCategory } from '../alertCatalogue';
 import { parseUserMetricsTab, readUserMetrics, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from '../userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from '../alertMetrics';
 import { ContactStore } from '../contactStore';
@@ -52,6 +53,29 @@ function userMetricsProps(url: URL, data: ReturnType<typeof readUserMetrics>, pa
   };
 }
 
+// AB#PAM-14, U-13.3 AC5-AC7: the monthly value of each Post-Award card line over the 6-month window. The value is the average daily
+// count of the line's alert type in the month (the daily counts are the GMPA_METRIC snapshot, as on Alert Metrics), rounded to a whole
+// number. A day with no snapshot counts as 0. Assumption: "Avg" in the card titles means the monthly average of the daily counts.
+function postAwardValuesFor(dbPath: string, now: Date): Record<string, number[]> {
+  const range = alertMetricRange(now);
+  const rows = readAlertMetricRows(dbPath, range);
+  const names = [...new Set(POST_AWARD_CARDS.flatMap((c) => c.lines.map((l) => alertSubCategory(l.alert))))];
+  const series = new Map(alertMetricSeries(rows, range.days, names).map((s) => [s.label, s.values] as const));
+  const monthKeys = [...new Set(range.days.map((d) => d.slice(0, 7)))];
+  const out: Record<string, number[]> = {};
+  for (const card of POST_AWARD_CARDS) {
+    for (const line of card.lines) {
+      const daily = series.get(alertSubCategory(line.alert)) ?? range.days.map(() => 0);
+      out[line.label] = monthKeys.map((month) => {
+        const idx = range.days.flatMap((d, i) => (d.startsWith(month) ? [i] : []));
+        const sum = idx.reduce((s, i) => s + daily[i], 0);
+        return idx.length === 0 ? 0 : Math.round(sum / idx.length);
+      });
+    }
+  }
+  return out;
+}
+
 export async function managementRoutes({ req, url, send, store }: RouteContext): Promise<unknown> {
   // AB#ST-001 (FR-MGT-01, criteria 1-3, PERM-06): Alert Metrics (read-only, OGM_TECH_USERS only; the group check is in allowedGroups,
   // and onRequest answers 403 to every other user, even when the page is requested directly). The daily count of every
@@ -65,8 +89,15 @@ export async function managementRoutes({ req, url, send, store }: RouteContext):
   // onRequest answers 403 to every other user even when the page is requested directly). The totals and the grouped lists are
   // aggregated in SQL (dashboardMetrics.ts).
   if (req.method === 'GET' && url.pathname === '/dashboard-metrics') {
-    const page = renderToStaticMarkup(createElement(DashboardMetricsPage, { metrics: readDashboardMetrics(store.path) }));
-    return send(200, htmlPage('Dashboard Metrics', page, '/dashboard-metrics'));
+    const now = new Date();
+    const page = renderToStaticMarkup(
+      createElement(DashboardMetricsPage, {
+        metrics: readDashboardMetrics(store.path),
+        postAwardValues: postAwardValuesFor(store.path, now),
+        now,
+      })
+    );
+    return send(200, htmlPage('Metrics Dashboard', page, '/dashboard-metrics'));
   }
 
   // AB#ST-007, criteria 1-3 (FR-MGT-07, PERM-08): Combined Metrics (the group check is in allowedGroups: the metrics feature
