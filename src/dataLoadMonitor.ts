@@ -4,7 +4,7 @@
 
 import { htmlPage } from './layout';
 import { EMPTY_VALUE } from './emptyValue';
-import { isNightlyJobCode, nightlyJobStates, readLastJobRuns } from './nightlyChain';
+import { isJobSwitchedOn, nightlyJobStates, readLastJobRuns } from './nightlyChain';
 import type { JobLastRun, NightlyJobStatus } from './nightlyChain';
 
 export const DATA_LOAD_MONITOR_PATH = '/admin/data-load';
@@ -61,20 +61,19 @@ export function dataLoadMonitorPage(dbPath: string, view: DataLoadMonitorView = 
     .map((job) => {
       const run = job.lastRun;
       const success = run === undefined ? EMPTY_VALUE : run.success ? 'Yes' : 'No';
-      // AB#PAM-10, criterion 3: the mailbox poll is listed for its runs only; it has no job switch and no re-run (it runs on its interval).
-      const nightly = isNightlyJobCode(job.code);
-      const on = states.get(job.code) ?? false;
-      const stateText = nightly ? (on ? 'On' : 'Off') : EMPTY_VALUE;
+      // AB#PAM-14, U-14.5 G-ADM-02 (FR-JOB-07, FR-ADM-04; AC4): every listed job has an on/off switch and a re-run. A job with no
+      // stored choice shows its configured state (isJobSwitchedOn). Assumption: the mailbox poll is listed with the same actions.
+      const on = states.get(job.code) ?? isJobSwitchedOn(job.code);
+      const stateText = on ? 'On' : 'Off';
       const switchForm =
         `<form method="post" action="${DATA_LOAD_SWITCH_PATH}" aria-label="${on ? 'Turn off' : 'Turn on'} ${esc(job.name)}">` +
         `<input type="hidden" name="job" value="${esc(job.code)}">` +
         `<input type="hidden" name="state" value="${on ? 'off' : 'on'}">` +
         `<button type="submit">${on ? 'Turn off' : 'Turn on'}<span class="visually-hidden"> ${esc(job.name)}</span></button></form>`;
-      const actions = nightly
-        ? `${switchForm}<form method="post" action="${DATA_LOAD_RERUN_PATH}" aria-label="Re-run ${esc(job.name)}">` +
-          `<input type="hidden" name="job" value="${esc(job.code)}">` +
-          `<button type="submit">Re-run<span class="visually-hidden"> ${esc(job.name)}</span></button></form>`
-        : esc(EMPTY_VALUE);
+      const actions =
+        `${switchForm}<form method="post" action="${DATA_LOAD_RERUN_PATH}" aria-label="Re-run ${esc(job.name)}">` +
+        `<input type="hidden" name="job" value="${esc(job.code)}">` +
+        `<button type="submit">Re-run<span class="visually-hidden"> ${esc(job.name)}</span></button></form>`;
       return (
         `<tr><th scope="row">${esc(job.name)}</th>` +
         `<td>${esc(job.scheduledAt)}</td>` +
