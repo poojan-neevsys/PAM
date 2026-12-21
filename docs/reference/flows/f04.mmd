@@ -1,0 +1,6 @@
+flowchart LR
+  A[Confirm Return of Funds] --> B[Choose Response to Request]
+  B --> C{Option}
+  C -- Do not reopen: process as miscellaneous receipts --> E[Confirm]
+  C -- Work to reopen document number --> D[Action Required pop-up: act in GrantSolutions to reopen, re-close after processing] --> E
+  E --> F[Status Return of Funds\nEmail PMS with exact option wording, copy owners with next steps\nBanner: Return of Funds Selected]

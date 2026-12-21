@@ -1,0 +1,11 @@
+flowchart TD
+  A[11 PM ET: reference data - regions, inboxes] --> B[12 AM: grants, grant programs, program offices, portfolios, CFDA, grant-UEI links]
+  B --> C[12:30 AM: PMS document numbers and line items]
+  C --> D[12:45 AM: contact assignments, then contacts]
+  D --> E[1 AM: applications PAA/NCC; recipient detail and registration]
+  E --> F[2 AM: Refresh Alerts and Events\nfor each grant batch: compute alert tags for grant, doc number, SF-425, application, UEI]
+  F --> G[Write active alerts to GMPA_ALERT and raised/cleared events]
+  G --> H[Write metrics: grant, MPA, drawdown]
+  H --> I[3 AM: event history tables]
+  I --> J[5:30-6:15 AM: usage capture, alert metrics snapshot]
+  J --> K[8 AM: MPA daily notifications]

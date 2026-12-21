@@ -1,0 +1,13 @@
+flowchart TD
+  A[Management > Payment Review Inboxes] --> B{Permitted user?}
+  B -- No --> X[Page hidden / access denied]
+  B -- Yes --> C{Add or Update}
+  C -- Add --> D[Pick grant program with no active inbox]
+  C -- Update --> E[Pencil on a program]
+  D --> F[Enter one or more emails]
+  E --> F
+  F --> G{Each email valid and agency domain?}
+  G -- No --> H[Error under the field] --> F
+  G -- Yes --> I[Save: one row per email; re-added email re-activates; removed email set inactive]
+  I --> J[Event history: who, when, what]
+  J --> K[New routing uses only active inboxes immediately]

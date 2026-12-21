@@ -1,0 +1,17 @@
+stateDiagram-v2
+  [*] --> NeedsRouting: email parsed, no grant or no owners
+  [*] --> Open: grant found and owners found
+  NeedsRouting --> Open: Update Routing confirmed
+  Open --> Open: Update Request / re-route
+  Open --> Approved: Approve (PAM or email)
+  Open --> Rejected: Reject (PAM or email)
+  Open --> ReturnOfFunds: Confirm Return of Funds
+  Open --> Cancelled: Cancel
+  NeedsRouting --> Cancelled: Cancel
+  Open --> Overdue: due time passes
+  NeedsRouting --> Overdue: due time passes
+  Overdue --> Cancelled: Cancel (only action)
+  Approved --> [*]
+  Rejected --> [*]
+  ReturnOfFunds --> [*]
+  Cancelled --> [*]

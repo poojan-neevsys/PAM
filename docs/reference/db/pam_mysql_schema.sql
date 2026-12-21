@@ -1,0 +1,5555 @@
+-- PAM database schema for MySQL 8.0+ (structure only, no data)
+-- Source: PAM Appian database structure dump (MariaDB 11.8), adjusted for MySQL 8.
+-- Changes: database renamed to `pam`; GMPA_GRANT_ALERT view made ONLY_FULL_GROUP_BY-safe;
+-- removed from views. Stored procedures kept as-is (review before use).
+--
+-- Original header:
+-- phpMyAdmin SQL Dump
+-- version 5.2.3
+-- https://www.phpmyadmin.net/
+--
+-- Host: database
+-- Generation Time: Nov 30, 2026 at 06:04 PM
+-- Server version: 11.8.8-MariaDB-log
+-- PHP Version: 8.3.36
+
+SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
+START TRANSACTION;
+SET time_zone = "+00:00";
+
+
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
+/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
+/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
+/*!40101 SET NAMES utf8mb4 */;
+
+--
+-- Database: `Appian`
+--
+CREATE DATABASE IF NOT EXISTS `pam` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE `pam`;
+
+DELIMITER $$
+--
+-- Procedures
+--
+DROP PROCEDURE IF EXISTS `DELETE_CRMDB_GRANTASSIGNMENTS`$$
+CREATE PROCEDURE `DELETE_CRMDB_GRANTASSIGNMENTS` ()   BEGIN
+
+    DELETE GA FROM UPV2_SBR_GRANTASSIGNMENT GA WHERE GA.SOURCE <> 'PAM';
+    
+END$$
+
+DROP PROCEDURE IF EXISTS `DELETE_CRMDB_GRANTCONTACTS`$$
+CREATE PROCEDURE `DELETE_CRMDB_GRANTCONTACTS` ()   BEGIN
+
+    DELETE GC FROM UPV2_SBR_GRANTCONTACT GC WHERE GC.SOURCE <> 'PAM';
+    
+END$$
+
+DROP PROCEDURE IF EXISTS `DELETE_RELATED_SUB_RECORDS_ACFPROGRAMOFFICE`$$
+CREATE PROCEDURE `DELETE_RELATED_SUB_RECORDS_ACFPROGRAMOFFICE` ()   BEGIN
+ 
+    TRUNCATE TABLE UPV2_SBR_ADMIN_ACF_PROGRAM_OFFICE_CFDA;
+    TRUNCATE TABLE UPV2_SBR_ADMIN_ACF_PROGRAM_OFFICE_OGMPORTFOLIO;
+    
+END$$
+
+DROP PROCEDURE IF EXISTS `DELETE_RELATED_SUB_RECORDS_GRANT`$$
+CREATE PROCEDURE `DELETE_RELATED_SUB_RECORDS_GRANT` ()   BEGIN
+
+    TRUNCATE TABLE UPV2_SBR_GRANT_ACF_PROGRAM_OFFICE;
+    TRUNCATE TABLE UPV2_SBR_GRANT_GRANT_PROGRAM;
+    TRUNCATE TABLE UPV2_SBR_GRANT_OGM_PORTFOLIO;
+    TRUNCATE TABLE UPV2_SBR_GRANT_UEI;
+    
+END$$
+
+DROP PROCEDURE IF EXISTS `DELETE_RELATED_SUB_RECORDS_GRANTPROGRAM`$$
+CREATE PROCEDURE `DELETE_RELATED_SUB_RECORDS_GRANTPROGRAM` ()   BEGIN
+
+    TRUNCATE TABLE UPV2_SBR_ADMIN_GRANT_PROGRAM_CFDA;
+    
+END$$
+
+DROP PROCEDURE IF EXISTS `DELETE_RELATED_SUB_RECORDS_PMS_GRANTSUMMARY`$$
+CREATE PROCEDURE `DELETE_RELATED_SUB_RECORDS_PMS_GRANTSUMMARY` ()   BEGIN
+
+    TRUNCATE TABLE UPV2_SBR_PMS_GRANTSUMMARY_CAN;
+    TRUNCATE TABLE UPV2_SBR_PMS_GRANTSUMMARY_SUBACCOUNT;
+    
+END$$
+
+DROP PROCEDURE IF EXISTS `DELETE_RELATED_SUB_RECORDS_RECIPIENT_ORGANIZATION`$$
+CREATE PROCEDURE `DELETE_RELATED_SUB_RECORDS_RECIPIENT_ORGANIZATION` ()   BEGIN
+
+    TRUNCATE TABLE UPV2_SBR_RECIPIENT_ORGANIZATION_UEI;
+    
+END$$
+
+DROP PROCEDURE IF EXISTS `InsertContactsAndAssignments`$$
+CREATE PROCEDURE `InsertContactsAndAssignments` ()   BEGIN 
+DECLARE v_contact_id INT; 
+DECLARE v_assistance_award_unique_key varchar(50); 
+DECLARE v_first_name varchar(255);
+DECLARE v_last_name varchar(255);
+DECLARE v_email varchar(255);
+DECLARE v_phone varchar(15);
+DECLARE v_phone_ext varchar(5);
+DECLARE v_title varchar(255);
+DECLARE v_department varchar(255);
+DECLARE v_recipient_uei varchar(12);
+DECLARE v_fain_id VARCHAR(50); 
+DECLARE v_fain_list TEXT; 
+DECLARE v_contact_source varchar(255);
+DECLARE done INT DEFAULT FALSE; 
+DECLARE cur CURSOR FOR 
+SELECT FIRST_NAME, LAST_NAME, EMAIL, PHONE, PHONE_EXT, TITLE, DEPARTMENT, RECIPIENT_UEI, FAIN_LIST, CONTACT_SOURCE 
+FROM GMPA_TEMP_CONTACTS; 
+
+DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE; 
+OPEN cur; 
+read_loop: LOOP 
+FETCH cur INTO v_first_name, v_last_name, v_email, v_phone, v_phone_ext, v_title, v_department, v_recipient_uei, v_fain_list, v_contact_source; 
+IF done THEN LEAVE read_loop; 
+END IF;  
+
+
+SELECT RECIPIENT_POC_ID INTO v_contact_id 
+FROM GMPA_RECIPIENT_POC 
+WHERE 
+    EMAIL_PRIMARY = v_email OR 
+    EMAIL_SECOND = v_email OR
+    EMAIL_THIRD = v_email OR
+    (
+        POC_FIRST_NAME = v_first_name 
+        AND POC_LAST_NAME = v_last_name 
+        AND RECIPIENT_UEI = v_recipient_uei
+    ) LIMIT 1; 
+    IF v_contact_id IS NULL THEN INSERT INTO GMPA_RECIPIENT_POC (POC_FIRST_NAME, POC_LAST_NAME, EMAIL_PRIMARY, PRIMARY_EMAIL_INDEX, PHONE_PRIMARY, PHONE_PRIMARY_EXTENSION, PRIMARY_PHONE_INDEX, POC_TITLE, DEPARTMENT, RECIPIENT_UEI, IS_PRIMARY_POC, IS_ACTIVE, CREATED_BY, CREATED_ON, MODIFIED_BY, MODIFIED_ON)
+    VALUES (v_first_name, v_last_name, v_email, 1, v_phone, v_phone_ext, 1, v_title, v_department, v_recipient_uei, 1, 1, 'System', NOW(), 'System', NOW()); 
+    
+    SET v_contact_id = LAST_INSERT_ID(); 
+    END IF;
+    
+    WHILE LENGTH(v_fain_list) > 0 DO 
+    SET v_fain_id = SUBSTRING_INDEX(v_fain_list, ';', 1); 
+    SET v_fain_list = SUBSTRING(v_fain_list, LENGTH(v_fain_id) + 2); 
+    
+    SELECT ASSISTANCE_AWARD_UNIQUE_KEY INTO v_assistance_award_unique_key 
+    FROM GMPA_AWARD
+    WHERE AWARD_ID_FAIN = TRIM(v_fain_id) LIMIT 1; 
+    IF v_assistance_award_unique_key IS NOT NULL THEN 
+    INSERT INTO GMPA_AWARD_ASSIGNMENT (ASSISTANCE_AWARD_UNIQUE_KEY, RECIPIENT_POC_ID, ROLE_ID, ROLE_OTHER, CREATED_BY, CREATED_ON, MODIFIED_BY, MODIFIED_ON, IS_ACTIVE) 
+    VALUES (v_assistance_award_unique_key, v_contact_id, 13, v_contact_source, 'System', NOW(), 'System', NOW(), 1); 
+    END IF; 
+    END WHILE; 
+    END LOOP; 
+    CLOSE cur; 
+    END$$
+
+DROP PROCEDURE IF EXISTS `processAwardAssignments`$$
+CREATE PROCEDURE `processAwardAssignments` (IN `p_created_by` VARCHAR(255), IN `p_start_index` INT, IN `p_batch_size` INT)   BEGIN 
+
+DECLARE done INT DEFAULT FALSE; 
+DECLARE v_recipient_poc_id INT; 
+DECLARE v_fain_list TEXT; 
+DECLARE v_fain VARCHAR(50); 
+DECLARE v_counter INT; 
+DECLARE v_fain_count INT; 
+DECLARE v_contact_source VARCHAR(255); 
+DECLARE v_created_by VARCHAR(255); 
+
+DECLARE cur CURSOR FOR 
+SELECT RECIPIENT_POC_ID, FAIN_LIST, CONTACT_SOURCE 
+FROM GMPA_TEMP_CONTACTS 
+WHERE RECIPIENT_POC_ID IS NOT NULL 
+AND TEMP_CONTACT_ID >= p_start_index
+ORDER BY TEMP_CONTACT_ID
+LIMIT p_batch_size;
+
+ DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE; 
+
+ IF p_created_by IS NULL OR p_created_by = '' THEN SET v_created_by = 'System'; ELSE SET v_created_by = p_created_by; END IF; 
+ 
+ read_loop: LOOP 
+
+ OPEN cur; 
+ process_batch: LOOP 
+ FETCH cur INTO v_recipient_poc_id, v_fain_list, v_contact_source; 
+ IF done THEN LEAVE process_batch; 
+ END IF; 
+
+ SET v_fain_count = (LENGTH(v_fain_list) - LENGTH(REPLACE(v_fain_list, ';', '')) + 1); 
+ SET v_counter = 1; 
+ WHILE v_counter <= v_fain_count DO 
+ SET v_fain = TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(v_fain_list, ';', v_counter), ';', -1)); 
+ INSERT INTO GMPA_AWARD_ASSIGNMENT ( ASSISTANCE_AWARD_UNIQUE_KEY, RECIPIENT_POC_ID, ROLE_ID, ROLE_OTHER, CREATED_BY, CREATED_ON, MODIFIED_BY, MODIFIED_ON, IS_ACTIVE ) 
+ SELECT a.ASSISTANCE_AWARD_UNIQUE_KEY, v_recipient_poc_id, 13, v_contact_source, v_created_by, NOW(), v_created_by, NOW(), 1 
+ FROM GMPA_AWARD a 
+ WHERE a.AWARD_ID_FAIN = v_fain AND NOT EXISTS ( SELECT 1 FROM GMPA_AWARD_ASSIGNMENT gaa WHERE gaa.ASSISTANCE_AWARD_UNIQUE_KEY = a.ASSISTANCE_AWARD_UNIQUE_KEY AND gaa.RECIPIENT_POC_ID = v_recipient_poc_id AND gaa.ROLE_OTHER = v_contact_source ); 
+ SET v_counter = v_counter + 1; 
+ END WHILE; 
+ END LOOP; 
+ CLOSE cur; 
+
+
+ IF done THEN LEAVE read_loop; 
+ END IF; 
+ END LOOP; 
+ END$$
+
+DROP PROCEDURE IF EXISTS `processContacts`$$
+CREATE PROCEDURE `processContacts` (IN `p_created_by` VARCHAR(255), IN `p_start_index` INT, IN `p_batch_size` INT)   BEGIN 
+
+DECLARE done INT DEFAULT FALSE; 
+DECLARE v_temp_contact_id INT; 
+DECLARE v_contact_id INT; 
+DECLARE v_first_name VARCHAR(255); 
+DECLARE v_last_name VARCHAR(255); 
+DECLARE v_email VARCHAR(255); 
+DECLARE v_phone VARCHAR(15); 
+DECLARE v_phone_ext VARCHAR(5); 
+DECLARE v_title VARCHAR(255); 
+DECLARE v_department VARCHAR(255); 
+DECLARE v_uei VARCHAR(12); 
+DECLARE v_created_by VARCHAR(255); 
+
+DECLARE cur CURSOR FOR 
+SELECT TEMP_CONTACT_ID, FIRST_NAME, LAST_NAME, EMAIL, PHONE, PHONE_EXT, TITLE, DEPARTMENT, RECIPIENT_UEI 
+FROM GMPA_TEMP_CONTACTS 
+WHERE RECIPIENT_POC_ID IS NULL 
+AND TEMP_CONTACT_ID >= p_start_index
+ORDER BY TEMP_CONTACT_ID
+LIMIT p_batch_size; 
+
+DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE; 
+
+IF p_created_by IS NULL OR p_created_by = '' THEN SET v_created_by = 'System'; ELSE SET v_created_by = p_created_by; END IF; 
+
+read_loop: LOOP 
+
+OPEN cur; 
+process_batch: LOOP 
+FETCH cur INTO v_temp_contact_id, v_first_name, v_last_name, v_email, v_phone, v_phone_ext, v_title, v_department, v_uei; 
+IF done THEN LEAVE process_batch; 
+END IF; 
+
+IF v_first_name IS NOT NULL AND v_last_name IS NOT NULL AND TRIM(v_first_name) != '' AND TRIM(v_last_name) != '' THEN 
+SET @duplicate_count = ( SELECT COUNT(*) FROM GMPA_RECIPIENT_POC WHERE (POC_FIRST_NAME = v_first_name AND POC_LAST_NAME = v_last_name AND RECIPIENT_UEI = v_uei) OR (EMAIL_PRIMARY = v_email OR EMAIL_SECOND = v_email OR EMAIL_THIRD = v_email) ); 
+IF @duplicate_count = 0 THEN 
+
+INSERT INTO GMPA_RECIPIENT_POC ( POC_FIRST_NAME, POC_LAST_NAME, PRIMARY_EMAIL_INDEX, EMAIL_PRIMARY, PRIMARY_PHONE_INDEX, PHONE_PRIMARY, PHONE_PRIMARY_EXTENSION, POC_TITLE, DEPARTMENT, RECIPIENT_UEI, CREATED_BY, CREATED_ON, MODIFIED_BY, MODIFIED_ON, IS_ACTIVE ) 
+VALUES ( v_first_name, v_last_name, 1, v_email, 1, v_phone, v_phone_ext, v_title, v_department, v_uei, v_created_by, NOW(), v_created_by, NOW(), 1 ); 
+SET v_contact_id = LAST_INSERT_ID(); 
+
+UPDATE GMPA_TEMP_CONTACTS SET RECIPIENT_POC_ID = v_contact_id WHERE TEMP_CONTACT_ID = v_temp_contact_id; 
+ELSE 
+
+SELECT RECIPIENT_POC_ID INTO v_contact_id FROM GMPA_RECIPIENT_POC WHERE (POC_FIRST_NAME = v_first_name AND POC_LAST_NAME = v_last_name AND RECIPIENT_UEI = v_uei) OR (EMAIL_PRIMARY = v_email OR EMAIL_SECOND = v_email OR EMAIL_THIRD = v_email) LIMIT 1; 
+
+UPDATE GMPA_TEMP_CONTACTS SET RECIPIENT_POC_ID = v_contact_id WHERE TEMP_CONTACT_ID = v_temp_contact_id; END IF; END IF; END LOOP; CLOSE cur; 
+
+
+
+IF done THEN LEAVE read_loop; 
+END IF; 
+END LOOP; 
+
+CALL processAwardAssignments(v_created_by, p_start_index, p_batch_size); END$$
+
+DROP PROCEDURE IF EXISTS `processGrantorAwardAssignments`$$
+CREATE PROCEDURE `processGrantorAwardAssignments` (IN `p_created_by` VARCHAR(255), IN `p_start_index` INT, IN `p_batch_size` INT)   BEGIN 
+
+DECLARE done INT DEFAULT FALSE; 
+DECLARE v_grantor_contact_id INT; 
+DECLARE v_fain_list TEXT; 
+DECLARE v_fain VARCHAR(50); 
+DECLARE v_counter INT; 
+DECLARE v_fain_count INT; 
+DECLARE v_contact_source VARCHAR(255); 
+DECLARE v_created_by VARCHAR(255); 
+
+DECLARE cur CURSOR FOR 
+SELECT GRANTOR_CONTACT_ID, FAIN_LIST, CONTACT_SOURCE 
+FROM GMPA_TEMP_CONTACTS 
+WHERE GRANTOR_CONTACT_ID IS NOT NULL 
+AND TEMP_CONTACT_ID >= p_start_index
+ORDER BY TEMP_CONTACT_ID
+LIMIT p_batch_size;
+
+DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE;
+
+ IF p_created_by IS NULL OR p_created_by = '' THEN SET v_created_by = 'System'; ELSE SET v_created_by = p_created_by; END IF; 
+
+ read_loop: LOOP 
+
+ OPEN cur; 
+ process_batch: LOOP 
+ FETCH cur INTO v_grantor_contact_id, v_fain_list, v_contact_source; 
+ IF done THEN LEAVE process_batch; 
+ END IF; 
+
+ SET v_fain_count = (LENGTH(v_fain_list) - LENGTH(REPLACE(v_fain_list, ';', '')) + 1); 
+ SET v_counter = 1; 
+ WHILE v_counter <= v_fain_count DO SET v_fain = TRIM(SUBSTRING_INDEX(SUBSTRING_INDEX(v_fain_list, ';', v_counter), ';', -1)); 
+ INSERT INTO GMPA_AWARD_ASSIGNMENT ( ASSISTANCE_AWARD_UNIQUE_KEY, GRANTOR_CONTACT_ID, ROLE_ID, ROLE_OTHER, CREATED_BY, CREATED_ON, MODIFIED_BY, MODIFIED_ON, IS_ACTIVE ) 
+ SELECT a.ASSISTANCE_AWARD_UNIQUE_KEY, v_grantor_contact_id, 13, v_contact_source, v_created_by, NOW(), v_created_by, NOW(), 1 
+ FROM GMPA_AWARD a WHERE a.AWARD_ID_FAIN = v_fain AND NOT EXISTS ( SELECT 1 FROM GMPA_AWARD_ASSIGNMENT gaa WHERE gaa.ASSISTANCE_AWARD_UNIQUE_KEY = a.ASSISTANCE_AWARD_UNIQUE_KEY AND gaa.GRANTOR_CONTACT_ID = v_grantor_contact_id AND gaa.ROLE_OTHER = v_contact_source ); SET v_counter = v_counter + 1; 
+ END WHILE; 
+ END LOOP; 
+ CLOSE cur; 
+
+ 
+ IF done THEN LEAVE read_loop; 
+ END IF; 
+ END LOOP; 
+ END$$
+
+DROP PROCEDURE IF EXISTS `processGrantorContacts`$$
+CREATE PROCEDURE `processGrantorContacts` (IN `p_created_by` VARCHAR(255), IN `p_start_index` INT, IN `p_batch_size` INT)   BEGIN 
+
+DECLARE done INT DEFAULT FALSE; 
+DECLARE v_temp_contact_id INT; 
+DECLARE v_contact_id INT; 
+DECLARE v_first_name VARCHAR(255); 
+DECLARE v_last_name VARCHAR(255); 
+DECLARE v_email VARCHAR(255); 
+DECLARE v_phone VARCHAR(15); 
+DECLARE v_phone_ext VARCHAR(5); 
+DECLARE v_title VARCHAR(255); 
+DECLARE v_created_by VARCHAR(255); 
+
+ DECLARE cur CURSOR FOR SELECT TEMP_CONTACT_ID, FIRST_NAME, LAST_NAME, EMAIL, PHONE, PHONE_EXT, TITLE 
+ FROM GMPA_TEMP_CONTACTS 
+ WHERE GRANTOR_CONTACT_ID IS NULL 
+ AND TEMP_CONTACT_ID >= p_start_index
+ORDER BY TEMP_CONTACT_ID
+LIMIT p_batch_size;
+
+ DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE; 
+
+ IF p_created_by IS NULL OR p_created_by = '' THEN SET v_created_by = 'System'; 
+ ELSE SET v_created_by = p_created_by; END IF; 
+
+ read_loop: LOOP 
+
+ OPEN cur; 
+ process_batch: LOOP 
+ FETCH cur INTO v_temp_contact_id, v_first_name, v_last_name, v_email, v_phone, v_phone_ext, v_title; 
+ IF done THEN LEAVE process_batch; 
+ END IF; 
+
+ IF v_first_name IS NOT NULL AND v_last_name IS NOT NULL AND TRIM(v_first_name) != '' AND TRIM(v_last_name) != '' THEN SET @duplicate_count = ( SELECT COUNT(*) FROM GMPA_GRANTOR_CONTACT WHERE EMAIL = v_email ); 
+ IF @duplicate_count = 0 THEN 
+
+ INSERT INTO GMPA_GRANTOR_CONTACT ( FIRST_NAME, LAST_NAME, EMAIL, PHONE, PHONE_EXTENSION, TITLE, CREATED_BY, CREATED_ON, MODIFIED_BY, MODIFIED_ON, IS_ACTIVE ) 
+ VALUES ( v_first_name, v_last_name, v_email, v_phone, v_phone_ext, v_title, v_created_by, NOW(), v_created_by, NOW(), 1 ); SET v_contact_id = LAST_INSERT_ID();
+
+  UPDATE GMPA_TEMP_CONTACTS SET GRANTOR_CONTACT_ID = v_contact_id WHERE TEMP_CONTACT_ID = v_temp_contact_id; 
+  ELSE 
+
+  SELECT GRANTOR_CONTACT_ID INTO v_contact_id FROM GMPA_GRANTOR_CONTACT WHERE EMAIL = v_email LIMIT 1; 
+
+  UPDATE GMPA_TEMP_CONTACTS SET GRANTOR_CONTACT_ID = v_contact_id WHERE TEMP_CONTACT_ID = v_temp_contact_id; 
+  END IF; 
+  END IF; 
+  END LOOP; 
+  CLOSE cur; 
+ 
+ 
+ 
+   IF done THEN LEAVE read_loop; 
+   END IF; 
+   END LOOP; 
+   
+   CALL processGrantorAwardAssignments(v_created_by, p_start_index, p_batch_size); 
+   END$$
+
+DROP PROCEDURE IF EXISTS `UpdateAwardPkByIds`$$
+CREATE PROCEDURE `UpdateAwardPkByIds` (IN `id_list` TEXT)   BEGIN 
+SET @sql = CONCAT( 
+    'UPDATE GMPA_CONTACT_STAGING_FAIN GCS 
+    JOIN GMPA_AWARD a ON GCS.FAIN = a.AWARD_ID_FAIN 
+    SET GCS.AWARD_PK = a.ASSISTANCE_AWARD_UNIQUE_KEY 
+    WHERE GCS.ID IN (', id_list, ')' 
+);
+PREPARE stmt FROM @sql; 
+EXECUTE stmt; 
+DEALLOCATE PREPARE stmt; 
+END$$
+
+DROP PROCEDURE IF EXISTS `UpdateContactLoadingFainFieldsByIds`$$
+CREATE PROCEDURE `UpdateContactLoadingFainFieldsByIds` (IN `contactFainIds` TEXT)   BEGIN 
+DROP TEMPORARY TABLE IF EXISTS TempFainIds; 
+CREATE TEMPORARY TABLE TempFainIds (ID INT PRIMARY KEY); 
+SET @sql = CONCAT( 
+    'INSERT INTO TempFainIds (ID) SELECT DISTINCT CAST(value AS UNSIGNED) ', 'FROM (SELECT "', 
+    REPLACE(contactFainIds, ';', '" AS value UNION SELECT "'), 
+    '" AS value) AS id_list ', 'WHERE value IS NOT NULL AND value <> ""' ); 
+    PREPARE stmt FROM @sql; 
+    EXECUTE stmt; 
+    DEALLOCATE PREPARE stmt; 
+    UPDATE GMPA_CONTACT_LOADING_FAIN clf 
+    JOIN GMPA_AWARD a ON clf.AWARD_ID_FAIN = a.AWARD_ID_FAIN 
+    JOIN TempFainIds tf ON clf.ID = tf.ID 
+    SET 
+    clf.ASSISTANCE_AWARD_UNIQUE_KEY = a.ASSISTANCE_AWARD_UNIQUE_KEY, 
+    clf.RECIPIENT_UEI = a.RECIPIENT_UEI; 
+    DROP TEMPORARY TABLE IF EXISTS TempFainIds; 
+    END$$
+
+DROP PROCEDURE IF EXISTS `UpdateContacts`$$
+CREATE PROCEDURE `UpdateContacts` ()   BEGIN
+UPDATE GMPA_TEMP_CONTACTS SET 
+    EMAIL = LOWER(EMAIL),
+    PHONE = REGEXP_REPLACE(PHONE, '[^0-9]', ''),
+    PHONE_EXT = REGEXP_REPLACE(PHONE_EXT, '[^0-9]', ''),
+    CONTACT_SOURCE = TRIM(SUBSTRING_INDEX(CONTACT_SOURCE, '-', -1)); 
+END$$
+
+--
+-- Functions
+--
+DROP FUNCTION IF EXISTS `removeAccents`$$
+CREATE FUNCTION `removeAccents` (`input` VARCHAR(255)) RETURNS VARCHAR(255) CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci DETERMINISTIC BEGIN 
+SET input = REPLACE(input, 'á', 'a'); 
+SET input = REPLACE(input, 'é', 'e'); 
+SET input = REPLACE(input, 'í', 'i'); 
+SET input = REPLACE(input, 'ó', 'o'); 
+SET input = REPLACE(input, 'ú', 'u'); 
+SET input = REPLACE(input, 'Á', 'A'); 
+SET input = REPLACE(input, 'É', 'E'); 
+SET input = REPLACE(input, 'Í', 'I'); 
+SET input = REPLACE(input, 'Ó', 'O'); 
+SET input = REPLACE(input, 'Ú', 'U'); 
+RETURN input; 
+END$$
+
+DELIMITER ;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `debug_log`
+--
+
+DROP TABLE IF EXISTS `debug_log`;
+CREATE TABLE IF NOT EXISTS `debug_log` (
+  `LOG_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `log_message` varchar(500) DEFAULT NULL,
+  `CREATED_ON` datetime DEFAULT current_timestamp(),
+  PRIMARY KEY (`LOG_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_JOZ_LOG_INS`
+--
+
+DROP TABLE IF EXISTS `DS_JOZ_LOG_INS`;
+CREATE TABLE IF NOT EXISTS `DS_JOZ_LOG_INS` (
+  `LOGIN_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `LOGIN_DATETIME` datetime NOT NULL,
+  `USERNAME` varchar(255) NOT NULL,
+  `STATUS` varchar(255) NOT NULL,
+  `SOURCE_IP` varchar(20) DEFAULT NULL,
+  `LOCATION` varchar(255) DEFAULT NULL,
+  `BROWSER_INFO` varchar(255) DEFAULT NULL,
+  `USER_UUID` varchar(255) DEFAULT NULL,
+  `SESSION_UUID` varchar(255) DEFAULT NULL,
+  `LAST_ACTIVITY_DATETIME` datetime DEFAULT NULL,
+  `SESSION_DELETION_DATETIME` datetime DEFAULT NULL,
+  `USER_ACTIVITY_DURATION` int(11) DEFAULT NULL,
+  `SESSION_DURATION` int(11) DEFAULT NULL,
+  `LOGOUT_REASON` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`LOGIN_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_JOZ_TEST`
+--
+
+DROP TABLE IF EXISTS `DS_JOZ_TEST`;
+CREATE TABLE IF NOT EXISTS `DS_JOZ_TEST` (
+  `ID` varchar(11) NOT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_JOZ_TEST_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `DS_JOZ_TEST_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `DS_JOZ_TEST_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` int(11) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_DS_JOZ_TEST_EVENT_HISTORY_EVENT_TYPE_ID_FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_JOZ_TEST_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `DS_JOZ_TEST_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `DS_JOZ_TEST_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_JOZ_TEST_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `DS_JOZ_TEST_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `DS_JOZ_TEST_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_DS_JOZ_TEST_REPLY_THREAD_EVENT_ID_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_JOZ_TEST_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `DS_JOZ_TEST_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `DS_JOZ_TEST_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_RPA_EMPLOYEE_DATA`
+--
+
+DROP TABLE IF EXISTS `DS_RPA_EMPLOYEE_DATA`;
+CREATE TABLE IF NOT EXISTS `DS_RPA_EMPLOYEE_DATA` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `NAME` varchar(255) DEFAULT NULL,
+  `POSITION` varchar(255) DEFAULT NULL,
+  `OFFICE` varchar(255) DEFAULT NULL,
+  `AGE` varchar(255) DEFAULT NULL,
+  `START_DATE` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_SAMPLE_ORDER`
+--
+
+DROP TABLE IF EXISTS `DS_SAMPLE_ORDER`;
+CREATE TABLE IF NOT EXISTS `DS_SAMPLE_ORDER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `ITEM_NAME` varchar(255) DEFAULT NULL,
+  `QUANTITY` int(11) DEFAULT NULL,
+  `ORDERED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` bit(1) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_SAMPLE_ORDER_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `DS_SAMPLE_ORDER_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `DS_SAMPLE_ORDER_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` int(11) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_DS_SAMPLE_ORDER_EVENT_HISTORY_RECORD_ID_FK` (`RECORD_ID`),
+  KEY `Appian_DS_SAMPLE_ORDER_EVENT_HISTORY_EVENT_TYPE_ID_FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_SAMPLE_ORDER_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `DS_SAMPLE_ORDER_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `DS_SAMPLE_ORDER_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_SAMPLE_ORDER_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `DS_SAMPLE_ORDER_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `DS_SAMPLE_ORDER_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_DS_SAMPLE_ORDER_REPLY_THREAD_EVENT_ID_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `DS_SAMPLE_ORDER_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `DS_SAMPLE_ORDER_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `DS_SAMPLE_ORDER_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_DS_SAMPLE_ORDER_SUBSCRIBER_RECORD_ID_FK` (`RECORD_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_AGENCY`
+--
+
+DROP TABLE IF EXISTS `GMPA_AGENCY`;
+CREATE TABLE IF NOT EXISTS `GMPA_AGENCY` (
+  `AGENCY_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `NAME` varchar(255) DEFAULT NULL,
+  `ABBREVIATION` varchar(255) DEFAULT NULL,
+  `AGENCY_TYPE` varchar(255) DEFAULT NULL,
+  `UPSTREAM_AGENCY_ID` int(11) DEFAULT NULL,
+  `MISSION` varchar(255) DEFAULT NULL,
+  `WEBSITE` varchar(255) DEFAULT NULL,
+  `CONGRESSIONAL_JUSTIFICATION_URL` varchar(255) DEFAULT NULL,
+  `ABOUT_AGENCY_DATA` varchar(255) DEFAULT NULL,
+  `FISCAL_YEAR` int(11) DEFAULT NULL,
+  `NUMBER_OF_LINKED_AWARDS` int(11) DEFAULT NULL,
+  `NUMBER_OF_SUB_AGENCIES` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(50) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(50) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`AGENCY_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_ALERT`
+--
+
+DROP TABLE IF EXISTS `GMPA_ALERT`;
+CREATE TABLE IF NOT EXISTS `GMPA_ALERT` (
+  `ALERT_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `ALERT_TYPE_ID` int(11) NOT NULL,
+  `GRANT_PK` varchar(50) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(15) DEFAULT NULL,
+  `OTHER_KEY` varchar(255) DEFAULT NULL,
+  `OTHER_RECORD_TYPE` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`ALERT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_ALERT_TYPE`
+--
+
+DROP TABLE IF EXISTS `GMPA_ALERT_TYPE`;
+CREATE TABLE IF NOT EXISTS `GMPA_ALERT_TYPE` (
+  `ALERT_TYPE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TYPE` varchar(255) NOT NULL,
+  `SUB_TYPE` varchar(255) NOT NULL,
+  `ICON` varchar(100) NOT NULL,
+  `ICON_COLOR` varchar(7) NOT NULL,
+  `TAG_TEXT_COLOR` varchar(7) NOT NULL,
+  `TAG_COLOR` varchar(7) NOT NULL,
+  `CARD_COLOR` varchar(7) NOT NULL,
+  `ORDINAL` int(11) NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `CREATED_ON` datetime NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL,
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`ALERT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_APPLICATION`
+--
+
+DROP TABLE IF EXISTS `GMPA_APPLICATION`;
+CREATE TABLE IF NOT EXISTS `GMPA_APPLICATION` (
+  `APPLICATION_ID` int(11) NOT NULL,
+  `PK` varchar(20) DEFAULT NULL,
+  `APPLICATION_NUMBER` varchar(20) DEFAULT NULL,
+  `APPLICATION_TYPE` varchar(80) DEFAULT NULL,
+  `AMENDMENT_TYPE` varchar(4) DEFAULT NULL,
+  `POST_AWARD_ACTION` varchar(100) DEFAULT NULL,
+  `ACCEPTANCE_STATUS` varchar(32) DEFAULT NULL,
+  `GRANT_PK` varchar(100) DEFAULT NULL,
+  `GRANT_FAIN` varchar(32) DEFAULT NULL,
+  `APPLICATION_DECISION` varchar(32) DEFAULT NULL,
+  `APPLICATION_RECEIVED_DATE` datetime DEFAULT NULL,
+  `APPLICATION_STATUS` varchar(20) DEFAULT NULL,
+  `APPLICATION_SUBSTATUS` varchar(50) DEFAULT NULL,
+  `APPLICATION_SCORE` int(2) DEFAULT NULL,
+  `APPLICATION_RECOMMENDATION` varchar(100) DEFAULT NULL,
+  `APPLICATION_RECOMMENDED_FUNDING` decimal(18,2) DEFAULT NULL,
+  `APPLICATION_FLAGS_COUNT` int(2) DEFAULT NULL,
+  `APPLICATION_FLAGS_1` varchar(32) DEFAULT NULL,
+  `APPLICATION_FLAGS_DELIMITED` varchar(1000) DEFAULT NULL,
+  `REQUESTED_FEDERAL_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `RECOMMENDED_FEDERAL_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `RECOMMENDED_NON_FEDERAL_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `FEDERAL_APPROVED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `GRANTEE_ID` int(11) DEFAULT NULL,
+  `ORG_ID` int(11) DEFAULT NULL,
+  `RECIPIENT_DUNS` varchar(32) DEFAULT NULL,
+  `RECIPIENT_EIN` varchar(32) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(32) DEFAULT NULL,
+  `PROJECT_ID` int(11) DEFAULT NULL,
+  `GRANT_SERVICE_OFFICE_ID` varchar(80) DEFAULT NULL,
+  `PROGRAM_SERVICE_OFFICE_ID` varchar(80) DEFAULT NULL,
+  `ANNOUNCEMENT_ID` int(11) DEFAULT NULL,
+  `COMPETITION_ANNOUNCEMENT_ID` int(11) DEFAULT NULL,
+  `FUNDING_OPPORTUNITY_NUMBER` varchar(32) DEFAULT NULL,
+  `ARM_TYPE` varchar(32) DEFAULT NULL,
+  `CFDA_NUMBER` varchar(8) DEFAULT NULL,
+  `PI_SIGNED_DATE` datetime DEFAULT NULL,
+  `POST_MARK_DATE` date DEFAULT NULL,
+  `RECEIPT_DATE` datetime DEFAULT NULL,
+  `CLOSEOUT_DATE` datetime DEFAULT NULL,
+  `INTAKE_REVIEW` tinyint(1) DEFAULT NULL,
+  `BUSINESS_REVIEW` tinyint(1) DEFAULT NULL,
+  `ELECTRONIC_SUBMISSION_FLAG` tinyint(1) DEFAULT NULL,
+  `TAGGS_ACTIVITY_TYPE` varchar(32) DEFAULT NULL,
+  `TYPE_OF_SUBMISSION` varchar(32) DEFAULT NULL,
+  `YEAR_OF_SUPPORT` int(2) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`APPLICATION_ID`),
+  UNIQUE KEY `GMPA_IDX_APPLICATION_PK` (`PK`),
+  KEY `GMPA_IDX_APPLICATION_GRANTPK` (`GRANT_PK`),
+  KEY `GMPA_IDX_APPLICATION_GRANTFAIN` (`GRANT_FAIN`),
+  KEY `GMPA_IDX_APPLICATION_APPTYPE` (`APPLICATION_TYPE`),
+  KEY `GMPA_IDX_APPLICATION_POSTAWARDACTION` (`POST_AWARD_ACTION`),
+  KEY `GMPA_IDX_APPLICATION_STATUS` (`APPLICATION_STATUS`),
+  KEY `GMPA_IDX_APPLICATION_SUBSTATUS` (`APPLICATION_SUBSTATUS`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_APPLICATION_FLAG`
+--
+
+DROP TABLE IF EXISTS `GMPA_APPLICATION_FLAG`;
+CREATE TABLE IF NOT EXISTS `GMPA_APPLICATION_FLAG` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `APPLICATION_ID` int(11) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `GRANT_FAIN` varchar(32) NOT NULL,
+  `FLAG` varchar(32) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ROW_ID`),
+  KEY `GMPA_IDX_APPLICATION_FLAG_GRANTPK` (`GRANT_PK`),
+  KEY `GMPA_IDX_APPLICATION_FLAG_GRANTFAIN` (`GRANT_FAIN`),
+  KEY `GMPA_IDX_APPLICATION_FLAG_APPID` (`APPLICATION_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_AUDITEE`
+--
+
+DROP TABLE IF EXISTS `GMPA_AUDITEE`;
+CREATE TABLE IF NOT EXISTS `GMPA_AUDITEE` (
+  `AUDITEE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `AUDITEE_NAME` varchar(255) DEFAULT NULL,
+  `AUDITEE_UEI` varchar(255) DEFAULT NULL,
+  `AUDITEE_EIN` varchar(255) DEFAULT NULL,
+  `IS_LOW_RISK_AUDITEE` tinyint(1) NOT NULL,
+  `MOST_RECENT_CERTIFIED_DATE` datetime DEFAULT NULL,
+  `AUDITEE_ADDRESS_LINE1` varchar(255) DEFAULT NULL,
+  `AUDITEE_CITY` varchar(50) DEFAULT NULL,
+  `AUDITEE_STATE` varchar(50) DEFAULT NULL,
+  `AUDITEE_ZIP` int(11) DEFAULT NULL,
+  `AUDITEE_EMAIL` varchar(50) DEFAULT NULL,
+  `AUDITEE_PHONE` varchar(50) DEFAULT NULL,
+  `STATE_NAME` varchar(50) DEFAULT NULL,
+  `STATE_FIPS_CODE` varchar(50) DEFAULT NULL,
+  `AUDITEE_CERTIFY_NAME` varchar(50) DEFAULT NULL,
+  `AUDITEE_CERTIFY_TITLE` varchar(50) DEFAULT NULL,
+  `AUDITEE_CONTACT_NAME` varchar(50) DEFAULT NULL,
+  `AUDITEE_CONTACT_TITLE` varchar(50) DEFAULT NULL,
+  `DATA_SOURCE` varchar(50) DEFAULT NULL,
+  `CREATED_BY` varchar(50) DEFAULT NULL,
+  `CREATED_ON` datetime DEFAULT NULL,
+  `MODIFIED_BY` varchar(50) DEFAULT NULL,
+  `MODIFIED_ON` datetime DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`AUDITEE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_AUDIT_LOG_IN`
+--
+
+DROP TABLE IF EXISTS `GMPA_AUDIT_LOG_IN`;
+CREATE TABLE IF NOT EXISTS `GMPA_AUDIT_LOG_IN` (
+  `LOGIN_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `USERNAME` varchar(255) NOT NULL,
+  `LAST_LOGGED_IN_DATE` date NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`LOGIN_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_AUDIT_REPORT`
+--
+
+DROP TABLE IF EXISTS `GMPA_AUDIT_REPORT`;
+CREATE TABLE IF NOT EXISTS `GMPA_AUDIT_REPORT` (
+  `AUDIT_REPORT_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `REPORT_ID` int(11) DEFAULT NULL,
+  `AGENCIES_WITH_PRIOR_FINDING` varchar(255) DEFAULT NULL,
+  `ASSIGNED_ANALYST_NAME` varchar(255) DEFAULT NULL,
+  `ASSIGNED_PROGRAM_OFFICE_NAME` varchar(255) DEFAULT NULL,
+  `AUDIT_PERIOD_COVERED` varchar(255) DEFAULT NULL,
+  `AUDIT_STATUS` varchar(255) DEFAULT NULL,
+  `AUDIT_TYPE` varchar(255) DEFAULT NULL,
+  `AUDIT_YEAR` varchar(255) DEFAULT NULL,
+  `AUDIT_UEI` varchar(255) DEFAULT NULL,
+  `AUDIT_EIN` varchar(255) DEFAULT NULL,
+  `CIN_NUMBER` varchar(255) DEFAULT NULL,
+  `DATA_SOURCE` varchar(255) DEFAULT NULL,
+  `DOLLAR_THRESHOLD` int(11) DEFAULT NULL,
+  `ENTITY_TYPE` varchar(255) DEFAULT NULL,
+  `FAC_ACCEPTED_DATE` datetime DEFAULT NULL,
+  `FY_START_DATE` datetime DEFAULT NULL,
+  `FY_END_DATE` datetime DEFAULT NULL,
+  `GAAP_RESULTS` varchar(255) DEFAULT NULL,
+  `IS_ADDITIONAL_UEIS` tinyint(1) NOT NULL,
+  `IS_AICPA_AUDIT_GUIDE_INCLUDED` tinyint(1) NOT NULL,
+  `IS_GOING_CONCERN_INCLUDED` tinyint(1) NOT NULL,
+  `IS_INTERNAL_CONTROL_DEFICIENCY_DISCLOSED` tinyint(1) NOT NULL,
+  `IS_INTERNAL_CONTROL_MATERIAL_WEAKNESS_DISCLOSED` tinyint(1) NOT NULL,
+  `IS_LOW_RISK_AUDITEE` tinyint(1) NOT NULL,
+  `IS_MATERIAL_NON_COMPLIANCE_DISCLOSED` tinyint(1) NOT NULL,
+  `IS_MULTIPLE_EINS` tinyint(1) NOT NULL,
+  `IS_PUBLIC` tinyint(1) NOT NULL,
+  `IS_SP_FRAMWORK_REQUIRED` tinyint(1) NOT NULL,
+  `SP_FRAMEWORK_BASIS` varchar(255) DEFAULT NULL,
+  `SP_FRAMEWORK_OPINIONS` varchar(255) DEFAULT NULL,
+  `DATE_CREATED` datetime DEFAULT NULL,
+  `SUBMITED_DATE` datetime DEFAULT NULL,
+  `READY_FOR_CERTIFICATION_DATE` datetime DEFAULT NULL,
+  `SIX_MONTH_DUE_DATE` datetime DEFAULT NULL,
+  `TYPE_AUDIT_CODE` varchar(255) DEFAULT NULL,
+  `OVER_SIGHT_AGENCY` varchar(255) DEFAULT NULL,
+  `COGNIZANT_AGENCY` varchar(255) DEFAULT NULL,
+  `LINKED_AUDITOR_POC` varchar(255) DEFAULT NULL,
+  `TOTAL_AMOUNT_EXPENDED` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`AUDIT_REPORT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_AUDIT_REPORT_FINDING`
+--
+
+DROP TABLE IF EXISTS `GMPA_AUDIT_REPORT_FINDING`;
+CREATE TABLE IF NOT EXISTS `GMPA_AUDIT_REPORT_FINDING` (
+  `AUDIT_REPORT_FINDING_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `ASSIGNED_NUMBER` varchar(255) DEFAULT NULL,
+  `AUDIT_YEAR` int(11) DEFAULT NULL,
+  `AUDITEE_UEI` varchar(255) DEFAULT NULL,
+  `AWARD_REFERENCE` varchar(255) DEFAULT NULL,
+  `CFDA_NUMBER` varchar(255) DEFAULT NULL,
+  `DISALLOWED_AMOUNT` int(11) DEFAULT NULL,
+  `FINDING_REF_NUMBER` varchar(255) DEFAULT NULL,
+  `FINDING_TEXT` varchar(255) DEFAULT NULL,
+  `CONTAINS_CHART_OR_TABLE` tinyint(1) NOT NULL,
+  `IS_MATERIAL_WEAKNESS` tinyint(1) NOT NULL,
+  `IS_MODIFIED_OPINION` tinyint(1) NOT NULL,
+  `IS_OTHER_FINDINGS` tinyint(1) NOT NULL,
+  `IS_OTHER_MATTERS` tinyint(1) NOT NULL,
+  `IS_QUESTIONED_COSTS` tinyint(1) NOT NULL,
+  `IS_REPEAT_FINDING` tinyint(1) NOT NULL,
+  `IS_SIGNIFICANT_DEFICIENCY` tinyint(1) NOT NULL,
+  `LINKED_AWARD` varchar(255) DEFAULT NULL,
+  `REF_NUMBER` varchar(255) DEFAULT NULL,
+  `REPORT_ID` varchar(255) DEFAULT NULL,
+  `REPORT_YEAR` int(11) DEFAULT NULL,
+  `RESOLUTION_AGENCY` varchar(255) DEFAULT NULL,
+  `TYPE_REQUIREMENT` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(50) DEFAULT NULL,
+  `CREATED_ON` datetime DEFAULT NULL,
+  `MODIFIED_BY` varchar(50) DEFAULT NULL,
+  `MODIFIED_ON` datetime DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`AUDIT_REPORT_FINDING_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_AWARD`
+--
+
+DROP TABLE IF EXISTS `GMPA_AWARD`;
+CREATE TABLE IF NOT EXISTS `GMPA_AWARD` (
+  `AWARD_ID_FAIN` varchar(20) NOT NULL,
+  `ASSISTANCE_AWARD_UNIQUE_KEY` varchar(50) NOT NULL,
+  `ACTION_DATE` date DEFAULT NULL,
+  `ACTION_DATE_FISCAL_YEAR` varchar(4) DEFAULT NULL,
+  `ACTION_TYPE_CODE` varchar(255) DEFAULT NULL,
+  `ACTION_TYPE_DESCRIPTION` varchar(255) DEFAULT NULL,
+  `ADDITIONAL_AWARD_IDENTIFICATION` varchar(50) DEFAULT NULL,
+  `AMOUNT_EXPENDED` decimal(12,2) DEFAULT NULL,
+  `ASSISTANCE_TRANSACTION_UNIQUE_KEY` varchar(100) DEFAULT NULL,
+  `ASSISTANCE_TYPE_CODE` varchar(2) DEFAULT NULL,
+  `ASSISTANCE_TYPE_DESCRIPTION` varchar(100) DEFAULT NULL,
+  `AWARD_ID_URI` varchar(100) DEFAULT NULL,
+  `AWARDING_AGENCY_NAME` varchar(100) DEFAULT NULL,
+  `AWARDING_OFFICE_NAME` varchar(100) DEFAULT NULL,
+  `AWARDING_SUB_AGENCY_NAME` varchar(100) DEFAULT NULL,
+  `AWARDING_SUB_AGENCY_PK` varchar(255) DEFAULT NULL,
+  `BUSINESS_TYPES_CODE` varchar(100) DEFAULT NULL,
+  `BUSINESS_TYPES_DESCRIPTION` varchar(255) DEFAULT NULL,
+  `CFDA_NUMBER` varchar(6) DEFAULT NULL,
+  `CFDA_TITLE` varchar(255) DEFAULT NULL,
+  `FACE_VALUE_OF_LOAN` varchar(255) DEFAULT NULL,
+  `FEDERAL_ACCOUNTS_FUNDING_THIS_AWARD` varchar(255) DEFAULT NULL,
+  `FEDERAL_AGENCY_PREFIX` varchar(50) DEFAULT NULL,
+  `FEDERAL_PROGRAM_NAME` varchar(255) DEFAULT NULL,
+  `FEDERAL_PROGRAM_TOTAL` decimal(12,2) DEFAULT NULL,
+  `FUNDING_AGENCY_NAME` varchar(100) DEFAULT NULL,
+  `FUNDING_OFFICE_NAME` varchar(100) DEFAULT NULL,
+  `FUNDING_OPPORTUNITY_NUMBER` varchar(255) DEFAULT NULL,
+  `FUNDING_SUB_AGENCY_NAME` varchar(100) DEFAULT NULL,
+  `FUNDING_SUB_AGENCY_PK` varchar(255) DEFAULT NULL,
+  `GRANT_PROGRAM` varchar(255) DEFAULT NULL,
+  `LAST_MODIFIED_DATE` date DEFAULT NULL,
+  `LOAN_BALANCE` decimal(12,2) DEFAULT NULL,
+  `MODIFICATION_NUMBER` varchar(50) DEFAULT NULL,
+  `PERIOD_OF_PERFORMANCE_CURRENT_END_DATE` date DEFAULT NULL,
+  `PERIOD_OF_PERFORMANCE_START_DATE` date DEFAULT NULL,
+  `PMS_GRANT_STATUS` varchar(1) DEFAULT NULL,
+  `PMS_GRANT_NUMBER` varchar(20) DEFAULT NULL,
+  `PMS_FUNDING_BEGIN_DATE` date DEFAULT NULL,
+  `PMS_FUNDING_END_DATE` date DEFAULT NULL,
+  `PROGRAM_ACTIVITIES_FUNDING_THIS_AWARD` varchar(500) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(12) DEFAULT NULL,
+  `RECIPIENT_STATE_CODE` varchar(5) DEFAULT NULL,
+  `RECIPIENT_STATE_NAME` varchar(255) DEFAULT NULL,
+  `RECORD_TYPE_CODE` varchar(100) DEFAULT NULL,
+  `RECORD_TYPE_DESCRIPTION` varchar(255) DEFAULT NULL,
+  `SAI_NUMBER` varchar(50) DEFAULT NULL,
+  `TOTAL_FACE_VALUE_OF_LOAN` varchar(255) DEFAULT NULL,
+  `TOTAL_OBLIGATED_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `USA_SPENDING_PERMALINK` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  `INDEX` int(11) NOT NULL AUTO_INCREMENT,
+  PRIMARY KEY (`ASSISTANCE_AWARD_UNIQUE_KEY`) USING BTREE,
+  UNIQUE KEY `INDEX` (`INDEX`),
+  UNIQUE KEY `AWARDPK_UNIQUE` (`AWARD_ID_FAIN`) USING BTREE,
+  KEY `UEI_INDEX` (`RECIPIENT_UEI`) USING BTREE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_BULK_EMAIL`
+--
+
+DROP TABLE IF EXISTS `GMPA_BULK_EMAIL`;
+CREATE TABLE IF NOT EXISTS `GMPA_BULK_EMAIL` (
+  `EMAIL_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `SUBJECT` varchar(255) NOT NULL,
+  `RECIPIENTS` varchar(500) NOT NULL,
+  `CC` varchar(500) DEFAULT NULL,
+  `BODY` varchar(4000) NOT NULL,
+  `LINK` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`EMAIL_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_BULK_EMAIL_DEI`
+--
+
+DROP TABLE IF EXISTS `GMPA_BULK_EMAIL_DEI`;
+CREATE TABLE IF NOT EXISTS `GMPA_BULK_EMAIL_DEI` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `GRANT_NUMBER` varchar(20) NOT NULL,
+  `EMAIL_SUBJECT` varchar(200) NOT NULL,
+  `EMAIL_ADDRESS` varchar(100) NOT NULL,
+  `POC_TYPE` varchar(40) NOT NULL,
+  `PROGRAM_OFFICE` varchar(100) NOT NULL,
+  `GRANT_PROGRAM` varchar(100) NOT NULL,
+  `RECIPIENT_LEGAL_BUSINESS_NAME` varchar(200) DEFAULT NULL,
+  `RECIPIENT_ADDRESS_1` varchar(200) DEFAULT NULL,
+  `RECIPIENT_ADDRESS_2` varchar(100) DEFAULT NULL,
+  `RECIPIENT_CITY` varchar(80) DEFAULT NULL,
+  `RECIPIENT_STATE` varchar(2) DEFAULT NULL,
+  `RECIPIENT_ZIP` varchar(10) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(20) DEFAULT NULL,
+  `SURVEY_LINK` varchar(200) DEFAULT NULL,
+  `CREATED_BY` varchar(40) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ROW_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_CFDA`
+--
+
+DROP TABLE IF EXISTS `GMPA_CFDA`;
+CREATE TABLE IF NOT EXISTS `GMPA_CFDA` (
+  `CFDA_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `CFDA_NUMBERS` varchar(255) DEFAULT NULL,
+  `NUMBER_OF_PORTFOLIOS` int(11) DEFAULT NULL,
+  `NUMBER_OF_PROGRAM_OFFICES` int(11) DEFAULT NULL,
+  `NUMBER_OF_GRANT_PROGRAMS` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`CFDA_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_CONTACT`
+--
+
+DROP TABLE IF EXISTS `GMPA_CONTACT`;
+CREATE TABLE IF NOT EXISTS `GMPA_CONTACT` (
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `FULL_NAME` varchar(255) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `DEPARTMENT` varchar(255) DEFAULT NULL,
+  `ROLE` varchar(255) DEFAULT NULL,
+  `EMAIL_ADDRESS` varchar(255) DEFAULT NULL,
+  `PHONE_NUMBER` varchar(40) DEFAULT NULL,
+  `CONTACT_TYPE` varchar(20) DEFAULT NULL,
+  `SOURCE` varchar(100) NOT NULL,
+  `LAST_ACTIVE_DATE` date DEFAULT NULL,
+  `ORGANIZATION_PK_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_UEI_COUNT` int(2) DEFAULT NULL,
+  `OTHER_NAMES_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_PK_1` varchar(100) DEFAULT NULL,
+  `ORGANIZATION_UEI_1` varchar(100) DEFAULT NULL,
+  `OTHER_NAMES_1` varchar(100) DEFAULT NULL,
+  `ORGANIZATION_PK_DELIMITED` varchar(2500) DEFAULT NULL,
+  `ORGANIZATION_UEI_DELIMITED` varchar(1000) DEFAULT NULL,
+  `OTHER_NAMES_DELIMITED` varchar(1000) DEFAULT NULL,
+  `CONTACT_COMMENT` varchar(500) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`CONTACT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_CONTACT_ASSIGNMENT`
+--
+
+DROP TABLE IF EXISTS `GMPA_CONTACT_ASSIGNMENT`;
+CREATE TABLE IF NOT EXISTS `GMPA_CONTACT_ASSIGNMENT` (
+  `ASSIGNMENT_PK` varchar(255) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `CONTACT_NAME` varchar(255) DEFAULT NULL,
+  `CONTACT_TYPE` varchar(20) DEFAULT NULL,
+  `ROLE` varchar(255) DEFAULT NULL,
+  `SOURCE` varchar(100) DEFAULT NULL,
+  `ASSIGNMENT_START_DATE` date DEFAULT NULL,
+  `ASSIGNMENT_END_DATE` date DEFAULT NULL,
+  `IS_ACTIVE_IN_UPSTREAM` tinyint(1) DEFAULT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `CREATED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ASSIGNMENT_PK`),
+  KEY `GMPA_FK_ASSIGNMENT_GRANTPK` (`GRANT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_CONTACT_ORG`
+--
+
+DROP TABLE IF EXISTS `GMPA_CONTACT_ORG`;
+CREATE TABLE IF NOT EXISTS `GMPA_CONTACT_ORG` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `ORGANIZATION_PK` varchar(255) NOT NULL,
+  `CREATED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ROW_ID`),
+  UNIQUE KEY `GMPA_IDX_CONTACT_CONTACTPK_ORGPK` (`ORGANIZATION_PK`,`CONTACT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_CONTACT_ORG_UEI`
+--
+
+DROP TABLE IF EXISTS `GMPA_CONTACT_ORG_UEI`;
+CREATE TABLE IF NOT EXISTS `GMPA_CONTACT_ORG_UEI` (
+  `ROW_PK` varchar(500) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `UEI` varchar(255) NOT NULL,
+  `CREATED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ROW_PK`),
+  UNIQUE KEY `GMPA_IDX_CONTACT_CONTACTPK_UEI` (`UEI`,`CONTACT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_CONTACT_OTHER_NAME`
+--
+
+DROP TABLE IF EXISTS `GMPA_CONTACT_OTHER_NAME`;
+CREATE TABLE IF NOT EXISTS `GMPA_CONTACT_OTHER_NAME` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `OTHER_NAME` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `CREATED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ROW_ID`),
+  UNIQUE KEY `GMPA_IDX_CONTACT_CONTACTPK_OTHERNAME` (`CONTACT_PK`,`OTHER_NAME`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_CONTACT_STAGING`
+--
+
+DROP TABLE IF EXISTS `GMPA_CONTACT_STAGING`;
+CREATE TABLE IF NOT EXISTS `GMPA_CONTACT_STAGING` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `CONTACT_ID` int(11) DEFAULT NULL,
+  `AWARD_ASSIGNMENT_ID` int(11) DEFAULT NULL,
+  `RECIPIENT_PK` varchar(255) DEFAULT NULL,
+  `FIRST_NAME` varchar(50) DEFAULT NULL,
+  `LAST_NAME` varchar(50) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(15) DEFAULT NULL,
+  `EMAIL` varchar(255) DEFAULT NULL,
+  `PHONE` varchar(30) DEFAULT NULL,
+  `PHONE_EXT` varchar(8) DEFAULT NULL,
+  `CONTACT_TYPE` varchar(20) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `DEPARTMENT` varchar(100) DEFAULT NULL,
+  `ROLE` varchar(75) DEFAULT NULL,
+  `SOURCE` varchar(50) DEFAULT NULL,
+  `AWARD_PK` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_COUNTRY`
+--
+
+DROP TABLE IF EXISTS `GMPA_COUNTRY`;
+CREATE TABLE IF NOT EXISTS `GMPA_COUNTRY` (
+  `COUNTRY_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `NAME` varchar(50) DEFAULT NULL,
+  `AREA` decimal(10,2) NOT NULL,
+  `NATIONAL_DAY` date DEFAULT NULL,
+  `COUNTRY_CODE2` char(2) NOT NULL,
+  `COUNTRY_CODE3` char(3) NOT NULL,
+  `region_id` int(11) NOT NULL,
+  PRIMARY KEY (`COUNTRY_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_EMAILS_SENT`
+--
+
+DROP TABLE IF EXISTS `GMPA_EMAILS_SENT`;
+CREATE TABLE IF NOT EXISTS `GMPA_EMAILS_SENT` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `FAIN` varchar(50) DEFAULT NULL,
+  `UEI` varchar(50) DEFAULT NULL,
+  `TO_RECIPIENTS` varchar(255) NOT NULL,
+  `FROM_SENDER` varchar(255) NOT NULL,
+  `CC_EMAILS` varchar(255) DEFAULT NULL,
+  `BCC_EMAILS` varchar(255) DEFAULT NULL,
+  `TEMPLATE_ID` int(11) NOT NULL,
+  `SUBJECT` varchar(255) NOT NULL,
+  `BODY` varchar(4000) NOT NULL,
+  `SENT_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `SENT_BY` varchar(255) NOT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_EMAIL_TEMPLATE`
+--
+
+DROP TABLE IF EXISTS `GMPA_EMAIL_TEMPLATE`;
+CREATE TABLE IF NOT EXISTS `GMPA_EMAIL_TEMPLATE` (
+  `TEMPLATE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TEMPLATE_TYPE_ID` int(11) DEFAULT NULL,
+  `TEMPLATE_NAME` varchar(255) NOT NULL,
+  `EMAIL_SUBJECT` varchar(255) DEFAULT NULL,
+  `EMAIL_BODY` varchar(4000) DEFAULT NULL,
+  `EMAIL_FOOTER` varchar(255) DEFAULT NULL,
+  `EMAIL_HEADER` varchar(255) DEFAULT NULL,
+  `OWNER` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`TEMPLATE_ID`),
+  KEY `FK_ET_TEMPLAT_TYPE_ID` (`TEMPLATE_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_ENTITY_REGISTRATION`
+--
+
+DROP TABLE IF EXISTS `GMPA_ENTITY_REGISTRATION`;
+CREATE TABLE IF NOT EXISTS `GMPA_ENTITY_REGISTRATION` (
+  `UEI_SAM` varchar(12) NOT NULL,
+  `UEI_STATUS` varchar(10) DEFAULT NULL,
+  `UEI_CREATION_DATE` date DEFAULT NULL,
+  `UEI_EXPIRATION_DATE` date DEFAULT NULL,
+  `REGISTRATION_STATUS` varchar(8) DEFAULT NULL,
+  `REGISTRATION_DATE` date DEFAULT NULL,
+  `REGISTRATION_EXPIRATION_DATE` date DEFAULT NULL,
+  `PURPOSE_OF_REGISTRATION_CODE` varchar(255) DEFAULT NULL,
+  `PURPOSE_OF_REGISTRATION_DESC` varchar(255) DEFAULT NULL,
+  `LEGAL_BUSINESS_NAME` varchar(255) DEFAULT NULL,
+  `EVS_SOURCE` varchar(255) DEFAULT NULL,
+  `CAGE_CODE` varchar(255) DEFAULT NULL,
+  `PUBLIC_DISPLAY_FLAG` tinyint(1) NOT NULL,
+  `LAST_UPDATE_DATE` date DEFAULT NULL,
+  `DBA_NAME` varchar(255) DEFAULT NULL,
+  `DODAAC` varchar(9) DEFAULT NULL,
+  `ENTITY_EFT_INDICATOR` varchar(4) DEFAULT NULL,
+  `EXCLUSION_URL` varchar(255) DEFAULT NULL,
+  `EXCLUSION_STATUS_FLAG` tinyint(1) DEFAULT NULL,
+  `DNB_OPEN_DATA` tinyint(1) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`UEI_SAM`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_EVENT_AUTOMATION_TYPE`
+--
+
+DROP TABLE IF EXISTS `GMPA_EVENT_AUTOMATION_TYPE`;
+CREATE TABLE IF NOT EXISTS `GMPA_EVENT_AUTOMATION_TYPE` (
+  `AUTOMATION_TYPE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `AUTOMATION_NAME` varchar(255) NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`AUTOMATION_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `GMPA_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `GMPA_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `FAIN` varchar(50) DEFAULT NULL,
+  `UEI` varchar(50) DEFAULT NULL,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `RECORD_OBJECT` varchar(255) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `OLD_VALUE` varchar(500) DEFAULT NULL,
+  `NEW_VALUE` varchar(500) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `GMPA_EVENT_TYPE` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `GMPA_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `GMPA_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_FFR_DATA`
+--
+
+DROP TABLE IF EXISTS `GMPA_FFR_DATA`;
+CREATE TABLE IF NOT EXISTS `GMPA_FFR_DATA` (
+  `PK` varchar(255) NOT NULL,
+  `AWARD_PK` varchar(25) DEFAULT NULL,
+  `REPORT_TYPE` varchar(255) DEFAULT NULL,
+  `REPORT_SUBMIT_DATE` date DEFAULT NULL,
+  `REPORT_END_DATE` date DEFAULT NULL,
+  `AGENCY_APPROVER_NAME` varchar(50) DEFAULT NULL,
+  `REPORT_DUE_DATE` date DEFAULT NULL,
+  `GRANT_NUMBER` varchar(20) DEFAULT NULL,
+  `PAYEE_ACCOUNT` varchar(7) DEFAULT NULL,
+  `FAIN_NUMBER` varchar(20) DEFAULT NULL,
+  `FUNDING_BEGIN_DATE` date DEFAULT NULL,
+  `REPORT_STATUS` varchar(20) DEFAULT NULL,
+  `REPORTING_PERIOD` date DEFAULT NULL,
+  `REPORT_FREQUENCY` varchar(20) DEFAULT NULL,
+  `AGENCY_REVIEW_DATE` date DEFAULT NULL,
+  `FUNDING_END_DATE` date DEFAULT NULL,
+  `OUT_OF_COMPLIANCE_DAYS` int(11) DEFAULT NULL,
+  `AWARD_START_DATE` date DEFAULT NULL,
+  `COMPLIANCE_STATUS` varchar(20) DEFAULT NULL,
+  `GRANTEE_ORG_NAME` varchar(120) DEFAULT NULL,
+  `AWARD_END_DATE` date DEFAULT NULL,
+  `STATE` varchar(2) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`PK`) USING BTREE,
+  KEY `GMPA_IDX_FFR_DATA_OVERDUE` (`REPORT_SUBMIT_DATE`,`REPORT_DUE_DATE`),
+  KEY `GMPA_IDX_FFR_DATA_REVIEW` (`REPORT_STATUS`,`REPORT_SUBMIT_DATE`,`AGENCY_REVIEW_DATE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_GRANT`
+--
+
+DROP TABLE IF EXISTS `GMPA_GRANT`;
+CREATE TABLE IF NOT EXISTS `GMPA_GRANT` (
+  `UPSTREAM_PK` varchar(100) NOT NULL,
+  `FAIN` varchar(40) NOT NULL,
+  `GRANT_NUMBER` varchar(40) NOT NULL,
+  `GRANT_START_DATE` datetime DEFAULT NULL,
+  `GRANT_END_DATE` datetime DEFAULT NULL,
+  `GRANT_CLOSEOUT_DATE` datetime DEFAULT NULL,
+  `DATA_SOURCE` varchar(40) DEFAULT NULL,
+  `ANNOUNCEMENT_ID` int(10) DEFAULT NULL,
+  `GRANT_PROGRAM_CATEGORY` varchar(40) DEFAULT NULL,
+  `PMS_GRANT_STATUS` varchar(2) DEFAULT NULL,
+  `PMS_GRANT_STATUS_READABLE` varchar(20) DEFAULT NULL,
+  `LINKED_OGM_PORTFOLIO` varchar(100) DEFAULT NULL,
+  `LINKED_OGM_PORTFOLIO_COUNT` int(2) DEFAULT NULL,
+  `LINKED_ACF_PROGRAM_OFFICE` varchar(100) DEFAULT NULL,
+  `LINKED_ACF_PROGRAM_OFFICE_COUNT` int(2) DEFAULT NULL,
+  `LINKED_GRANT_PROGRAM` varchar(100) DEFAULT NULL,
+  `LINKED_GRANT_PROGRAM_COUNT` int(2) DEFAULT NULL,
+  `LINKED_UEI` varchar(20) DEFAULT NULL,
+  `LINKED_UEI_COUNT` int(2) DEFAULT NULL,
+  `PROGRAM_SERVICE_OFFICE_ID` int(10) DEFAULT NULL,
+  `GRANT_SERVICE_OFFICE_ID` int(10) DEFAULT NULL,
+  `TOTAL_OBLIGATED_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `TOTAL_OUTLAYED_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `TOTAL_NON_FEDERAL_FUNDING_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `TOTAL_FACE_VALUE_OF_LOAN` decimal(12,2) DEFAULT NULL,
+  `TOTAL_LOAN_SUBSIDY_COST` decimal(12,2) DEFAULT NULL,
+  `AWARDING_AGENCY_NAME` varchar(255) DEFAULT NULL,
+  `AWARDING_SUBAGENCY_NAME` varchar(255) DEFAULT NULL,
+  `AWARDING_SUBAGENCY_ID` varchar(255) DEFAULT NULL,
+  `USASPENDING_URL` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`UPSTREAM_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_GRANTOR_CONTACT`
+--
+
+DROP TABLE IF EXISTS `GMPA_GRANTOR_CONTACT`;
+CREATE TABLE IF NOT EXISTS `GMPA_GRANTOR_CONTACT` (
+  `GRANTOR_CONTACT_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `FIRST_NAME` varchar(255) DEFAULT NULL,
+  `MIDDLE_NAME` varchar(255) DEFAULT NULL,
+  `LAST_NAME` varchar(255) DEFAULT NULL,
+  `USERNAME` varchar(255) DEFAULT NULL,
+  `EMAIL` varchar(255) DEFAULT NULL,
+  `PHONE` varchar(15) DEFAULT NULL,
+  `PHONE_EXTENSION` varchar(5) DEFAULT NULL,
+  `ROLE_ID` int(11) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `ADDRESS_LINE1` varchar(255) DEFAULT NULL,
+  `ADDRESS_LINE2` varchar(255) DEFAULT NULL,
+  `ADDRESS_CITY` varchar(50) DEFAULT NULL,
+  `ADDRESS_STATE_OR_PROVINCE_CODE` varchar(10) DEFAULT NULL,
+  `ADDRESS_COUNTRY_CODE` varchar(4) DEFAULT NULL,
+  `ADDRESS_ZIP_CODE` varchar(10) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(255) DEFAULT NULL,
+  `CONTACT_SOURCE` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT 'System',
+  `CREATED_ON` datetime DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) DEFAULT 'System',
+  `MODIFIED_ON` datetime DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) DEFAULT 1,
+  PRIMARY KEY (`GRANTOR_CONTACT_ID`),
+  UNIQUE KEY `USERNAME` (`USERNAME`),
+  KEY `ROLE_ID` (`ROLE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_GRANTOR_CONTACT_PORTFOLIO`
+--
+
+DROP TABLE IF EXISTS `GMPA_GRANTOR_CONTACT_PORTFOLIO`;
+CREATE TABLE IF NOT EXISTS `GMPA_GRANTOR_CONTACT_PORTFOLIO` (
+  `GRANTOR_PORTFOLIO_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `GRANTOR_CONTACT_ID` int(11) NOT NULL,
+  `PORTFOLIO_ID` int(11) NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`GRANTOR_PORTFOLIO_ID`),
+  KEY `FK_GCP_GRANTOR_CONTACT_ID` (`GRANTOR_CONTACT_ID`),
+  KEY `FK_GCP_PORTFOLIO_ID` (`PORTFOLIO_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Stand-in structure for view `GMPA_GRANT_ALERT`
+-- (See below for the actual view)
+--
+DROP VIEW IF EXISTS `GMPA_GRANT_ALERT`;
+CREATE TABLE IF NOT EXISTS `GMPA_GRANT_ALERT` (
+`ALERT_ID` int(11)
+,`ALERT_TYPE_ID` int(11)
+,`GRANT_PK` varchar(50)
+);
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_GRANT_PROGRAM`
+--
+
+DROP TABLE IF EXISTS `GMPA_GRANT_PROGRAM`;
+CREATE TABLE IF NOT EXISTS `GMPA_GRANT_PROGRAM` (
+  `GRANT_PROGRAM_FULL_NAME` varchar(255) NOT NULL,
+  `GRANT_PROGRAM` varchar(255) DEFAULT NULL,
+  `GRANT_PROGRAM_ACRONYM` varchar(100) DEFAULT NULL,
+  `GRANT_SOLUTIONS_MODULE` varchar(50) DEFAULT NULL,
+  `GRANT_PROGRAM_TYPE` varchar(50) DEFAULT NULL,
+  `GRANT_PROGRAM_SUB_TYPE` varchar(50) DEFAULT NULL,
+  `PROGRAM` varchar(100) DEFAULT NULL,
+  `PROGRAM_ACRONYM` varchar(10) DEFAULT NULL,
+  `OGM_PORTFOLIO` varchar(100) DEFAULT NULL,
+  `CFDA_NUMBERS` varchar(255) DEFAULT NULL,
+  `ORG_FK` varchar(100) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`GRANT_PROGRAM_FULL_NAME`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_GRANT_PROGRAM_PAYMENT_REVIEW`
+--
+
+DROP TABLE IF EXISTS `GMPA_GRANT_PROGRAM_PAYMENT_REVIEW`;
+CREATE TABLE IF NOT EXISTS `GMPA_GRANT_PROGRAM_PAYMENT_REVIEW` (
+  `ID` varchar(500) NOT NULL,
+  `GRANT_PROGRAM_PK` varchar(200) NOT NULL,
+  `PAYMENT_REVIEW_INBOX_ADDRESS` varchar(255) NOT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ID`),
+  KEY `GMPA_FK_GRANT_PROGRAM_PAYMENT_REVIEW_GRANTPROGRAMPK` (`GRANT_PROGRAM_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_GRANT_PROGRAM_TYPE`
+--
+
+DROP TABLE IF EXISTS `GMPA_GRANT_PROGRAM_TYPE`;
+CREATE TABLE IF NOT EXISTS `GMPA_GRANT_PROGRAM_TYPE` (
+  `GRANT_PROGRAM_TYPE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `GRANT_PROGRAM_TYPE` varchar(100) NOT NULL,
+  `GRANT_PROGRAM_SUB_TYPE` varchar(100) NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`GRANT_PROGRAM_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_LINK_RECIPIENT_POC_EMAIL`
+--
+
+DROP TABLE IF EXISTS `GMPA_LINK_RECIPIENT_POC_EMAIL`;
+CREATE TABLE IF NOT EXISTS `GMPA_LINK_RECIPIENT_POC_EMAIL` (
+  `POC_EMAIL_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECIPIENT_POC_ID` int(11) NOT NULL,
+  `EMAIL` varchar(255) NOT NULL,
+  `EMAIL_TYPE_ID` int(11) DEFAULT NULL,
+  `IS_PRIMARY` tinyint(1) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `CREATED_DATETIME` datetime NOT NULL,
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_DATETIME` datetime NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`POC_EMAIL_ID`),
+  KEY `FK_LRPE_RECIPIENT_POC_ID` (`RECIPIENT_POC_ID`),
+  KEY `FK_LRPE_EMAIL_TYPE_ID` (`EMAIL_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_LINK_RECIPIENT_POC_PHONE`
+--
+
+DROP TABLE IF EXISTS `GMPA_LINK_RECIPIENT_POC_PHONE`;
+CREATE TABLE IF NOT EXISTS `GMPA_LINK_RECIPIENT_POC_PHONE` (
+  `POC_PHONE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECIPIENT_POC_ID` int(11) NOT NULL,
+  `PHONE_NUMBER` varchar(15) NOT NULL,
+  `PHONE_EXTENSION` varchar(10) DEFAULT NULL,
+  `PHONE_TYPE_ID` int(11) DEFAULT NULL,
+  `IS_PRIMARY` tinyint(1) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `CREATED_DATETIME` datetime NOT NULL,
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_DATETIME` datetime NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`POC_PHONE_ID`),
+  KEY `FK_LRPP_RECIPIENT_POC_ID` (`RECIPIENT_POC_ID`),
+  KEY `FK_LRPP_PHONE_TYPE_ID` (`PHONE_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_LINK_RECIPIENT_POC_UEI`
+--
+
+DROP TABLE IF EXISTS `GMPA_LINK_RECIPIENT_POC_UEI`;
+CREATE TABLE IF NOT EXISTS `GMPA_LINK_RECIPIENT_POC_UEI` (
+  `POC_UEI_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECIPIENT_POC_ID` int(11) NOT NULL,
+  `RECIPIENT_UEI` varchar(12) NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `CREATED_DATETIME` datetime NOT NULL,
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_DATETIME` datetime NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`POC_UEI_ID`),
+  KEY `FK_LRPU_RECIPIENT_POC_ID` (`RECIPIENT_POC_ID`),
+  KEY `FK_LRPU_RECIPIENT_UEI` (`RECIPIENT_UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_METRIC`
+--
+
+DROP TABLE IF EXISTS `GMPA_METRIC`;
+CREATE TABLE IF NOT EXISTS `GMPA_METRIC` (
+  `METRIC_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `METRIC_TYPE_ID` int(11) NOT NULL,
+  `SUBTYPE_ID` int(11) DEFAULT NULL,
+  `METRIC_VALUE` int(11) NOT NULL,
+  `METRIC_DATE` date DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  PRIMARY KEY (`METRIC_ID`),
+  KEY `METRIC_TYPE_ID` (`METRIC_TYPE_ID`),
+  KEY `SUBTYPE_ID` (`SUBTYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_METRIC_TYPE`
+--
+
+DROP TABLE IF EXISTS `GMPA_METRIC_TYPE`;
+CREATE TABLE IF NOT EXISTS `GMPA_METRIC_TYPE` (
+  `METRIC_TYPE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `METRIC_NAME` varchar(255) NOT NULL,
+  `RECORD_OBJECT` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`METRIC_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_NOFO`
+--
+
+DROP TABLE IF EXISTS `GMPA_NOFO`;
+CREATE TABLE IF NOT EXISTS `GMPA_NOFO` (
+  `NOFO_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `FOA_NAME` varchar(255) DEFAULT NULL,
+  `TIME_STAMP` datetime(6) DEFAULT NULL,
+  `LINKED_GRANT_NAME` varchar(255) DEFAULT NULL,
+  `FULL_TEXT_EXTRACTION` varchar(255) DEFAULT NULL,
+  `EXTRACTED_1_PROGRAM_DESCRIPTION` varchar(255) DEFAULT NULL,
+  `EXTRACTED_2_FEDERAL_AWARD_INFORMATION` varchar(255) DEFAULT NULL,
+  `EXTRACTED_3_ELIGIBILITY_INFORMATION` varchar(255) DEFAULT NULL,
+  `EXTRACTED_4_APPLICATION_SUBMISSION_INFORMATION` varchar(255) DEFAULT NULL,
+  `EXTRACTED_5_APPLICATION_REVIEW_INFORMATION` varchar(255) DEFAULT NULL,
+  `EXTRACTED_6_FEDERAL_AWARD_ADMINISTRATION_INFORMATION` varchar(255) DEFAULT NULL,
+  `EXTRACTED_7_HHS_AWARD_AGENCY_CONTACTS` varchar(255) DEFAULT NULL,
+  `EXTRACTED_8_OTHER_INFORMATION` varchar(255) DEFAULT NULL,
+  `MEDIA_ITEM_RID` varchar(255) DEFAULT NULL,
+  `MEDIA_REFERENCE` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`NOFO_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_NOTE`
+--
+
+DROP TABLE IF EXISTS `GMPA_NOTE`;
+CREATE TABLE IF NOT EXISTS `GMPA_NOTE` (
+  `NOTE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `UEI` varchar(50) DEFAULT NULL,
+  `FAIN` varchar(50) DEFAULT NULL,
+  `OTHER_KEY` varchar(255) DEFAULT NULL,
+  `OTHER_RECORD_TYPE` varchar(255) DEFAULT NULL,
+  `NOTE` varchar(500) NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`NOTE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_NOTE_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `GMPA_NOTE_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `GMPA_NOTE_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` int(11) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `GMPA_NOTE_EVENT_HISTORY_RECORD_ID_FK` (`RECORD_ID`),
+  KEY `GMPA_NOTE_EVENT_HISTORY_EVENT_TYPE_ID_FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_NOTE_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `GMPA_NOTE_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `GMPA_NOTE_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_NOTE_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `GMPA_NOTE_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `GMPA_NOTE_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `GMPA_NOTE_REPLY_THREAD_EVENT_ID_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_NOTE_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `GMPA_NOTE_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `GMPA_NOTE_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `GMPA_NOTE_SUBSCRIBER_RECORD_ID_FK` (`RECORD_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_PAYMENT_REQUEST`
+--
+
+DROP TABLE IF EXISTS `GMPA_PAYMENT_REQUEST`;
+CREATE TABLE IF NOT EXISTS `GMPA_PAYMENT_REQUEST` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `REQUEST_ID` varchar(20) DEFAULT NULL,
+  `REQUEST_STATUS` varchar(20) DEFAULT NULL,
+  `REQUEST_REASON` varchar(500) DEFAULT NULL,
+  `REQUEST_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `GRANT_PK` varchar(50) DEFAULT NULL,
+  `GRANT_FAIN` varchar(20) DEFAULT NULL,
+  `GRANT_DOC_NUMBER` varchar(20) DEFAULT NULL,
+  `GRANT_SUBACCOUNT_NUMBER` varchar(20) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(12) DEFAULT NULL,
+  `ASSIGNED_EMAILS` varchar(1000) DEFAULT NULL,
+  `EMAIL_ID_RECEIVED` int(11) DEFAULT NULL,
+  `EMAIL_ID_DECISION` int(11) DEFAULT NULL,
+  `DECISION_KEY` varchar(80) DEFAULT NULL,
+  `DECISION_USER` varchar(255) DEFAULT NULL,
+  `DECISION_DATE` datetime DEFAULT NULL,
+  `AUTHORIZATION_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `CHARGED_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `DISBURSEMENT_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `EXPIRED_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `REMAINING__AMOUNT` decimal(12,2) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL,
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_PMS_DATA`
+--
+
+DROP TABLE IF EXISTS `GMPA_PMS_DATA`;
+CREATE TABLE IF NOT EXISTS `GMPA_PMS_DATA` (
+  `PMS_PK` varchar(50) NOT NULL,
+  `ASSISTANCE_AWARD_UNIQUE_KEY` varchar(50) DEFAULT NULL,
+  `DOCUMENT_NUMBER` varchar(20) NOT NULL,
+  `AUTHORIZATION_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `BUDGET_END_DATE` date DEFAULT NULL,
+  `BUDGET_START_DATE` date DEFAULT NULL,
+  `CAN` varchar(7) DEFAULT NULL,
+  `CHARGED_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `DISBURSEMENT_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `EIN_NUMBER` varchar(50) NOT NULL,
+  `EXPIRATION_DATE` date DEFAULT NULL,
+  `EXPIRED_AMOUNT` decimal(12,2) DEFAULT NULL,
+  `EXPIRED_FUNDS` tinyint(1) DEFAULT NULL,
+  `F_USER_GROUP` varchar(4) DEFAULT NULL,
+  `FAIN_NUMBER` varchar(20) NOT NULL,
+  `FISCAL_YEAR` int(4) DEFAULT NULL,
+  `GRANT_STATUS` varchar(1) DEFAULT NULL,
+  `OBJECT_CLASS_CODE` int(4) DEFAULT NULL,
+  `PAYEE_ACCT_NUM` varchar(7) DEFAULT NULL,
+  `SUBACCOUNT_NUM` varchar(20) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL,
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`PMS_PK`),
+  KEY `ASSISTANCE_AWARD_UNIQUE_KEY` (`FAIN_NUMBER`) USING BTREE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_PMS_DATA_SUMMARY`
+--
+
+DROP TABLE IF EXISTS `GMPA_PMS_DATA_SUMMARY`;
+CREATE TABLE IF NOT EXISTS `GMPA_PMS_DATA_SUMMARY` (
+  `DOCUMENT_NUMBER` varchar(20) NOT NULL,
+  `AWARD_PK` varchar(50) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(12) DEFAULT NULL,
+  `BUDGET_START_DATE` date DEFAULT NULL,
+  `BUDGET_END_DATE` date DEFAULT NULL,
+  `TOTAL_DISBURSEMENT_AMOUNT` decimal(12,2) NOT NULL,
+  `TOTAL_AUTHORIZATION_AMOUNT` decimal(12,2) NOT NULL,
+  `TOTAL_CHARGED_AMOUNT` decimal(12,2) NOT NULL,
+  `TOTAL_EXPIRED_AMOUNT` decimal(12,2) NOT NULL,
+  `IS_CURRENT_DOC_NUM` tinyint(1) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'SYSTEM',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'SYSTEM',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`DOCUMENT_NUMBER`),
+  KEY `RECIPIENT_UEI` (`RECIPIENT_UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_PORTFOLIO`
+--
+
+DROP TABLE IF EXISTS `GMPA_PORTFOLIO`;
+CREATE TABLE IF NOT EXISTS `GMPA_PORTFOLIO` (
+  `PORTFOLIO_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `PORTFOLIO_NAME` varchar(100) NOT NULL,
+  `PORTFOLIO_ACRONYM` varchar(10) DEFAULT NULL,
+  `NUMBER_OF_CFDA_NUMBERS` int(11) DEFAULT NULL,
+  `NUMBER_OF_PROGRAM_OFFICES` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`PORTFOLIO_ID`),
+  UNIQUE KEY `PORTFOLIO_NAME` (`PORTFOLIO_NAME`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_PORTFOLIO_PROGRAM_OFFICE`
+--
+
+DROP TABLE IF EXISTS `GMPA_PORTFOLIO_PROGRAM_OFFICE`;
+CREATE TABLE IF NOT EXISTS `GMPA_PORTFOLIO_PROGRAM_OFFICE` (
+  `PORTFOLIO_PROGRAM_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `PORTFOLIO_NAME` varchar(100) NOT NULL,
+  `PROGRAM_OFFICE_NAME` varchar(100) NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`PORTFOLIO_PROGRAM_ID`),
+  KEY `FK_PPO_PORTFOLIO` (`PORTFOLIO_NAME`),
+  KEY `FK_PPO_PROGRAM_OFFICE` (`PROGRAM_OFFICE_NAME`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_PROGRAM_OFFICE`
+--
+
+DROP TABLE IF EXISTS `GMPA_PROGRAM_OFFICE`;
+CREATE TABLE IF NOT EXISTS `GMPA_PROGRAM_OFFICE` (
+  `PROGRAM_OFFICE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `PROGRAM_OFFICE_NAME` varchar(100) NOT NULL,
+  `PROGRAM_OFFICE_ACRONYM` varchar(10) DEFAULT NULL,
+  `NUMBER_OF_CFDA_NUMBERS` int(11) DEFAULT NULL,
+  `NUMBER_OF_PORTFOLIOS` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`PROGRAM_OFFICE_ID`),
+  UNIQUE KEY `PROGRAM_NAME` (`PROGRAM_OFFICE_NAME`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_RECEIVED_EMAILS`
+--
+
+DROP TABLE IF EXISTS `GMPA_RECEIVED_EMAILS`;
+CREATE TABLE IF NOT EXISTS `GMPA_RECEIVED_EMAILS` (
+  `RECEIVED_EMAIL_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EMAIL_FROM` varchar(255) NOT NULL,
+  `EMAIL_FROM_ARRAY` varchar(255) NOT NULL,
+  `EMAIL_TO` varchar(1000) NOT NULL,
+  `EMAIL_CC` varchar(1000) DEFAULT NULL,
+  `EMAIL_SUBJECT` varchar(255) DEFAULT NULL,
+  `EMAIL_BODY` text DEFAULT NULL,
+  `EMAIL_BODY_HTML` text DEFAULT NULL,
+  `ATTACHMENT_ID` varchar(255) DEFAULT NULL,
+  `RECEIVED_ON` datetime NOT NULL,
+  PRIMARY KEY (`RECEIVED_EMAIL_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_RECIPIENT_DETAIL`
+--
+
+DROP TABLE IF EXISTS `GMPA_RECIPIENT_DETAIL`;
+CREATE TABLE IF NOT EXISTS `GMPA_RECIPIENT_DETAIL` (
+  `RECIPIENT_UEI` varchar(15) NOT NULL,
+  `AMOUNT` decimal(12,2) DEFAULT NULL,
+  `AUDIT_MOST_RECENT_CERTIFIED_DATE` date DEFAULT NULL,
+  `AUDITEE_CERTIFY_NAME` varchar(255) DEFAULT NULL,
+  `AUDITEE_CERTIFY_TITLE` varchar(255) DEFAULT NULL,
+  `AUDITEE_CONTACT_NAME` varchar(255) DEFAULT NULL,
+  `AUDITEE_CONTACT_TITLE` varchar(255) DEFAULT NULL,
+  `BUSINESS_TYPES_CODE` varchar(1) DEFAULT NULL,
+  `BUSINESS_TYPES_DESCRIPTION` varchar(255) DEFAULT NULL,
+  `RECIPIENT_EIN` varchar(50) DEFAULT NULL,
+  `RECIPIENT_EMAIL` varchar(255) DEFAULT NULL,
+  `RECIPIENT_NAME` varchar(255) DEFAULT NULL,
+  `RECIPIENT_PHONE` varchar(15) DEFAULT NULL,
+  `RECIPIENT_STATE_CODE` varchar(5) DEFAULT NULL,
+  `RECIPIENT_LEVEL` varchar(3) DEFAULT NULL,
+  `RECIPIENT_PARENT_UEI` varchar(255) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `USA_SPENDING_ID` varchar(255) DEFAULT NULL,
+  `LAST_SYNC_DATE` date DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`RECIPIENT_UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_RECIPIENT_POC`
+--
+
+DROP TABLE IF EXISTS `GMPA_RECIPIENT_POC`;
+CREATE TABLE IF NOT EXISTS `GMPA_RECIPIENT_POC` (
+  `RECIPIENT_POC_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECIPIENT_PK` varchar(100) DEFAULT NULL,
+  `ADDRESS_ZIP_CODE` varchar(10) DEFAULT NULL,
+  `POC_TITLE` varchar(255) DEFAULT NULL,
+  `ADDRESS_STATE_OR_PROVINCE_CODE` varchar(10) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(12) DEFAULT NULL,
+  `ADDRESS_CITY` varchar(50) DEFAULT NULL,
+  `POC_MIDDLE_INITIAL` varchar(2) DEFAULT NULL,
+  `ADDRESS_COUNTRY_CODE` varchar(4) DEFAULT NULL,
+  `IS_PRIMARY_POC` tinyint(1) DEFAULT NULL,
+  `DEPARTMENT` varchar(255) DEFAULT NULL,
+  `CONTACT_SOURCE` varchar(255) DEFAULT NULL,
+  `POC_FIRST_NAME` varchar(255) DEFAULT NULL,
+  `POC_LAST_NAME` varchar(255) DEFAULT NULL,
+  `PRIMARY_EMAIL_INDEX` int(11) DEFAULT NULL,
+  `EMAIL_PRIMARY` varchar(255) DEFAULT NULL,
+  `EMAIL_PRIMARY_TYPE_ID` int(11) DEFAULT NULL,
+  `EMAIL_SECOND` varchar(255) DEFAULT NULL,
+  `EMAIL_SECOND_TYPE_ID` int(11) DEFAULT NULL,
+  `EMAIL_THIRD` varchar(255) DEFAULT NULL,
+  `EMAIL_THIRD_TYPE_ID` int(11) DEFAULT NULL,
+  `PRIMARY_PHONE_INDEX` int(11) DEFAULT NULL,
+  `PHONE_PRIMARY` varchar(15) DEFAULT NULL,
+  `PHONE_PRIMARY_EXTENSION` varchar(5) DEFAULT NULL,
+  `PHONE_PRIMARY_TYPE_ID` int(11) DEFAULT NULL,
+  `PHONE_SECOND` varchar(15) DEFAULT NULL,
+  `PHONE_SECOND_EXTENSION` varchar(5) DEFAULT NULL,
+  `PHONE_SECOND_TYPE_ID` int(11) DEFAULT NULL,
+  `PHONE_THIRD` varchar(15) DEFAULT NULL,
+  `PHONE_THIRD_EXTENSION` varchar(5) DEFAULT NULL,
+  `PHONE_THIRD_TYPE_ID` int(11) DEFAULT NULL,
+  `ADDRESS_LINE1` varchar(255) DEFAULT NULL,
+  `ADDRESS_LINE2` varchar(255) DEFAULT NULL,
+  `CONTACT_COMMENT` varchar(500) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`RECIPIENT_POC_ID`),
+  UNIQUE KEY `RECIPIENT_PK` (`RECIPIENT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_REF_DATA`
+--
+
+DROP TABLE IF EXISTS `GMPA_REF_DATA`;
+CREATE TABLE IF NOT EXISTS `GMPA_REF_DATA` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `LABEL` varchar(255) NOT NULL,
+  `TYPE` varchar(255) NOT NULL,
+  `PARENT_ID` int(11) DEFAULT NULL,
+  `SORT_ORDER` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_REF_STATE`
+--
+
+DROP TABLE IF EXISTS `GMPA_REF_STATE`;
+CREATE TABLE IF NOT EXISTS `GMPA_REF_STATE` (
+  `STATE_POSTAL_CODE` varchar(4) NOT NULL,
+  `STATE_NAME` varchar(50) NOT NULL,
+  `STATE_TYPE` varchar(50) NOT NULL,
+  `FIPS_CODE` varchar(4) DEFAULT NULL,
+  `REGION_NUMBER` int(4) NOT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `UPDATED_BY` varchar(100) NOT NULL,
+  `UPDATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`STATE_POSTAL_CODE`),
+  KEY `FK_GMPA_REF_STATE_REGION_NUMBER` (`REGION_NUMBER`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `GMPA_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `GMPA_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `GMPA_REPLY_THREAD` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `GMPA_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `GMPA_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(100) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_SUB_AGENCY`
+--
+
+DROP TABLE IF EXISTS `GMPA_SUB_AGENCY`;
+CREATE TABLE IF NOT EXISTS `GMPA_SUB_AGENCY` (
+  `SUB_AGENCY_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `SUB_AGENCY_NAME` varchar(255) DEFAULT NULL,
+  `SUB_AGENCY_CODE` varchar(255) DEFAULT NULL,
+  `PARENT_AGENCY_NAME` varchar(255) DEFAULT NULL,
+  `PARENT_AGENCY_CODE` varchar(255) DEFAULT NULL,
+  `NUMBER_OF_LINKED_AWARDS` int(11) DEFAULT NULL,
+  `NUMBER_OF_OFFICES` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(50) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(50) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`SUB_AGENCY_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_TASK`
+--
+
+DROP TABLE IF EXISTS `GMPA_TASK`;
+CREATE TABLE IF NOT EXISTS `GMPA_TASK` (
+  `TASK_ID` int(10) NOT NULL AUTO_INCREMENT,
+  `DUE_DATETIME` date DEFAULT NULL,
+  `TASK_TITLE` varchar(255) NOT NULL,
+  `TASK_DESCRIPTION` varchar(500) DEFAULT NULL,
+  `TASK_TYPE_ID` int(11) DEFAULT NULL,
+  `TASK_STATUS_ID` int(11) NOT NULL,
+  `ASSIGNEE` varchar(255) DEFAULT NULL,
+  `ASSISTANCE_AWARD_UNIQUE_KEY` varchar(50) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(15) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT '''System''',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`TASK_ID`),
+  KEY `GMPA_AWARD_ibfk_1` (`ASSISTANCE_AWARD_UNIQUE_KEY`),
+  KEY `GMPA_RECIPIENT_ibfk_1` (`RECIPIENT_UEI`),
+  KEY `GMPA_REF_DATA_ibfk_2` (`TASK_STATUS_ID`),
+  KEY `GMPA_REF_DATA_ibfk_1` (`TASK_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_TASK_ACTIVITY`
+--
+
+DROP TABLE IF EXISTS `GMPA_TASK_ACTIVITY`;
+CREATE TABLE IF NOT EXISTS `GMPA_TASK_ACTIVITY` (
+  `TASK_ACTIVITY_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TASK_ID` int(10) NOT NULL,
+  `TASK_ACTIVITY_TYPE_ID` int(11) DEFAULT NULL,
+  `TASK_ACTION_NEW_VALUE` varchar(255) NOT NULL,
+  `TASK_ACTION_OLD_VALUE` varchar(255) DEFAULT NULL,
+  `ACTIONED_BY` varchar(255) NOT NULL,
+  `ACTIONED_ON` datetime NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`TASK_ACTIVITY_ID`),
+  KEY `TASK_ID` (`TASK_ID`),
+  KEY `TASK_ACTIVITY_TYPE` (`TASK_ACTIVITY_TYPE_ID`) USING BTREE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_TASK_NOTE`
+--
+
+DROP TABLE IF EXISTS `GMPA_TASK_NOTE`;
+CREATE TABLE IF NOT EXISTS `GMPA_TASK_NOTE` (
+  `TASK_NOTE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TASK_ID` int(10) NOT NULL,
+  `TASK_NOTE` varchar(500) NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`TASK_NOTE_ID`),
+  KEY `GMPA_TASK_ibfk_1` (`TASK_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_TEMPLATE_TYPE`
+--
+
+DROP TABLE IF EXISTS `GMPA_TEMPLATE_TYPE`;
+CREATE TABLE IF NOT EXISTS `GMPA_TEMPLATE_TYPE` (
+  `TEMPLATE_TYPE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TEMPLATE_TYPE` varchar(255) NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `CREATED_DATETIME` datetime NOT NULL,
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_DATETIME` datetime NOT NULL,
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`TEMPLATE_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_TEMP_CONTACTS`
+--
+
+DROP TABLE IF EXISTS `GMPA_TEMP_CONTACTS`;
+CREATE TABLE IF NOT EXISTS `GMPA_TEMP_CONTACTS` (
+  `TEMP_CONTACT_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECIPIENT_POC_ID` int(11) DEFAULT NULL,
+  `GRANTOR_CONTACT_ID` int(11) DEFAULT NULL,
+  `FIRST_NAME` varchar(255) DEFAULT NULL,
+  `LAST_NAME` varchar(255) DEFAULT NULL,
+  `EMAIL` varchar(255) DEFAULT NULL,
+  `PHONE` varchar(15) DEFAULT NULL,
+  `PHONE_EXT` varchar(15) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `DEPARTMENT` varchar(255) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(12) DEFAULT NULL,
+  `FAIN_LIST` text DEFAULT NULL,
+  `CONTACT_SOURCE` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`TEMP_CONTACT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_TEMP_CONTACTS_RAW`
+--
+
+DROP TABLE IF EXISTS `GMPA_TEMP_CONTACTS_RAW`;
+CREATE TABLE IF NOT EXISTS `GMPA_TEMP_CONTACTS_RAW` (
+  `TEMP_CONTACT_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `FIRST_NAME` varchar(255) DEFAULT NULL,
+  `LAST_NAME` varchar(255) DEFAULT NULL,
+  `EMAIL` varchar(255) DEFAULT NULL,
+  `PHONE` varchar(15) DEFAULT NULL,
+  `PHONE_EXT` varchar(50) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `DEPARTMENT` varchar(255) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(50) DEFAULT NULL,
+  `FAIN_LIST` text DEFAULT NULL,
+  `CONTACT_SOURCE` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`TEMP_CONTACT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_TEMP_CONTACT_FAIN`
+--
+
+DROP TABLE IF EXISTS `GMPA_TEMP_CONTACT_FAIN`;
+CREATE TABLE IF NOT EXISTS `GMPA_TEMP_CONTACT_FAIN` (
+  `PK` int(11) NOT NULL AUTO_INCREMENT,
+  `TEMP_CONTACT_ID` int(11) DEFAULT NULL,
+  `FAIN_LIST` text DEFAULT NULL,
+  `FAIN` varchar(50) DEFAULT NULL,
+  `ASSISTANCE_AWARD_UNIQUE_KEY` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_TEMP_GRANTOR_CONTACTS`
+--
+
+DROP TABLE IF EXISTS `GMPA_TEMP_GRANTOR_CONTACTS`;
+CREATE TABLE IF NOT EXISTS `GMPA_TEMP_GRANTOR_CONTACTS` (
+  `TEMP_C_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECIPIENT_POC_ID` int(11) DEFAULT NULL,
+  `GRANTOR_CONTACT_ID` int(11) DEFAULT NULL,
+  `FIRST_NAME` varchar(255) DEFAULT NULL,
+  `LAST_NAME` varchar(255) DEFAULT NULL,
+  `EMAIL` varchar(255) DEFAULT NULL,
+  `PHONE` varchar(15) DEFAULT NULL,
+  `PHONE_EXT` varchar(5) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `DEPARTMENT` varchar(255) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(12) DEFAULT NULL,
+  `FAIN_LIST` text DEFAULT NULL,
+  `CONTACT_SOURCE` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`TEMP_C_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_TESTING_RELATIONSHIP`
+--
+
+DROP TABLE IF EXISTS `GMPA_TESTING_RELATIONSHIP`;
+CREATE TABLE IF NOT EXISTS `GMPA_TESTING_RELATIONSHIP` (
+  `PK_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `LINKED_CFDA_NUMBER` double DEFAULT NULL,
+  `ACF_PROGRAM_NAME` varchar(255) DEFAULT NULL,
+  `PROGRAM_OFFICE_ACRONYM` varchar(255) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`PK_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_USER_ACTIVITY`
+--
+
+DROP TABLE IF EXISTS `GMPA_USER_ACTIVITY`;
+CREATE TABLE IF NOT EXISTS `GMPA_USER_ACTIVITY` (
+  `RECORD_USAGE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `TIMESTAMP` datetime NOT NULL,
+  `USER` varchar(255) NOT NULL,
+  `ACTION` varchar(255) NOT NULL,
+  `RECORD_TYPE_NAME` varchar(255) NOT NULL,
+  `RECORD_TYPE_URL_STUB` varchar(255) DEFAULT NULL,
+  `RECORD_IDENTIFIER` varchar(500) DEFAULT NULL,
+  `VIEW` varchar(255) DEFAULT NULL,
+  `FILTER` varchar(500) DEFAULT NULL,
+  `ENVIRONMENT` varchar(255) DEFAULT NULL,
+  `SITE_URL_STUB` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  PRIMARY KEY (`RECORD_USAGE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `GMPA_USER_LOG_INS`
+--
+
+DROP TABLE IF EXISTS `GMPA_USER_LOG_INS`;
+CREATE TABLE IF NOT EXISTS `GMPA_USER_LOG_INS` (
+  `LOGIN_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `LOGIN_DATETIME` datetime NOT NULL,
+  `USERNAME` varchar(255) NOT NULL,
+  `STATUS` varchar(255) NOT NULL,
+  `SOURCE_IP` varchar(20) DEFAULT NULL,
+  `LOCATION` varchar(255) DEFAULT NULL,
+  `BROWSER_INFO` varchar(255) DEFAULT NULL,
+  `USER_UUID` varchar(255) DEFAULT NULL,
+  `SESSION_UUID` varchar(255) DEFAULT NULL,
+  `LAST_ACTIVITY_DATETIME` datetime DEFAULT NULL,
+  `SESSION_DELETION_DATETIME` datetime DEFAULT NULL,
+  `USER_ACTIVITY_DURATION` int(11) DEFAULT NULL,
+  `SESSION_DURATION` int(11) DEFAULT NULL,
+  `LOGOUT_REASON` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`LOGIN_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Stand-in structure for view `GMPA_VIEW_GRANT_ALERT`
+-- (See below for the actual view)
+--
+DROP VIEW IF EXISTS `GMPA_VIEW_GRANT_ALERT`;
+CREATE TABLE IF NOT EXISTS `GMPA_VIEW_GRANT_ALERT` (
+`ALERT_TYPE_ID` int(11)
+,`GRANT_PK` varchar(50)
+,`UNIQUE_ALERT_ID` bigint(21)
+);
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `NEXUS_USER_ACTIVITY`
+--
+
+DROP TABLE IF EXISTS `NEXUS_USER_ACTIVITY`;
+CREATE TABLE IF NOT EXISTS `NEXUS_USER_ACTIVITY` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `ACTIVITY_TS` datetime NOT NULL,
+  `USER_UUID` varchar(64) NOT NULL,
+  `USER_NAME` varchar(255) NOT NULL,
+  `USER_ACTION` varchar(255) NOT NULL,
+  `RECORD_TYPE_NAME` varchar(255) NOT NULL,
+  `RECORD_TYPE_URL_STUB` varchar(255) DEFAULT NULL,
+  `RECORD_IDENTIFIER` varchar(500) DEFAULT NULL,
+  `VIEW` varchar(255) DEFAULT NULL,
+  `FILTER` varchar(500) DEFAULT NULL,
+  `ENVIRONMENT` varchar(255) DEFAULT NULL,
+  `SITE_URL_STUB` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ROW_ID`),
+  KEY `NEXUS_IDX_USERACTIVITY_TS` (`ACTIVITY_TS`),
+  KEY `NEXUS_IDX_USERACTIVITY_USERUUID` (`USER_UUID`),
+  KEY `NEXUS_IDX_USERACTIVITY_ACTION` (`USER_ACTION`),
+  KEY `NEXUS_IDX_USERACTIVITY_RECORDTYPENAME` (`RECORD_TYPE_NAME`),
+  KEY `NEXUS_IDX_USERACTIVITY_USERNAME` (`USER_NAME`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `NEXUS_USER_LICENSE`
+--
+
+DROP TABLE IF EXISTS `NEXUS_USER_LICENSE`;
+CREATE TABLE IF NOT EXISTS `NEXUS_USER_LICENSE` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EMAIL` varchar(255) NOT NULL,
+  `USER_NAME` varchar(255) NOT NULL,
+  `FIRST_NAME` varchar(80) NOT NULL,
+  `LAST_NAME` varchar(80) NOT NULL,
+  `NICK_NAME` varchar(80) DEFAULT NULL,
+  `COMMENT` varchar(255) DEFAULT NULL,
+  `LICENSE_GROUP` varchar(80) NOT NULL,
+  `LICENSE_IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ROW_ID`),
+  UNIQUE KEY `EMAIL` (`EMAIL`),
+  UNIQUE KEY `USER_NAME` (`USER_NAME`),
+  KEY `NEXUS_IDX_USERLICENSE_EMAIL` (`EMAIL`),
+  KEY `NEXUS_IDX_USERLICENSE_USERNAME` (`USER_NAME`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `NEXUS_USER_LOGIN`
+--
+
+DROP TABLE IF EXISTS `NEXUS_USER_LOGIN`;
+CREATE TABLE IF NOT EXISTS `NEXUS_USER_LOGIN` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `LOGIN_TS` datetime NOT NULL,
+  `USER_NAME` varchar(255) NOT NULL,
+  `STATUS` varchar(32) DEFAULT NULL,
+  `SOURCE_IP` varchar(32) DEFAULT NULL,
+  `LOCATION` varchar(32) DEFAULT NULL,
+  `BROWSER_INFO` varchar(255) DEFAULT NULL,
+  `USER_UUID` varchar(64) DEFAULT NULL,
+  `SESSION_UUID` varchar(64) DEFAULT NULL,
+  `LAST_ACTIVITY_TS` datetime DEFAULT NULL,
+  `SESSION_DELETION_TS` datetime DEFAULT NULL,
+  `USER_ACTIVITY_DURATION` int(11) DEFAULT NULL,
+  `SESSION_DURATION` int(11) DEFAULT NULL,
+  `LOGOUT_REASON` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ROW_ID`),
+  KEY `NEXUS_IDX_USERLOGIN_TS` (`LOGIN_TS`),
+  KEY `NEXUS_IDX_USERLOGIN_USERNAME` (`USER_NAME`),
+  KEY `NEXUS_IDX_USERLOGIN_USERUUID` (`USER_UUID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `NEXUS_USER_MANAGEMENT`
+--
+
+DROP TABLE IF EXISTS `NEXUS_USER_MANAGEMENT`;
+CREATE TABLE IF NOT EXISTS `NEXUS_USER_MANAGEMENT` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `ACTION_TS` datetime NOT NULL,
+  `ACTION` varchar(255) NOT NULL,
+  `USER_UUID` varchar(64) NOT NULL,
+  `USER_NAME` varchar(255) NOT NULL,
+  `OLD_VALUE` varchar(255) DEFAULT NULL,
+  `NEW_VALUE` varchar(255) DEFAULT NULL,
+  `MODIFIED_BY_UUID` varchar(64) NOT NULL,
+  `MODIFIED_BY_USERNAME` varchar(255) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ROW_ID`),
+  KEY `NEXUS_IDX_USERMANAGEMENT_TS` (`ACTION_TS`),
+  KEY `NEXUS_IDX_USERMANAGEMENT_UUID` (`USER_UUID`),
+  KEY `NEXUS_IDX_USERMANAGEMENT_ACTION` (`ACTION`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `NUMBERS`
+--
+
+DROP TABLE IF EXISTS `NUMBERS`;
+CREATE TABLE IF NOT EXISTS `NUMBERS` (
+  `NUM` int(11) NOT NULL,
+  PRIMARY KEY (`NUM`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAG_GRANT`
+--
+
+DROP TABLE IF EXISTS `PAG_GRANT`;
+CREATE TABLE IF NOT EXISTS `PAG_GRANT` (
+  `GRANT_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `GRANT_NUMBER` varchar(255) DEFAULT NULL,
+  `ORGANIZATION` varchar(255) DEFAULT NULL,
+  `UEI` varchar(255) DEFAULT NULL,
+  `BUDGET_PERIOD_START_DATE` date DEFAULT NULL,
+  `BUDGET_PERIOD_END_DATE` date DEFAULT NULL,
+  `PROJECT_PERIOD_START_DATE` date DEFAULT NULL,
+  `PROJECT_PERIOD_END_DATE` date DEFAULT NULL,
+  `STATE` varchar(255) DEFAULT NULL,
+  `GRANTEE` varchar(255) DEFAULT NULL,
+  `GMS_ASSIGNED` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`GRANT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAG_USER`
+--
+
+DROP TABLE IF EXISTS `PAG_USER`;
+CREATE TABLE IF NOT EXISTS `PAG_USER` (
+  `USER_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `FIRST_NAME` varchar(255) DEFAULT NULL,
+  `MIDDLE_NAME` varchar(255) DEFAULT NULL,
+  `LAST_NAME` varchar(255) DEFAULT NULL,
+  `USERNAME` varchar(255) DEFAULT NULL,
+  `ROLE` varchar(255) DEFAULT NULL,
+  `IS_ACTIVE` bit(1) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `EMAIL` varchar(255) DEFAULT NULL,
+  `OFFICE` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`USER_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_BULK_EMAIL_DEI`
+--
+
+DROP TABLE IF EXISTS `PAM_BULK_EMAIL_DEI`;
+CREATE TABLE IF NOT EXISTS `PAM_BULK_EMAIL_DEI` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `GRANT_NUMBER` varchar(20) NOT NULL,
+  `EMAIL_SUBJECT` varchar(200) NOT NULL,
+  `EMAIL_ADDRESS` varchar(100) NOT NULL,
+  `POC_TYPE` varchar(40) NOT NULL,
+  `PROGRAM_OFFICE` varchar(100) NOT NULL,
+  `GRANT_PROGRAM` varchar(100) NOT NULL,
+  `RECIPIENT_LEGAL_BUSINESS_NAME` varchar(200) DEFAULT NULL,
+  `RECIPIENT_ADDRESS_1` varchar(200) DEFAULT NULL,
+  `RECIPIENT_ADDRESS_2` varchar(100) DEFAULT NULL,
+  `RECIPIENT_CITY` varchar(80) DEFAULT NULL,
+  `RECIPIENT_STATE` varchar(2) DEFAULT NULL,
+  `RECIPIENT_ZIP` varchar(10) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(20) DEFAULT NULL,
+  `SURVEY_LINK` varchar(200) DEFAULT NULL,
+  `CREATED_BY` varchar(40) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ROW_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_EMAIL_RECEIVED`
+--
+
+DROP TABLE IF EXISTS `PAM_EMAIL_RECEIVED`;
+CREATE TABLE IF NOT EXISTS `PAM_EMAIL_RECEIVED` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `SOURCE_NAME` varchar(255) NOT NULL,
+  `EMAIL_FROM` varchar(255) NOT NULL,
+  `EMAIL_FROM_ARRAY` varchar(255) NOT NULL,
+  `EMAIL_TO` varchar(1000) NOT NULL,
+  `EMAIL_CC` varchar(1000) DEFAULT NULL,
+  `EMAIL_SUBJECT` varchar(1000) DEFAULT NULL,
+  `EMAIL_BODY` text DEFAULT NULL,
+  `EMAIL_BODY_HTML` text DEFAULT NULL,
+  `ATTACHMENT_ID_DELIMITED` varchar(500) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ROW_ID`),
+  KEY `PAM_IDX_EMAIL_RECEIVED_SOURCE` (`SOURCE_NAME`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_EMAIL_SENT`
+--
+
+DROP TABLE IF EXISTS `PAM_EMAIL_SENT`;
+CREATE TABLE IF NOT EXISTS `PAM_EMAIL_SENT` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `SOURCE_NAME` varchar(255) NOT NULL,
+  `GRANT_PK` varchar(100) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(20) DEFAULT NULL,
+  `EMAIL_FROM` varchar(255) NOT NULL,
+  `EMAIL_TO` varchar(1000) NOT NULL,
+  `EMAIL_CC` varchar(1000) DEFAULT NULL,
+  `EMAIL_BCC` varchar(1000) DEFAULT NULL,
+  `EMAIL_SUBJECT` varchar(1000) DEFAULT NULL,
+  `EMAIL_BODY` varchar(5000) DEFAULT NULL,
+  `EMAIL_TYPE_L1` varchar(40) DEFAULT NULL,
+  `EMAIL_TYPE_L2` varchar(40) DEFAULT NULL,
+  `EMAIL_TYPE_L3` varchar(40) DEFAULT NULL,
+  `SENT_BY` varchar(255) NOT NULL,
+  `SENT_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ROW_ID`),
+  KEY `PAM_IDX_EMAIL_SENT_SOURCE` (`SOURCE_NAME`),
+  KEY `PAM_IDX_EMAIL_SENT_GRANT_PK` (`GRANT_PK`),
+  KEY `PAM_IDX_EMAIL_SENT_UEI` (`RECIPIENT_UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `PAM_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `PAM_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `FAIN` varchar(50) DEFAULT NULL,
+  `UEI` varchar(50) DEFAULT NULL,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `RECORD_OBJECT` varchar(255) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `OLD_VALUE` varchar(500) DEFAULT NULL,
+  `NEW_VALUE` varchar(500) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `PAM_EVENT_TYPE` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_NOTE`
+--
+
+DROP TABLE IF EXISTS `PAM_NOTE`;
+CREATE TABLE IF NOT EXISTS `PAM_NOTE` (
+  `NOTE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `UEI` varchar(50) DEFAULT NULL,
+  `FAIN` varchar(50) DEFAULT NULL,
+  `OTHER_KEY` varchar(255) DEFAULT NULL,
+  `OTHER_RECORD_TYPE` varchar(255) DEFAULT NULL,
+  `NOTE` varchar(500) NOT NULL,
+  `CREATED_BY` varchar(255) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(255) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`NOTE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_TEMP_NOTE`
+--
+
+DROP TABLE IF EXISTS `PAM_TEMP_NOTE`;
+CREATE TABLE IF NOT EXISTS `PAM_TEMP_NOTE` (
+  `NOTE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `NOTE_DESCRIPTION` varchar(500) DEFAULT NULL,
+  `NOTE_STATUS_ID` int(11) DEFAULT NULL,
+  `PARENT_NOTE_ID` int(11) DEFAULT NULL,
+  `NOTE_TYPE_ID` int(11) DEFAULT NULL,
+  `NOTE_TASK_DUE_DATE` date DEFAULT NULL,
+  `GRANT_PK` varchar(255) DEFAULT NULL,
+  `UEI` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) DEFAULT NULL,
+  `COMPLETED_ON` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`NOTE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_TEMP_NOTE_TYPE`
+--
+
+DROP TABLE IF EXISTS `PAM_TEMP_NOTE_TYPE`;
+CREATE TABLE IF NOT EXISTS `PAM_TEMP_NOTE_TYPE` (
+  `NOTE_TYPE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `NOTE_ID` int(11) NOT NULL,
+  `REF_NOTE_ID` int(11) NOT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) DEFAULT NULL,
+  PRIMARY KEY (`NOTE_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_TEMP_REF_NOTE_STATUS`
+--
+
+DROP TABLE IF EXISTS `PAM_TEMP_REF_NOTE_STATUS`;
+CREATE TABLE IF NOT EXISTS `PAM_TEMP_REF_NOTE_STATUS` (
+  `NOTE_STATUS_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `NOTE_STATUS_NAME` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime(6) DEFAULT NULL,
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) DEFAULT NULL,
+  PRIMARY KEY (`NOTE_STATUS_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_TEMP_REF_NOTE_TYPE`
+--
+
+DROP TABLE IF EXISTS `PAM_TEMP_REF_NOTE_TYPE`;
+CREATE TABLE IF NOT EXISTS `PAM_TEMP_REF_NOTE_TYPE` (
+  `NOTE_REF_TYPE_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `NOTE_TYPE_NAME` varchar(255) NOT NULL,
+  `CREATED_BY` varchar(255) DEFAULT 'System',
+  `CREATED_ON` datetime(6) DEFAULT current_timestamp(6),
+  `MODIFIED_BY` varchar(255) DEFAULT NULL,
+  `MODIFIED_ON` datetime(6) DEFAULT NULL,
+  `IS_ACTIVE` tinyint(1) DEFAULT NULL,
+  PRIMARY KEY (`NOTE_REF_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_WF_PAYMENT_REQUEST`
+--
+
+DROP TABLE IF EXISTS `PAM_WF_PAYMENT_REQUEST`;
+CREATE TABLE IF NOT EXISTS `PAM_WF_PAYMENT_REQUEST` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `REQUEST_ID` varchar(20) DEFAULT NULL,
+  `REQUEST_STATUS` varchar(32) DEFAULT NULL,
+  `REQUEST_REASON` varchar(500) DEFAULT NULL,
+  `REQUEST_REASON_DETAIL` varchar(32) DEFAULT NULL,
+  `REQUEST_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `REQUEST_RECEIVED_TS` datetime DEFAULT NULL,
+  `REQUEST_DUE_TS` datetime DEFAULT NULL,
+  `GRANT_PK` varchar(100) DEFAULT NULL,
+  `GRANT_FAIN` varchar(32) DEFAULT NULL,
+  `GRANT_DOCNUMBER` varchar(32) DEFAULT NULL,
+  `GRANT_SUBACCOUNTNUMBER` varchar(32) DEFAULT NULL,
+  `GRANT_PAYEEACCOUNTNUMBER` varchar(7) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(20) DEFAULT NULL,
+  `ASSIGNED_EMAILS` varchar(1000) DEFAULT NULL,
+  `EMAIL_ID_RECEIVED` int(11) DEFAULT NULL,
+  `EMAIL_ID_DECISION` int(11) DEFAULT NULL,
+  `DECISION_KEY` varchar(80) DEFAULT NULL,
+  `DECISION_SOURCE` varchar(80) DEFAULT NULL,
+  `DECISION_EMAIL` varchar(255) DEFAULT NULL,
+  `DECISION_DETAIL` varchar(255) DEFAULT NULL,
+  `DECISION_TS` datetime DEFAULT NULL,
+  `RECORDED_AUTHORIZATION_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `RECORDED_CHARGED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `RECORDED_DISBURSED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `RECORDED_EXPIRED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `PAM_FK_WF_PAYMENT_REQUEST_EMAILID_RECEIVED` (`EMAIL_ID_RECEIVED`),
+  KEY `PAM_IDX_WF_PAYMENT_REQUEST_REQUEST_STATUS` (`REQUEST_STATUS`),
+  KEY `PAM_IDX_WF_PAYMENT_REQUEST_REQUEST_REASON` (`REQUEST_REASON`),
+  KEY `PAM_IDX_WF_PAYMENT_REQUEST_GRANT_PK` (`GRANT_PK`),
+  KEY `PAM_IDX_WF_PAYMENT_REQUEST_GRANT_FAIN` (`GRANT_FAIN`),
+  KEY `PAM_IDX_WF_PAYMENT_REQUEST_GRANT_DOCNUMBER` (`GRANT_DOCNUMBER`),
+  KEY `PAM_IDX_WF_PAYMENT_REQUEST_SUBACCOUNT` (`GRANT_SUBACCOUNTNUMBER`),
+  KEY `PAM_IDX_WF_PAYMENT_REQUEST_UEI` (`RECIPIENT_UEI`),
+  KEY `PAM_FK_WF_PAYMENT_REQUEST_EMAILID_DECISION` (`EMAIL_ID_DECISION`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` int(11) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY_RECORD_ID_FK` (`RECORD_ID`),
+  KEY `Appian_PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY_EVENT_TYPE_ID_FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_WF_PAYMENT_REQUEST_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `PAM_WF_PAYMENT_REQUEST_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `PAM_WF_PAYMENT_REQUEST_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_WF_PAYMENT_REQUEST_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `PAM_WF_PAYMENT_REQUEST_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `PAM_WF_PAYMENT_REQUEST_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_PAM_WF_PAYMENT_REQUEST_REPLY_THREAD_EVENT_ID_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `PAM_WF_PAYMENT_REQUEST_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `PAM_WF_PAYMENT_REQUEST_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `PAM_WF_PAYMENT_REQUEST_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_PAM_WF_PAYMENT_REQUEST_SUBSCRIBER_RECORD_ID_FK` (`RECORD_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UM_USER`
+--
+
+DROP TABLE IF EXISTS `UM_USER`;
+CREATE TABLE IF NOT EXISTS `UM_USER` (
+  `EMAIL_ADDRESS` varchar(100) NOT NULL,
+  `FIRST_NAME` varchar(80) NOT NULL,
+  `LAST_NAME` varchar(80) NOT NULL,
+  `TITLE` varchar(80) DEFAULT NULL,
+  `DEPARTMENT` varchar(80) DEFAULT NULL,
+  `USER_TYPE` varchar(40) NOT NULL,
+  `USER_OGM_PORTFOLIO` varchar(100) DEFAULT NULL,
+  `USER_PROGRAM_OFFICE` varchar(100) DEFAULT NULL,
+  `NOTE` varchar(1000) DEFAULT NULL,
+  `IS_LICENSE_COUNTED` tinyint(1) NOT NULL DEFAULT 1,
+  `COUNT_DEACTIVATED` int(11) NOT NULL DEFAULT 0,
+  `COUNT_REACTIVATED` int(11) NOT NULL DEFAULT 0,
+  `REQUESTED_BY` varchar(100) NOT NULL,
+  `REQUESTED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`EMAIL_ADDRESS`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_ACF_PROGRAM_OFFICE`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_ACF_PROGRAM_OFFICE`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_ACF_PROGRAM_OFFICE` (
+  `PROGRAM_OFFICE_PK` varchar(200) NOT NULL,
+  `PROGRAM_NAME` varchar(200) NOT NULL,
+  `PROGRAM_ACRONYM` varchar(10) NOT NULL,
+  `PROGRAM_FULL_NAME` varchar(255) NOT NULL,
+  `NUM_OGM_PORTFOLIOS` int(5) DEFAULT NULL,
+  `NUM_CFDA_NUMBERS` int(5) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`PROGRAM_OFFICE_PK`),
+  UNIQUE KEY `UPV2_IDX_ADMIN_ACF_PROGRAM_OFFICE_NAME` (`PROGRAM_NAME`),
+  UNIQUE KEY `UPV2_IDX_ADMIN_ACF_PROGRAM_OFFICE_ACRONYM` (`PROGRAM_ACRONYM`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_ACF_PROGRAM_OFFICE_CFDA`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_ACF_PROGRAM_OFFICE_CFDA`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_ACF_PROGRAM_OFFICE_CFDA` (
+  `ID` varchar(255) NOT NULL,
+  `PROGRAM_OFFICE_PK` varchar(200) NOT NULL,
+  `CFDA_PK` varchar(10) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_FK_ADMIN_ACF_PROGRAM_OFFICE_CFDA_ACFPROGRAMPK` (`PROGRAM_OFFICE_PK`),
+  KEY `UPV2_FK_ADMIN_ACF_PROGRAM_OFFICE_CFDA_CFDAPK` (`CFDA_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_ACF_PROGRAM_OFFICE_PORTFOLIO`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_ACF_PROGRAM_OFFICE_PORTFOLIO`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_ACF_PROGRAM_OFFICE_PORTFOLIO` (
+  `ID` varchar(255) NOT NULL,
+  `PROGRAM_OFFICE_PK` varchar(200) NOT NULL,
+  `PORTFOLIO_PK` varchar(200) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_FK_ADMIN_ACF_PROGRAM_OFFICE_PORTFOLIO_ACFPROGRAMPK` (`PROGRAM_OFFICE_PK`),
+  KEY `UPV2_FK_ADMIN_ACF_PROGRAM_OFFICE_PORTFOLIO_PORTFOLIOPK` (`PORTFOLIO_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_CFDA`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_CFDA`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_CFDA` (
+  `ASSISTANCE_LISTING_PK` varchar(10) NOT NULL,
+  `ASSISTANCE_LISTING_NAME` varchar(255) DEFAULT NULL,
+  `ASSISTANCE_LISTING_PUBLISHED_DATE` date DEFAULT NULL,
+  `AGENCY` varchar(100) DEFAULT NULL,
+  `SUBAGENCY` varchar(100) DEFAULT NULL,
+  `GRANTS_URL` varchar(255) DEFAULT NULL,
+  `SAM_URL` varchar(255) DEFAULT NULL,
+  `USASPENDING_URL` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ASSISTANCE_LISTING_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_GRANT_PROGRAM`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_GRANT_PROGRAM`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_GRANT_PROGRAM` (
+  `GRANT_PROGRAM_PK` varchar(200) NOT NULL,
+  `GRANT_PROGRAM_NAME` varchar(200) NOT NULL,
+  `GRANT_PROGRAM_ACRONYM` varchar(10) NOT NULL,
+  `GRANT_PROGRAM_FULL_NAME` varchar(255) NOT NULL,
+  `GRANT_PROGRAM_TYPE` varchar(40) DEFAULT NULL,
+  `GRANT_PROGRAM_SUBTYPE` varchar(40) DEFAULT NULL,
+  `GRANT_SOLUTIONS_MODULE` varchar(10) DEFAULT NULL,
+  `ACF_PROGRAM_NAME` varchar(200) DEFAULT NULL,
+  `OGM_PORTFOLIO_NAME` varchar(200) DEFAULT NULL,
+  `NUM_CFDA_NUMBERS` int(5) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`GRANT_PROGRAM_PK`),
+  KEY `UPV2_FK_ADMIN_GRANT_PROGRAM_ACFPROGRAMPK` (`ACF_PROGRAM_NAME`),
+  KEY `UPV2_FK_ADMIN_GRANT_PROGRAM_PORTFOLIOPK` (`OGM_PORTFOLIO_NAME`),
+  KEY `UPV2_IDX_ADMIN_GRANT_PROGRAM_NAME` (`GRANT_PROGRAM_NAME`),
+  KEY `UPV2_IDX_ADMIN_GRANT_PROGRAM_ACRONYM` (`GRANT_PROGRAM_ACRONYM`),
+  KEY `UPV2_IDX_ADMIN_GRANT_PROGRAM_GSMODULE` (`GRANT_SOLUTIONS_MODULE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_GRANT_PROGRAM_CFDA`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_GRANT_PROGRAM_CFDA`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_GRANT_PROGRAM_CFDA` (
+  `ID` varchar(255) NOT NULL,
+  `GRANT_PROGRAM_PK` varchar(200) NOT NULL,
+  `CFDA_PK` varchar(10) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_FK_ADMIN_GRANT_PROGRAM_CFDA_GRANTPROGRAMPK` (`GRANT_PROGRAM_PK`),
+  KEY `UPV2_FK_ADMIN_GRANT_PROGRAM_CFDA_CFDAPK` (`CFDA_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_GRANT_PROGRAM_PAYMENT_REVIEW`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_GRANT_PROGRAM_PAYMENT_REVIEW`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_GRANT_PROGRAM_PAYMENT_REVIEW` (
+  `ID` varchar(500) NOT NULL,
+  `GRANT_PROGRAM_PK` varchar(200) NOT NULL,
+  `PAYMENT_REVIEW_INBOX_ADDRESS` varchar(255) NOT NULL,
+  `CREATED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_FK_ADMIN_GRANT_PROGRAM_PAYMENT_REVIEW_GRANTPROGRAMPK` (`GRANT_PROGRAM_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_OGM_PORTFOLIO`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_OGM_PORTFOLIO`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_OGM_PORTFOLIO` (
+  `PORTFOLIO_PK` varchar(200) NOT NULL,
+  `PORTFOLIO_NAME` varchar(200) NOT NULL,
+  `PORTFOLIO_ACRONYM` varchar(10) NOT NULL,
+  `PORTFOLIO_FULL_NAME` varchar(255) NOT NULL,
+  `NUM_PROGRAM_OFFICES` int(5) DEFAULT NULL,
+  `NUM_CFDA_NUMBERS` int(5) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`PORTFOLIO_PK`),
+  UNIQUE KEY `UPV2_IDX_ADMIN_OGM_PORTFOLIO_NAME` (`PORTFOLIO_NAME`),
+  UNIQUE KEY `UPV2_IDX_ADMIN_OGM_PORTFOLIO_ACRONYM` (`PORTFOLIO_ACRONYM`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_REF_LOOKUP`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_REF_LOOKUP`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_REF_LOOKUP` (
+  `LOOKUP_ID` int(11) NOT NULL,
+  `LOOKUP_TYPE` varchar(100) NOT NULL,
+  `LOOKUP_LABEL` varchar(100) NOT NULL,
+  `LOOKUP_DESC` varchar(100) NOT NULL,
+  `LOOKUP_SORT_ORDER` int(4) NOT NULL,
+  `PARENT_LOOKUP_ID` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`LOOKUP_ID`),
+  KEY `UPV2_FK_ADMIN_REF_LOOKUP_PARENT_LOOKUP_ID` (`PARENT_LOOKUP_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_REF_REGION`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_REF_REGION`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_REF_REGION` (
+  `REGION_NUMBER` int(4) NOT NULL,
+  `REGION_NAME` varchar(50) NOT NULL,
+  `REGION_DESC` varchar(50) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`REGION_NUMBER`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_REF_STATE`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_REF_STATE`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_REF_STATE` (
+  `STATE_POSTAL_CODE` varchar(4) NOT NULL,
+  `STATE_NAME` varchar(50) NOT NULL,
+  `STATE_TYPE` varchar(50) NOT NULL,
+  `FIPS_CODE` varchar(4) DEFAULT NULL,
+  `REGION_NUMBER` int(4) NOT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`STATE_POSTAL_CODE`),
+  KEY `UPV2_FK_ADMIN_REF_STATE_REGION_NUMBER` (`REGION_NUMBER`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_ADMIN_WRITEBACK_ERROR_LOG`
+--
+
+DROP TABLE IF EXISTS `UPV2_ADMIN_WRITEBACK_ERROR_LOG`;
+CREATE TABLE IF NOT EXISTS `UPV2_ADMIN_WRITEBACK_ERROR_LOG` (
+  `ERROR_LOG_PK` varchar(255) NOT NULL,
+  `REQUEST_PAYLOAD` varchar(500) DEFAULT NULL,
+  `COLLISION_LOCATION` varchar(255) DEFAULT NULL,
+  `ACTION_API_NAME` varchar(255) DEFAULT NULL,
+  `ATTEMPTED_PRIMARY_KEY` varchar(255) DEFAULT NULL,
+  `RECORD_KEY` varchar(255) DEFAULT NULL,
+  `FAILURE_REASONS` varchar(255) DEFAULT NULL,
+  `FAILURE_CATEGORY` varchar(255) DEFAULT NULL,
+  `SUBMISSION_ID` varchar(255) DEFAULT NULL,
+  `TIMESTAMP` datetime DEFAULT NULL,
+  PRIMARY KEY (`ERROR_LOG_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_APPLICATION`
+--
+
+DROP TABLE IF EXISTS `UPV2_APPLICATION`;
+CREATE TABLE IF NOT EXISTS `UPV2_APPLICATION` (
+  `APPLICATION_ID` varchar(32) NOT NULL,
+  `APPLICATION_NUMBER` varchar(32) DEFAULT NULL,
+  `APPLICATION_TYPE` varchar(80) DEFAULT NULL,
+  `POST_AWARD_ACTION` varchar(100) DEFAULT NULL,
+  `AMENDMENT_TYPE` varchar(4) DEFAULT NULL,
+  `ACCEPTANCE_STATUS` varchar(32) DEFAULT NULL,
+  `GRANT_PK` varchar(100) DEFAULT NULL,
+  `GRANT_FAIN` varchar(32) DEFAULT NULL,
+  `APPLICATION_DECISION` varchar(32) DEFAULT NULL,
+  `APPLICATION_RECEIVED_DATE` datetime DEFAULT NULL,
+  `APPLICATION_STATUS` varchar(20) DEFAULT NULL,
+  `APPLICATION_SUBSTATUS` varchar(50) DEFAULT NULL,
+  `APPLICATION_SCORE` int(2) DEFAULT NULL,
+  `APPLICATION_RECOMMENDATION` varchar(100) DEFAULT NULL,
+  `APPLICATION_RECOMMENDED_FUNDING` decimal(18,2) DEFAULT NULL,
+  `REQUESTED_FEDERAL_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `RECOMMENDED_FEDERAL_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `RECOMMENDED_NON_FEDERAL_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `FEDERAL_APPROVED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `GRANTEE_ID` int(11) DEFAULT NULL,
+  `ORG_ID` int(11) DEFAULT NULL,
+  `RECIPIENT_DUNS` varchar(32) DEFAULT NULL,
+  `RECIPIENT_EIN` varchar(32) DEFAULT NULL,
+  `RECIPIENT_UEI` varchar(32) DEFAULT NULL,
+  `PROJECT_ID` int(11) DEFAULT NULL,
+  `ANNOUNCEMENT_ID` int(11) DEFAULT NULL,
+  `COMPETITION_ANNOUNCEMENT_ID` int(11) DEFAULT NULL,
+  `FUNDING_OPPORTUNITY_NUMBER` varchar(32) DEFAULT NULL,
+  `ARM_TYPE` varchar(32) DEFAULT NULL,
+  `CFDA_NUMBER` varchar(8) DEFAULT NULL,
+  `POST_MARK_DATE` datetime DEFAULT NULL,
+  `RECEIPT_DATE` datetime DEFAULT NULL,
+  `PI_SIGNED_DATE` datetime DEFAULT NULL,
+  `CLOSEOUT_DATE` datetime DEFAULT NULL,
+  `INTAKE_REVIEW` tinyint(1) DEFAULT NULL,
+  `BUSINESS_REVIEW` tinyint(1) DEFAULT NULL,
+  `ELECTRONIC_SUBMISSION_FLAG` tinyint(1) DEFAULT NULL,
+  `TAGGS_ACTIVITY_TYPE` varchar(32) DEFAULT NULL,
+  `TYPE_OF_SUBMISSION` varchar(32) DEFAULT NULL,
+  `YEAR_OF_SUPPORT` int(2) DEFAULT NULL,
+  `CALC_NUM_DAYS_FROM_RECEIVED_DATE` int(11) DEFAULT NULL,
+  `CALC_NUM_DAYS_FROM_BUDGET_END_DATE` int(11) DEFAULT NULL,
+  `CALC_IS_BEFORE_FINAL_BUDGET_PERIOD` tinyint(4) DEFAULT NULL,
+  `CALC_ALERT_APPLICATION` varchar(80) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`APPLICATION_ID`),
+  KEY `UPV2_IDX_APPLICATION_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_APPLICATION_GRANTFAIN` (`GRANT_FAIN`),
+  KEY `UPV2_IDX_APPLICATION_APPTYPE` (`APPLICATION_TYPE`),
+  KEY `UPV2_IDX_APPLICATION_POSTAWARDACTION` (`POST_AWARD_ACTION`),
+  KEY `UPV2_IDX_APPLICATION_STATUS` (`APPLICATION_STATUS`),
+  KEY `UPV2_IDX_APPLICATION_SUBSTATUS` (`APPLICATION_SUBSTATUS`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_APPLICATION_AWARD_WORKFLOW_HISTORY`
+--
+
+DROP TABLE IF EXISTS `UPV2_APPLICATION_AWARD_WORKFLOW_HISTORY`;
+CREATE TABLE IF NOT EXISTS `UPV2_APPLICATION_AWARD_WORKFLOW_HISTORY` (
+  `PK` varchar(100) NOT NULL,
+  `APPLICATION_ID` varchar(32) DEFAULT NULL,
+  `NOA_ID` varchar(32) DEFAULT NULL,
+  `ACTION_CATEGORY` varchar(100) DEFAULT NULL,
+  `ACTIONED_BY` varchar(100) DEFAULT NULL,
+  `ACTIONED_ON` datetime DEFAULT NULL,
+  `TRANSITION_FLAG` varchar(100) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`PK`),
+  KEY `UPV2_FK_UPV2_APPLICATION_AWARDWORKFLOWHISTORY_APPID` (`APPLICATION_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_APPLICATION_FUNDING_MEMO_REVIEW`
+--
+
+DROP TABLE IF EXISTS `UPV2_APPLICATION_FUNDING_MEMO_REVIEW`;
+CREATE TABLE IF NOT EXISTS `UPV2_APPLICATION_FUNDING_MEMO_REVIEW` (
+  `PK` varchar(100) NOT NULL,
+  `APPLICATION_ID` varchar(32) DEFAULT NULL,
+  `REVIEW_CATEGORY` varchar(100) DEFAULT NULL,
+  `REVIEWED_BY` varchar(100) DEFAULT NULL,
+  `REVIEWED_ON` datetime DEFAULT NULL,
+  `TRANSITION_FLAG` varchar(100) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`PK`),
+  KEY `UPV2_FK_UPV2_APPLICATION_FUNDINGMEMOREVIEW_APPID` (`APPLICATION_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_CONTACT`
+--
+
+DROP TABLE IF EXISTS `UPV2_CONTACT`;
+CREATE TABLE IF NOT EXISTS `UPV2_CONTACT` (
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `FULL_NAME` varchar(255) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `DEPARTMENT` varchar(255) DEFAULT NULL,
+  `ROLE` varchar(255) DEFAULT NULL,
+  `EMAIL_ADDRESS` varchar(255) DEFAULT NULL,
+  `PHONE_NUMBER` varchar(40) DEFAULT NULL,
+  `CONTACT_TYPE` varchar(20) DEFAULT NULL,
+  `SOURCE` varchar(100) DEFAULT NULL,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  `LAST_ACTIVE_DATE` date DEFAULT NULL,
+  `ORGANIZATION_PK_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_UEI_COUNT` int(2) DEFAULT NULL,
+  `OTHER_NAMES_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_PK_1` varchar(100) DEFAULT NULL,
+  `ORGANIZATION_UEI_1` varchar(100) DEFAULT NULL,
+  `OTHER_NAMES_1` varchar(100) DEFAULT NULL,
+  `ORGANIZATION_PK_DELIMITED` varchar(1000) DEFAULT NULL,
+  `ORGANIZATION_UEI_DELIMITED` varchar(1000) DEFAULT NULL,
+  `OTHER_NAMES_DELIMITED` varchar(1000) DEFAULT NULL,
+  `CONTACT_COMMENT` varchar(500) DEFAULT NULL,
+  `CALC_COUNT_GRANTS_ALL` int(11) DEFAULT NULL,
+  `CALC_COUNT_GRANTS_ACTIVE` int(11) DEFAULT NULL,
+  `CALC_COUNT_GRANTS_CLOSED` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`CONTACT_PK`),
+  KEY `UPV2_IDX_CONTACT_CONTACTTYPE` (`CONTACT_TYPE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_CONTACT_ASSIGNMENT`
+--
+
+DROP TABLE IF EXISTS `UPV2_CONTACT_ASSIGNMENT`;
+CREATE TABLE IF NOT EXISTS `UPV2_CONTACT_ASSIGNMENT` (
+  `ID` varchar(255) NOT NULL,
+  `ASSIGNMENT_PK` varchar(255) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `ROLE` varchar(100) DEFAULT NULL,
+  `ASSIGNMENT_START_DATE` date DEFAULT NULL,
+  `ASSIGNMENT_END_DATE` date DEFAULT NULL,
+  `SOURCE` varchar(100) DEFAULT NULL,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  `CREATED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL DEFAULT 'System',
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_FK_ASSIGNMENT_GRANTPK` (`GRANT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_CONTACT_OTHER_NAME`
+--
+
+DROP TABLE IF EXISTS `UPV2_CONTACT_OTHER_NAME`;
+CREATE TABLE IF NOT EXISTS `UPV2_CONTACT_OTHER_NAME` (
+  `ID` varchar(255) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `OTHER_NAME` varchar(255) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_CONTACT_OTHERNAME_CONTACTPK` (`CONTACT_PK`),
+  KEY `UPV2_IDX_CONTACT_OTHERNAME_OTHERNAME` (`OTHER_NAME`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_CONTACT_UEI`
+--
+
+DROP TABLE IF EXISTS `UPV2_CONTACT_UEI`;
+CREATE TABLE IF NOT EXISTS `UPV2_CONTACT_UEI` (
+  `ID` varchar(255) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `UEI` varchar(255) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_CONTACT_UEI_CONTACTPK` (`CONTACT_PK`),
+  KEY `UPV2_IDX_CONTACT_UEI_UEI` (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_CRMDB_GRANTASSIGNMENT`
+--
+
+DROP TABLE IF EXISTS `UPV2_CRMDB_GRANTASSIGNMENT`;
+CREATE TABLE IF NOT EXISTS `UPV2_CRMDB_GRANTASSIGNMENT` (
+  `ASSIGNMENT_PK` varchar(255) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `ROLE` varchar(100) DEFAULT NULL,
+  `ASSIGNMENT_START_DATE` date DEFAULT NULL,
+  `ASSIGNMENT_END_DATE` date DEFAULT NULL,
+  `SOURCE` varchar(100) DEFAULT NULL,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  `LAST_UPDATED` datetime DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ASSIGNMENT_PK`),
+  KEY `UPV2_IDX_CRMDB_GRANTASSIGNMENT_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_CRMDB_GRANTASSIGNMENT_CONTACTPK` (`CONTACT_PK`),
+  KEY `UPV2_IDX_CRMDB_GRANTASSIGNMENT_ROLE` (`ROLE`),
+  KEY `UPV2_IDX_CRMDB_GRANTASSIGNMENT_SOURCE` (`SOURCE`),
+  KEY `UPV2_IDX_CRMDB_GRANTASSIGNMENT_ISMANUALLYDEFINED` (`IS_MANUALLY_DEFINED`),
+  KEY `UPV2_IDX_CRMDB_GRANTASSIGNMENT_ISACTIVE` (`IS_ACTIVE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_CRMDB_GRANTCONTACT`
+--
+
+DROP TABLE IF EXISTS `UPV2_CRMDB_GRANTCONTACT`;
+CREATE TABLE IF NOT EXISTS `UPV2_CRMDB_GRANTCONTACT` (
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `FULL_NAME` varchar(255) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `DEPARTMENT` varchar(255) DEFAULT NULL,
+  `ROLE` varchar(255) DEFAULT NULL,
+  `EMAIL_ADDRESS` varchar(255) DEFAULT NULL,
+  `PHONE_NUMBER` varchar(40) DEFAULT NULL,
+  `CONTACT_TYPE` varchar(20) DEFAULT NULL,
+  `SOURCE` varchar(100) DEFAULT NULL,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  `LAST_ACTIVE_DATE` date DEFAULT NULL,
+  `LAST_UPDATED` datetime DEFAULT NULL,
+  `ORGANIZATION_PK_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_UEI_COUNT` int(2) DEFAULT NULL,
+  `OTHER_NAMES_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_PK_DELIMITED` varchar(4000) DEFAULT NULL,
+  `ORGANIZATION_UEI_DELIMITED` varchar(4000) DEFAULT NULL,
+  `OTHER_NAMES_DELIMITED` varchar(4000) DEFAULT NULL,
+  `COMMENT` varchar(500) DEFAULT NULL,
+  `ENABLE_RXP_ACCESS` tinyint(1) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`CONTACT_PK`),
+  KEY `UPV2_IDX_CRMDB_GRANTCONTACT_CONTACTTYPE` (`CONTACT_TYPE`),
+  KEY `UPV2_IDX_CRMDB_GRANTCONTACT_SOURCE` (`SOURCE`),
+  KEY `UPV2_IDX_CRMDB_GRANTCONTACT_ISMANUALLYDEFINED` (`IS_MANUALLY_DEFINED`),
+  KEY `UPV2_IDX_CRMDB_GRANTCONTACT_ISACTIVE` (`IS_ACTIVE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_CRMDB_GRANTCONTACT_OTHER_NAME`
+--
+
+DROP TABLE IF EXISTS `UPV2_CRMDB_GRANTCONTACT_OTHER_NAME`;
+CREATE TABLE IF NOT EXISTS `UPV2_CRMDB_GRANTCONTACT_OTHER_NAME` (
+  `ID` varchar(255) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `OTHER_NAME` varchar(255) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_CRMDB_GRANTCONTACT_OTHERNAME_CONTACTPK` (`CONTACT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_CRMDB_GRANTCONTACT_UEI`
+--
+
+DROP TABLE IF EXISTS `UPV2_CRMDB_GRANTCONTACT_UEI`;
+CREATE TABLE IF NOT EXISTS `UPV2_CRMDB_GRANTCONTACT_UEI` (
+  `ID` varchar(255) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `UEI` varchar(255) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_CRMDB_GRANTCONTACT_UEI_CONTACTPK` (`CONTACT_PK`),
+  KEY `UPV2_IDX_CRMDB_GRANTCONTACT_UEI_UEI` (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_DO_NOT_PAY`
+--
+
+DROP TABLE IF EXISTS `UPV2_DO_NOT_PAY`;
+CREATE TABLE IF NOT EXISTS `UPV2_DO_NOT_PAY` (
+  `TIN_ID` varchar(64) NOT NULL,
+  `TIN_ID_TYPE` varchar(32) DEFAULT NULL,
+  `UEI` varchar(32) DEFAULT NULL,
+  `SOURCE_SYSTEM_TYPE_CODE_DESC` varchar(40) DEFAULT NULL,
+  `ENTITY_TYPE` varchar(40) DEFAULT NULL,
+  `ORGANIZATION_NAME` varchar(255) DEFAULT NULL,
+  `ORGANIZATION_KEY_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_KEY_1` varchar(100) DEFAULT NULL,
+  `ORGANIZATION_KEY_DELIMITED` varchar(1000) DEFAULT NULL,
+  `FIRST_NAME` varchar(50) DEFAULT NULL,
+  `MIDDLE_NAME` varchar(50) DEFAULT NULL,
+  `SURNAME` varchar(50) DEFAULT NULL,
+  `FULL_NAME` varchar(255) DEFAULT NULL,
+  `NAME_PREFIX` varchar(20) DEFAULT NULL,
+  `NAME_SUFFIX` varchar(20) DEFAULT NULL,
+  `DEATH_DATE` date DEFAULT NULL,
+  `DEATH_DATE_TEXT` varchar(255) DEFAULT NULL,
+  `EFFECTIVE_DATE` date DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`TIN_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_EVENT`
+--
+
+DROP TABLE IF EXISTS `UPV2_EVENT`;
+CREATE TABLE IF NOT EXISTS `UPV2_EVENT` (
+  `ID` varchar(255) NOT NULL,
+  `EVENT_TYPE_L1` varchar(255) NOT NULL,
+  `EVENT_TYPE_L2` varchar(255) DEFAULT NULL,
+  `EVENT_TYPE_L3` varchar(255) DEFAULT NULL,
+  `GRANT_PK` varchar(64) DEFAULT NULL,
+  `UEI` varchar(20) DEFAULT NULL,
+  `OTHER_PK` varchar(255) DEFAULT NULL,
+  `OTHER_RECORD_TYPE` varchar(255) DEFAULT NULL,
+  `OLD_VALUE` varchar(255) DEFAULT NULL,
+  `NEW_VALUE` varchar(255) DEFAULT NULL,
+  `COMMENT` varchar(500) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_GRANT`
+--
+
+DROP TABLE IF EXISTS `UPV2_GRANT`;
+CREATE TABLE IF NOT EXISTS `UPV2_GRANT` (
+  `GRANT_PK` varchar(64) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `PMS_DOCUMENT_NUM` varchar(32) DEFAULT NULL,
+  `PMS_GRANT_STATUS` varchar(32) DEFAULT NULL,
+  `DATA_SOURCE` varchar(32) DEFAULT NULL,
+  `GRANT_PROGRAM_CATEGORY` varchar(32) DEFAULT NULL,
+  `GRANT_STATUS` varchar(80) DEFAULT NULL,
+  `GRANT_START_DATE` date DEFAULT NULL,
+  `GRANT_END_DATE` date DEFAULT NULL,
+  `BUDGET_START_DATE` date DEFAULT NULL,
+  `BUDGET_END_DATE` date DEFAULT NULL,
+  `LIQUIDATION_START_DATE` date DEFAULT NULL,
+  `LIQUIDATION_END_DATE` date DEFAULT NULL,
+  `TOTAL_OBLIGATED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `TOTAL_OUTLAYED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `TOTAL_NON_FEDERAL_FUNDING_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `TOTAL_FACE_VALUE_OF_LOAN` decimal(18,2) DEFAULT NULL,
+  `TOTAL_LOAN_SUBSIDY_COST` decimal(18,2) DEFAULT NULL,
+  `OBLIGATION_AMOUNT_LEFTOVER` decimal(18,2) DEFAULT NULL,
+  `OBLIGATION_PERCENT_DRAWDOWN` decimal(5,2) DEFAULT NULL,
+  `DRAWDOWN_AMOUNT_LEFTOVER` decimal(18,2) DEFAULT NULL,
+  `DRAWDOWN_PERCENT_EXPENDED` decimal(5,2) DEFAULT NULL,
+  `EXPENDED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `GRANT_PROGRAM_NAME_COUNT` int(2) DEFAULT NULL,
+  `ACF_PROGRAM_NAME_COUNT` int(2) DEFAULT NULL,
+  `OGM_PORTFOLIO_NAME_COUNT` int(2) DEFAULT NULL,
+  `UEI_COUNT` int(2) DEFAULT NULL,
+  `GRANT_PROGRAM_NAME_1` varchar(100) DEFAULT NULL,
+  `ACF_PROGRAM_NAME_1` varchar(100) DEFAULT NULL,
+  `OGM_PORTFOLIO_NAME_1` varchar(100) DEFAULT NULL,
+  `UEI_1` varchar(32) DEFAULT NULL,
+  `GRANT_PROGRAM_NAME_DELIMITED` varchar(1000) DEFAULT NULL,
+  `ACF_PROGRAM_NAME_DELIMITED` varchar(1000) DEFAULT NULL,
+  `OGM_PORTFOLIO_NAME_DELIMITED` varchar(1000) DEFAULT NULL,
+  `UEI_DELIMITED` varchar(1000) DEFAULT NULL,
+  `GRANT_SERVICE_OFFICE_ID` varchar(80) DEFAULT NULL,
+  `PROGRAM_SERVICE_OFFICE_ID` varchar(80) DEFAULT NULL,
+  `AWARDING_AGENCY_NAME` varchar(100) DEFAULT NULL,
+  `AWARDING_SUBAGENCY_NAME` varchar(200) DEFAULT NULL,
+  `ANNOUNCEMENT_ID` int(11) DEFAULT NULL,
+  `USASPENDING_URL` varchar(255) DEFAULT NULL,
+  `CALC_NUM_DAYS_UNTIL_BUDGET_END_DATE` int(11) DEFAULT NULL,
+  `CALC_NUM_DAYS_SINCE_GRANT_START_DATE` int(11) DEFAULT NULL,
+  `CALC_NUM_DAYS_UNTIL_GRANT_END_DATE` int(11) DEFAULT NULL,
+  `CALC_ALERT_ASSIGNMENTS` varchar(255) DEFAULT NULL,
+  `CALC_ALERT_AVAILABLE_CARRYOVER` varchar(255) DEFAULT NULL,
+  `CALC_ALERT_AVAILABLE_CLOSEOUT` varchar(255) DEFAULT NULL,
+  `CALC_ALERT_UEI_EXPIRATION` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`GRANT_PK`),
+  UNIQUE KEY `UPV2_IDX_GRANT_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  UNIQUE KEY `UPV2_IDX_GRANT_PMSDOCUMENTNUM` (`PMS_DOCUMENT_NUM`),
+  KEY `UPV2_IDX_GRANT_PMSGRANTSTATUS` (`PMS_GRANT_STATUS`),
+  KEY `UPV2_IDX_GRANT_GRANTSTARTDATE` (`GRANT_START_DATE`),
+  KEY `UPV2_IDX_GRANT_GRANTENDDATE` (`GRANT_END_DATE`),
+  KEY `UPV2_IDX_GRANT_BUDGETSTARTDATE` (`BUDGET_START_DATE`),
+  KEY `UPV2_IDX_GRANT_BUDGETENDDATE` (`BUDGET_END_DATE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_GRANT_ACF_PROGRAM_OFFICE`
+--
+
+DROP TABLE IF EXISTS `UPV2_GRANT_ACF_PROGRAM_OFFICE`;
+CREATE TABLE IF NOT EXISTS `UPV2_GRANT_ACF_PROGRAM_OFFICE` (
+  `ID` varchar(255) NOT NULL,
+  `GRANT_PK` varchar(64) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `ACF_PROGRAM_OFFICE` varchar(200) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_GRANT_ACFPROGRAMOFFICE_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_GRANT_ACFPROGRAMOFFICE_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  KEY `UPV2_IDX_GRANT_ACFPROGRAMOFFICE_PROGRAMOFFICE` (`ACF_PROGRAM_OFFICE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_GRANT_GRANT_PROGRAM`
+--
+
+DROP TABLE IF EXISTS `UPV2_GRANT_GRANT_PROGRAM`;
+CREATE TABLE IF NOT EXISTS `UPV2_GRANT_GRANT_PROGRAM` (
+  `ID` varchar(255) NOT NULL,
+  `GRANT_PK` varchar(64) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `GRANT_PROGRAM` varchar(200) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_GRANT_GRANTPROGRAM_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_GRANT_GRANTPROGRAM_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  KEY `UPV2_IDX_GRANT_GRANTPROGRAM_GRANTPROGRAM` (`GRANT_PROGRAM`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_GRANT_NOTE`
+--
+
+DROP TABLE IF EXISTS `UPV2_GRANT_NOTE`;
+CREATE TABLE IF NOT EXISTS `UPV2_GRANT_NOTE` (
+  `NOTE_ID` varchar(64) NOT NULL,
+  `APPLICATION_ID` varchar(32) DEFAULT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) DEFAULT NULL,
+  `GRANT_PK` varchar(100) DEFAULT NULL,
+  `SUBJECT` varchar(255) DEFAULT NULL,
+  `CATEGORY` varchar(255) DEFAULT NULL,
+  `TYPE` varchar(20) DEFAULT NULL,
+  `NOTE` varchar(5000) DEFAULT NULL,
+  `VIEW_STATUS` varchar(20) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`NOTE_ID`),
+  KEY `UPV2_FK_GRANTNOTE_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_GRANTNOTE_CATEGORY` (`CATEGORY`),
+  KEY `UPV2_IDX_GRANTNOTE_TYPE` (`TYPE`),
+  KEY `UPV2_IDX_GRANTNOTE_VIEWSTATUS` (`VIEW_STATUS`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_GRANT_OGM_PORTFOLIO`
+--
+
+DROP TABLE IF EXISTS `UPV2_GRANT_OGM_PORTFOLIO`;
+CREATE TABLE IF NOT EXISTS `UPV2_GRANT_OGM_PORTFOLIO` (
+  `ID` varchar(100) NOT NULL,
+  `GRANT_PK` varchar(64) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `OGM_PORTFOLIO` varchar(200) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_GRANT_OGMPORTFOLIO_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_GRANT_OGMPORTFOLIO_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  KEY `UPV2_IDX_GRANT_OGMPORTFOLIO_PORTFOLIO` (`OGM_PORTFOLIO`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_GRANT_UEI`
+--
+
+DROP TABLE IF EXISTS `UPV2_GRANT_UEI`;
+CREATE TABLE IF NOT EXISTS `UPV2_GRANT_UEI` (
+  `ID` varchar(100) NOT NULL,
+  `GRANT_PK` varchar(64) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `UEI` varchar(32) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_GRANT_UEI_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_GRANT_UEI_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  KEY `UPV2_IDX_GRANT_UEI_UEI` (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_LOG_AUDIT`
+--
+
+DROP TABLE IF EXISTS `UPV2_LOG_AUDIT`;
+CREATE TABLE IF NOT EXISTS `UPV2_LOG_AUDIT` (
+  `ID` varchar(500) NOT NULL,
+  `DESC_TYPE_L1` varchar(255) NOT NULL,
+  `DESC_TYPE_L2` varchar(255) DEFAULT NULL,
+  `DESC_TYPE_L3` varchar(255) DEFAULT NULL,
+  `GRANT_PK` varchar(64) DEFAULT NULL,
+  `UEI` varchar(32) DEFAULT NULL,
+  `OTHER_PK` varchar(255) DEFAULT NULL,
+  `OTHER_RECORD_TYPE` varchar(255) DEFAULT NULL,
+  `OLD_VALUE` varchar(100) DEFAULT NULL,
+  `NEW_VALUE` varchar(100) DEFAULT NULL,
+  `COMMENT` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_LOG_DATASYNC`
+--
+
+DROP TABLE IF EXISTS `UPV2_LOG_DATASYNC`;
+CREATE TABLE IF NOT EXISTS `UPV2_LOG_DATASYNC` (
+  `ROW_ID` int(11) NOT NULL AUTO_INCREMENT,
+  `IS_SUCCESS` tinyint(1) NOT NULL DEFAULT 1,
+  `PM_NAME` varchar(255) NOT NULL,
+  `PM_NAME_INSTANCE` varchar(500) DEFAULT NULL,
+  `OUTER_BATCH_SIZE` int(10) DEFAULT NULL,
+  `OUTER_LOOP_COUNT` int(10) DEFAULT NULL,
+  `OUTER_TOTAL_RECORD_COUNT` int(10) DEFAULT NULL,
+  `INNER_BATCH_SIZE` int(10) DEFAULT NULL,
+  `INNER_LOOP_COUNT` int(10) DEFAULT NULL,
+  `API_RESPONSE_ARRAY_VALUES` varchar(2000) DEFAULT NULL,
+  `API_RESPONSE_ARRAY_COUNT` int(10) DEFAULT NULL,
+  `API_RESPONSE_ARRAY_MIN` int(10) DEFAULT NULL,
+  `API_RESPONSE_ARRAY_MAX` int(10) DEFAULT NULL,
+  `API_RESPONSE_ARRAY_AVG` int(10) DEFAULT NULL,
+  `API_RESPONSE_ARRAY_SUM` int(10) DEFAULT NULL,
+  `COMPARE_ARRAY_VALUES` varchar(4000) DEFAULT NULL,
+  `COMPARE_ARRAY_COUNT` int(10) DEFAULT NULL,
+  `COMPARE_ARRAY_ARRAY_MIN` int(10) DEFAULT NULL,
+  `COMPARE_ARRAY_ARRAY_MAX` int(10) DEFAULT NULL,
+  `COMPARE_ARRAY_ARRAY_AVG` int(10) DEFAULT NULL,
+  `COMPARE_ARRAY_ARRAY_SUM` int(10) DEFAULT NULL,
+  `TOTAL_RECORDS_WRITTEN` int(10) DEFAULT NULL,
+  `START_TIME` datetime DEFAULT NULL,
+  `END_TIME` datetime DEFAULT NULL,
+  `RUN_TIME` varchar(100) DEFAULT NULL,
+  PRIMARY KEY (`ROW_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_PMS_AGENCY_STATUS_FFR`
+--
+
+DROP TABLE IF EXISTS `UPV2_PMS_AGENCY_STATUS_FFR`;
+CREATE TABLE IF NOT EXISTS `UPV2_PMS_AGENCY_STATUS_FFR` (
+  `FFR_PK` varchar(255) NOT NULL,
+  `REPORTING_PERIOD` date DEFAULT NULL,
+  `REPORT_END_DATE` date DEFAULT NULL,
+  `REPORT_DUE_DATE` date DEFAULT NULL,
+  `REPORT_FREQUENCY` varchar(40) DEFAULT NULL,
+  `REPORT_SUBMIT_DATE` date DEFAULT NULL,
+  `AGENCY_REVIEW_DATE` date DEFAULT NULL,
+  `REPORT_STATUS` varchar(40) DEFAULT NULL,
+  `COMPLIANCE_STATUS` varchar(40) DEFAULT NULL,
+  `OUT_OF_COMPLIANCE_DAYS` int(5) DEFAULT NULL,
+  `AGENCY_APPROVER_NAME` varchar(100) DEFAULT NULL,
+  `GRANT_DOCNUMBER` varchar(32) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `AWARD_START_DATE` date DEFAULT NULL,
+  `AWARD_END_DATE` date DEFAULT NULL,
+  `AWARDING_AGENCY` varchar(100) DEFAULT NULL,
+  `AWARDING_SUBAGENCY` varchar(200) DEFAULT NULL,
+  `FUNDING_BEGIN_DATE` date DEFAULT NULL,
+  `FUNDING_END_DATE` date DEFAULT NULL,
+  `PAYEE_ACCOUNT` varchar(10) DEFAULT NULL,
+  `GRANTEE_ORG_NAME` varchar(255) DEFAULT NULL,
+  `STATE` varchar(2) DEFAULT NULL,
+  `CALC_ALERT_SF425` varchar(80) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`FFR_PK`),
+  KEY `UPV2_IDX_PMS_FFR_GRANTDOCNUMBER` (`GRANT_DOCNUMBER`),
+  KEY `UPV2_IDX_PMS_FFR_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  KEY `UPV2_IDX_PMS_FFR_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_PMS_FFR_REPORT_ENDDATE` (`REPORT_END_DATE`),
+  KEY `UPV2_IDX_PMS_FFR_REPORT_DUEDATE` (`REPORT_DUE_DATE`),
+  KEY `UPV2_IDX_PMS_FFR_REPORT_SUBMITDATE` (`REPORT_SUBMIT_DATE`),
+  KEY `UPV2_IDX_PMS_FFR_REPORT_REVIEWDATE` (`AGENCY_REVIEW_DATE`),
+  KEY `UPV2_IDX_PMS_FFR_REPORT_STATUS` (`REPORT_STATUS`),
+  KEY `UPV2_IDX_PMS_FFR_COMPLIANCE_STATUS` (`COMPLIANCE_STATUS`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_PMS_GRANT_FCO_LINE`
+--
+
+DROP TABLE IF EXISTS `UPV2_PMS_GRANT_FCO_LINE`;
+CREATE TABLE IF NOT EXISTS `UPV2_PMS_GRANT_FCO_LINE` (
+  `FCO_LINE_PK` varchar(100) NOT NULL,
+  `GRANT_DOCNUMBER` varchar(32) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `GRANT_STATUS` varchar(32) DEFAULT NULL,
+  `FISCAL_YEAR` int(4) NOT NULL,
+  `BUDGET_START_DATE` date DEFAULT NULL,
+  `BUDGET_END_DATE` date DEFAULT NULL,
+  `PERCENT_DRAWN` decimal(7,2) DEFAULT NULL,
+  `PERCENT_REMAINING` decimal(7,2) DEFAULT NULL,
+  `AUTHORIZED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `CHARGED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `DISBURSED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `EXPIRED_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `REMAINING_AMOUNT` decimal(18,2) DEFAULT NULL,
+  `EXPIRED_FUNDS` tinyint(1) DEFAULT NULL,
+  `EXPIRATION_DATE` date DEFAULT NULL,
+  `CAN` varchar(20) DEFAULT NULL,
+  `LINKED_CAN` varchar(20) DEFAULT NULL,
+  `PAYEE_ACCOUNT_NUMBER` varchar(20) DEFAULT NULL,
+  `SUBACCOUNT_NUMBER` varchar(20) DEFAULT NULL,
+  `OBJECT_CLASS_CODE` varchar(10) DEFAULT NULL,
+  `F_USER_GROUP` varchar(10) DEFAULT NULL,
+  `EIN` varchar(20) DEFAULT NULL,
+  `EIN_PREFIX` varchar(4) DEFAULT NULL,
+  `EIN_SUFFIX` varchar(4) DEFAULT NULL,
+  `EIN_CATEGORY` varchar(32) DEFAULT NULL,
+  `IRS_EIN` varchar(20) DEFAULT NULL,
+  `AWARDING_SUBAGENCY_PK` varchar(255) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CALC_PMS_STATUS_READABLE` varchar(32) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`FCO_LINE_PK`),
+  KEY `UPV2_IDX_PMS_GRANTFCOLINE_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_PMS_GRANTFCOLINE_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  KEY `UPV2_IDX_PMS_GRANTFCOLINE_GRANTDOCNUMBER` (`GRANT_DOCNUMBER`),
+  KEY `UPV2_IDX_PMS_GRANTFCOLINE_GRANTSTATUS` (`GRANT_STATUS`),
+  KEY `UPV2_IDX_PMS_GRANTFCOLINE_FY` (`FISCAL_YEAR`),
+  KEY `UPV2_IDX_PMS_GRANTFCOLINE_BUDGETSTART` (`BUDGET_START_DATE`),
+  KEY `UPV2_IDX_PMS_GRANTFCOLINE_BUDGETEND` (`BUDGET_END_DATE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_PMS_GRANT_SUMMARY`
+--
+
+DROP TABLE IF EXISTS `UPV2_PMS_GRANT_SUMMARY`;
+CREATE TABLE IF NOT EXISTS `UPV2_PMS_GRANT_SUMMARY` (
+  `GRANT_DOCNUMBER` varchar(32) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `GRANT_STATUS` varchar(32) DEFAULT NULL,
+  `MIN_BUDGET_START_DATE` date DEFAULT NULL,
+  `MAX_BUDGET_END_DATE` date DEFAULT NULL,
+  `TOTAL_AUTHORIZED` decimal(18,2) DEFAULT NULL,
+  `TOTAL_CHARGED` decimal(18,2) DEFAULT NULL,
+  `TOTAL_DISBURSED` decimal(18,2) DEFAULT NULL,
+  `TOTAL_EXPIRED` decimal(18,2) DEFAULT NULL,
+  `PAYEE_ACCOUNT_NUMBER` varchar(20) DEFAULT NULL,
+  `UEI` varchar(32) DEFAULT NULL,
+  `EIN` varchar(32) DEFAULT NULL,
+  `AWARDING_SUBAGENCY_PK` varchar(20) DEFAULT NULL,
+  `CANS_COUNT` int(2) DEFAULT NULL,
+  `SUBACCOUNT_NUMBERS_COUNT` int(2) DEFAULT NULL,
+  `CANS_1` varchar(20) DEFAULT NULL,
+  `SUBACCOUNT_NUMBERS_1` varchar(20) DEFAULT NULL,
+  `CANS_DELIMITED` varchar(1000) DEFAULT NULL,
+  `SUBACCOUNT_NUMBERS_DELIMITED` varchar(1000) DEFAULT NULL,
+  `CALC_PMS_STATUS_READABLE` varchar(32) DEFAULT NULL,
+  `CALC_IS_CURRENT_DOC_NUM` tinyint(1) DEFAULT NULL,
+  `CALC_TOTAL_REMAINING` decimal(18,2) DEFAULT NULL,
+  `CALC_ALERT_DRAWDOWN` varchar(80) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`GRANT_DOCNUMBER`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_GRANTSTATUS` (`GRANT_STATUS`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_BUDGETSTART` (`MIN_BUDGET_START_DATE`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_BUDGETEND` (`MAX_BUDGET_END_DATE`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_UEI` (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_PMS_GRANT_SUMMARY_CAN`
+--
+
+DROP TABLE IF EXISTS `UPV2_PMS_GRANT_SUMMARY_CAN`;
+CREATE TABLE IF NOT EXISTS `UPV2_PMS_GRANT_SUMMARY_CAN` (
+  `ID` varchar(100) NOT NULL,
+  `GRANT_DOCNUMBER` varchar(32) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `CAN` varchar(20) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_CAN_GRANTDOCNUMBER` (`GRANT_DOCNUMBER`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_CAN_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_CAN_GRANTPK` (`GRANT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_PMS_GRANT_SUMMARY_SUBACCOUNT`
+--
+
+DROP TABLE IF EXISTS `UPV2_PMS_GRANT_SUMMARY_SUBACCOUNT`;
+CREATE TABLE IF NOT EXISTS `UPV2_PMS_GRANT_SUMMARY_SUBACCOUNT` (
+  `ID` varchar(100) NOT NULL,
+  `GRANT_DOCNUMBER` varchar(32) NOT NULL,
+  `GRANT_NUMBER_FAIN` varchar(32) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `SUBACCOUNT_NUMBER` varchar(20) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_SUBACCOUNT_GRANTDOCNUMBER` (`GRANT_DOCNUMBER`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_SUBACCOUNT_GRANTFAIN` (`GRANT_NUMBER_FAIN`),
+  KEY `UPV2_IDX_PMS_GRANTSUMMARY_SUBACCOUNT_GRANTPK` (`GRANT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_RECIPIENT_DETAIL`
+--
+
+DROP TABLE IF EXISTS `UPV2_RECIPIENT_DETAIL`;
+CREATE TABLE IF NOT EXISTS `UPV2_RECIPIENT_DETAIL` (
+  `UEI` varchar(20) NOT NULL,
+  `RECIPIENT_NAME` varchar(255) DEFAULT NULL,
+  `RECIPIENT_STATE_CODE` varchar(2) DEFAULT NULL,
+  `RECIPIENT_LEVEL` varchar(4) DEFAULT NULL,
+  `RECIPIENT_EIN` varchar(20) DEFAULT NULL,
+  `RECIPIENT_LEGACY_DUNS` varchar(20) DEFAULT NULL,
+  `RECIPIENT_PHONE` varchar(20) DEFAULT NULL,
+  `RECIPIENT_EMAIL` varchar(100) DEFAULT NULL,
+  `USASPENDING_ID` varchar(100) DEFAULT NULL,
+  `BUSINESS_TYPES_DESCRIPTION` varchar(1000) DEFAULT NULL,
+  `CALC_BUSINESS_TYPES_TRANSLATED` varchar(255) DEFAULT NULL,
+  `CALC_COUNT_GRANTS_ACTIVE` int(11) DEFAULT NULL,
+  `CALC_COUNT_GRANTS_CLOSED` int(11) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_RECIPIENT_ORGANIZATION`
+--
+
+DROP TABLE IF EXISTS `UPV2_RECIPIENT_ORGANIZATION`;
+CREATE TABLE IF NOT EXISTS `UPV2_RECIPIENT_ORGANIZATION` (
+  `ORGANIZATION_PK` varchar(100) NOT NULL,
+  `ORGANIZATION_NAME` varchar(255) DEFAULT NULL,
+  `ACF_GRANTS_FLAG` tinyint(1) DEFAULT NULL,
+  `ALL_ORGANIZATION_NAMES_COUNT` int(2) DEFAULT NULL,
+  `DUNS_NUMBER_COUNT` int(2) DEFAULT NULL,
+  `EIN_COUNT` int(2) DEFAULT NULL,
+  `GS_ORGANIZATION_ID_COUNT` int(2) DEFAULT NULL,
+  `LINKED_ORGANIZATION_KEY_COUNT` int(2) DEFAULT NULL,
+  `LINKED_ORGANIZATION_PK_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_KEY_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_RECORD_ID_COUNT` int(2) DEFAULT NULL,
+  `PARENT_ORGANIZATION_RECORD_ID_COUNT` int(2) DEFAULT NULL,
+  `UEI_COUNT` int(2) DEFAULT NULL,
+  `SOURCE_COUNT` int(2) DEFAULT NULL,
+  `ALL_ORGANIZATION_NAMES_DELIMITED` varchar(1000) DEFAULT NULL,
+  `DUNS_NUMBER_DELIMITED` varchar(1000) DEFAULT NULL,
+  `EIN_DELIMITED` varchar(1000) DEFAULT NULL,
+  `GS_ORGANIZATION_ID_DELIMITED` varchar(1000) DEFAULT NULL,
+  `LINKED_ORGANIZATION_KEY_DELIMITED` varchar(1000) DEFAULT NULL,
+  `LINKED_ORGANIZATION_PK_DELIMITED` varchar(1000) DEFAULT NULL,
+  `ORGANIZATION_KEY_DELIMITED` varchar(1000) DEFAULT NULL,
+  `ORGANIZATION_RECORD_ID_DELIMITED` varchar(1000) DEFAULT NULL,
+  `PARENT_ORGANIZATION_RECORD_ID_DELIMITED` varchar(1000) DEFAULT NULL,
+  `UEI_DELIMITED` varchar(1000) DEFAULT NULL,
+  `SOURCE_DELIMITED` varchar(1000) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`ORGANIZATION_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_RECIPIENT_ORGANIZATION_UEI`
+--
+
+DROP TABLE IF EXISTS `UPV2_RECIPIENT_ORGANIZATION_UEI`;
+CREATE TABLE IF NOT EXISTS `UPV2_RECIPIENT_ORGANIZATION_UEI` (
+  `ID` varchar(255) NOT NULL,
+  `ORGANIZATION_PK` varchar(100) NOT NULL,
+  `UEI` varchar(20) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_FK_RECIPIENT_ORGANIZATION_UEI_ORG_PK` (`ORGANIZATION_PK`),
+  KEY `UPV2_IDX_UPV2_RECIPIENT_ORGANIZATION_UEI_UEI` (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_RECIPIENT_REGISTRATION`
+--
+
+DROP TABLE IF EXISTS `UPV2_RECIPIENT_REGISTRATION`;
+CREATE TABLE IF NOT EXISTS `UPV2_RECIPIENT_REGISTRATION` (
+  `UEI` varchar(20) NOT NULL,
+  `LEGAL_BUSINESS_NAME` varchar(255) DEFAULT NULL,
+  `DBA_NAME` varchar(255) DEFAULT NULL,
+  `CAGE_CODE` varchar(5) DEFAULT NULL,
+  `EVS_SOURCE` varchar(10) DEFAULT NULL,
+  `EXCLUSION_STATUS_FLAG` varchar(1) DEFAULT NULL,
+  `PUBLIC_DISPLAY_FLAG` varchar(1) DEFAULT NULL,
+  `PURPOSE_REGISRATION_CODE` varchar(4) DEFAULT NULL,
+  `PURPOSE_REGISRATION_DESCRIPTION` varchar(80) DEFAULT NULL,
+  `REGISTRATION_STATUS` varchar(20) DEFAULT NULL,
+  `REGISTRATION_DATE` datetime DEFAULT NULL,
+  `REGISTRATION_EXPIRATION_DATE` datetime DEFAULT NULL,
+  `REGISTRATION_PREVIOUS_EXPIRATION_DATE` datetime DEFAULT NULL,
+  `REGISTRATION_LAST_UPDATE_DATE` datetime DEFAULT NULL,
+  `CALC_NUM_DAYS_UNTIL_EXPIRATION` int(4) DEFAULT NULL,
+  `CALC_ALERT_UEI_EXPIRATION` varchar(80) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_ADMIN_ACF_PROGRAM_OFFICE_CFDA`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_ADMIN_ACF_PROGRAM_OFFICE_CFDA`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_ADMIN_ACF_PROGRAM_OFFICE_CFDA` (
+  `ID` varchar(255) NOT NULL,
+  `PROGRAM_OFFICE_PK` varchar(200) NOT NULL,
+  `CFDA_PK` varchar(10) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_ADMIN_ACFPROGRAMOFFICE_CFDA_PROGRAMOFFICE` (`PROGRAM_OFFICE_PK`),
+  KEY `UPV2_IDX_SBR_ADMIN_ACFPROGRAMOFFICE_CFDA_CFDA` (`CFDA_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_ADMIN_ACF_PROGRAM_OFFICE_OGMPORTFOLIO`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_ADMIN_ACF_PROGRAM_OFFICE_OGMPORTFOLIO`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_ADMIN_ACF_PROGRAM_OFFICE_OGMPORTFOLIO` (
+  `ID` varchar(255) NOT NULL,
+  `PROGRAM_OFFICE_PK` varchar(200) NOT NULL,
+  `OGM_PORTFOLIO_PK` varchar(200) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_ADMIN_ACFPROGRAMOFFICE_OGMPORTFOLIO_PROGRAMOFFICE` (`PROGRAM_OFFICE_PK`),
+  KEY `UPV2_IDX_SBR_ADMIN_ACFPROGRAMOFFICE_OGMPORTFOLIO_PORTFOLIO` (`OGM_PORTFOLIO_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_ADMIN_GRANT_PROGRAM_CFDA`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_ADMIN_GRANT_PROGRAM_CFDA`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_ADMIN_GRANT_PROGRAM_CFDA` (
+  `ID` varchar(255) NOT NULL,
+  `GRANT_PROGRAM_PK` varchar(200) NOT NULL,
+  `CFDA_PK` varchar(10) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_ADMIN_GRANTPROGRAM_CFDA_GRANTPROGRAM` (`GRANT_PROGRAM_PK`),
+  KEY `UPV2_IDX_SBR_ADMIN_GRANTPROGRAM_CFDA_CFDA` (`CFDA_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_APPLICATION_Z`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_APPLICATION_Z`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_APPLICATION_Z` (
+  `APPLICATION_PK` varchar(32) NOT NULL,
+  `APPLICATION_STATUS` varchar(20) DEFAULT NULL,
+  `ALERT_TAG` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_ON` datetime DEFAULT current_timestamp(),
+  PRIMARY KEY (`APPLICATION_PK`),
+  KEY `UPV2_IDX_SBR_APPLICATION_Z_ALERT` (`ALERT_TAG`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_APPLICATION_Z_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_APPLICATION_Z_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_APPLICATION_Z_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_APPLICATION_Z_EVENT_HISTORY_RECORD_ID_FK` (`RECORD_ID`),
+  KEY `Appian_UPV2_SBR_APPLICATION_Z_EVENT_HISTORY_EVENT_TYPE_ID_FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_APPLICATION_Z_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_APPLICATION_Z_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_APPLICATION_Z_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_APPLICATION_Z_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_APPLICATION_Z_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_APPLICATION_Z_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_APPLICATION_Z_REPLY_THREAD_EVENT_ID_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_APPLICATION_Z_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_APPLICATION_Z_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_APPLICATION_Z_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_APPLICATION_Z_SUBSCRIBER_RECORD_ID_FK` (`RECORD_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANTASSIGNMENT`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANTASSIGNMENT`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANTASSIGNMENT` (
+  `ID` varchar(500) NOT NULL,
+  `ASSIGNMENT_PK` varchar(255) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `ROLE` varchar(100) DEFAULT NULL,
+  `ASSIGNMENT_START_DATE` date DEFAULT NULL,
+  `ASSIGNMENT_END_DATE` date DEFAULT NULL,
+  `SOURCE` varchar(100) DEFAULT NULL,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  `LAST_UPDATED` datetime DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ASSIGNMENTPK` (`ASSIGNMENT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_CONTACTPK` (`CONTACT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ROLE` (`ROLE`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_SOURCE` (`SOURCE`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ISMANUALLYDEFINED` (`IS_MANUALLY_DEFINED`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ISACTIVE` (`IS_ACTIVE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANTASSIGNMENT_ROLE`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANTASSIGNMENT_ROLE`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANTASSIGNMENT_ROLE` (
+  `ID` varchar(500) NOT NULL,
+  `ASSIGNMENT_PK` varchar(255) DEFAULT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `ROLE` varchar(255) NOT NULL,
+  `SOURCE` varchar(100) DEFAULT NULL,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  `ASSIGNMENT_START_DATE` date DEFAULT NULL,
+  `ASSIGNMENT_END_DATE` date DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ROLE_ASSIGNMENTPK` (`ASSIGNMENT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ROLE_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ROLE_CONTACTPK` (`CONTACT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ROLE_ROLE` (`ROLE`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ROLE_SOURCE` (`SOURCE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANTASSIGNMENT_WRITEBACK`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANTASSIGNMENT_WRITEBACK`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANTASSIGNMENT_WRITEBACK` (
+  `ID` varchar(500) NOT NULL,
+  `UPSTREAM_ASSIGNMENT_PK` varchar(255) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `CONTACT_NAME` varchar(255) NOT NULL,
+  `CONTACT_TYPE` varchar(255) NOT NULL,
+  `ROLE` varchar(100) DEFAULT NULL,
+  `SOURCE` varchar(100) DEFAULT NULL,
+  `ENVIRONMENT` varchar(100) DEFAULT NULL,
+  `REQUESTED_BY` varchar(255) DEFAULT NULL,
+  `SUBMITTED_BY_USER` varchar(255) DEFAULT NULL,
+  `ASSIGNMENT_START_DATE` date DEFAULT NULL,
+  `ASSIGNMENT_END_DATE` date DEFAULT NULL,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  `IS_ACTIVE_UPSTREAM` tinyint(1) NOT NULL DEFAULT 1,
+  `LAST_UPDATED` datetime DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ASSIGNMENTPK` (`UPSTREAM_ASSIGNMENT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_CONTACTPK` (`CONTACT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ROLE` (`ROLE`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_SOURCE` (`SOURCE`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ISMANUALLYDEFINED` (`IS_MANUALLY_DEFINED`),
+  KEY `UPV2_IDX_SBR_GRANTASSIGNMENT_ISACTIVE` (`IS_ACTIVE_UPSTREAM`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANTCONTACT`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANTCONTACT`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANTCONTACT` (
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `FULL_NAME` varchar(255) DEFAULT NULL,
+  `TITLE` varchar(255) DEFAULT NULL,
+  `DEPARTMENT` varchar(255) DEFAULT NULL,
+  `ROLE` varchar(255) DEFAULT NULL,
+  `EMAIL_ADDRESS` varchar(255) DEFAULT NULL,
+  `PHONE_NUMBER` varchar(40) DEFAULT NULL,
+  `CONTACT_TYPE` varchar(20) DEFAULT NULL,
+  `SOURCE` varchar(100) DEFAULT NULL,
+  `IS_MANUALLY_DEFINED` tinyint(1) NOT NULL DEFAULT 1,
+  `IS_ACTIVE` tinyint(1) NOT NULL DEFAULT 1,
+  `LAST_ACTIVE_DATE` date DEFAULT NULL,
+  `LAST_UPDATED` datetime DEFAULT NULL,
+  `ORGANIZATION_PK_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_UEI_COUNT` int(2) DEFAULT NULL,
+  `OTHER_NAMES_COUNT` int(2) DEFAULT NULL,
+  `ORGANIZATION_PK_DELIMITED` varchar(4000) DEFAULT NULL,
+  `ORGANIZATION_UEI_DELIMITED` varchar(4000) DEFAULT NULL,
+  `OTHER_NAMES_DELIMITED` varchar(4000) DEFAULT NULL,
+  `CREATED_BY` varchar(100) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_BY` varchar(100) NOT NULL,
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `CONTACT_COMMENT` varchar(500) DEFAULT NULL,
+  `RXP_ACCESS` tinyint(1) DEFAULT NULL,
+  PRIMARY KEY (`CONTACT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTCONTACT_CONTACTTYPE` (`CONTACT_TYPE`),
+  KEY `UPV2_IDX_SBR_GRANTCONTACT_SOURCE` (`SOURCE`),
+  KEY `UPV2_IDX_SBR_GRANTCONTACT_ISMANUALLYDEFINED` (`IS_MANUALLY_DEFINED`),
+  KEY `UPV2_IDX_SBR_GRANTCONTACT_ISACTIVE` (`IS_ACTIVE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANTCONTACT_OTHER_NAME`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANTCONTACT_OTHER_NAME`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANTCONTACT_OTHER_NAME` (
+  `ID` varchar(255) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `OTHER_NAME` varchar(255) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_GRANTCONTACT_OTHERNAME_CONTACTPK` (`CONTACT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANTCONTACT_UEI`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANTCONTACT_UEI`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANTCONTACT_UEI` (
+  `ID` varchar(255) NOT NULL,
+  `CONTACT_PK` varchar(255) NOT NULL,
+  `UEI` varchar(255) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_FK_GRANTCONTACT_UEI_CONTACTPK` (`CONTACT_PK`),
+  KEY `UPV2_IDX_SBR_GRANTCONTACT_UEI_UEI` (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_ACF_PROGRAM_OFFICE`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_ACF_PROGRAM_OFFICE`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_ACF_PROGRAM_OFFICE` (
+  `ID` varchar(255) NOT NULL,
+  `GRANT_PK` varchar(64) NOT NULL,
+  `GRANT_FAIN` varchar(32) NOT NULL,
+  `ACF_PROGRAM_OFFICE` varchar(200) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_GRANT_ACFPROGRAMOFFICE_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_SBR_GRANT_ACFPROGRAMOFFICE_GRANTFAIN` (`GRANT_FAIN`),
+  KEY `UPV2_IDX_SBR_GRANT_ACFPROGRAMOFFICE_PROGRAMOFFICE` (`ACF_PROGRAM_OFFICE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_GRANT_PROGRAM`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_GRANT_PROGRAM`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_GRANT_PROGRAM` (
+  `ID` varchar(255) NOT NULL,
+  `GRANT_PK` varchar(64) NOT NULL,
+  `GRANT_FAIN` varchar(32) NOT NULL,
+  `GRANT_PROGRAM` varchar(200) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_GRANT_GRANTPROGRAM_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_SBR_GRANT_GRANTPROGRAM_GRANTFAIN` (`GRANT_FAIN`),
+  KEY `UPV2_IDX_SBR_GRANT_GRANTPROGRAM_GRANTPROGRAM` (`GRANT_PROGRAM`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_OGM_PORTFOLIO`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_OGM_PORTFOLIO`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_OGM_PORTFOLIO` (
+  `ID` varchar(100) NOT NULL,
+  `GRANT_PK` varchar(64) NOT NULL,
+  `GRANT_FAIN` varchar(32) NOT NULL,
+  `OGM_PORTFOLIO` varchar(200) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_GRANT_OGMPORTFOLIO_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_SBR_GRANT_OGMPORTFOLIO_GRANTFAIN` (`GRANT_FAIN`),
+  KEY `UPV2_IDX_SBR_GRANT_OGMPORTFOLIO_PORTFOLIO` (`OGM_PORTFOLIO`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_PROGRAM_Z`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_PROGRAM_Z`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_PROGRAM_Z` (
+  `GRANT_PROGRAM_PK` varchar(255) NOT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`GRANT_PROGRAM_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY_RECORD_ID_FK` (`RECORD_ID`),
+  KEY `Appian_UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY_EVENT_TYPE_ID_FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_PROGRAM_Z_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_PROGRAM_Z_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_PROGRAM_Z_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_GRANT_PROGRAM_Z_REPLY_THREAD_EVENT_ID_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_PROGRAM_Z_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_PROGRAM_Z_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_PROGRAM_Z_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_GRANT_PROGRAM_Z_SUBSCRIBER_RECORD_ID_FK` (`RECORD_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_UEI`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_UEI`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_UEI` (
+  `ID` varchar(100) NOT NULL,
+  `GRANT_PK` varchar(64) NOT NULL,
+  `GRANT_FAIN` varchar(32) NOT NULL,
+  `UEI` varchar(32) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_GRANT_UEI_GRANTPK` (`GRANT_PK`),
+  KEY `UPV2_IDX_SBR_GRANT_UEI_GRANTFAIN` (`GRANT_FAIN`),
+  KEY `UPV2_IDX_SBR_GRANT_UEI_UEI` (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_Z`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_Z`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_Z` (
+  `GRANT_PK` varchar(100) NOT NULL,
+  `GRANT_DOCNUMBER` varchar(32) DEFAULT NULL,
+  `GRANT_STATUS_PMS` varchar(32) DEFAULT NULL,
+  `ALERT_TAG_ASSIGNMENT` varchar(255) DEFAULT NULL,
+  `ALERT_TAG_CARRYOVER` varchar(255) DEFAULT NULL,
+  `ALERT_TAG_CLOSEOUT` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_ON` datetime DEFAULT current_timestamp(),
+  PRIMARY KEY (`GRANT_PK`),
+  KEY `UPV2_IDX_SBR_GRANT_Z_ALERT_ASSIGNMENT` (`ALERT_TAG_ASSIGNMENT`),
+  KEY `UPV2_IDX_SBR_GRANT_Z_ALERT_CARRYOVER` (`ALERT_TAG_CARRYOVER`),
+  KEY `UPV2_IDX_SBR_GRANT_Z_ALERT_CLOSEOUT` (`ALERT_TAG_CLOSEOUT`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_Z_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_Z_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_Z_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_GRANT_Z_EVENT_HISTORY_RECORD_ID_FK` (`RECORD_ID`),
+  KEY `Appian_UPV2_SBR_GRANT_Z_EVENT_HISTORY_EVENT_TYPE_ID_FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_Z_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_Z_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_Z_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_Z_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_Z_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_Z_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_GRANT_Z_REPLY_THREAD_EVENT_ID_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_GRANT_Z_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_GRANT_Z_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_GRANT_Z_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_GRANT_Z_SUBSCRIBER_RECORD_ID_FK` (`RECORD_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z` (
+  `FFR_PK` varchar(255) NOT NULL,
+  `REPORT_STATUS` varchar(40) DEFAULT NULL,
+  `REPORT_SUBMIT_DATE` date DEFAULT NULL,
+  `AGENCY_REVIEW_DATE` date DEFAULT NULL,
+  `ALERT_TAG` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_ON` datetime DEFAULT current_timestamp(),
+  PRIMARY KEY (`FFR_PK`),
+  KEY `UPV2_IDX_SBR_PMS_AGENCYSTATUSFFR_Z_ALERT` (`ALERT_TAG`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY_RECORD_ID_FK` (`RECORD_ID`),
+  KEY `Appian_UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY_EVENT_TYP_FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_REPLY_THREAD_EVENT_ID_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_SUBSCRIBER_RECORD_ID_FK` (`RECORD_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_GRANTSUMMARY_CAN`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_CAN`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_CAN` (
+  `ID` varchar(100) NOT NULL,
+  `GRANT_DOCNUMBER` varchar(32) NOT NULL,
+  `GRANT_FAIN` varchar(32) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `CAN` varchar(20) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_PMS_GRANTSUMMARY_CAN_GRANTDOCNUMBER` (`GRANT_DOCNUMBER`),
+  KEY `UPV2_IDX_SBR_PMS_GRANTSUMMARY_CAN_GRANTFAIN` (`GRANT_FAIN`),
+  KEY `UPV2_IDX_SBR_PMS_GRANTSUMMARY_CAN_GRANTPK` (`GRANT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_GRANTSUMMARY_SUBACCOUNT`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_SUBACCOUNT`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_SUBACCOUNT` (
+  `ID` varchar(100) NOT NULL,
+  `GRANT_DOCNUMBER` varchar(32) NOT NULL,
+  `GRANT_FAIN` varchar(32) NOT NULL,
+  `GRANT_PK` varchar(100) NOT NULL,
+  `SUBACCOUNT_NUMBER` varchar(20) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_PMS_GRANTSUMMARY_SUBACCOUNT_GRANTDOCNUMBER` (`GRANT_DOCNUMBER`),
+  KEY `UPV2_IDX_SBR_PMS_GRANTSUMMARY_SUBACCOUNT_GRANTFAIN` (`GRANT_FAIN`),
+  KEY `UPV2_IDX_SBR_PMS_GRANTSUMMARY_SUBACCOUNT_GRANTPK` (`GRANT_PK`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_GRANTSUMMARY_Z`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z` (
+  `GRANT_DOCNUMBER` varchar(255) NOT NULL,
+  `IS_CURRENT_DOCNUMBER` tinyint(1) DEFAULT NULL,
+  `TOTAL_AUTHORIZED` decimal(18,2) DEFAULT NULL,
+  `TOTAL_CHARGED` decimal(18,2) DEFAULT NULL,
+  `TOTAL_DISBURSED` decimal(18,2) DEFAULT NULL,
+  `TOTAL_EXPIRED` decimal(18,2) DEFAULT NULL,
+  `TOTAL_REMAINING` decimal(18,2) DEFAULT NULL,
+  `ALERT_TAG` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_ON` datetime DEFAULT current_timestamp(),
+  PRIMARY KEY (`GRANT_DOCNUMBER`),
+  KEY `UPV2_IDX_SBR_PMS_GRANTSUMMARY_Z_ALERT` (`ALERT_TAG`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY_RECORD_ID_FK` (`RECORD_ID`),
+  KEY `Appian_UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY_EVENT_TYPE_I_FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_GRANTSUMMARY_Z_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_PMS_GRANTSUMMARY_Z_REPLY_THREAD_EVENT_ID_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_PMS_GRANTSUMMARY_Z_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_PMS_GRANTSUMMARY_Z_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_PMS_GRANTSUMMARY_Z_SUBSCRIBER_RECORD_ID_FK` (`RECORD_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_RECIPIENT_ORGANIZATION_UEI`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_RECIPIENT_ORGANIZATION_UEI`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_RECIPIENT_ORGANIZATION_UEI` (
+  `ID` varchar(255) NOT NULL,
+  `ORGANIZATION_PK` varchar(100) NOT NULL,
+  `UEI` varchar(20) NOT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `UPV2_IDX_SBR_UPV2_RECIPIENT_ORGANIZATION_UEI_ORGPK` (`ORGANIZATION_PK`),
+  KEY `UPV2_IDX_SBR_UPV2_RECIPIENT_ORGANIZATION_UEI_UEI` (`UEI`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_RECIPIENT_REGISTRATION_Z`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z` (
+  `UEI` varchar(255) NOT NULL,
+  `REGISTRATION_STATUS` varchar(20) DEFAULT NULL,
+  `REGISTRATION_EXPIRATION_DATE` datetime DEFAULT NULL,
+  `ALERT_TAG` varchar(255) DEFAULT NULL,
+  `CREATED_ON` datetime NOT NULL DEFAULT current_timestamp(),
+  `MODIFIED_ON` datetime DEFAULT current_timestamp(),
+  PRIMARY KEY (`UEI`),
+  KEY `UPV2_IDX_SBR_RECIPIENT_REGISTRATION_Z_ALERT` (`ALERT_TAG`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `EVENT_TYPE_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `AUTOMATION_TYPE_ID` int(11) DEFAULT NULL,
+  `COMMENT` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY_RECORD_FK` (`RECORD_ID`),
+  KEY `Appian_UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY_EVENT__FK` (`EVENT_TYPE_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_TYPE`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_TYPE`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_TYPE` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_NAME` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_RECIPIENT_REGISTRATION_Z_REPLY_THREAD`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z_REPLY_THREAD`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z_REPLY_THREAD` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `EVENT_ID` int(11) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  `REPLY` varchar(4000) DEFAULT NULL,
+  `TIMESTAMP` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_RECIPIENT_REGISTRATION_Z_REPLY_THREAD_EVENT_I_FK` (`EVENT_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Table structure for table `UPV2_SBR_RECIPIENT_REGISTRATION_Z_SUBSCRIBER`
+--
+
+DROP TABLE IF EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z_SUBSCRIBER`;
+CREATE TABLE IF NOT EXISTS `UPV2_SBR_RECIPIENT_REGISTRATION_Z_SUBSCRIBER` (
+  `ID` int(11) NOT NULL AUTO_INCREMENT,
+  `RECORD_ID` varchar(255) DEFAULT NULL,
+  `USER` varchar(255) DEFAULT NULL,
+  PRIMARY KEY (`ID`),
+  KEY `Appian_UPV2_SBR_RECIPIENT_REGISTRATION_Z_SUBSCRIBER_RECORD_ID_FK` (`RECORD_ID`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+
+--
+-- Structure for view `GMPA_GRANT_ALERT`
+--
+DROP TABLE IF EXISTS `GMPA_GRANT_ALERT`;
+
+DROP VIEW IF EXISTS `GMPA_GRANT_ALERT`;
+CREATE ALGORITHM=UNDEFINED VIEW `GMPA_GRANT_ALERT`  AS SELECT MIN(`GMPA_ALERT`.`ALERT_ID`) AS `ALERT_ID`, `GMPA_ALERT`.`ALERT_TYPE_ID` AS `ALERT_TYPE_ID`, `GMPA_ALERT`.`GRANT_PK` AS `GRANT_PK` FROM `GMPA_ALERT` WHERE `GMPA_ALERT`.`IS_ACTIVE` = 1 GROUP BY `GMPA_ALERT`.`ALERT_TYPE_ID`, `GMPA_ALERT`.`GRANT_PK` ORDER BY `GMPA_ALERT`.`GRANT_PK` ASC ;
+
+-- --------------------------------------------------------
+
+--
+-- Structure for view `GMPA_VIEW_GRANT_ALERT`
+--
+DROP TABLE IF EXISTS `GMPA_VIEW_GRANT_ALERT`;
+
+DROP VIEW IF EXISTS `GMPA_VIEW_GRANT_ALERT`;
+CREATE ALGORITHM=UNDEFINED VIEW `GMPA_VIEW_GRANT_ALERT`  AS SELECT DISTINCT `GMPA_ALERT`.`ALERT_TYPE_ID` AS `ALERT_TYPE_ID`, `GMPA_ALERT`.`GRANT_PK` AS `GRANT_PK` FROM `GMPA_ALERT` WHERE `GMPA_ALERT`.`IS_ACTIVE` = 1 ORDER BY `GMPA_ALERT`.`ALERT_TYPE_ID` ASC, `GMPA_ALERT`.`GRANT_PK` ASC ;
+
+--
+-- Constraints for dumped tables
+--
+
+--
+-- Constraints for table `DS_JOZ_TEST_EVENT_HISTORY`
+--
+ALTER TABLE `DS_JOZ_TEST_EVENT_HISTORY`
+  ADD CONSTRAINT `Appian_DS_JOZ_TEST_EVENT_HISTORY_EVENT_TYPE_ID_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `DS_JOZ_TEST_EVENT_TYPE` (`ID`);
+
+--
+-- Constraints for table `DS_JOZ_TEST_REPLY_THREAD`
+--
+ALTER TABLE `DS_JOZ_TEST_REPLY_THREAD`
+  ADD CONSTRAINT `Appian_DS_JOZ_TEST_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `DS_JOZ_TEST_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `DS_SAMPLE_ORDER_EVENT_HISTORY`
+--
+ALTER TABLE `DS_SAMPLE_ORDER_EVENT_HISTORY`
+  ADD CONSTRAINT `Appian_DS_SAMPLE_ORDER_EVENT_HISTORY_EVENT_TYPE_ID_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `DS_SAMPLE_ORDER_EVENT_TYPE` (`ID`),
+  ADD CONSTRAINT `Appian_DS_SAMPLE_ORDER_EVENT_HISTORY_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `DS_SAMPLE_ORDER` (`ID`);
+
+--
+-- Constraints for table `DS_SAMPLE_ORDER_REPLY_THREAD`
+--
+ALTER TABLE `DS_SAMPLE_ORDER_REPLY_THREAD`
+  ADD CONSTRAINT `Appian_DS_SAMPLE_ORDER_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `DS_SAMPLE_ORDER_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `DS_SAMPLE_ORDER_SUBSCRIBER`
+--
+ALTER TABLE `DS_SAMPLE_ORDER_SUBSCRIBER`
+  ADD CONSTRAINT `Appian_DS_SAMPLE_ORDER_SUBSCRIBER_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `DS_SAMPLE_ORDER` (`ID`);
+
+--
+-- Constraints for table `GMPA_APPLICATION`
+--
+ALTER TABLE `GMPA_APPLICATION`
+  ADD CONSTRAINT `GMPA_FK_APPLICATION_GRANT_PK` FOREIGN KEY (`GRANT_PK`) REFERENCES `GMPA_AWARD` (`ASSISTANCE_AWARD_UNIQUE_KEY`);
+
+--
+-- Constraints for table `GMPA_APPLICATION_FLAG`
+--
+ALTER TABLE `GMPA_APPLICATION_FLAG`
+  ADD CONSTRAINT `GMPA_FK_APPLICATION_FLAG_GRANT_PK` FOREIGN KEY (`GRANT_PK`) REFERENCES `GMPA_AWARD` (`ASSISTANCE_AWARD_UNIQUE_KEY`),
+  ADD CONSTRAINT `GMPA_FK_APPLICATION_ID_APPLICATION_PK` FOREIGN KEY (`APPLICATION_ID`) REFERENCES `GMPA_APPLICATION` (`APPLICATION_ID`);
+
+--
+-- Constraints for table `GMPA_CONTACT_ASSIGNMENT`
+--
+ALTER TABLE `GMPA_CONTACT_ASSIGNMENT`
+  ADD CONSTRAINT `GMPA_FK_ASSIGNMENT_GRANTPK` FOREIGN KEY (`GRANT_PK`) REFERENCES `GMPA_AWARD` (`ASSISTANCE_AWARD_UNIQUE_KEY`);
+
+--
+-- Constraints for table `GMPA_CONTACT_ORG`
+--
+ALTER TABLE `GMPA_CONTACT_ORG`
+  ADD CONSTRAINT `GMPA_FK_CONTACT_ORG_CONTACTPK` FOREIGN KEY (`CONTACT_PK`) REFERENCES `GMPA_CONTACT` (`CONTACT_PK`);
+
+--
+-- Constraints for table `GMPA_CONTACT_ORG_UEI`
+--
+ALTER TABLE `GMPA_CONTACT_ORG_UEI`
+  ADD CONSTRAINT `GMPA_FK_CONTACT_ORG_UEI_CONTACTPK` FOREIGN KEY (`CONTACT_PK`) REFERENCES `GMPA_CONTACT` (`CONTACT_PK`);
+
+--
+-- Constraints for table `GMPA_CONTACT_OTHER_NAME`
+--
+ALTER TABLE `GMPA_CONTACT_OTHER_NAME`
+  ADD CONSTRAINT `GMPA_FK_CONTACT_OTHER_NAME_CONTACTPK` FOREIGN KEY (`CONTACT_PK`) REFERENCES `GMPA_CONTACT` (`CONTACT_PK`);
+
+--
+-- Constraints for table `GMPA_EMAIL_TEMPLATE`
+--
+ALTER TABLE `GMPA_EMAIL_TEMPLATE`
+  ADD CONSTRAINT `FK_ET_TEMPLAT_TYPE_ID` FOREIGN KEY (`TEMPLATE_TYPE_ID`) REFERENCES `GMPA_TEMPLATE_TYPE` (`TEMPLATE_TYPE_ID`);
+
+--
+-- Constraints for table `GMPA_EVENT_HISTORY`
+--
+ALTER TABLE `GMPA_EVENT_HISTORY`
+  ADD CONSTRAINT `GMPA_EVENT_HISTORY_EVENT_TYPE_ID_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `GMPA_EVENT_TYPE` (`ID`);
+
+--
+-- Constraints for table `GMPA_GRANTOR_CONTACT`
+--
+ALTER TABLE `GMPA_GRANTOR_CONTACT`
+  ADD CONSTRAINT `GMPA_GRANTOR_CONTACT_ibfk_1` FOREIGN KEY (`ROLE_ID`) REFERENCES `GMPA_REF_DATA` (`ID`);
+
+--
+-- Constraints for table `GMPA_GRANTOR_CONTACT_PORTFOLIO`
+--
+ALTER TABLE `GMPA_GRANTOR_CONTACT_PORTFOLIO`
+  ADD CONSTRAINT `FK_GCP_GRANTOR_CONTACT_ID` FOREIGN KEY (`GRANTOR_CONTACT_ID`) REFERENCES `GMPA_GRANTOR_CONTACT` (`GRANTOR_CONTACT_ID`),
+  ADD CONSTRAINT `FK_GCP_PORTFOLIO_ID` FOREIGN KEY (`PORTFOLIO_ID`) REFERENCES `GMPA_PORTFOLIO` (`PORTFOLIO_ID`);
+
+--
+-- Constraints for table `GMPA_GRANT_PROGRAM_PAYMENT_REVIEW`
+--
+ALTER TABLE `GMPA_GRANT_PROGRAM_PAYMENT_REVIEW`
+  ADD CONSTRAINT `GMPA_FK_GRANT_PROGRAM_PAYMENT_REVIEW_GRANTPROGRAMPK` FOREIGN KEY (`GRANT_PROGRAM_PK`) REFERENCES `GMPA_GRANT_PROGRAM` (`GRANT_PROGRAM_FULL_NAME`);
+
+--
+-- Constraints for table `GMPA_LINK_RECIPIENT_POC_EMAIL`
+--
+ALTER TABLE `GMPA_LINK_RECIPIENT_POC_EMAIL`
+  ADD CONSTRAINT `FK_LRPE_EMAIL_TYPE_ID` FOREIGN KEY (`EMAIL_TYPE_ID`) REFERENCES `GMPA_REF_DATA` (`ID`),
+  ADD CONSTRAINT `FK_LRPE_RECIPIENT_POC_ID` FOREIGN KEY (`RECIPIENT_POC_ID`) REFERENCES `GMPA_RECIPIENT_POC` (`RECIPIENT_POC_ID`);
+
+--
+-- Constraints for table `GMPA_LINK_RECIPIENT_POC_PHONE`
+--
+ALTER TABLE `GMPA_LINK_RECIPIENT_POC_PHONE`
+  ADD CONSTRAINT `FK_LRPP_PHONE_TYPE_ID` FOREIGN KEY (`PHONE_TYPE_ID`) REFERENCES `GMPA_REF_DATA` (`ID`),
+  ADD CONSTRAINT `FK_LRPP_RECIPIENT_POC_ID` FOREIGN KEY (`RECIPIENT_POC_ID`) REFERENCES `GMPA_RECIPIENT_POC` (`RECIPIENT_POC_ID`);
+
+--
+-- Constraints for table `GMPA_LINK_RECIPIENT_POC_UEI`
+--
+ALTER TABLE `GMPA_LINK_RECIPIENT_POC_UEI`
+  ADD CONSTRAINT `FK_LRPU_RECIPIENT_POC_ID` FOREIGN KEY (`RECIPIENT_POC_ID`) REFERENCES `GMPA_RECIPIENT_POC` (`RECIPIENT_POC_ID`),
+  ADD CONSTRAINT `FK_LRPU_RECIPIENT_UEI` FOREIGN KEY (`RECIPIENT_UEI`) REFERENCES `GMPA_RECIPIENT_DETAIL` (`RECIPIENT_UEI`);
+
+--
+-- Constraints for table `GMPA_METRIC`
+--
+ALTER TABLE `GMPA_METRIC`
+  ADD CONSTRAINT `GMPA_METRIC_ibfk_1` FOREIGN KEY (`METRIC_TYPE_ID`) REFERENCES `GMPA_REF_DATA` (`ID`),
+  ADD CONSTRAINT `GMPA_METRIC_ibfk_2` FOREIGN KEY (`SUBTYPE_ID`) REFERENCES `GMPA_REF_DATA` (`ID`);
+
+--
+-- Constraints for table `GMPA_NOTE_EVENT_HISTORY`
+--
+ALTER TABLE `GMPA_NOTE_EVENT_HISTORY`
+  ADD CONSTRAINT `GMPA_NOTE_EVENT_HISTORY_EVENT_TYPE_ID_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `GMPA_NOTE_EVENT_TYPE` (`ID`),
+  ADD CONSTRAINT `GMPA_NOTE_EVENT_HISTORY_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `GMPA_NOTE` (`NOTE_ID`);
+
+--
+-- Constraints for table `GMPA_NOTE_REPLY_THREAD`
+--
+ALTER TABLE `GMPA_NOTE_REPLY_THREAD`
+  ADD CONSTRAINT `GMPA_NOTE_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `GMPA_NOTE_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `GMPA_NOTE_SUBSCRIBER`
+--
+ALTER TABLE `GMPA_NOTE_SUBSCRIBER`
+  ADD CONSTRAINT `GMPA_NOTE_SUBSCRIBER_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `GMPA_NOTE` (`NOTE_ID`);
+
+--
+-- Constraints for table `GMPA_PMS_DATA_SUMMARY`
+--
+ALTER TABLE `GMPA_PMS_DATA_SUMMARY`
+  ADD CONSTRAINT `GMPA_PMS_DATA_SUMMARY_ibfk_1` FOREIGN KEY (`AWARD_PK`) REFERENCES `GMPA_AWARD` (`ASSISTANCE_AWARD_UNIQUE_KEY`),
+  ADD CONSTRAINT `GMPA_PMS_DATA_SUMMARY_ibfk_2` FOREIGN KEY (`RECIPIENT_UEI`) REFERENCES `GMPA_RECIPIENT_DETAIL` (`RECIPIENT_UEI`);
+
+--
+-- Constraints for table `GMPA_PORTFOLIO_PROGRAM_OFFICE`
+--
+ALTER TABLE `GMPA_PORTFOLIO_PROGRAM_OFFICE`
+  ADD CONSTRAINT `FK_PPO_PORTFOLIO` FOREIGN KEY (`PORTFOLIO_NAME`) REFERENCES `GMPA_PORTFOLIO` (`PORTFOLIO_NAME`),
+  ADD CONSTRAINT `FK_PPO_PROGRAM_OFFICE` FOREIGN KEY (`PROGRAM_OFFICE_NAME`) REFERENCES `GMPA_PROGRAM_OFFICE` (`PROGRAM_OFFICE_NAME`);
+
+--
+-- Constraints for table `GMPA_REPLY_THREAD`
+--
+ALTER TABLE `GMPA_REPLY_THREAD`
+  ADD CONSTRAINT `GMPA_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `GMPA_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `GMPA_TASK`
+--
+ALTER TABLE `GMPA_TASK`
+  ADD CONSTRAINT `GMPA_RECIPIENT_ibfk_1` FOREIGN KEY (`RECIPIENT_UEI`) REFERENCES `GMPA_RECIPIENT_DETAIL` (`RECIPIENT_UEI`),
+  ADD CONSTRAINT `GMPA_REF_DATA_ibfk_1` FOREIGN KEY (`TASK_TYPE_ID`) REFERENCES `GMPA_REF_DATA` (`ID`),
+  ADD CONSTRAINT `GMPA_REF_DATA_ibfk_2` FOREIGN KEY (`TASK_STATUS_ID`) REFERENCES `GMPA_REF_DATA` (`ID`);
+
+--
+-- Constraints for table `GMPA_TASK_ACTIVITY`
+--
+ALTER TABLE `GMPA_TASK_ACTIVITY`
+  ADD CONSTRAINT `GMPA_TASK_ACTIVITY_TYPE_ibfk_1` FOREIGN KEY (`TASK_ACTIVITY_TYPE_ID`) REFERENCES `GMPA_REF_DATA` (`ID`),
+  ADD CONSTRAINT `GMPA_TASK_ACTIVITY_ibfk_1` FOREIGN KEY (`TASK_ID`) REFERENCES `GMPA_TASK` (`TASK_ID`);
+
+--
+-- Constraints for table `GMPA_TASK_NOTE`
+--
+ALTER TABLE `GMPA_TASK_NOTE`
+  ADD CONSTRAINT `GMPA_TASK_ibfk_1` FOREIGN KEY (`TASK_ID`) REFERENCES `GMPA_TASK` (`TASK_ID`);
+
+--
+-- Constraints for table `PAM_WF_PAYMENT_REQUEST`
+--
+ALTER TABLE `PAM_WF_PAYMENT_REQUEST`
+  ADD CONSTRAINT `PAM_FK_WF_PAYMENT_REQUEST_EMAILID_DECISION` FOREIGN KEY (`EMAIL_ID_DECISION`) REFERENCES `PAM_EMAIL_SENT` (`ROW_ID`),
+  ADD CONSTRAINT `PAM_FK_WF_PAYMENT_REQUEST_EMAILID_RECEIVED` FOREIGN KEY (`EMAIL_ID_RECEIVED`) REFERENCES `PAM_EMAIL_RECEIVED` (`ROW_ID`);
+
+--
+-- Constraints for table `PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY`
+--
+ALTER TABLE `PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY`
+  ADD CONSTRAINT `Appian_PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY_EVENT_TYPE_ID_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `PAM_WF_PAYMENT_REQUEST_EVENT_TYPE` (`ID`),
+  ADD CONSTRAINT `Appian_PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `PAM_WF_PAYMENT_REQUEST` (`ID`);
+
+--
+-- Constraints for table `PAM_WF_PAYMENT_REQUEST_REPLY_THREAD`
+--
+ALTER TABLE `PAM_WF_PAYMENT_REQUEST_REPLY_THREAD`
+  ADD CONSTRAINT `Appian_PAM_WF_PAYMENT_REQUEST_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `PAM_WF_PAYMENT_REQUEST_SUBSCRIBER`
+--
+ALTER TABLE `PAM_WF_PAYMENT_REQUEST_SUBSCRIBER`
+  ADD CONSTRAINT `Appian_PAM_WF_PAYMENT_REQUEST_SUBSCRIBER_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `PAM_WF_PAYMENT_REQUEST` (`ID`);
+
+--
+-- Constraints for table `UPV2_ADMIN_ACF_PROGRAM_OFFICE_CFDA`
+--
+ALTER TABLE `UPV2_ADMIN_ACF_PROGRAM_OFFICE_CFDA`
+  ADD CONSTRAINT `UPV2_FK_ADMIN_ACF_PROGRAM_OFFICE_CFDA_ACFPROGRAMPK` FOREIGN KEY (`PROGRAM_OFFICE_PK`) REFERENCES `UPV2_ADMIN_ACF_PROGRAM_OFFICE` (`PROGRAM_OFFICE_PK`),
+  ADD CONSTRAINT `UPV2_FK_ADMIN_ACF_PROGRAM_OFFICE_CFDA_CFDAPK` FOREIGN KEY (`CFDA_PK`) REFERENCES `UPV2_ADMIN_CFDA` (`ASSISTANCE_LISTING_PK`);
+
+--
+-- Constraints for table `UPV2_ADMIN_ACF_PROGRAM_OFFICE_PORTFOLIO`
+--
+ALTER TABLE `UPV2_ADMIN_ACF_PROGRAM_OFFICE_PORTFOLIO`
+  ADD CONSTRAINT `UPV2_FK_ADMIN_ACF_PROGRAM_OFFICE_PORTFOLIO_ACFPROGRAMPK` FOREIGN KEY (`PROGRAM_OFFICE_PK`) REFERENCES `UPV2_ADMIN_ACF_PROGRAM_OFFICE` (`PROGRAM_OFFICE_PK`),
+  ADD CONSTRAINT `UPV2_FK_ADMIN_ACF_PROGRAM_OFFICE_PORTFOLIO_PORTFOLIOPK` FOREIGN KEY (`PORTFOLIO_PK`) REFERENCES `UPV2_ADMIN_OGM_PORTFOLIO` (`PORTFOLIO_PK`);
+
+--
+-- Constraints for table `UPV2_ADMIN_GRANT_PROGRAM`
+--
+ALTER TABLE `UPV2_ADMIN_GRANT_PROGRAM`
+  ADD CONSTRAINT `UPV2_FK_ADMIN_GRANT_PROGRAM_ACFPROGRAMPK` FOREIGN KEY (`ACF_PROGRAM_NAME`) REFERENCES `UPV2_ADMIN_ACF_PROGRAM_OFFICE` (`PROGRAM_OFFICE_PK`),
+  ADD CONSTRAINT `UPV2_FK_ADMIN_GRANT_PROGRAM_PORTFOLIOPK` FOREIGN KEY (`OGM_PORTFOLIO_NAME`) REFERENCES `UPV2_ADMIN_OGM_PORTFOLIO` (`PORTFOLIO_PK`);
+
+--
+-- Constraints for table `UPV2_ADMIN_GRANT_PROGRAM_CFDA`
+--
+ALTER TABLE `UPV2_ADMIN_GRANT_PROGRAM_CFDA`
+  ADD CONSTRAINT `UPV2_FK_ADMIN_GRANT_PROGRAM_CFDA_CFDAPK` FOREIGN KEY (`CFDA_PK`) REFERENCES `UPV2_ADMIN_CFDA` (`ASSISTANCE_LISTING_PK`),
+  ADD CONSTRAINT `UPV2_FK_ADMIN_GRANT_PROGRAM_CFDA_GRANTPROGRAMPK` FOREIGN KEY (`GRANT_PROGRAM_PK`) REFERENCES `UPV2_ADMIN_GRANT_PROGRAM` (`GRANT_PROGRAM_PK`);
+
+--
+-- Constraints for table `UPV2_ADMIN_GRANT_PROGRAM_PAYMENT_REVIEW`
+--
+ALTER TABLE `UPV2_ADMIN_GRANT_PROGRAM_PAYMENT_REVIEW`
+  ADD CONSTRAINT `UPV2_FK_ADMIN_GRANT_PROGRAM_PAYMENT_REVIEW_GRANTPROGRAMPK` FOREIGN KEY (`GRANT_PROGRAM_PK`) REFERENCES `UPV2_ADMIN_GRANT_PROGRAM` (`GRANT_PROGRAM_PK`);
+
+--
+-- Constraints for table `UPV2_ADMIN_REF_LOOKUP`
+--
+ALTER TABLE `UPV2_ADMIN_REF_LOOKUP`
+  ADD CONSTRAINT `UPV2_FK_ADMIN_REF_LOOKUP_PARENT_LOOKUP_ID` FOREIGN KEY (`PARENT_LOOKUP_ID`) REFERENCES `UPV2_ADMIN_REF_LOOKUP` (`LOOKUP_ID`);
+
+--
+-- Constraints for table `UPV2_ADMIN_REF_STATE`
+--
+ALTER TABLE `UPV2_ADMIN_REF_STATE`
+  ADD CONSTRAINT `UPV2_FK_ADMIN_REF_STATE_REGION_NUMBER` FOREIGN KEY (`REGION_NUMBER`) REFERENCES `UPV2_ADMIN_REF_REGION` (`REGION_NUMBER`);
+
+--
+-- Constraints for table `UPV2_APPLICATION`
+--
+ALTER TABLE `UPV2_APPLICATION`
+  ADD CONSTRAINT `UPV2_FK_APPLICATION_GRANT_PK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_APPLICATION_AWARD_WORKFLOW_HISTORY`
+--
+ALTER TABLE `UPV2_APPLICATION_AWARD_WORKFLOW_HISTORY`
+  ADD CONSTRAINT `UPV2_FK_UPV2_APPLICATION_AWARDWORKFLOWHISTORY_APPID` FOREIGN KEY (`APPLICATION_ID`) REFERENCES `UPV2_APPLICATION` (`APPLICATION_ID`);
+
+--
+-- Constraints for table `UPV2_APPLICATION_FUNDING_MEMO_REVIEW`
+--
+ALTER TABLE `UPV2_APPLICATION_FUNDING_MEMO_REVIEW`
+  ADD CONSTRAINT `UPV2_FK_UPV2_APPLICATION_FUNDINGMEMOREVIEW_APPID` FOREIGN KEY (`APPLICATION_ID`) REFERENCES `UPV2_APPLICATION` (`APPLICATION_ID`);
+
+--
+-- Constraints for table `UPV2_CONTACT_ASSIGNMENT`
+--
+ALTER TABLE `UPV2_CONTACT_ASSIGNMENT`
+  ADD CONSTRAINT `UPV2_FK_ASSIGNMENT_GRANTPK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_CONTACT_OTHER_NAME`
+--
+ALTER TABLE `UPV2_CONTACT_OTHER_NAME`
+  ADD CONSTRAINT `UPV2_FK_CONTACT_OTHER_NAME_CONTACTPK` FOREIGN KEY (`CONTACT_PK`) REFERENCES `UPV2_CONTACT` (`CONTACT_PK`);
+
+--
+-- Constraints for table `UPV2_CONTACT_UEI`
+--
+ALTER TABLE `UPV2_CONTACT_UEI`
+  ADD CONSTRAINT `UPV2_FK_CONTACT_UEI_CONTACTPK` FOREIGN KEY (`CONTACT_PK`) REFERENCES `UPV2_CONTACT` (`CONTACT_PK`);
+
+--
+-- Constraints for table `UPV2_CRMDB_GRANTCONTACT_OTHER_NAME`
+--
+ALTER TABLE `UPV2_CRMDB_GRANTCONTACT_OTHER_NAME`
+  ADD CONSTRAINT `UPV2_FK_CRMDB_GRANTCONTACT_OTHER_NAME_CONTACTPK` FOREIGN KEY (`CONTACT_PK`) REFERENCES `UPV2_CRMDB_GRANTCONTACT` (`CONTACT_PK`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+--
+-- Constraints for table `UPV2_CRMDB_GRANTCONTACT_UEI`
+--
+ALTER TABLE `UPV2_CRMDB_GRANTCONTACT_UEI`
+  ADD CONSTRAINT `UPV2_FK_CRMDB_GRANTCONTACT_UEI_CONTACTPK` FOREIGN KEY (`CONTACT_PK`) REFERENCES `UPV2_CRMDB_GRANTCONTACT` (`CONTACT_PK`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+--
+-- Constraints for table `UPV2_GRANT_ACF_PROGRAM_OFFICE`
+--
+ALTER TABLE `UPV2_GRANT_ACF_PROGRAM_OFFICE`
+  ADD CONSTRAINT `UPV2_FK_GRANT_ACFPROGRAMOFFICE_GRANT_PK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_GRANT_GRANT_PROGRAM`
+--
+ALTER TABLE `UPV2_GRANT_GRANT_PROGRAM`
+  ADD CONSTRAINT `UPV2_FK_GRANT_GRANTPROGRAM_GRANTPK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_GRANT_NOTE`
+--
+ALTER TABLE `UPV2_GRANT_NOTE`
+  ADD CONSTRAINT `UPV2_FK_GRANTNOTE_GRANTPK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_GRANT_OGM_PORTFOLIO`
+--
+ALTER TABLE `UPV2_GRANT_OGM_PORTFOLIO`
+  ADD CONSTRAINT `UPV2_FK_GRANT_OGMPORTFOLIO_GRANT_PK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_GRANT_UEI`
+--
+ALTER TABLE `UPV2_GRANT_UEI`
+  ADD CONSTRAINT `UPV2_FK_GRANT_UEI_GRANT_PK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_PMS_AGENCY_STATUS_FFR`
+--
+ALTER TABLE `UPV2_PMS_AGENCY_STATUS_FFR`
+  ADD CONSTRAINT `UPV2_FK_PMS_AGENCY_STATUS_FFR_GRANT_PK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_PMS_GRANT_FCO_LINE`
+--
+ALTER TABLE `UPV2_PMS_GRANT_FCO_LINE`
+  ADD CONSTRAINT `UPV2_FK_PMS_GRANTFCOLINE_GRANTDOCNUMBER` FOREIGN KEY (`GRANT_DOCNUMBER`) REFERENCES `UPV2_PMS_GRANT_SUMMARY` (`GRANT_DOCNUMBER`),
+  ADD CONSTRAINT `UPV2_FK_PMS_GRANTFCOLINE_GRANTPK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_PMS_GRANT_SUMMARY`
+--
+ALTER TABLE `UPV2_PMS_GRANT_SUMMARY`
+  ADD CONSTRAINT `UPV2_FK_PMS_GRANTSUMMARY_GRANTPK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_PMS_GRANT_SUMMARY_CAN`
+--
+ALTER TABLE `UPV2_PMS_GRANT_SUMMARY_CAN`
+  ADD CONSTRAINT `UPV2_FK_PMS_GRANTSUMMARY_CAN_GRANTDOCNUMBER` FOREIGN KEY (`GRANT_DOCNUMBER`) REFERENCES `UPV2_PMS_GRANT_SUMMARY` (`GRANT_DOCNUMBER`),
+  ADD CONSTRAINT `UPV2_FK_PMS_GRANTSUMMARY_CAN_GRANTPK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_PMS_GRANT_SUMMARY_SUBACCOUNT`
+--
+ALTER TABLE `UPV2_PMS_GRANT_SUMMARY_SUBACCOUNT`
+  ADD CONSTRAINT `UPV2_FK_PMS_GRANTSUMMARY_SUBACCOUNT_GRANTDOCNUMBER` FOREIGN KEY (`GRANT_DOCNUMBER`) REFERENCES `UPV2_PMS_GRANT_SUMMARY` (`GRANT_DOCNUMBER`),
+  ADD CONSTRAINT `UPV2_FK_PMS_GRANTSUMMARY_SUBACCOUNT_GRANTPK` FOREIGN KEY (`GRANT_PK`) REFERENCES `UPV2_GRANT` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_RECIPIENT_ORGANIZATION_UEI`
+--
+ALTER TABLE `UPV2_RECIPIENT_ORGANIZATION_UEI`
+  ADD CONSTRAINT `UPV2_FK_RECIPIENT_ORGANIZATION_UEI_ORG_PK` FOREIGN KEY (`ORGANIZATION_PK`) REFERENCES `UPV2_RECIPIENT_ORGANIZATION` (`ORGANIZATION_PK`);
+
+--
+-- Constraints for table `UPV2_SBR_APPLICATION_Z_EVENT_HISTORY`
+--
+ALTER TABLE `UPV2_SBR_APPLICATION_Z_EVENT_HISTORY`
+  ADD CONSTRAINT `Appian_UPV2_SBR_APPLICATION_Z_EVENT_HISTORY_EVENT_TYPE_ID_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `UPV2_SBR_APPLICATION_Z_EVENT_TYPE` (`ID`),
+  ADD CONSTRAINT `Appian_UPV2_SBR_APPLICATION_Z_EVENT_HISTORY_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_APPLICATION_Z` (`APPLICATION_PK`);
+
+--
+-- Constraints for table `UPV2_SBR_APPLICATION_Z_REPLY_THREAD`
+--
+ALTER TABLE `UPV2_SBR_APPLICATION_Z_REPLY_THREAD`
+  ADD CONSTRAINT `Appian_UPV2_SBR_APPLICATION_Z_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `UPV2_SBR_APPLICATION_Z_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `UPV2_SBR_APPLICATION_Z_SUBSCRIBER`
+--
+ALTER TABLE `UPV2_SBR_APPLICATION_Z_SUBSCRIBER`
+  ADD CONSTRAINT `Appian_UPV2_SBR_APPLICATION_Z_SUBSCRIBER_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_APPLICATION_Z` (`APPLICATION_PK`);
+
+--
+-- Constraints for table `UPV2_SBR_GRANTCONTACT_OTHER_NAME`
+--
+ALTER TABLE `UPV2_SBR_GRANTCONTACT_OTHER_NAME`
+  ADD CONSTRAINT `UPV2_FK_GRANTCONTACT_OTHER_NAME_CONTACTPK` FOREIGN KEY (`CONTACT_PK`) REFERENCES `UPV2_SBR_GRANTCONTACT` (`CONTACT_PK`) ON DELETE CASCADE ON UPDATE CASCADE,
+  ADD CONSTRAINT `UPV2_FK_GRANTCONTACT_UEI_CONTACTPK` FOREIGN KEY (`CONTACT_PK`) REFERENCES `UPV2_SBR_GRANTCONTACT` (`CONTACT_PK`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+--
+-- Constraints for table `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY`
+--
+ALTER TABLE `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY`
+  ADD CONSTRAINT `Appian_UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY_EVENT_TYPE_ID_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_TYPE` (`ID`),
+  ADD CONSTRAINT `Appian_UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_GRANT_PROGRAM_Z` (`GRANT_PROGRAM_PK`);
+
+--
+-- Constraints for table `UPV2_SBR_GRANT_PROGRAM_Z_REPLY_THREAD`
+--
+ALTER TABLE `UPV2_SBR_GRANT_PROGRAM_Z_REPLY_THREAD`
+  ADD CONSTRAINT `Appian_UPV2_SBR_GRANT_PROGRAM_Z_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `UPV2_SBR_GRANT_PROGRAM_Z_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `UPV2_SBR_GRANT_PROGRAM_Z_SUBSCRIBER`
+--
+ALTER TABLE `UPV2_SBR_GRANT_PROGRAM_Z_SUBSCRIBER`
+  ADD CONSTRAINT `Appian_UPV2_SBR_GRANT_PROGRAM_Z_SUBSCRIBER_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_GRANT_PROGRAM_Z` (`GRANT_PROGRAM_PK`);
+
+--
+-- Constraints for table `UPV2_SBR_GRANT_Z_EVENT_HISTORY`
+--
+ALTER TABLE `UPV2_SBR_GRANT_Z_EVENT_HISTORY`
+  ADD CONSTRAINT `Appian_UPV2_SBR_GRANT_Z_EVENT_HISTORY_EVENT_TYPE_ID_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `UPV2_SBR_GRANT_Z_EVENT_TYPE` (`ID`),
+  ADD CONSTRAINT `Appian_UPV2_SBR_GRANT_Z_EVENT_HISTORY_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_GRANT_Z` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_SBR_GRANT_Z_REPLY_THREAD`
+--
+ALTER TABLE `UPV2_SBR_GRANT_Z_REPLY_THREAD`
+  ADD CONSTRAINT `Appian_UPV2_SBR_GRANT_Z_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `UPV2_SBR_GRANT_Z_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `UPV2_SBR_GRANT_Z_SUBSCRIBER`
+--
+ALTER TABLE `UPV2_SBR_GRANT_Z_SUBSCRIBER`
+  ADD CONSTRAINT `Appian_UPV2_SBR_GRANT_Z_SUBSCRIBER_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_GRANT_Z` (`GRANT_PK`);
+
+--
+-- Constraints for table `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY`
+--
+ALTER TABLE `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY`
+  ADD CONSTRAINT `Appian_UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY_EVENT_TYP_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_TYPE` (`ID`),
+  ADD CONSTRAINT `Appian_UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z` (`FFR_PK`);
+
+--
+-- Constraints for table `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_REPLY_THREAD`
+--
+ALTER TABLE `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_REPLY_THREAD`
+  ADD CONSTRAINT `Appian_UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_SUBSCRIBER`
+--
+ALTER TABLE `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_SUBSCRIBER`
+  ADD CONSTRAINT `Appian_UPV2_SBR_PMS_AGENCYSTATUSFFR_Z_SUBSCRIBER_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_PMS_AGENCYSTATUSFFR_Z` (`FFR_PK`);
+
+--
+-- Constraints for table `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY`
+--
+ALTER TABLE `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY`
+  ADD CONSTRAINT `Appian_UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY_EVENT_TYPE_I_FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_TYPE` (`ID`),
+  ADD CONSTRAINT `Appian_UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_PMS_GRANTSUMMARY_Z` (`GRANT_DOCNUMBER`);
+
+--
+-- Constraints for table `UPV2_SBR_PMS_GRANTSUMMARY_Z_REPLY_THREAD`
+--
+ALTER TABLE `UPV2_SBR_PMS_GRANTSUMMARY_Z_REPLY_THREAD`
+  ADD CONSTRAINT `Appian_UPV2_SBR_PMS_GRANTSUMMARY_Z_REPLY_THREAD_EVENT_ID_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `UPV2_SBR_PMS_GRANTSUMMARY_Z_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `UPV2_SBR_PMS_GRANTSUMMARY_Z_SUBSCRIBER`
+--
+ALTER TABLE `UPV2_SBR_PMS_GRANTSUMMARY_Z_SUBSCRIBER`
+  ADD CONSTRAINT `Appian_UPV2_SBR_PMS_GRANTSUMMARY_Z_SUBSCRIBER_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_PMS_GRANTSUMMARY_Z` (`GRANT_DOCNUMBER`);
+
+--
+-- Constraints for table `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY`
+--
+ALTER TABLE `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY`
+  ADD CONSTRAINT `Appian_UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY_EVENT__FK` FOREIGN KEY (`EVENT_TYPE_ID`) REFERENCES `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_TYPE` (`ID`),
+  ADD CONSTRAINT `Appian_UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY_RECORD_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_RECIPIENT_REGISTRATION_Z` (`UEI`);
+
+--
+-- Constraints for table `UPV2_SBR_RECIPIENT_REGISTRATION_Z_REPLY_THREAD`
+--
+ALTER TABLE `UPV2_SBR_RECIPIENT_REGISTRATION_Z_REPLY_THREAD`
+  ADD CONSTRAINT `Appian_UPV2_SBR_RECIPIENT_REGISTRATION_Z_REPLY_THREAD_EVENT_I_FK` FOREIGN KEY (`EVENT_ID`) REFERENCES `UPV2_SBR_RECIPIENT_REGISTRATION_Z_EVENT_HISTORY` (`ID`);
+
+--
+-- Constraints for table `UPV2_SBR_RECIPIENT_REGISTRATION_Z_SUBSCRIBER`
+--
+ALTER TABLE `UPV2_SBR_RECIPIENT_REGISTRATION_Z_SUBSCRIBER`
+  ADD CONSTRAINT `Appian_UPV2_SBR_RECIPIENT_REGISTRATION_Z_SUBSCRIBER_RECORD_ID_FK` FOREIGN KEY (`RECORD_ID`) REFERENCES `UPV2_SBR_RECIPIENT_REGISTRATION_Z` (`UEI`);
+COMMIT;
+
+/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
+/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
+/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;

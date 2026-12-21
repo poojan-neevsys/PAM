@@ -107,3 +107,7 @@ Each original file stays as a thin re-export of its folder, so existing imports 
 | `nightlyChain/upstreamLoad.ts` | Replacing a table from its staging copy |
 
 - Tests: test files are .mjs or .js and import built code from dist/*.js; never import .ts source files from a test.
+
+## Reference
+
+UI source of truth: docs/ui-reference/appian/*.md (decisions in 00-decisions.md). Rules: docs/reference/02_Functional_Requirements.md, 03_Business_Rules.md, 08_Validations_Messages_and_Notifications.md.

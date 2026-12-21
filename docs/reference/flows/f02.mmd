@@ -1,0 +1,14 @@
+flowchart TD
+  A[Request created or routing updated] --> B{Status = Needs Routing?}
+  B -- Yes --> NR[Email dead-letter mailbox: Action Required - Unable to Process Payment Request ID]
+  B -- No --> C[Get active primary GMS/GMO assignments on the grant\nsource GrantSolutions primary or PAM]
+  C --> D[Get active Payment Review Inboxes for the grant program]
+  D --> E[Owners = union of both lists]
+  E --> F{Any owners?}
+  F -- No --> G[Status = Needs Routing] --> NR
+  F -- Yes --> H[Save owners to ASSIGNED_EMAILS\nHistory: Request is Routed]
+  H --> I{Doc number changed OR no owners before?}
+  I -- Yes --> J[Email ALL owners: You Have a Payment Request Assignment for Document Number X]
+  I -- No --> K[Email only NEW owners]
+  J --> L[Request appears in owners' My Assigned Payment Requests]
+  K --> L

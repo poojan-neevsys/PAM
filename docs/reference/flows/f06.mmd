@@ -1,0 +1,13 @@
+flowchart TD
+  A[Update Routing pop-up] --> B{Routing option}
+  B -- Document Number --> C[Enter doc number]
+  B -- Sub Account + Payee Account --> D[Enter both numbers]
+  C --> E[Trim spaces, check format]
+  D --> E
+  E --> F[Optional: add/remove owner emails]
+  F --> G[Next: Confirm Updated Routing Info\nDoc number, FAIN s, Recipient, PMS status per grant]
+  G --> H{Match found?}
+  H -- No --> I[Fields empty, Confirm disabled] --> J[Back] --> A
+  H -- Yes --> K[Confirm]
+  K --> L[Save changes, log old/new values\nTracker = In Review]
+  L --> M[Run PF-02 routing emails]

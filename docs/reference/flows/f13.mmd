@@ -1,0 +1,5 @@
+flowchart LR
+  A[5:00 AM daily] --> B{Last login exactly 30 days ago?}
+  B -- Yes --> C[Email: Account Deactivation in 15 Days]
+  A --> D{Last login exactly 45 days ago?}
+  D -- Yes --> E[Deactivate account + email: Account Deactivated]

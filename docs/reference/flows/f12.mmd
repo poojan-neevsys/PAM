@@ -1,0 +1,10 @@
+flowchart LR
+  A[Open list page] --> B{User has default saved filter for this grid?}
+  B -- Yes --> C[Apply it]
+  B -- No --> D[Apply page default filters]
+  C --> E[User changes filters]
+  D --> E
+  E --> F[Funnel > Save Filters As: name, Set as Default]
+  F --> G[Saved filter chip appears above search]
+  G --> H[Click chip = apply / click again = remove]
+  E --> I[Funnel > Manage My Filters: star default, delete]

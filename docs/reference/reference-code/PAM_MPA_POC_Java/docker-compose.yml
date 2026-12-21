@@ -1,0 +1,11 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: pam_mpa
+      POSTGRES_USER: pam
+      POSTGRES_PASSWORD: pam
+    ports: ["5432:5432"]
+    volumes: ["pamdata:/var/lib/postgresql/data"]
+volumes:
+  pamdata:

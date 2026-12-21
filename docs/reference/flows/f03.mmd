@@ -1,0 +1,19 @@
+flowchart TD
+  S1[User clicks Approve / Reject / Confirm Return of Funds in PAM] --> R{Reason and amount filled?}
+  R -- No --> U[Update Request form: A value is required] --> R
+  R -- Yes --> P[Confirm pop-up: PMS will be notified at address]
+  P --> X
+  S2[Owner clicks Approve/Reject/Cancel link in assignment email] --> E1[Pre-filled email: DO NOT EDIT, Decision, Request ID, Decision Key]
+  E1 --> E2{Allowed domain AND intake on?}
+  E2 -- No --> STOP[Ignore]
+  E2 -- Yes --> E3{Decision key matches?}
+  E3 -- No --> STOP
+  E3 -- Yes --> X{Already decided?}
+  X -- Yes --> AD[Email sender: A Decision Has Already Been Submitted. No change]
+  X -- No --> C{Decision}
+  C -- Cancelled --> CA[Status Cancelled, source Email or In App\nBlue banner. NO email to PMS]
+  C -- Approved/Rejected/RoF --> D[Save status, user, time, source\nSnapshot PMS amounts]
+  D --> M[Email PMS requester RE: original subject, copy all owners]
+  M --> L[Log email, history event, banner]
+  L --> ARC[Request moves to Archive]
+  CA --> ARC

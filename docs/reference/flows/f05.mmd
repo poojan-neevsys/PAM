@@ -1,0 +1,11 @@
+flowchart TD
+  T[8:00 AM ET daily] --> Q1[Find Open or Needs Routing requests due during NEXT business day]
+  T --> Q2[Find Open or Needs Routing requests that came due during PREVIOUS business day]
+  Q1 --> A1{Any?}
+  Q2 --> A2{Any?}
+  A1 -- Yes --> P[Email: Notification - Payment Request s Pending Action\nTomorrow or Monday\nID link, Status, Required Action, Due Time]
+  A2 -- Yes --> O[Email: Notification - Payment Request s Overdue\nID link, Status, Required Action, Document Number\nNo further notices]
+  P --> R[To = all owners of listed requests\n+ dead-letter mailbox if any Needs Routing]
+  O --> R
+  A1 -- No --> END[Done]
+  A2 -- No --> END

@@ -1,0 +1,19 @@
+server:
+  port: 5080
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/pam_mpa
+    username: pam
+    password: pam
+  jpa:
+    # Dev convenience: create/update the slice schema. For the full PAM schema, run
+    # pam_postgres_schema.sql and set this to "validate".
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+logging:
+  level:
+    gov.acf.pam: INFO

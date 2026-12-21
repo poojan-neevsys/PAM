@@ -1,0 +1,18 @@
+flowchart TD
+  A[PMS sends email to MPA intake address] --> B[Store email + attachments in PAM_EMAIL_RECEIVED]
+  B --> C{Intake on AND sender domain allowed?}
+  C -- No --> Z[Stop. Email kept, no request]
+  C -- Yes --> D[Parse subject + body: doc number, subaccount, payee account, amount, reason]
+  D --> E{Subaccount AND payee found?}
+  E -- Yes --> F[Find PMS line item: subaccount + payee, not closed, remaining > 0]
+  E -- No --> G
+  F --> G[Find PMS document number summary by doc number]
+  G --> H{Grant found?}
+  H -- No --> I{Doc number valid in Upstream but grant not in PAM?}
+  I -- Yes --> J[Load grant from Upstream on demand] --> G
+  I -- No --> K[Status = Needs Routing]
+  H -- Yes --> L[Status = Open]
+  K --> M[Create request: ID PA-########-YYYYMMDD, received time, due time 8 PM ET 3rd/4th business day, decision key]
+  L --> M
+  M --> N[History: Request Created]
+  N --> O[Run PF-02 Routing]

@@ -1,0 +1,14 @@
+flowchart TD
+  A[Edit Assignment from Grants / Grant Detail / Assignment report] --> B{Started from one grant?}
+  B -- No --> C[Step 1: select MGM grants in grid]
+  B -- Yes --> D
+  C --> D[Step 2: for GMS, GMO, PO, PAO choose Change / Keep / Remove]
+  D --> E{Change?}
+  E -- Yes --> F[Pick assignee, start = today locked, optional future end date]
+  E -- No --> G
+  F --> G[Step 3: confirmation of changed, removed, kept]
+  G --> H[Save: end old assignment today, add new, source PAM]
+  H --> I[History events per grant\nRecalculate assignment alerts]
+  I --> J{Upstream writeback switch on?}
+  J -- Yes --> K[Send to Upstream, retry up to 3, log failures]
+  J -- No --> L[Done]

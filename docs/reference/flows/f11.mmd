@@ -1,0 +1,12 @@
+flowchart TD
+  A[Send Email] --> B{Any recipient contacts?}
+  B -- No --> C[Message: add a recipient contact first + link]
+  B -- Yes --> D[From = me; To = recipient contacts on grant; CC choices = grantor contacts]
+  D --> E[Pick template: alert-matched or Custom]
+  E --> F[Fill subject/body, replace placeholders, add signature]
+  F --> G[User edits and clicks Send]
+  G --> H{Test mode?}
+  H -- Yes --> I[Send to admin test list]
+  H -- No --> J[Send to To/CC, BCC PAM mailbox]
+  I --> K[Log in PAM_EMAIL_SENT + Sent Email history event + confirmation]
+  J --> K
