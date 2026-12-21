@@ -15,6 +15,22 @@ const UEI_ALERT_STATUS: ReadonlyMap<string, UeiExpirationStatus> = new Map<strin
   ['UEI Expired', 'Expired'],
 ]);
 
+// AB#PAM-14, U-08.4 G-REC-05 (AC4, 08-09-recipients.md): the UEI legend labels of the Recipients page, by status (shown as written, not in capitals).
+export const UEI_STATUS_LEGEND_LABELS: Record<UeiExpirationStatus, string> = {
+  'Expiring 120 Days': 'UEIs Expiring in 120 Days',
+  'Expiring 60 Days': 'UEIs Expiring in 60 Days',
+  'Expiring 30 Days': 'UEIs Expiring in 30 Days',
+  Expired: 'UEI Expired',
+};
+
+// AB#PAM-14, U-08.4 G-REC-06 (AC5): the grant alert each UEI status filters the Recipients grid by (a donut segment click).
+export const UEI_STATUS_ALERT_NAMES: Record<UeiExpirationStatus, string> = {
+  'Expiring 120 Days': 'UEI Exp 120 Days',
+  'Expiring 60 Days': 'UEI Exp 60 Days',
+  'Expiring 30 Days': 'UEI Exp 30 Days',
+  Expired: 'UEI Expired',
+};
+
 // Assumption: a recipient counts once, under its most urgent UEI status across its active grants (Expired is the most urgent).
 const URGENCY: Record<UeiExpirationStatus, number> = {
   'Expiring 120 Days': 1,

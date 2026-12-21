@@ -5,7 +5,9 @@ import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from './recipientGrid';
 import { RecipientMetricsPanel } from './RecipientMetricsView';
-import type { RecipientMetricsData } from './recipientMetrics';
+import type { DonutLink } from './RecipientMetricsView';
+import { UEI_STATUS_ALERT_NAMES } from './recipientMetrics';
+import type { RecipientMetricsData, UeiExpirationStatus } from './recipientMetrics';
 
 // AB#ST-024, FR-REC-02: the filters of the Recipients grid, in the order the form shows them.
 export const RECIPIENT_GRID_FILTERS: { name: keyof RecipientGridFilters; label: string }[] = [
@@ -46,8 +48,12 @@ export interface RecipientGridProps {
   total?: number;
 }
 
-// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
-const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
+// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar) / AB#PAM-14, U-08.4 G-REC-07 (AC6, AC7): two rows of five equal boxes each.
+// Row one is search + four filters, then the icon buttons in the sixth column; row two is the last five filters.
+const FILTER_ROW_STYLE = {
+  display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', alignItems: 'center', gap: 6, width: '100%', marginBottom: 6,
+} as const;
+const FILTER_ROW_ONE_STYLE = { ...FILTER_ROW_STYLE, gridTemplateColumns: 'repeat(5, minmax(0, 1fr)) auto' } as const;
 
 // AB#ST-019, AC1-AC2 (FR-UI-07, 08-09-recipients.md): the collapsible "All Recipients" card. The chevron before the title turns
 // when the card is collapsed; the tabs show in UPPERCASE ("ACTIVE", "ALL") as in the Appian page.
@@ -70,11 +76,38 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
   if (keyword !== '') refreshParams.set('q', keyword);
   for (const f of RECIPIENT_GRID_FILTERS) for (const v of filters[f.name] ?? []) refreshParams.append(f.name, v);
   const refreshQuery = refreshParams.toString();
+  // AB#PAM-14, U-08.4 G-REC-06 (AC5): a donut segment or legend line filters the grid to its UEI alert; the same link again clears it.
+  // The other filters, the search and the tab are kept.
+  const ueiLinkOf = (status: UeiExpirationStatus): DonutLink => {
+    const name = UEI_STATUS_ALERT_NAMES[status];
+    const active = (filters.alert ?? []).includes(name);
+    const p = new URLSearchParams({ tab });
+    if (keyword !== '') p.set('q', keyword);
+    for (const f of RECIPIENT_GRID_FILTERS) {
+      if (f.name === 'alert') continue;
+      for (const v of filters[f.name] ?? []) p.append(f.name, v);
+    }
+    for (const v of filters.alert ?? []) if (v !== name) p.append('alert', v);
+    if (!active) p.append('alert', name);
+    return { href: `${path}?${p.toString()}`, active };
+  };
+  const renderFilter = (f: { name: keyof RecipientGridFilters; label: string }) => (
+    // AB#ST-026, criterion 1: the shared multi-select. Selected values stay listed even when the data no longer offers them.
+    <GridFilterSelect
+      key={f.name}
+      multiple
+      id={`filter-${f.name}`}
+      name={f.name}
+      label={f.label}
+      selected={filters[f.name] ?? []}
+      options={[...new Set([...(options[f.name] ?? []), ...(filters[f.name] ?? [])])].map((v) => ({ value: v, label: v }))}
+    />
+  );
   return (
     <main className="recipients-page">
       <h1>Recipients</h1>
       {/* AB#ST-023, criteria 1-2 (FR-REC-01): the metric tiles, the two donuts and the fine print, above the grid. */}
-      {metrics !== undefined && <RecipientMetricsPanel metrics={metrics} />}
+      {metrics !== undefined && <RecipientMetricsPanel metrics={metrics} ueiLinkOf={ueiLinkOf} />}
       {/* AB#ST-019, AC1 (FR-UI-07): the "All Recipients" card holds the ACTIVE and ALL tabs, the filters and the grid.
           AB#ST-019, AC2: a native details element, open by default, so the card collapses and expands again from the keyboard too. */}
       <details className="card recipients-all" open style={{ marginTop: 16 }}>
@@ -99,25 +132,17 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
           <input type="hidden" name="tab" value={tab} />
           {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box, the filter boxes and, at
               its end, the Saved filters and Refresh icon buttons (this grid has no export). */}
-          <div style={FILTER_ROW_STYLE}>
+          <div style={FILTER_ROW_ONE_STYLE}>
             <FilterSearchBox id="recipient-grid-q" name="q" value={keyword} />
             {/* AB#ST-026, criterion 1: the shared multi-select. Selected values stay listed even when the data no longer offers them. */}
-            {RECIPIENT_GRID_FILTERS.map((f) => (
-              <GridFilterSelect
-                key={f.name}
-                multiple
-                id={`filter-${f.name}`}
-                name={f.name}
-                label={f.label}
-                selected={filters[f.name] ?? []}
-                options={[...new Set([...(options[f.name] ?? []), ...(filters[f.name] ?? [])])].map((v) => ({ value: v, label: v }))}
-              />
-            ))}
+            {RECIPIENT_GRID_FILTERS.slice(0, 4).map(renderFilter)}
             {/* AB#PAM-10, criterion 6 (08-09-recipients.md): the Export icon downloads the rows of the selected tab (Active or All) with the
-                same filters and search; the export link carries the tab, so the file matches the screen. */}
+                same filters and search; the export link carries the tab, so the file matches the screen.
+                AB#PAM-14, U-08.4 G-REC-08 (AC8): the Export icon is on the ACTIVE tab only (the ALL tab has Saved filters and Refresh). */}
             <FilterIconButtons
               idPrefix="recipients"
-              exportHref={`/recipients/export?${refreshQuery}`}
+              style={{ gridColumn: 6, gridRow: 1, marginLeft: 0 }}
+              exportHref={tab === 'active' ? `/recipients/export?${refreshQuery}` : undefined}
               exportLabel="Export recipients to Excel"
               savedFiltersHref="/saved-filters"
               clearHref={`${path}?tab=${tab}`}
@@ -126,6 +151,8 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
               refreshHref={`${path}?${refreshQuery}`}
             />
           </div>
+          {/* AB#PAM-14, U-08.4 G-REC-07 (AC7): row two, the five filters from State/Territory to Alert, five equal columns. */}
+          <div style={FILTER_ROW_STYLE}>{RECIPIENT_GRID_FILTERS.slice(4).map(renderFilter)}</div>
         </form>
         <table>
           <caption>{tab === 'all' ? 'All recipients' : 'Recipients with at least one active grant'}</caption>
