@@ -65,7 +65,85 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-option[hidden]{display:none;}
 .pam-keyword-input{flex:1 1 auto;min-width:0;border:0;outline:none;background:transparent;font-family:inherit;font-size:11px;color:#222222;}
 .pam-filter-menu>summary{list-style:none;}
-.pam-filter-menu>summary::-webkit-details-marker{display:none;}`;
+.pam-filter-menu>summary::-webkit-details-marker{display:none;}
+.pam-date-panel{right:auto;width:440px;max-width:90vw;}
+.pam-date-calendars{display:flex;gap:12px;}
+.pam-date-cal{flex:1 1 0;min-width:0;}
+.pam-date-head{display:flex;align-items:center;gap:6px;margin-bottom:4px;}
+.pam-date-input{display:flex;align-items:center;gap:6px;margin-bottom:4px;font-size:9px;font-weight:700;text-transform:uppercase;color:#222222;}
+.pam-date-input input{flex:1 1 auto;min-width:0;height:24px;box-sizing:border-box;border:1px solid #D4D4D4;background:#FFFFFF;font-family:inherit;font-size:11px;color:#222222;padding:0 4px;}
+.pam-date-month{font-size:10px;font-weight:700;text-transform:uppercase;color:#222222;}
+.pam-date-grid{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px;}
+.pam-date-grid th{padding:2px 0;font-size:9px;font-weight:700;text-transform:uppercase;color:#222222;}
+.pam-date-grid td{height:22px;padding:0;text-align:center;color:#222222;}
+.pam-date-grid td.pam-date-other{color:#BFBFBF;}
+.pam-date-grid td.pam-date-today{background:#E9E9E9;}
+.pam-date-footer{display:flex;justify-content:space-between;margin-top:6px;}
+.pam-date-footer button{padding:0;border:0;background:transparent;font-family:inherit;font-size:10px;font-weight:700;text-transform:uppercase;color:#264A64;cursor:pointer;}`;
+
+// AB#PAM-14, AC5 / G-HOME-21 / G-PRQ-12: the portfolio label "ACRONYM - FULL NAME" (lov/portfolios.csv full_name), keyed by the stored name.
+export const PORTFOLIO_LABELS: Record<string, string> = {
+  'COMMUNITY STRENGTHENING': 'CSG - COMMUNITY STRENGTHENING',
+  'ECONOMIC INDEPENDENCE': 'EIG - ECONOMIC INDEPENDENCE',
+  'FAMILY PROTECTION & RESILIENCE': 'FPR - FAMILY PROTECTION & RESILIENCE',
+  'HEALTH PROMOTION': 'HPG - HEALTH PROMOTION',
+  'SCHOOL READINESS': 'SR - SCHOOL READINESS',
+};
+
+// The label of a portfolio value (the value itself when it is not in the list).
+export function portfolioLabel(value: string): string {
+  return Object.prototype.hasOwnProperty.call(PORTFOLIO_LABELS, value) ? PORTFOLIO_LABELS[value] : value;
+}
+
+// AB#PAM-14, AC6 / G-HOME-22 / G-PRQ-13: Region 1, Region 2, ... Region 10 (numeric order, not text order).
+export function naturalCompare(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true });
+}
+
+// AB#PAM-14, G-HOME-23 / G-HOME-28: the Program Office values in Appian order (value = stored name, label = lov/program-offices.csv
+// full_name). The first eleven values of the Appian list.
+export const PROGRAM_OFFICE_OPTIONS: GridFilterOption[] = [
+  { value: 'NATIVE AMERICANS', label: 'ANA - NATIVE AMERICANS' },
+  { value: "CHILDREN'S BUREAU", label: "CB - CHILDREN'S BUREAU" },
+  { value: 'EARLY CHILDHOOD DEVELOPMENT', label: 'ECD - EARLY CHILDHOOD DEVELOPMENT' },
+  { value: 'FAMILY AND YOUTH SERVICES', label: 'FYSB - FAMILY AND YOUTH SERVICES' },
+  { value: 'CHILD CARE', label: 'OCC - CHILD CARE' },
+  { value: 'COMMUNITY SERVICES', label: 'OCS - COMMUNITY SERVICES' },
+  { value: 'CHILD SUPPORT SERVICES', label: 'OCSS - CHILD SUPPORT SERVICES' },
+  { value: 'OFFICE OF FAMILY ASSISTANCE', label: 'OFA - OFFICE OF FAMILY ASSISTANCE' },
+  { value: 'FAMILY VIOLENCE PREVENTION AND SERVICES', label: 'OFVPS - FAMILY VIOLENCE PREVENTION AND SERVICES' },
+  { value: 'HEAD START', label: 'OHS - HEAD START' },
+  { value: 'OFFICE OF HUMAN SERVICES EMERGENCY PREPAREDNESS AND RESPONSE', label: 'OHSEPR - OFFICE OF HUMAN SERVICES EMERGENCY PREPAREDNESS AND RESPONSE' },
+];
+
+// AB#PAM-14, AC7 / G-HOME-28: the Home ALERT values in Appian display order. Values not in this list follow, alphabetically.
+export const ALERT_DISPLAY_ORDER: string[] = [
+  'Carryover Available',
+  'Closeout Past Due',
+  'Closeout Ready',
+  'Closeout Period',
+  'Full Drawdown 120 Days',
+  'Full Draw 120 Days',
+  'No Drawdown 180+ Days',
+  'No Draw 180+ Days',
+  'No Drawdown 120 Days',
+  'No Draw 120 Days',
+  'No Drawdown 90 Days',
+  'No Draw 90 Days',
+  'NCC Past End Date',
+  'NCC 30 Days Until Close',
+  'NCC 90 Days Until Close',
+];
+
+// The sort rank of an alert value in a display order (values not in the order rank after it).
+export function rankIn(order: string[], value: string): number {
+  const i = order.indexOf(value);
+  return i === -1 ? order.length : i;
+}
+
+// Installs once per page: a click on a [data-date-today] button sets its date input (by id) to the date in data-today, and the
+// input's change event submits the form (AB#PAM-14, criterion G-HOME-29: TODAY).
+const FILTER_TODAY_SCRIPT = `(function(){if(window.pamFilterToday)return;window.pamFilterToday=true;document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-date-today]'):null;if(!b)return;e.preventDefault();var i=document.getElementById(b.getAttribute('data-date-today'));if(!i)return;i.value=b.getAttribute('data-today');i.dispatchEvent(new Event('change',{bubbles:true}));});})();`;
 
 // AB#ST-006, criterion 2: the clear icon on a selected value. It empties the filter and submits the form it belongs to (the
 // queue's own submit handler keeps the page in step). Installed once per page: the guard stops a second copy from adding a
