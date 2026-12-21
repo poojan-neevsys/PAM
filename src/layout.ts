@@ -717,12 +717,22 @@ body.contacts-shell main.recipients-page form[aria-label=Filters]{flex-wrap:wrap
 body.contacts-shell main.recipients-page form[aria-label=Filters] p{flex-direction:row;align-items:center;gap:6px;border:1px solid var(--muted);border-radius:2px;padding:0 6px;flex:1 1 180px;min-width:160px}
 body.contacts-shell main.recipients-page form[aria-label=Filters] p input{border:0;flex:1;min-width:0}
 body.contacts-shell main.recipients-page table{margin:0}
-.tracker{display:flex;flex-wrap:wrap;gap:var(--s1);list-style:none;padding:0;margin:0 0 var(--s2)}
-/* AB#ST-012, criterion 2 (UI fix, Status Tracker): four equal steps on one row, labels centred and kept on one line where the
-   width allows. Completed steps are green, the current step is blue with a dark ring, later steps are grey. */
-.tracker-step{flex:1 1 0;min-width:160px;margin:0;padding:var(--s1) var(--s2);border-radius:4px;color:#fff;font-size:14px;font-weight:600;line-height:1.3;text-align:center;background:var(--muted)}
-.tracker-completed{background:var(--success);color:var(--text)}
-.tracker-current{background:var(--primary);font-weight:700;box-shadow:inset 0 0 0 2px #fff,0 0 0 2px var(--primary)}
+.tracker{display:flex;flex-wrap:nowrap;list-style:none;padding:0;margin:0 0 var(--s2)}
+/* AB#PAM-14, G-PRD-12 (AC6-AC8, 08D Status Tracker): four steps on one line. Each step has a circle (24px) and a label under it;
+   a line joins the circle to the next step. Done: green circle with white check, green label and line. Current: navy circle,
+   navy bold label. Problem: orange circle with white "!", navy bold label. Future: grey circle, grey label and line. */
+.tracker-step{position:relative;flex:1 1 0;min-width:0;margin:0;padding:0 var(--s1);display:flex;flex-direction:column;align-items:center;text-align:center;font-size:12px;line-height:1.3;color:#6B6B6B}
+.tracker-step:not(:last-child)::before{content:"";position:absolute;top:11px;left:50%;width:100%;height:2px;background:#9B9C9B}
+.tracker-circle{position:relative;z-index:1;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#9B9C9B}
+.tracker-label{display:block;margin-top:var(--s1);color:#6B6B6B}
+.tracker-completed::before{background:#005C0F}
+.tracker-completed .tracker-circle{background:#005C0F}
+.tracker-completed .tracker-label{color:#005C0F}
+.tracker-current .tracker-circle{background:var(--brand)}
+.tracker-current .tracker-label{color:var(--brand);font-weight:700}
+.tracker-problem .tracker-circle{background:#FFA800}
+.tracker-problem .tracker-label{color:var(--brand);font-weight:700}
+.tracker-later .tracker-label{color:#6B6B6B}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:var(--s1) var(--s2);margin:0 0 var(--s2)}
 dt{font-weight:600}
 dd{margin:0}

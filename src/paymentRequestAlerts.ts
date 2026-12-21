@@ -256,7 +256,7 @@ export const BANNER_OVERDUE_TEXT =
   'Approval is overdue (as per three business day rule by 8 PM ET). Please cancel this request and follow up with the Requestor to resubmit if necessary.';
 export const bannerDueInBusinessDaysText = (n: number): string => `Approval due in ${n} business days.`;
 
-export type StatusBannerTone = 'yellow' | 'blue' | 'red';
+export type StatusBannerTone = 'yellow' | 'red';
 export interface StatusBanner {
   tone: StatusBannerTone;
   text: string;
@@ -327,17 +327,15 @@ function businessDaysAfter(fromDayMs: number, toDayMs: number): number {
 
 // AB#ST-021, criteria 1-4 (FR-MPA-12, BAN-01 to BAN-04): banners of one payment request.
 // - Needs Routing (undecided): yellow routing banner (BAN-01).
-// - Undecided and past its due time (now > due, as in requestActions): red overdue banner (BAN-04).
+// - Undecided and past its due time (now > due, as in requestActions): only the red overdue banner (BAN-04), also when
+//   the request is Needs Routing (AB#PAM-14, G-PRD-07, AC1: no yellow routing banner when overdue).
 // - Undecided and due on the Eastern calendar day of now: yellow "due today" banner (BAN-03).
-// - Undecided and due on a later Eastern calendar day: blue banner with the business days until the due day (BAN-02).
+// - Undecided and due on a later Eastern calendar day: yellow banner with the business days until the due day (BAN-02;
+//   AB#PAM-14, G-PRD-08, AC2: a yellow warning banner, the same style as the routing banner).
 //   Assumption: a due day with no business day after today (for example a weekend) gives no count, so no due banner.
 // A decided request gets no banner here (decisions have their own banners on the detail page).
 export function statusBanners(input: { status: string; decision: string; dueAt: string }, now: Date): StatusBanner[] {
   if (isDecidedRequest({ status: input.status, decision: input.decision })) return [];
-  const banners: StatusBanner[] = [];
-  if (input.status.trim().toLowerCase() === 'needs routing') {
-    banners.push({ tone: 'yellow', text: BANNER_NEEDS_ROUTING_TEXT });
-  }
   const dueText = input.dueAt.trim();
   // AB#ST-021, criterion 4 (ST-006, 8:00 PM ET cutoff): a date-only due value is read as 8:00 PM ET on that day.
   const due =
@@ -346,18 +344,23 @@ export function statusBanners(input: { status: string; decision: string; dueAt: 
       : /^\d{4}-\d{2}-\d{2}$/.test(dueText)
         ? etEightPmInstantMs(dueText)
         : Date.parse(dueText);
-  if (Number.isNaN(due)) return banners;
-  if (now.getTime() > due) {
-    banners.push({ tone: 'red', text: BANNER_OVERDUE_TEXT });
-    return banners;
+  // AB#PAM-14, G-PRD-07 (AC1): an overdue request shows only the red overdue banner.
+  if (!Number.isNaN(due) && now.getTime() > due) {
+    return [{ tone: 'red', text: BANNER_OVERDUE_TEXT }];
   }
+  const banners: StatusBanner[] = [];
+  if (input.status.trim().toLowerCase() === 'needs routing') {
+    banners.push({ tone: 'yellow', text: BANNER_NEEDS_ROUTING_TEXT });
+  }
+  if (Number.isNaN(due)) return banners;
   const dueDay = etCalendarDayMs(new Date(due));
   const today = etCalendarDayMs(now);
   if (dueDay === today) {
     banners.push({ tone: 'yellow', text: BANNER_DUE_TODAY_TEXT });
   } else if (dueDay > today) {
     const n = businessDaysAfter(today, dueDay);
-    if (n > 0) banners.push({ tone: 'blue', text: bannerDueInBusinessDaysText(n) });
+    // AB#PAM-14, G-PRD-08 (AC2): the due-in-N banner is a yellow warning banner.
+    if (n > 0) banners.push({ tone: 'yellow', text: bannerDueInBusinessDaysText(n) });
   }
   return banners;
 }
