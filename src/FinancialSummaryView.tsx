@@ -32,8 +32,9 @@ export interface FinancialSummaryProps {
 export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveAction, saved = false, renderAlerts, stored }: FinancialSummaryProps) {
   const rows = financialSummaryRows(lines, filter);
   return (
-    <section aria-labelledby="financial-summary-title" id="financial-summary">
-      <h2 id="financial-summary-title">Financial Summary</h2>
+    // AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a white card, collapsible with a chevron before the title.
+    <details className="card card-collapsible" id="financial-summary" open>
+      <summary><h2 id="financial-summary-title">Financial Summary</h2></summary>
       {stored !== undefined && (
         <dl id="financial-totals" aria-label="Grant totals">
           <dt>Total Award Amount</dt>
@@ -127,6 +128,6 @@ export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveActio
           </table>
         </div>
       )}
-    </section>
+    </details>
   );
 }

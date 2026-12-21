@@ -82,11 +82,12 @@ export function ContactsByGrant({
   return (
     <main>
       {paymentAlertsNode}
-      {/* AB#PAM-10, criterion 1 (FR-GDP-02): Grant Detail title "FAIN: {FAIN} | Grant Program: {program}". */}
+      {/* AB#PAM-10, criterion 1 (FR-GDP-02): Grant Detail title "FAIN: {FAIN} | Grant Program: {program} | Program Office: {office}". */}
       {/* AB#PAM-10, round 2: on Grant Detail the page header holds the title (left) and Send Email / Edit Grantor Assignment (top right). */}
+      {/* AB#PAM-14, U-15.1 G-GDP-01 (AC1): the Grant Detail title is about 24px, normal weight (.grant-detail-title). */}
       {detail && selected ? (
         <div style={DETAIL_HEADER_STYLE}>
-          <h1 style={{ margin: 0 }}>{`FAIN: ${selected.fain} | Grant Program: ${orEmptyDash(selected.grantProgram)}`}</h1>
+          <h1 className="grant-detail-title" style={{ margin: 0 }}>{`FAIN: ${selected.fain} | Grant Program: ${orEmptyDash(selected.grantProgram)} | Program Office: ${orEmptyDash(selected.programOffice)}`}</h1>
           <div style={DETAIL_ACTIONS_STYLE}>
             <GrantActionLinks grant={selected} />
           </div>
@@ -233,10 +234,7 @@ export function ContactsByGrant({
         );
       })()}
       {detail && selected && (
-        <section aria-labelledby="grant-detail-title" id="grant-detail">
-          <h2 id="grant-detail-title">Grant Detail - {selected.fain}</h2>
-          {/* AB#ST-007, criterion 2: the Last Updated date of the grant record. */}
-          <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
+        <section aria-label="Grant Detail" id="grant-detail">
           {/* AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tabs. */}
           {/* AB#PAM-14, U-01 G-GDP-04 (AC5, AC6): record tabs, styled by .record-tabs. */}
           <nav className="record-tabs" aria-label="Grant Detail tabs">
@@ -248,6 +246,8 @@ export function ContactsByGrant({
               ))}
             </ul>
           </nav>
+          {/* AB#ST-007, criterion 2 (decision: Last Updated is kept): the Last Updated date of the grant record, under the tabs. */}
+          <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
           <div style={RAIL_LAYOUT_STYLE}>
             <div style={RAIL_MAIN_STYLE}>
               {tab === 'info' && (

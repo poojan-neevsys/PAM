@@ -81,10 +81,11 @@ export function activityDetail(e: GrantActivityEntry): string {
 // Recipient Details, Recipient UEI Status and Recent Activity. Each panel is a labelled section.
 export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailData; assignments: Assignment[] }) {
   return (
-    <aside aria-label="Grant details right rail" id="grant-right-rail" style={{ flex: '0 1 320px', minWidth: 260, maxWidth: '100%' }}>
+    // AB#PAM-14, U-15.1 G-GDP-05 (AC3): the right rail takes about 26% of the row (ratio 73:26 with the main column).
+    <aside aria-label="Grant details right rail" id="grant-right-rail" style={{ flex: '26 1 0', minWidth: 220, maxWidth: '100%' }}>
       {/* AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card; a date or value not recorded shows an en dash. */}
       {rail.summary !== undefined && (
-        <section aria-labelledby="rail-summary-title" id="rail-summary">
+        <section aria-labelledby="rail-summary-title" id="rail-summary" className="card">
           <h2 id="rail-summary-title">Grant Summary</h2>
           <dl>
             {/* AB#PAM-10, round 2 (screenshot 31): the card's labels and order; each period is one start - end value. */}
@@ -103,13 +104,13 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
       )}
 
       {/* AB#ST-016, criterion 1 (BR-ALR-03, BR-ALR-01): every active alert of the grant as an alert card, in display order. */}
-      <section aria-labelledby="rail-alerts-title" id="rail-alerts">
+      <section aria-labelledby="rail-alerts-title" id="rail-alerts" className="card">
         <h2 id="rail-alerts-title">Grant Alerts</h2>
         {rail.alerts.length === 0 ? <p>No active alerts.</p> : <AlertCards alerts={rail.alerts} />}
       </section>
 
       {/* AB#ST-016, criterion 2: GMS, GMO, PO and PAO names, each linking to the contact. */}
-      <section aria-labelledby="rail-primary-title" id="rail-primary">
+      <section aria-labelledby="rail-primary-title" id="rail-primary" className="card">
         <h2 id="rail-primary-title">Grantor Primary Assignments</h2>
         <dl>
           {PRIMARY_ROLES.map((code) => {
@@ -134,7 +135,7 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
       </section>
 
       {/* AB#ST-016, criterion 2: the recipient (link), its State and its EIN; an empty value shows an en dash. */}
-      <section aria-labelledby="rail-recipient-title" id="rail-recipient">
+      <section aria-labelledby="rail-recipient-title" id="rail-recipient" className="card">
         <h2 id="rail-recipient-title">Recipient Details</h2>
         <dl>
           <dt>Recipient</dt>
@@ -153,7 +154,7 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
       </section>
 
       {/* AB#ST-016, criterion 2: the UEI, its registration status and its expiration date; an empty value shows an en dash. */}
-      <section aria-labelledby="rail-uei-title" id="rail-uei">
+      <section aria-labelledby="rail-uei-title" id="rail-uei" className="card">
         <h2 id="rail-uei-title">Recipient UEI Status</h2>
         <dl>
           <dt>UEI</dt>
@@ -166,7 +167,7 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
       </section>
 
       {/* AB#ST-016, criterion 3 (FR-HIS-01): the latest events, newest first; a Sent Email event links to the sent email. */}
-      <section aria-labelledby="rail-activity-title" id="rail-activity">
+      <section aria-labelledby="rail-activity-title" id="rail-activity" className="card">
         <h2 id="rail-activity-title">Recent Activity</h2>
         {rail.activity.length === 0 ? (
           <p>No history events.</p>

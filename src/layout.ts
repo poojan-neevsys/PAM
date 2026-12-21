@@ -503,6 +503,12 @@ export const PAM_CSS = `
 .card{background:var(--card-bg);border:0;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin-bottom:12px}
 /* AB#ST-004, criterion 3 (FR-UI-01, 00-shared.md Card): every card title is 18px semibold #264A64, with a 1px #E5E5E5 rule under it and a 12px gap. */
 .card h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
+/* AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a collapsible card (PAM Notes, Financial Summary, SF-425 Financial Reports, PAA) has a
+   chevron "v" before its title; the title keeps the card title style. */
+.card-collapsible>summary{display:flex;align-items:center;gap:var(--s1);cursor:pointer;list-style:none}
+.card-collapsible>summary::-webkit-details-marker{display:none}
+.card-collapsible>summary::before{content:"˅";font-size:12px;line-height:1;color:var(--brand)}
+.card-collapsible>summary h2{flex:1 1 auto;min-width:0}
 /* AB#ST-025, AC1 (NFR-USE-03): alert badges take their colour inline from gridAlertStyle (BR-ALR-02 tag colours); this is the default. */
 /* AB#PAM-14, U-04 G-RPT-05 (AC9, AC10): alert tags are 9px semibold, 2px 4px padding, 2px radius; colours stay inline (BR-ALR-02). */
 .badge{display:inline-block;background:#E7F6F8;color:#2E6276;border-radius:2px;padding:2px 4px;margin-right:4px;font-size:9px;font-weight:600}
@@ -563,6 +569,8 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 main{background:transparent;border-radius:0;box-shadow:none;padding:0;margin-bottom:var(--s3)}
 /* AB#ST-001, criterion 4: page titles are 20px bold #222222. */
 h1{margin:0 0 var(--s2);font-size:20px;font-weight:700;color:var(--title)}
+/* AB#PAM-14, U-15.1 G-GDP-01 (AC1): the Grant Detail title is about 24px, normal weight. */
+.grant-detail-title{font-size:24px;font-weight:400}
 /* AB#PAM-12, AC1 (00-shared.md Card): card titles are 18px semibold. */
 h2{font-size:18px;font-weight:600;margin:0 0 var(--s2)}
 h3{font-size:16px;margin:var(--s2) 0 var(--s1)}
