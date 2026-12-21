@@ -1,7 +1,7 @@
 import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
 import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
 import { AlertBadges } from './PaymentRequestsQueue';
-import { FilterSearchBox, GridFilterSelect, MetricTile } from './gridControls';
+import { FilterIconButtons, FilterSearchBox, GridFilterSelect, MetricTile } from './gridControls';
 import type { GridFilterOption } from './gridControls';
 import { percentOver30Days } from './alertCards';
 import { ExternalLink, FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
@@ -327,15 +327,24 @@ export function HomePage({
       )}
       <h1>Home</h1>
       {/* AB#ST-001, AC1 (FR-HOME-01, MSG-05): the header counts the grants assigned to the signed-in user. */}
-      <p>The metrics below are based on the {assignedCount} Grants assigned to you.</p>
+      {/* AB#PAM-14, U-05 G-HOME-01 (AC11, AC12): navy info-circle icon, then the line with the count in bold. */}
+      <p className="home-info">
+        <svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 16 16">
+          <circle cx="8" cy="8" r="8" fill="#264A64" />
+          <circle cx="8" cy="4.5" r="1.3" fill="#FFFFFF" />
+          <rect x="7" y="7" width="2" height="5" fill="#FFFFFF" />
+        </svg>
+        <span>The metrics below are based on the <strong>{assignedCount} Grants</strong> that have been assigned to you.</span>
+      </p>
+      {/* AB#PAM-14, U-05 G-HOME-38 (AC19): left column about 70%, right column about 28%. */}
       <div className="home-cols" style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
-        <div className="home-left" style={{ flex: '3 1 0', minWidth: 0 }}>
+        <div className="home-left" style={{ flex: '70 1 0', minWidth: 0 }}>
           {/* AB#PAM-12, criterion 1 (01-home-dashboard.md): My Assigned Payment Requests sits first, on the left. */}
           {/* AB#ST-002, criteria 1-3 (FR-HOME-02): the panel is shown only to the payment approval feature group. */}
           {showPaymentRequests && (
             <section aria-labelledby="pr-h">
-              {/* Title built as one string so the count is a single text node (AB#ST-002, criterion 1). */}
-              <h2 id="pr-h">{`My Assigned Payment Requests (${paymentRequests.length})`}</h2>
+              {/* AB#PAM-14, U-05 G-HOME-02 (AC13): the title has no count. */}
+              <h2 id="pr-h">My Assigned Payment Requests</h2>
               <table>
                 <thead>
                   <tr>
@@ -364,17 +373,19 @@ export function HomePage({
               />
               {/* AB#ST-002, criterion 3: "See All" opens the Payment Requests queue (FR-MPA-03). */}
               {/* AB#ST-013, criterion 1: "See All" is a centred, underlined link under the grid (01-home-dashboard.md). */}
-              <p style={{ textAlign: 'center' }}><a href="/payment-requests" style={{ textDecoration: 'underline' }}>See All</a></p>
+              {/* AB#PAM-14, U-05 G-HOME-04 (AC14): dark text with a dotted underline, centred. */}
+              <p style={{ textAlign: 'center' }}><a href="/payment-requests" className="see-all-link">See All</a></p>
             </section>
           )}
 
           <section aria-labelledby="ag-h">
             {/* AB#ST-013, criterion 2 (FR-UI-04, 01-home-dashboard.md): the card title "My Assigned Grants" with the
                 "Add PAM Note to Selected Grants" button on the title line, on the right. The button submits the note form below. */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            {/* AB#PAM-14, U-05 G-HOME-06 and G-HOME-05 (AC15, AC16): one rule under the whole title line, with the grey button at its right end. */}
+            <div className="home-card-head">
               <h2 id="ag-h">My Assigned Grants</h2>
               {/* AB#PAM-12, criterion 3 (AC3): the button opens the Add PAM Note dialog; it is enabled once a grant is selected. */}
-              <button type="button" id="home-note" className="btn-secondary" disabled>Add PAM Note to Selected Grants</button>
+              <button type="button" id="home-note" className="btn-pam-note" disabled>Add PAM Note to Selected Grants</button>
             </div>
             <form method="get" action="/home" aria-label="Filters" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 }}>
               {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box (SEARCH button), the
@@ -388,11 +399,14 @@ export function HomePage({
               <GridFilterSelect id="h-region" name="region" label="Region" selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />
               <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />
               <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none' }}>
-                <button type="submit" formAction="/home/export" className="btn-secondary" aria-label="Export" title="Export"><span aria-hidden="true">⤓</span></button>
-                <a id="home-saved-filters" href="/saved-filters" className="btn-secondary" aria-label="Saved filters" title="Saved filters"><span aria-hidden="true">⏷</span></a>
-                <button type="button" id="home-refresh" className="btn-secondary" aria-label="Refresh" title="Refresh"><span aria-hidden="true">⟳</span></button>
-              </div>
+              {/* AB#PAM-14, U-05 G-HOME-11 (AC17, AC18): the shared 28px square icon buttons (Export, Saved filters, Refresh). */}
+              <FilterIconButtons
+                idPrefix="home"
+                exportHref={`/home/export?${gridParams().toString()}`}
+                exportLabel="Export"
+                savedFiltersHref="/saved-filters"
+                refreshHref={`/home?${gridParams().toString()}`}
+              />
               <div aria-hidden="true" style={{ flexBasis: '100%', height: 0 }} />
               <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />
               <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />
@@ -490,13 +504,21 @@ export function HomePage({
           <AlertCharts items={chartItems} />
         </div>
 
-        <aside className="home-right" aria-label="Links and metrics" style={{ flex: '1 1 0', minWidth: 220 }}>
+        {/* AB#PAM-14, U-05 G-HOME-38 (AC19): right column about 28%. */}
+        <aside className="home-right" aria-label="Links and metrics" style={{ flex: '28 1 0', minWidth: 220 }}>
           <section className="card" aria-labelledby="ql-h">
             <h2 id="ql-h">Quick Links</h2>
             {/* AB#ST-006, criterion 2: each link opens in a new tab. */}
-            <ul>
+            {/* AB#PAM-14, U-05 G-HOME-39 (AC20): each link is followed by an external-link icon (box with arrow), one per line. */}
+            <ul style={{ listStyle: 'none', padding: 0 }}>
               {QUICK_LINKS.map((l) => (
-                <li key={l.label}><ExternalLink href={l.href}>{l.label}</ExternalLink></li>
+                <li key={l.label} style={{ marginBottom: 6 }}>
+                  <ExternalLink href={l.href}>{l.label}</ExternalLink>{' '}
+                  <svg aria-hidden="true" focusable="false" width="12" height="12" viewBox="0 0 12 12" style={{ color: '#264A64', verticalAlign: 'baseline' }}>
+                    <path d="M5 2H2v8h8V7" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                    <path d="M7 1h4v4M11 1L5.5 6.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                  </svg>
+                </li>
               ))}
             </ul>
           </section>
