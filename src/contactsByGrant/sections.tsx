@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { FfrReportView, GrantNoteRecord } from '../contactStore';
 import { formatStoredDate } from '../dataFreshness';
 import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
@@ -6,23 +6,25 @@ import { NoItemsMessage, Pager } from '../Pager';
 import type { GridPaging } from '../Pager';
 import type { PostAwardAmendmentRow } from '../postAwardAmendments';
 import type { NccRow } from '../ncc';
+import { tabStyle } from '../FinancialSummaryView';
 
-// AB#ST-018, criteria 1-2 (FR-GDP-07): the column headers of the SF-425 reports grid, in the specified order.
+// AB#PAM-14, U-15.4 G-GDP-17 (AC2): the column headers of the Financial Report grid, in the Appian order (Report Status is right-aligned).
 const FFR_HEADERS = [
   'Document Number',
   'Alerts',
-  'Report Type (SF-425)',
   'Reporting Period',
-  'Frequency',
-  'Due Date',
-  'Submit Date',
+  'Reporting Frequency',
+  'Report Due Date',
+  'Report Submit Date',
   'Agency Review Date',
-  'Status',
+  'Report Status',
 ];
+const RIGHT_ALIGN: CSSProperties = { textAlign: 'right' };
 
-// AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the grant (Grant Information). The grid shows the open reports
-// (not yet submitted). The "All" toggle (?ffr=all) adds the past (submitted) reports. Dates show as yyyy-mm-dd text; an
-// empty value shows an en dash.
+// AB#ST-018, criteria 1-2 (FR-GDP-07) / AB#PAM-14, U-15.4 (G-GDP-15 to G-GDP-21): the SF-425 reports of the grant under the
+// "Financial Report" title. The ACTIVE tab (default) lists the open reports and the submitted ones with an SF-425 alert; the
+// ALL tab (?ffr=all) lists every report. Sorted by document number, descending (arrow shown). Dates show as yyyy-mm-dd text;
+// an empty value shows an en dash. The footer shows the item count.
 export function FfrReportsSection({
   grantId,
   reports,
@@ -40,21 +42,28 @@ export function FfrReportsSection({
   return (
     // AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a white card, collapsible with a chevron before the title.
     <details className="card card-collapsible" id="ffr-reports" open>
-      <summary><h2 id="ffr-title">SF-425 Financial Reports</h2></summary>
-      <nav aria-label="Which SF-425 reports to show">
-        <a href={openHref} aria-current={showAll ? undefined : 'true'}>Open</a>{' '}
-        <a href={allHref} aria-current={showAll ? 'true' : undefined}>All</a>
+      {/* AB#PAM-14, U-15.4 G-GDP-15 (AC1): the card title is "Financial Report". */}
+      <summary><h2 id="ffr-title">Financial Report</h2></summary>
+      {/* AB#PAM-14, U-15.4 G-GDP-16 (AC1): the ACTIVE / ALL tabs, styled like the Financial Summary tabs. */}
+      <nav aria-label="Financial Report filter" style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+        <a href={openHref} aria-current={showAll ? undefined : 'true'} style={tabStyle(!showAll)}>ACTIVE</a>
+        <a href={allHref} aria-current={showAll ? 'true' : undefined} style={tabStyle(showAll)}>ALL</a>
       </nav>
       {reports.length === 0 ? (
         <NoItemsMessage />
       ) : (
         <table>
-          <caption>{showAll ? 'All SF-425 reports' : 'Open SF-425 reports'}</caption>
+          <caption>{showAll ? 'All Financial Report reports' : 'Active Financial Report reports'}</caption>
           <thead>
             <tr>
-              {FFR_HEADERS.map((h) => (
+              {/* AB#PAM-14, U-15.4 G-GDP-19 (AC3): default sort Document Number descending, shown by a down arrow. */}
+              <th scope="col" aria-sort="descending">
+                {FFR_HEADERS[0]} <span aria-hidden="true">&#x2193;</span>
+              </th>
+              {FFR_HEADERS.slice(1, -1).map((h) => (
                 <th scope="col" key={h}>{h}</th>
               ))}
+              <th scope="col" style={RIGHT_ALIGN}>{FFR_HEADERS[FFR_HEADERS.length - 1]}</th>
             </tr>
           </thead>
           <tbody>
@@ -62,18 +71,19 @@ export function FfrReportsSection({
               <tr key={`${r.documentNumber}-${i}`}>
                 <td>{orEmptyDash(r.documentNumber)}</td>
                 <td>{renderAlerts ? renderAlerts(r.alerts) : (r.alerts.join(', ') || EMPTY_VALUE)}</td>
-                <td>SF-425</td>
                 <td>{orEmptyDash(r.reportingPeriod)}</td>
                 <td>{orEmptyDash(r.frequency)}</td>
                 <td>{dateCell(r.dueDate)}</td>
                 <td>{dateCell(r.submitDate)}</td>
                 <td>{dateCell(r.agencyReviewDate)}</td>
-                <td>{orEmptyDash(r.status)}</td>
+                <td style={RIGHT_ALIGN}>{orEmptyDash(r.status)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
+      {/* AB#PAM-14, U-15.4 G-GDP-21 (AC4): the footer count, bottom right, with the count in bold. */}
+      <p style={RIGHT_ALIGN}><strong>{reports.length}</strong> items</p>
     </details>
   );
 }
@@ -140,11 +150,13 @@ export function PostAwardAmendmentsSection({
   return (
     // AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a white card, collapsible with a chevron before the title.
     <details className="card card-collapsible" id="paa" open>
-      <summary><h2 id="paa-title">Post-Award Amendments</h2></summary>
-      {/* AB#ST-019, criterion 2: the toggle shows the completed items or hides them again. */}
-      <p>
-        <a id="paa-toggle" href={showAll ? openHref : allHref}>{showAll ? 'Hide completed' : 'Show completed'}</a>
-      </p>
+      {/* AB#PAM-14, U-15.4 G-GDP-22 (AC7): the card title is "Post-Award Amendments (PAA)". */}
+      <summary><h2 id="paa-title">Post-Award Amendments (PAA)</h2></summary>
+      {/* AB#ST-019, criterion 2 / AB#PAM-14, U-15.4 G-GDP-22 (AC7): the "ALL" tab shows the completed items or returns to the open ones.
+          The tab is navy filled in both views (Appian). */}
+      <nav aria-label="Post-Award Amendments filter" style={{ marginBottom: 8 }}>
+        <a id="paa-toggle" href={showAll ? openHref : allHref} aria-current={showAll ? 'true' : undefined} style={tabStyle(true)}>ALL</a>
+      </nav>
       {rows.length === 0 ? (
         <NoItemsMessage />
       ) : (
