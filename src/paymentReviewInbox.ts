@@ -169,11 +169,25 @@ export function readPaymentReviewInboxes(dbPath: string): PaymentReviewInbox[] {
   return inTransaction(dbPath, (db) => {
     const rows = db
       .prepare(
-        'SELECT id, grant_program AS grantProgram, email FROM payment_review_inbox WHERE active = 1 ORDER BY grant_program, email'
+        'SELECT id, grant_program AS grantProgram, email FROM payment_review_inbox WHERE active = 1 ORDER BY grant_program, email COLLATE NOCASE'
       )
       .all() as unknown as PaymentReviewInbox[];
     return rows.map((r) => ({ id: r.id, grantProgram: r.grantProgram, email: r.email }));
   });
+}
+
+// AB#PAM-14, G-MGT-40 / AC4: the grant program codes keyed by program name. The grant data holds the plain name; the code is
+// taken from the grant-program reference list, whose values are "CODE - NAME". Values without " - " are skipped.
+export function grantProgramCodesByName(values: readonly string[]): Map<string, string> {
+  const codes = new Map<string, string>();
+  for (const value of values) {
+    const at = value.indexOf(' - ');
+    if (at <= 0) continue;
+    const code = value.slice(0, at).trim();
+    const name = value.slice(at + 3).trim();
+    if (code !== '' && name !== '' && !codes.has(name)) codes.set(name, code);
+  }
+  return codes;
 }
 
 // AB#P-12b, criteria 1 and 4 (FR-GRID-03): the All Payment Review Inboxes grid is paged in SQL. The keyword is matched in
@@ -186,19 +200,28 @@ function likeContains(query: string): string {
   return `%${query.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 }
 
-// The active grant programs matching the keyword (all, when it is empty). Parameters: keyword, pattern, pattern.
+// The active grant programs matching the keyword and the GRANT PROGRAM filter (all, when each is empty).
+// Parameters: keyword, pattern, pattern, program keyword, program pattern.
 const MATCHED_PROGRAMS_SQL = `SELECT grant_program FROM payment_review_inbox WHERE active = 1
     AND (? = '' OR grant_program LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')
+    AND (? = '' OR grant_program LIKE ? ESCAPE '\\')
     GROUP BY grant_program`;
 
+// AB#PAM-14, G-MGT-38: the GRANT PROGRAM filter text (trimmed, at most 100 characters).
+function programFilterText(program: string): string {
+  return program.trim().slice(0, 100);
+}
+
 // AB#P-12b, criterion 4: the number of grant programs in the grid for a keyword (drives the paging).
-export function countPaymentReviewInboxGroups(dbPath: string, query = ''): number {
+export function countPaymentReviewInboxGroups(dbPath: string, query = '', program = ''): number {
   const keyword = query.trim().slice(0, 100);
   const pattern = likeContains(keyword);
+  const programKeyword = programFilterText(program);
+  const programPattern = likeContains(programKeyword);
   return inTransaction(dbPath, (db) => {
     const row = db
       .prepare(`SELECT COUNT(*) AS n FROM (${MATCHED_PROGRAMS_SQL})`)
-      .get(keyword, pattern, pattern) as unknown as { n: number };
+      .get(keyword, pattern, pattern, programKeyword, programPattern) as unknown as { n: number };
     return Number(row.n);
   });
 }
@@ -211,7 +234,7 @@ function readGroupsForPrograms(db: DatabaseSync, programs: string[]): PaymentRev
   const rows = db
     .prepare(
       `SELECT grant_program AS grantProgram, email FROM payment_review_inbox WHERE active = 1
-       AND grant_program IN (${marks}) ORDER BY grant_program, email`
+       AND grant_program IN (${marks}) ORDER BY grant_program, email COLLATE NOCASE`
     )
     .all(...programs) as unknown as { grantProgram: string; email: string }[];
   // The newest log entry (highest id) of each program.
@@ -242,16 +265,24 @@ function readGroupsForPrograms(db: DatabaseSync, programs: string[]): PaymentRev
 }
 
 // AB#P-12b, criteria 1 and 4: one page of the All Payment Review Inboxes grid (start = zero-based first program, size rows).
-export function readPaymentReviewInboxGroups(dbPath: string, query = '', start = 0, size = 20): PaymentReviewInboxGroup[] {
+export function readPaymentReviewInboxGroups(
+  dbPath: string,
+  query = '',
+  start = 0,
+  size = 20,
+  program = ''
+): PaymentReviewInboxGroup[] {
   const keyword = query.trim().slice(0, 100);
   const pattern = likeContains(keyword);
+  const programKeyword = programFilterText(program);
+  const programPattern = likeContains(programKeyword);
   const limit = Math.min(Math.max(1, Math.floor(size)), INBOX_GRID_MAX_PAGE_SIZE);
   const offset = Math.max(0, Math.floor(start));
   return inTransaction(dbPath, (db) => {
     const programs = (
       db
         .prepare(`${MATCHED_PROGRAMS_SQL} ORDER BY grant_program LIMIT ? OFFSET ?`)
-        .all(keyword, pattern, pattern, limit, offset) as unknown as { grant_program: string }[]
+        .all(keyword, pattern, pattern, programKeyword, programPattern, limit, offset) as unknown as { grant_program: string }[]
     ).map((r) => r.grant_program);
     return readGroupsForPrograms(db, programs);
   });
