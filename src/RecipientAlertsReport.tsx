@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { MultiFilterSelect } from './ContactsByGrant';
 import { ReportFilterForm } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
@@ -11,9 +12,29 @@ import type { RecipientAlertsView, UeiAlertRow, UeiAlertTile, UeiTrendSeries } f
 import type { RecipientGridFilters } from './recipientGrid';
 
 // AB#ST-030, AC1 (21-22 spec): two columns, the main card on the left and the alert summary on the right.
-const LAYOUT_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-start' } as const;
-const MAIN_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
-const RAIL_STYLE = { flex: '0 1 360px', minWidth: 0 } as const;
+// AB#PAM-14, G-RPT-51 (AC2): the main card takes 73% of the row and the right cards 26% (1% between them).
+const LAYOUT_STYLE = { display: 'flex', flexWrap: 'wrap', rowGap: '1rem', columnGap: '1%', alignItems: 'flex-start' } as const;
+const MAIN_STYLE = { flex: '0 0 73%', maxWidth: '73%', minWidth: 0 } as const;
+const RAIL_STYLE = { flex: '0 0 26%', maxWidth: '26%', minWidth: 0 } as const;
+// AB#PAM-14, G-RPT-51: a white card with a title rule (the cards of the Appian screen).
+const CARD_STYLE = {
+  background: '#fff', border: '1px solid #d9d9d9', borderRadius: 4, padding: '0.75rem', marginBottom: '1rem', boxSizing: 'border-box',
+  minWidth: 0,
+} as const;
+const CARD_TITLE_STYLE = { marginTop: 0, paddingBottom: '0.25rem', borderBottom: '1px solid #d9d9d9', fontSize: '1rem' } as const;
+// AB#PAM-14, G-RPT-50 (AC1): page tabs, uppercase 10px bold #264A64; the active tab is a navy pill with white text.
+const TAB_LIST_STYLE = { display: 'flex', gap: '0.5rem', listStyle: 'none', padding: 0, margin: '0 0 0.75rem' } as const;
+const TAB_LINK_STYLE = {
+  display: 'inline-block', padding: '0.3rem 0.75rem', borderRadius: 999, fontSize: 10, fontWeight: 700, textTransform: 'uppercase',
+  color: '#264A64', textDecoration: 'none',
+} as const;
+const TAB_ACTIVE_STYLE = { ...TAB_LINK_STYLE, background: '#1B365D', color: '#fff' } as const;
+// AB#PAM-14, G-RPT-52 (AC3): row 1 holds the search, Portfolio, Region and Grant Program (the icons are the last column);
+// row 2 holds Program Office, State/Territory, Business Type and Alert.
+const FILTER_ROWS: string[][] = [
+  ['portfolio', 'region', 'grantProgram'],
+  ['programOffice', 'recipientState', 'businessType', 'alert'],
+];
 // AB#ST-030, AC1: the tiles sit side by side (UEI: 2 by 3; New Recipient: 2 in a row).
 const TILE_GRID_STYLE = { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', listStyle: 'none', padding: 0 } as const;
 
@@ -140,25 +161,39 @@ export function RecipientAlertsReport({
   const shown = rows.slice(paging.win.start, paging.win.end);
   const isNew = view === 'new';
   const caption = isNew ? 'New Recipient alerts' : 'UEI alerts';
+  // The filter boxes, by filter key (placed on the rows by FILTER_ROWS).
+  const boxes: Record<string, ReactNode> = {};
+  for (const f of FILTERS) {
+    boxes[f.name] = (
+      <MultiFilterSelect
+        name={f.name}
+        label={f.label}
+        selected={f.name === 'alert' && (filters.alert ?? []).length === 0
+          ? (isNew ? [NEW_RECIPIENT_ALERT] : [...UEI_ALERT_TYPES])
+          : (filters[f.name] ?? [])}
+        options={options[f.name] ?? []}
+      />
+    );
+  }
   return (
     <main>
       <h1>Recipient Alerts</h1>
       {/* AB#ST-010, FR-RPT-09: the two views of the page; the UEI view is the default. */}
       <nav aria-label="Recipient Alerts views">
-        <ul>
+        <ul style={TAB_LIST_STYLE}>
           <li>
-            <a href={viewHref('uei')} aria-current={isNew ? undefined : 'page'}>UEI</a>
+            <a href={viewHref('uei')} aria-current={isNew ? undefined : 'page'} style={isNew ? TAB_LINK_STYLE : TAB_ACTIVE_STYLE}>UEI</a>
           </li>
           <li>
-            <a href={viewHref('new')} aria-current={isNew ? 'page' : undefined}>New Recipient</a>
+            <a href={viewHref('new')} aria-current={isNew ? 'page' : undefined} style={isNew ? TAB_ACTIVE_STYLE : TAB_LINK_STYLE}>NEW RECIPIENT</a>
           </li>
         </ul>
       </nav>
       <div style={LAYOUT_STYLE}>
         <div style={MAIN_STYLE}>
           {/* AB#ST-030, AC1 (21-22 spec): the card of the view: "All UEI's" or "All New Recipient's". */}
-          <section className="recipient-alerts-card" aria-labelledby="rec-alerts-card-h">
-            <h2 id="rec-alerts-card-h">{isNew ? "All New Recipient's" : "All UEI's"}</h2>
+          <section className="recipient-alerts-card" style={CARD_STYLE} aria-labelledby="rec-alerts-card-h">
+            <h2 id="rec-alerts-card-h" style={CARD_TITLE_STYLE}>{isNew ? "All New Recipient's" : "All UEI's"}</h2>
             {/* AB#ST-010, criterion 3 / AB#ST-030, AC1: the filters of the view (the same seven filters in both views). The ALERT
                 filter defaults to the view's alert: the UEI alerts on the UEI tab, "New Recipient" on the New Recipient tab. */}
             {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
@@ -169,19 +204,9 @@ export function RecipientAlertsReport({
               hidden={isNew ? { view: 'new' } : {}}
               clearHref={viewHref(view)}
               controls={controls}
-            >
-              {FILTERS.map((f) => (
-                <MultiFilterSelect
-                  key={f.name}
-                  name={f.name}
-                  label={f.label}
-                  selected={f.name === 'alert' && (filters.alert ?? []).length === 0
-                    ? (isNew ? [NEW_RECIPIENT_ALERT] : [...UEI_ALERT_TYPES])
-                    : (filters[f.name] ?? [])}
-                  options={options[f.name] ?? []}
-                />
-              ))}
-            </ReportFilterForm>
+              rows={FILTER_ROWS}
+              boxes={boxes}
+            />
             {/* AB#ST-010, criterion 2: one row per recipient UEI in an alert window, with the listed columns (both views). */}
             <table>
               <caption>{caption}</caption>
@@ -217,21 +242,21 @@ export function RecipientAlertsReport({
         {/* AB#ST-030, AC1 / AC2: the right-side column: the tiles of the view, then (UEI tab) the UEI Alerts Trend chart. */}
         <aside style={RAIL_STYLE} aria-label="Alert summary">
           {!isNew && (
-            <section className="recipient-alerts-card" aria-labelledby="rec-alerts-metrics-h">
-              <h2 id="rec-alerts-metrics-h">UEI Alerts</h2>
+            <section className="recipient-alerts-card" style={CARD_STYLE} aria-labelledby="rec-alerts-metrics-h">
+              <h2 id="rec-alerts-metrics-h" style={CARD_TITLE_STYLE}>UEI Alerts</h2>
               <TileList label="UEI alert totals" tiles={tiles} />
             </section>
           )}
           {/* AB#ST-010, FR-RPT-09: the New Recipient view's tiles (Active UEIs; Total New Recipient Alerts). */}
           {isNew && (
-            <section className="recipient-alerts-card" aria-labelledby="rec-alerts-new-metrics-h">
-              <h2 id="rec-alerts-new-metrics-h">New Recipient Alerts</h2>
+            <section className="recipient-alerts-card" style={CARD_STYLE} aria-labelledby="rec-alerts-new-metrics-h">
+              <h2 id="rec-alerts-new-metrics-h" style={CARD_TITLE_STYLE}>New Recipient Alerts</h2>
               <TileList label="New Recipient alert totals" tiles={newTiles} />
             </section>
           )}
           {/* AB#ST-030, AC2: the UEI Alerts Trend line chart (UEI tab only). */}
           {!isNew && (
-            <div className="recipient-alerts-card">
+            <div className="recipient-alerts-card" style={CARD_STYLE}>
               <UeiAlertsTrendChart dates={trendDates} series={trend} />
             </div>
           )}
