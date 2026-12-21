@@ -28,6 +28,32 @@ export interface GrantsGridProps {
   // AB#PAM-12, AC4 (07-grants.md): on the Grants page only the FAIN and the Recipient name are links; the other cells are plain
   // text and a row click opens nothing.
   plainCells?: boolean;
+  // AB#PAM-14, U-08.3 (G-GRT-15, G-GRT-16, AC1-AC2, FR-GRID-04): the sorted column and direction (FAIN ascending by default), and
+  // the link that sorts the grid by a column. Without sortHref the headers are plain text.
+  sort?: GridSort;
+  sortHref?: (key: string, dir: SortDir) => string;
+}
+
+export type SortDir = 'asc' | 'desc';
+export interface GridSort {
+  key: string;
+  dir: SortDir;
+}
+
+// AB#PAM-14, U-08.3 (G-GRT-16): the Grants columns that can be sorted (FAIN is always sortable when sortHref is given).
+const GRANTS_SORTABLE_KEYS: readonly string[] = ['recipient', 'grantProgram', 'programOffice', 'projectPeriod', 'status'];
+
+// AB#PAM-14, U-08.3 (G-GRT-15, G-GRT-16, AC1-AC2): a sortable header. A click sorts ascending; a click on the sorted column
+// (ascending) sorts descending. The sorted column shows a thin arrow (up when ascending, down when descending).
+function SortHeader({ label, sortKey, sort, sortHref }: { label: string; sortKey: string; sort: GridSort; sortHref: (key: string, dir: SortDir) => string }) {
+  const active = sort.key === sortKey;
+  const next: SortDir = active && sort.dir === 'asc' ? 'desc' : 'asc';
+  return (
+    <th scope="col" aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+      <a href={sortHref(sortKey, next)}>{label}</a>
+      {active && <span aria-hidden="true">{sort.dir === 'asc' ? ' ↑' : ' ↓'}</span>}
+    </th>
+  );
 }
 
 // AB#ST-017, FR-GRID-07 criterion 3: a role cell lists this many names; a longer list shows "show more".
@@ -36,6 +62,12 @@ const ROLE_CELL_NAME_LIMIT = 3;
 // AB#ST-017, FR-GRID-07 criterion 2: the names of a role column, alphabetical.
 function roleNames(g: GrantRow, key: string): string[] {
   return [...g.people[key as GrantRole]].sort((a, b) => a.localeCompare(b));
+}
+
+// AB#PAM-14, U-08.3 (G-GRT-17): a stored yyyy-mm-dd date as M/D/YYYY ("" when blank or not a date).
+function usDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : '';
 }
 
 // AB#ST-015, FR-GRID-05: the text of one optional column of a grant row. Columns without a stored value show an en dash.
@@ -55,9 +87,14 @@ export function gridCellText(g: GrantRow, key: string, portfolios: Record<number
       case 'recipient': return g.recipient;
       case 'grantProgram': return g.grantProgram;
       case 'programOffice': return g.programOffice;
-      case 'projectPeriod': return g.projectPeriodEnd ?? '';
-      // AB#ST-010, AC4 (BR-GEN-01): the readable status.
-      case 'status': return g.status ?? '';
+      // AB#PAM-14, U-08.3 (G-GRT-17, AC4): the project period as start-end, M/D/YYYY.
+      case 'projectPeriod': {
+        const start = usDate(g.projectPeriodStart ?? '');
+        const end = usDate(g.projectPeriodEnd ?? '');
+        return start === '' && end === '' ? '' : `${start}-${end}`;
+      }
+      // AB#ST-010, AC4 (BR-GEN-01): the readable status. AB#PAM-14, U-08.3 (G-GRT-18, AC5): shown in uppercase ("OPEN").
+      case 'status': return (g.status ?? '').toUpperCase();
       case 'region': return g.region;
       case 'gmmMgm': return g.gsModule;
       case 'budgetPeriod': return g.budgetPeriodEnd ?? '';
@@ -88,6 +125,7 @@ const GRANTS_PAGE_COLUMN_KEYS: readonly string[] = [
 export function GrantsGrid({
   caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {},
   alertsByGrant = new Map<number, string[]>(), renderAlerts, plainCells = false,
+  sort = { key: 'fain', dir: 'asc' }, sortHref,
 }: GrantsGridProps) {
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
   // AB#PAM-12, AC3: the Grants page (plainCells) always shows its fixed columns in their order.
@@ -105,9 +143,17 @@ export function GrantsGrid({
         <tr>
           {/* AB#ST-018, AC1-AC2 (07-grants.md): the grid starts with a selection checkbox column, then FAIN. */}
           <th scope="col"><input type="checkbox" id="select-all-grants" aria-label="Select all grants" /></th>
-          <th scope="col">FAIN</th>
+          {sortHref ? (
+            <SortHeader label="FAIN" sortKey="fain" sort={sort} sortHref={sortHref} />
+          ) : (
+            <th scope="col">FAIN</th>
+          )}
           {shown.map((c) => (
-            <th scope="col" key={c.key}>{c.label}</th>
+            sortHref && GRANTS_SORTABLE_KEYS.includes(c.key) ? (
+              <SortHeader key={c.key} label={c.label} sortKey={c.key} sort={sort} sortHref={sortHref} />
+            ) : (
+              <th scope="col" key={c.key}>{c.label}</th>
+            )
           ))}
         </tr>
       </thead>
