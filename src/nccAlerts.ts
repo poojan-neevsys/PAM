@@ -147,8 +147,8 @@ export function filterNccAlertRows(rows: readonly NccAlertRow[], tab: NccAlertTa
 }
 
 // AB#ST-007, criterion 1: the tile. Total Active NCCs counts the NCCs that are not complete.
-// AB#PAM-14, G-RPT-42 (AC8): the share line is "N% of all Active Grants": the distinct grants with an active NCC, as a percent (one
-// decimal place) of the active (not CLOSED) grants. Assumption: the share counts grants, as the PAA tile does.
+// AB#PAM-14, G-RPT-42 (AC8), AB#R-23 (AC1): the share line is "N% of all Active Grants": the distinct grants with an active NCC, as a
+// whole percent of the active (not CLOSED) grants. Assumption: the share counts grants, as the PAA tile does.
 export interface NccAlertTile {
   label: string;
   count: number;
@@ -158,8 +158,8 @@ export interface NccAlertTile {
 export function nccAlertTiles(rows: readonly NccAlertRow[], activeGrantTotal: number): NccAlertTile[] {
   const activeRows = rows.filter((r) => !r.completed);
   const grantsWithActive = new Set(activeRows.map((r) => r.grantId)).size;
-  // AB#PAM-14, G-RPT-42 (AC8): the share keeps one decimal place (for example 33.3%); whole percents are not shown.
-  const share = activeGrantTotal > 0 ? Math.round((grantsWithActive / activeGrantTotal) * 1000) / 10 : 0;
+  // AB#R-23, AC1 (G-RPT-08): the share is a whole percent (for example 8%), as Appian shows it.
+  const share = activeGrantTotal > 0 ? Math.round((grantsWithActive / activeGrantTotal) * 100) : 0;
   return [{ label: 'Total Active NCCs', count: activeRows.length, share: `${share}% of all Active Grants` }];
 }
 
