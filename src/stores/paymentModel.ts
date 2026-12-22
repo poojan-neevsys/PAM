@@ -69,6 +69,18 @@ export interface PaymentRequestGrantLine {
   documentNumber: string;
   // GMS and GMO assignment emails of the grant.
   ownerEmails: string[];
+  // AB#PAM-15, G-PRD-21 (AC1-AC3): Grant Summary card values. Dates are yyyy-mm-dd; empty when not recorded.
+  // Current PMS budget period of the routed document number.
+  budgetStart: string;
+  budgetEnd: string;
+  // Overall project period of the grant.
+  projectPeriodStart: string;
+  projectPeriodEnd: string;
+  // Funding type of the grant (DISCRETIONARY for a discretionary grant); empty when not recorded.
+  fundingType: string;
+  // GrantSolutions module ("GMM" or "MGM") and OGM portfolio of the grant.
+  gsModule: string;
+  portfolio: string;
 }
 
 // ST-012: an email received for or sent by a payment request (PAM_EMAIL_RECEIVED / PAM_EMAIL_SENT).

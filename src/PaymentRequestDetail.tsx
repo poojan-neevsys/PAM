@@ -10,7 +10,7 @@ import {
 } from './paymentRequestAlerts';
 import type { StatusBannerTone } from './paymentRequestAlerts';
 import { EmailLink, EmailLinks } from './EmailLink';
-import { ValueLink, grantDetailHref, grantProgramHref, recipientDetailHref } from './RecordLinks';
+import { ValueLink, grantDetailHref, grantProgramHref } from './RecordLinks';
 import type { PaymentRequestAttachment } from './mpaIntake';
 import { EMPTY_VALUE } from './emptyValue';
 import { financialSummaryRows } from './financialSummary';
@@ -255,6 +255,29 @@ function TrackerMarker({ state }: { state: TrackerState }) {
   return null;
 }
 
+// AB#PAM-15, G-PRD-21 (AC3): a stored yyyy-mm-dd date is shown as M/D/YYYY (no leading zeros); a missing or
+// unreadable date is an en dash.
+export function formatMdyDate(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!m) return EMPTY_VALUE;
+  return `${Number(m[2])}/${Number(m[3])}/${m[1]}`;
+}
+
+// AB#PAM-15, G-PRD-21 (AC3): a period is "M/D/YYYY - M/D/YYYY"; a missing side shows an en dash.
+export function formatPeriod(start: string, end: string): string {
+  if (start.trim() === '' && end.trim() === '') return EMPTY_VALUE;
+  return `${formatMdyDate(start)} - ${formatMdyDate(end)}`;
+}
+
+// AB#PAM-15, G-PRD-21 (AC2): Grant Type is "Discretionary" or "Non-Discretionary" from the stored funding type.
+export function grantTypeLabel(fundingType: string): string {
+  const key = fundingType.replace(/[^a-z]/gi, '').toUpperCase();
+  if (key === '') return EMPTY_VALUE;
+  if (key === 'NONDISCRETIONARY') return 'Non-Discretionary';
+  if (key === 'DISCRETIONARY') return 'Discretionary';
+  return fundingType;
+}
+
 // ST-012 AC5: amounts are shown as currency. A value is an amount when the changed field is an amount field.
 // AB#ST-012, criterion 5: "1500", "1,500" and "$1,500.00" are all amounts; other values are shown unchanged.
 export function formatAmountValue(value: string): string {
@@ -364,6 +387,29 @@ function FromLink({ e }: { e: PaymentRequestEmail }) {
       {'>'}
     </>
   );
+}
+
+// AB#PAM-15, G-PRD-21 (AC3): a stored yyyy-mm-dd date as M/D/YYYY; a missing value shows the en dash.
+export function formatPeriodDate(value: string): string {
+  const v = value.trim();
+  if (v === '') return EMPTY_VALUE;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : v;
+}
+
+// AB#PAM-15, G-PRD-21 (AC3): a period as "M/D/YYYY - M/D/YYYY"; a missing side shows the en dash, and no dates give the en dash.
+export function formatGrantPeriod(start: string, end: string): string {
+  if (start.trim() === '' && end.trim() === '') return EMPTY_VALUE;
+  return `${formatPeriodDate(start)} - ${formatPeriodDate(end)}`;
+}
+
+// AB#PAM-15, G-PRD-21 (AC2): Grant Type as "Discretionary" or "Non-Discretionary"; an unrecorded type shows the en dash.
+export function formatGrantType(value: string): string {
+  const key = value.trim().toLowerCase().replace(/[\s_-]/g, '');
+  if (key === '') return EMPTY_VALUE;
+  if (key === 'discretionary') return 'Discretionary';
+  if (key === 'nondiscretionary') return 'Non-Discretionary';
+  return value.trim();
 }
 
 // AB#ST-016, criterion 3 (BAN-05): the decision date as M/D/YYYY (Eastern time, as the other dates of the detail page).
@@ -861,30 +907,45 @@ export function PaymentRequestDetail({
                   <AlertCards alerts={alerts} />
                 </div>
               )}
-              <div className="table-scroll">
-                <table aria-label="Grant Summary">
-                  <thead>
-                    <tr>
-                      <th scope="col">FAIN</th>
-                      <th scope="col">Recipient</th>
-                      <th scope="col">Grant Program</th>
-                      <th scope="col">Document Number</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {grants.map((g) => (
-                      <tr key={g.grantId}>
-                        {/* AB#ST-003, criteria 1-2: FAIN opens Grant Detail, recipient opens Recipient Detail, Grant Program its page. */}
-                        <td><ValueLink href={grantDetailHref(g.grantId)} value={g.fain} /></td>
-                        <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
-                        {/* AB#ST-003, criterion 2 (FR-GEN-09): the Grant Program opens the record of that value. */}
-                        <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
-                        <td>{shown(g.documentNumber)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {/* AB#PAM-15, G-PRD-21 (AC1-AC3): vertical label/value list per grant, in the Appian order. */}
+              {grants.map((g) => (
+                <dl key={g.grantId} className="grant-summary-list">
+                  {/* AB#ST-003, criterion 1: FAIN opens Grant Detail. */}
+                  <div>
+                    <dt>FAIN</dt>
+                    <dd><ValueLink href={grantDetailHref(g.grantId)} value={g.fain} /></dd>
+                  </div>
+                  <div>
+                    <dt>Current Document Number</dt>
+                    <dd>{shown(g.documentNumber)}</dd>
+                  </div>
+                  <div>
+                    <dt>Current PMS Budget Period</dt>
+                    <dd>{shown(formatPeriod(g.budgetStart, g.budgetEnd))}</dd>
+                  </div>
+                  <div>
+                    <dt>Overall Project Period</dt>
+                    <dd>{shown(formatPeriod(g.projectPeriodStart, g.projectPeriodEnd))}</dd>
+                  </div>
+                  {/* AB#ST-003, criterion 2 (FR-GEN-09): the Grant Program opens the record of that value. */}
+                  <div>
+                    <dt>Grant Program</dt>
+                    <dd><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></dd>
+                  </div>
+                  <div>
+                    <dt>Grant Type</dt>
+                    <dd>{shown(grantTypeLabel(g.fundingType))}</dd>
+                  </div>
+                  <div>
+                    <dt>GMM/MGM</dt>
+                    <dd>{shown(g.gsModule)}</dd>
+                  </div>
+                  <div>
+                    <dt>OGM Portfolio</dt>
+                    <dd>{shown(g.portfolio)}</dd>
+                  </div>
+                </dl>
+              ))}
             </section>
           </>
         ) : (

@@ -104,7 +104,8 @@ export class StoreCore {
     }
     // AB#ST-014, FR-GDP-03: Funding Opportunity Number and the overall project period start (Grant Summary card), added for
     // existing databases; empty when not recorded.
-    for (const col of ['funding_opportunity_number', 'project_period_start']) {
+    // AB#PAM-15, G-PRD-21 (AC2): Grant Type (funding type of the grant), added for existing databases; empty when not recorded.
+    for (const col of ['funding_opportunity_number', 'project_period_start', 'funding_type']) {
       if (!gcols.some((c) => c.name === col)) {
         this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
       }
