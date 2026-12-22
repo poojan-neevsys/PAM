@@ -11,7 +11,7 @@ import { LOAD_MORE_STEP, clampLoadMoreShown, parseLoadMoreShown } from '../Pager
 import { paymentRequestAlertList } from '../paymentRequestAlerts';
 import { currentGroups, currentUser } from './access';
 import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook } from './context';
-import { noteTagChoices, reportFilterLists } from './grantHelpers';
+import { isoDateParam, noteTagChoices, reportFilterLists } from './grantHelpers';
 
 export async function homeRoutes({ req, res, url, send, store }: RouteContext): Promise<unknown> {
   // Home page (AB#ST-028, NFR-USE-06: report wording): grants are limited to those assigned to the signed-in user; payment requests to those whose owner
@@ -24,7 +24,10 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
     const list = (k: string): string[] => url.searchParams.getAll(k).map((v) => v.slice(0, 100)).filter((v) => v !== '').slice(0, 100);
     const filters: HomeFilters = {
       q: q('q'), portfolio: list('portfolio'), region: list('region'), grantProgram: list('grantProgram'),
-      programOffice: list('programOffice'), recipient: list('recipient'), gmo: list('gmo'), budgetEnd: list('budgetEnd'), projectEnd: list('projectEnd'),
+      programOffice: list('programOffice'), recipient: list('recipient'), gmo: list('gmo'),
+      // AB#PAM-15, G-HOME-30 (AC2, AC3): the Budget and Project Period End Date filters are date ranges (yyyy-mm-dd; a bad date is left out).
+      budgetEndFrom: isoDateParam(url.searchParams.get('budgetEndFrom')), budgetEndTo: isoDateParam(url.searchParams.get('budgetEndTo')),
+      projectEndFrom: isoDateParam(url.searchParams.get('projectEndFrom')), projectEndTo: isoDateParam(url.searchParams.get('projectEndTo')),
       noteTag: list('noteTag'), alert: list('alert'),
     };
     const [col, d] = q('order').split(':');
@@ -47,12 +50,17 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
       for (const t of paymentRequestAlertList(r)) tags.add(t);
       prTagsByFain.set(r.fain, tags);
     }
-    const sortValue = (g: (typeof all)[number]): string => (sort === 'alerts' ? g.alerts.join(', ') : g[sort]);
+    // AB#PAM-15, G-HOME-26 (AC1): the GMM/MGM column and filter show the grant's GrantSolutions module (gsModule).
+    const sortValue = (g: (typeof all)[number]): string => (sort === 'alerts' ? g.alerts.join(', ') : sort === 'gmo' ? g.gsModule : g[sort]);
     const kw = filters.q.toLowerCase();
     // AB#ST-005, AC3 (FR-HOME-05): the keyword search matches FAIN, Recipient and Grant Program.
     // AB#PAM-14, G-HOME-18 (AC8): inside one filter a grant matches any picked value (OR); the filters must all match (AND).
     // An empty filter (no values picked) does not filter.
     const oneOf = (picked: string[], value: string): boolean => picked.length === 0 || picked.includes(value);
+    // AB#PAM-15, G-HOME-30 (AC2, AC3): a grant matches when its end date is between FROM and TO, both ends inclusive; either side
+    // may be empty. ISO yyyy-mm-dd dates compare as text. A grant with no end date matches only when no bound is set.
+    const inDateRange = (date: string, from: string, to: string): boolean =>
+      (from === '' && to === '') || (date !== '' && (from === '' || date >= from) && (to === '' || date <= to));
     const grants = all
       .filter((g) =>
         (kw === '' || [g.fain, g.recipient, g.grantProgram].some((v) => v.toLowerCase().includes(kw))) &&
@@ -61,9 +69,10 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
         oneOf(filters.grantProgram, g.grantProgram) &&
         oneOf(filters.programOffice, g.programOffice) &&
         oneOf(filters.recipient, g.recipient) &&
-        oneOf(filters.gmo, g.gmo) &&
-        oneOf(filters.budgetEnd, g.budgetPeriodEnd) &&
-        oneOf(filters.projectEnd, g.projectPeriodEnd) &&
+        // AB#PAM-15, G-HOME-26 (AC1): the GMM/MGM filter matches the grant's GS module, not its GMO name.
+        oneOf(filters.gmo, g.gsModule) &&
+        inDateRange(g.budgetPeriodEnd, filters.budgetEndFrom, filters.budgetEndTo) &&
+        inDateRange(g.projectPeriodEnd, filters.projectEndFrom, filters.projectEndTo) &&
         (filters.noteTag.length === 0 || filters.noteTag.some((t) => g.noteTags.includes(t))) &&
         (filters.alert.length === 0 || filters.alert.some((a) => g.alerts.includes(a) || (prTagsByFain.get(g.fain)?.has(a) ?? false))))
       // Each column sorts by the value it displays (dates are ISO yyyy-mm-dd); FAIN breaks ties.
@@ -98,15 +107,12 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
     // AB#PAM-15, G-HOME-20 / G-HOME-27 (AC2, AC3): the full value lists of the filters (the reference lists and the note tags),
     // so every list shows its values even when the user has no grants.
     const lists = reportFilterLists(store);
-    // AB#PAM-15, G-HOME-20 (AC2): the date lists take the end dates of every grant, not only the user's.
-    const endDates = store.listGrantEndDates();
     const page = renderToStaticMarkup(
       createElement(HomePage, {
         assignedCount: all.length,
         filterLists: {
           portfolio: lists.portfolio, region: lists.region, gmo: lists.gsModule, grantProgram: lists.grantProgram,
           programOffice: lists.programOffice, alert: lists.alert, noteTag: noteTagChoices(store.listNoteTags()),
-          budgetEnd: endDates.budgetEnd, projectEnd: endDates.projectEnd,
         },
         showPaymentRequests: inPaymentGroup,
         paymentRequests,

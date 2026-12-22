@@ -1,7 +1,7 @@
 import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
 import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
 import { AlertBadges } from './PaymentRequestsQueue';
-import { FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect, MetricTile } from './gridControls';
+import { FilterDateRange, FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect, MetricTile } from './gridControls';
 import type { GridFilterOption } from './gridControls';
 import { SaveFilterDialog } from './contactsByGrant/filterForm';
 import { percentOver30Days } from './alertCards';
@@ -31,8 +31,11 @@ export interface HomeFilters {
   programOffice: string[];
   recipient: string[];
   gmo: string[];
-  budgetEnd: string[];
-  projectEnd: string[];
+  // AB#PAM-15, G-HOME-30 (AC2, AC3): each end date filter is a FROM and TO date (yyyy-mm-dd, either may be empty).
+  budgetEndFrom: string;
+  budgetEndTo: string;
+  projectEndFrom: string;
+  projectEndTo: string;
   noteTag: string[];
   alert: string[];
 }
@@ -89,7 +92,7 @@ export interface HomeProps {
   // AB#PAM-14, U-06.1 (G-HOME-12): the result of the last save ("saved", or the refused name).
   saveState?: 'saved' | 'saveError' | 'duplicate';
   // AB#PAM-15, G-HOME-20 / G-HOME-27 (AC2, AC3): the full value list of each filter (not only the values on the user's grants).
-  filterLists?: Partial<Record<'portfolio' | 'region' | 'gmo' | 'grantProgram' | 'programOffice' | 'alert' | 'noteTag' | 'budgetEnd' | 'projectEnd', string[]>>;
+  filterLists?: Partial<Record<'portfolio' | 'region' | 'gmo' | 'grantProgram' | 'programOffice' | 'alert' | 'noteTag', string[]>>;
 }
 
 // AB#ST-003, criterion 1: the four Grant Progress tiles in their 2x2 order.
@@ -492,9 +495,11 @@ export function HomePage({
                   <GridFilterSelect id="h-region" name="region" label="Region" multiple selected={filters.region} options={listOptions(filterLists.region, allGrants.map((g) => g.region))} />,
                   <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" multiple search selected={filters.grantProgram} options={listOptions(filterLists.grantProgram, allGrants.map((g) => g.grantProgram))} />,
                   <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" multiple search selected={filters.programOffice} options={listOptions(filterLists.programOffice, allGrants.map((g) => g.programOffice))} />,
-                  <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" multiple selected={filters.gmo} options={listOptions(filterLists.gmo, allGrants.map((g) => g.gmo))} />,
-                  <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" multiple selected={filters.budgetEnd} options={listOptions(filterLists.budgetEnd, allGrants.map((g) => g.budgetPeriodEnd))} />,
-                  <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project End Date" multiple selected={filters.projectEnd} options={listOptions(filterLists.projectEnd, allGrants.map((g) => g.projectPeriodEnd))} />,
+                  // AB#PAM-15, G-HOME-26 (AC1): GMM/MGM lists the GS module values of the grants.
+                  <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" multiple selected={filters.gmo} options={listOptions(filterLists.gmo, allGrants.map((g) => g.gsModule))} />,
+                  // AB#PAM-15, G-HOME-30 (AC2, AC3): the end dates use the shared date range filter (FROM and TO, either may be empty).
+                  <FilterDateRange label="Budget Period End Date" fromId="h-budgetEndFrom" fromName="budgetEndFrom" from={filters.budgetEndFrom} toId="h-budgetEndTo" toName="budgetEndTo" to={filters.budgetEndTo} />,
+                  <FilterDateRange label="Project End Date" fromId="h-projectEndFrom" fromName="projectEndFrom" from={filters.projectEndFrom} toId="h-projectEndTo" toName="projectEndTo" to={filters.projectEndTo} />,
                   <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" multiple search selected={filters.noteTag} options={listOptions(filterLists.noteTag, allGrants.flatMap((g) => g.noteTags))} />,
                   <GridFilterSelect id="h-alert" name="alert" label="Alert" multiple search selected={filters.alert} options={listOptions(filterLists.alert, alertTypes)} />,
                 ]}
