@@ -7,7 +7,8 @@ import { EMPTY_VALUE } from '../emptyValue';
 import { recordUserActivity } from '../userActivity';
 import { CONTACTS_BY_RECIPIENT_EXPORT_PATH, CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient, NAMELESS_RECIPIENT_KEY_PREFIX, matchesAssignmentKeyword, recipientMatchesKeyword, recipientSelectionKey, recipientUei } from '../ContactsByRecipient';
 import { RecipientGrid } from '../RecipientGridView';
-import { daysFromExpiration, parseRecipientGridTab, recipientGridName } from '../recipientGrid';
+import { RECIPIENT_GRID_DEFAULT_ALERTS, daysFromExpiration, parseRecipientGridTab, recipientGridName } from '../recipientGrid';
+import { sortAlertsByDisplayOrder } from '../PaymentRequestsQueue';
 import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from '../recipientGrid';
 import { recipientMetricsFromAggregates } from '../recipientMetrics';
 import { ContactStore, GRANT_STATUS_OPTIONS } from '../contactStore';
@@ -39,8 +40,8 @@ function recipientFilterOptions(store: ContactStore, filters: RecipientFilters):
 }
 
 // AB#ST-024, FR-REC-02: the Recipients grid filters of a request (repeated parameters, see multiParam).
-// AB#PAM-10, criterion 1: the ALERT filter starts empty when the request has no Alert value (the default is not applied);
-// the Alert filter is cleared by Clear Filters or by its clear icon.
+// AB#PAM-10, criterion 1: a request with no Alert value has no Alert selection; the default is applied by recipientGridDefaultLocation
+// on a fresh open only, so Clear Filters and the clear icon really clear the Alert filter.
 export function recipientGridFiltersFrom(p: URLSearchParams): RecipientGridFilters {
   return {
     portfolio: multiParam(p, 'portfolio'),
@@ -53,9 +54,20 @@ export function recipientGridFiltersFrom(p: URLSearchParams): RecipientGridFilte
   };
 }
 
+// AB#PAM-15, G-REC-11 (AC1): a fresh open of the Recipients grid (no query string) is redirected to the same grid with the default
+// ALERT selection. Any query (tab, filters, search, Clear Filters) is shown as requested, so the default never comes back on its own.
+function recipientGridDefaultLocation(url: URL): string | undefined {
+  if (url.search !== '') return undefined;
+  const p = new URLSearchParams();
+  for (const a of RECIPIENT_GRID_DEFAULT_ALERTS) p.append('alert', a);
+  return `${url.pathname}?${p.toString()}`;
+}
+
 // AB#PAM-10, round 4 (FR-REC-02): one Recipients grid row from a grouped recipient read in SQL: the display name (the MSG-08 text
-// for a UEI without a name), the days to the UEI expiration and the alert text (alphabetical, comma-separated).
+// for a UEI without a name), the days to the UEI expiration and the alerts (BR-ALR-01 order; the text joins them with commas).
+// AB#PAM-15, G-REC-17 (AC2): the alerts are in display order.
 function recipientGridRowOf(g: RecipientGridGroup, today: string): RecipientGridRow {
+  const alerts = sortAlertsByDisplayOrder([...g.alerts]);
   return {
     name: recipientGridName(g.name, g.uei),
     named: g.name !== '',
@@ -65,7 +77,8 @@ function recipientGridRowOf(g: RecipientGridGroup, today: string): RecipientGrid
     closedGrants: g.closedGrants,
     uei: g.uei,
     daysFromExpiration: daysFromExpiration(g.expiration, today),
-    alert: [...g.alerts].sort((a, b) => a.localeCompare(b)).join(', '),
+    alerts,
+    alert: alerts.join(', '),
   };
 }
 
@@ -166,6 +179,9 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
   // /recipients is the Recipients entry point (navigation); /recipient-grid serves the same grid.
   // Counts (BR-GEN-11): Active Grants = grants not CLOSED, Closed Grants = CLOSED grants.
   if (req.method === 'GET' && (url.pathname === '/recipients' || url.pathname === '/recipient-grid')) {
+    // AB#PAM-15, G-REC-11 (AC1): a fresh open gets the default ALERT selection (ACTIVE and ALL).
+    const defaultLocation = recipientGridDefaultLocation(url);
+    if (defaultLocation !== undefined) return send(302, '', { Location: defaultLocation });
     const filters = recipientGridFiltersFrom(url.searchParams);
     const tab = parseRecipientGridTab(url.searchParams.get('tab'));
     const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
