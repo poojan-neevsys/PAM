@@ -5,7 +5,7 @@ import type { EmailContact } from '../SendEmail';
 import type { EmailTemplate } from '../contactStore';
 import { SF425_OVERDUE_LEGACY_NAME, SF425_OVERDUE_TEMPLATE } from '../seed';
 import { SentEmailView } from '../SentEmailView';
-import { emailTestRecipientsRaw, isEmailTestModeOn } from '../featureFlags';
+import { emailTestRecipientsRaw, isContactEditEnabled, isEmailTestModeOn } from '../featureFlags';
 import { htmlPage } from '../layout';
 import { currentGroups, currentUser, navContextStorage } from './access';
 import { NEXT, RouteContext, escHtml, readBody } from './context';
@@ -69,21 +69,24 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
     const navCtx = navContextStorage.getStore();
     if (navCtx) navCtx.section = byGrant ? 'grants' : 'recipients';
     const assignments = grants.flatMap((g) => store.listAssignments(g.id));
-    const pick = (roles: string[]) => {
+    const pick = (keepRole: (role: string) => boolean) => {
       const seen = new Set<string>();
       const out: EmailContact[] = [];
       for (const a of assignments) {
         const k = a.email.trim().toLowerCase();
-        if (!roles.includes(a.role) || k === '' || seen.has(k)) continue;
+        if (!keepRole(a.role) || k === '' || seen.has(k)) continue;
         seen.add(k);
         out.push({ name: a.name, email: a.email.trim(), role: a.role });
       }
       return out;
     };
-    const recipientContacts = pick(['AO', 'PI/PD']);
+    // AB#PAM-14, G-EML-10 (AC4): the To pre-fill is every recipient contact of the grant's Contacts tab (any role that is not a
+    // grantor role, so roles such as "Other" or none are included); the grantor roles form the CC list.
+    const GRANTOR_ROLES = ['GMS', 'GMO', 'PO', 'PAO'];
+    const recipientContacts = pick((role) => !GRANTOR_ROLES.includes(role));
     // AB#PAM-12, criterion 2: the signed-in user is offered in CC (and starts checked) even when not a grantor contact.
     const grantorContacts = ((): EmailContact[] => {
-      const list = pick(['GMS', 'GMO', 'PO', 'PAO']);
+      const list = pick((role) => GRANTOR_ROLES.includes(role));
       return list.some((c) => c.email.toLowerCase() === sender.email.toLowerCase())
         ? list
         : [{ name: sender.name, email: sender.email, role: 'Signed-in user' }, ...list];
@@ -277,6 +280,8 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
         bodyHtml,
         bcc: bccAddress,
         testMode,
+        // AB#PAM-14, G-EML-26 (AC5): the Add Recipient Contact links follow pam.feature.contactEdit (off unless set).
+        contactEditEnabled: isContactEditEnabled(process.env),
       })
     );
     return send(200, htmlPage('Send Email', page, '/grants', `<script>${SEND_EMAIL_SCRIPT}</script>`));
