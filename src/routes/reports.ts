@@ -23,7 +23,7 @@ import { NccAlertsReport } from '../NccAlertsReport';
 import { NCC_ALERT_TYPES, NCC_DEFAULT_ALERTS, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from '../nccAlerts';
 import type { NccAlertFilters, NccAlertTab } from '../nccAlerts';
 import { Sf425AlertsReport } from '../Sf425AlertsReport';
-import { SF425_DEFAULT_ALERTS, filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425FilterOptions, sf425ReviewTrend, sf425StatusBreakdown, sf425TrendRange } from '../sf425Alerts';
+import { SF425_DEFAULT_ALERTS, filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425DelinquencyTrend, sf425FilterOptions, sf425StatusBreakdown, sf425TrendRange } from '../sf425Alerts';
 import type { Sf425AlertFilters, Sf425AlertsTab } from '../sf425Alerts';
 import { RecipientAlertsReport } from '../RecipientAlertsReport';
 import { UEI_ALERT_TYPES, parseRecipientAlertsView, ueiAlertView } from '../recipientAlerts';
@@ -795,10 +795,10 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       p.set('tab', t);
       return `${url.pathname}?${p.toString()}`;
     };
-    // AB#PAM-12, criterion 1 (AC1, FR-RPT-07): the SF-425 review alert trend, the daily count of the SF-425 review alerts over the last
-    // 30 days (the alert metrics snapshot). The grid filters do not change the chart.
+    // AB#PAM-15, G-RPT-61 (AC1, AC2): the SF-425 Delinquency Alert Trend, one line per SF-425 alert over the last 3 months (the
+    // alert metrics snapshot, on the three trend dates). The grid filters do not change the chart.
     const range = sf425TrendRange(new Date());
-    const trend = sf425ReviewTrend(readAlertMetricRows(store.path, range), range.days);
+    const trend = sf425DelinquencyTrend(readAlertMetricRows(store.path, range), range.days);
     const page = renderToStaticMarkup(
       createElement(Sf425AlertsReport, {
         rows,

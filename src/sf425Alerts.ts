@@ -4,7 +4,7 @@
 import type { FfrReportView, GrantRow } from './contactStore';
 import { SF425_REPORT_TILES, sf425ReportTileCounts } from './alertCatalogue';
 import type { AlertMetricRange, AlertMetricRow } from './alertMetrics';
-import { TREND_DAYS_DEFAULT } from './metricTrends';
+import { trendChartRange } from './metricTrends';
 
 const norm = (v: string): string => v.trim().toLowerCase();
 
@@ -206,37 +206,58 @@ export function sf425StatusBreakdown(rows: readonly Sf425AlertRow[]): { label: s
   ];
 }
 
-// AB#FIX-06, criterion 1 (SF-425 Delinquency Alert Trend): one daily series per SF-425 alert, from the alert metrics snapshot.
+// AB#PAM-15, G-RPT-61 (AC1, AC2): the SF-425 Delinquency Alert Trend, one series per SF-425 alert type (SF425_ALERT_NAMES), from the
+// alert metrics snapshot. Each series has one count per trend date, in the same order as the dates.
 export interface Sf425TrendSeries {
   alert: string;
-  // One count per day of the trend window, in the same order as the days.
   values: number[];
 }
 
-// AB#PAM-12, criterion 1 (AC1, FR-RPT-07): the SF-425 review alert trend. Assumption: the "review alerts" are the two SF-425 Review
-// alerts (Approvals Overdue and Approvals Overdue 14+ Days); their daily counts are added up into one series.
-export const SF425_REVIEW_ALERT_NAMES: readonly string[] = ['SF-425 Review', 'SF-425 Review 14+ Days'];
-export const SF425_REVIEW_TREND_LABEL = 'SF-425 Review alerts';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-// AB#PAM-12, criterion 1 (AC1): the last 30 days, ending on the UTC day of `now` (the oldest day first). The snapshot is read for these days.
-export function sf425TrendRange(now: Date = new Date(), days: number = TREND_DAYS_DEFAULT): AlertMetricRange {
-  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const list: string[] = [];
-  for (let i = days - 1; i >= 0; i--) list.push(new Date(today - i * DAY_MS).toISOString().slice(0, 10));
-  return { start: list[0], end: list[list.length - 1], days: list };
+// The same day of the month, `months` months from a yyyy-mm-dd day (clamped to the last day of a shorter month).
+function addMonthsTo(day: string, months: number): string {
+  const [y, m, d] = day.split('-').map((p) => Number(p));
+  const first = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d, lastDay))).toISOString().slice(0, 10);
 }
 
-// AB#PAM-12, criterion 1 (AC1): the daily count of the SF-425 review alerts over the window, from the stored daily counts of the alert
-// metrics snapshot (rows of other alerts and days outside the window are ignored). One count per day, in the order of the days.
-export function sf425ReviewTrend(rows: readonly AlertMetricRow[], days: readonly string[]): Sf425TrendSeries[] {
-  const index = new Map(days.map((d, i) => [d, i] as const));
-  const values = days.map(() => 0);
+// AB#PAM-15, G-RPT-61 (AC2, U23, BR-MET-07 "3 months (reports)"): the three trend points (yyyy-mm-dd), the first day of each of the
+// three months of the report window (the window of trendChartRange, ending with the month of `now`). Each point is labelled with its
+// month, e.g. "Oct '26".
+export function sf425TrendDates(now: Date = new Date()): string[] {
+  const { start, months } = trendChartRange('report', now);
+  return Array.from({ length: months }, (_, i) => addMonthsTo(start, i));
+}
+
+// AB#PAM-15, G-RPT-61 (AC2): the snapshot is read for the full three-month window, from its first day to today (UTC), so every
+// intervening snapshot is available to the monthly trend. `days` holds the three monthly trend points.
+export function sf425TrendRange(now: Date = new Date()): AlertMetricRange {
+  const start = trendChartRange('report', now).start;
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString().slice(0, 10);
+  return { start, end, days: sf425TrendDates(now) };
+}
+
+// AB#PAM-15, G-RPT-61 (AC1, AC2): the count of each SF-425 alert in each month of the trend, from the stored daily counts of the alert
+// metrics snapshot. A month's count is the count on its latest snapshot day (the counts are point-in-time totals, so days are not
+// added together). Rows of other alerts are ignored; a month with no snapshot shows 0.
+export function sf425DelinquencyTrend(rows: readonly AlertMetricRow[], months: readonly string[]): Sf425TrendSeries[] {
+  const monthKey = (day: string): string => day.slice(0, 7);
+  const latestDay = new Map<string, string>();
   for (const r of rows) {
-    if (!SF425_REVIEW_ALERT_NAMES.includes(r.subCategory)) continue;
-    const i = index.get(r.date);
-    if (i !== undefined) values[i] += r.count;
+    const key = monthKey(r.date);
+    const current = latestDay.get(key);
+    if (current === undefined || r.date > current) latestDay.set(key, r.date);
   }
-  return [{ alert: SF425_REVIEW_TREND_LABEL, values }];
+  return SF425_ALERT_NAMES.map((alert) => {
+    const values = months.map((month) => {
+      const day = latestDay.get(monthKey(month));
+      if (day === undefined) return 0;
+      let total = 0;
+      for (const r of rows) {
+        if (r.date === day && norm(r.subCategory) === norm(alert)) total += r.count;
+      }
+      return total;
+    });
+    return { alert, values };
+  });
 }
