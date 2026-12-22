@@ -24,6 +24,8 @@ export interface SendEmailProps {
   body: string;
   bcc: string;
   testMode: boolean;
+  // AB#PAM-14, G-EML-26 (AC5): pam.feature.contactEdit. The Add Recipient Contact links show only when it is on.
+  contactEditEnabled?: boolean;
   // Message shown after a failed send / validation (announced to assistive tech).
   error?: string;
   // ST-036: per-field messages for To, Subject and Body. AB#PAM-12, criterion 2: CC is required too.
@@ -169,15 +171,26 @@ export function htmlToText(html: string): string {
 }
 
 // AB#PAM-12, criterion 1: recipient chips ("Name | email") share one look; the script rebuilds them with the same CSS.
+// AB#PAM-14, G-EML-09 (AC3): one chip per line, light grey with a thin grey border and a small radius; the To and CC boxes are grey.
 const CHIP_STYLE = {
-  display: 'inline-block',
-  margin: 2,
+  display: 'block',
+  margin: '2px 0',
   padding: '2px 8px',
   border: '1px solid #8a8a8a',
-  borderRadius: 12,
-  background: '#f0f0f0',
+  borderRadius: 4,
+  background: '#f5f5f5',
 } as const;
-const CHIP_CSS = 'display:inline-block;margin:2px;padding:2px 8px;border:1px solid #8a8a8a;border-radius:12px;background:#f0f0f0';
+const CHIP_CSS = 'display:block;margin:2px 0;padding:2px 8px;border:1px solid #8a8a8a;border-radius:4px;background:#f5f5f5';
+const CHIP_BOX_STYLE = {
+  listStyle: 'none',
+  margin: '4px 0',
+  padding: 4,
+  minHeight: 32,
+  boxSizing: 'border-box',
+  border: '1px solid #bdbdbd',
+  borderRadius: 4,
+  background: '#e6e6e6',
+} as const;
 
 // AB#PAM-12, criterion 1 (rich text): toolbar buttons. The command name is passed to document.execCommand, except the
 // two special commands (createLink asks for a URL, insertTable inserts a 2x2 table).
@@ -250,7 +263,7 @@ function chipLabel(address: string, contacts: EmailContact[]): string {
 
 function Chips({ id, label, addresses, contacts }: { id: string; label: string; addresses: string[]; contacts: EmailContact[] }) {
   return (
-    <ul id={id} aria-label={label} style={{ listStyle: 'none', margin: '4px 0', padding: 0 }}>
+    <ul id={id} aria-label={label} style={CHIP_BOX_STYLE}>
       {addresses.map((a, i) => (
         <li key={`${a}-${i}`} style={CHIP_STYLE}>{chipLabel(a, contacts)}</li>
       ))}
@@ -323,7 +336,10 @@ export function SendEmail(p: SendEmailProps) {
             {/* AB#ST-012, AC3: the message links to Add Recipient Contact for this grant or recipient. */}
             <p style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <button type="button" id="no-contacts-close" className="btn-secondary" autoFocus>Close</button>
-              <a id="no-contacts-add" href={`/recipient-contacts/new?${p.recordQuery.key}=${encodeURIComponent(p.recordQuery.value)}`}>Add Recipient Contact</a>
+              {/* AB#PAM-14, G-EML-26 (AC5): the link shows only while pam.feature.contactEdit is on. */}
+              {p.contactEditEnabled === true && (
+                <a id="no-contacts-add" href={`/recipient-contacts/new?${p.recordQuery.key}=${encodeURIComponent(p.recordQuery.value)}`}>Add Recipient Contact</a>
+              )}
             </p>
           </div>
         </div>
@@ -367,16 +383,19 @@ export function SendEmail(p: SendEmailProps) {
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 24, alignItems: 'start' }}>
           <div>
             {/* AB#PAM-14, G-EML-06 (AC6): Subject is hidden until a template is chosen. */}
+            {/* AB#PAM-14, G-EML-07 (AC1): the Subject placeholder "Enter Subject Text" is italic grey. */}
             {picked && (
             <div>
+              <style>{'#email-subject::placeholder{font-style:italic;color:#9B9C9B;opacity:1;}'}</style>
               <label htmlFor="email-subject"><strong>Subject *</strong></label>
-              <input id="email-subject" name="subject" type="text" maxLength={500} defaultValue={p.subject} aria-describedby="email-subject-error" aria-invalid={fe.subject ? true : undefined} style={{ display: 'block', width: '100%' }} />
+              <input id="email-subject" name="subject" type="text" maxLength={500} placeholder="Enter Subject Text" defaultValue={p.subject} aria-describedby="email-subject-error" aria-invalid={fe.subject ? true : undefined} style={{ display: 'block', width: '100%' }} />
               <span id="email-subject-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.subject}</span>
             </div>
             )}
+            {/* AB#PAM-14, G-EML-08 (AC2): From is a read-only grey box with the signed-in user's email. */}
             <div style={{ marginTop: 12 }}>
               <span id="email-from-label"><strong>From</strong></span>
-              <p aria-labelledby="email-from-label" style={{ margin: '4px 0' }}>{p.sender.email}</p>
+              <p id="email-from" aria-labelledby="email-from-label" style={{ margin: '4px 0', padding: '6px 8px', border: '1px solid #bdbdbd', borderRadius: 4, background: '#e6e6e6', boxSizing: 'border-box' }}>{p.sender.email}</p>
             </div>
             <div style={{ marginTop: 12 }}>
               <label htmlFor="email-to"><strong>To *</strong></label>
@@ -385,13 +404,14 @@ export function SendEmail(p: SendEmailProps) {
               <span id="email-to-hint">{ADDRESS_HINT}</span>
               <span id="email-to-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.to}</span>
               {/* AB#PAM-14, G-EML-06 (AC7): the Select ... Contacts (On Grant) links show once a template is chosen. */}
+              {/* AB#PAM-14, G-EML-26 (AC5): the Add link shows only while pam.feature.contactEdit is on. */}
               {picked && (
                 <Checklist
                   legend="Select Recipient Contacts (On Grant)"
                   name="rc"
                   target="email-to"
                   contacts={p.recipientContacts}
-                  emptyLink={{ href: '/recipient-contacts/new', text: 'Add a recipient contact' }}
+                  emptyLink={p.contactEditEnabled === true ? { href: '/recipient-contacts/new', text: 'Add a recipient contact' } : undefined}
                   checked={toList}
                 />
               )}
