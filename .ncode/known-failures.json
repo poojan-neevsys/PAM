@@ -1,4 +1,5 @@
 [
+  "Cancel and modal close target the grant detail",
   "Grant Detail rail card is titled Alerts",
   "Recipient Details uses the requested labels and uppercase linked recipient name",
   "SF-425 and NCC share percentages are whole numbers",

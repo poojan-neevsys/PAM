@@ -199,10 +199,12 @@ export const SF425_OVERDUE_TEMPLATE = {
   alertType: 'SF-425 Delinquent',
   // AB#PAM-12, criterion 4: the subject carries the grant's FAIN (filled from ###FAIN### when the template is chosen).
   subject: 'ACF Grant ###FAIN### SF-425 Report Submission is Overdue',
+  // AB#PAM-14, U-19.4 G-EML-17 (AC1): the paragraphs of the Appian body; the PMS name is linked and ###FFRItems### is the table.
   body:
-    'This is a notice that your Federal Financial Report (FFR) SF-425 for grant ###FAIN### is overdue. ' +
-    'Please submit your financial report as soon as possible through Payment Management Services (PMS) to resolve compliance issues. ' +
-    'The following FFR SF-425 submission(s) is/are overdue: ###FFRItems###\n\n' +
+    'Hello,\n\n' +
+    'This is a courtesy message to inform you that your Federal Financial Report (FFR) SF-425 for grant ###FAIN### is overdue.\n\n' +
+    'Please submit your financial report as soon as possible through Payment Management Services (PMS) to resolve compliance issues.\n\n' +
+    'The following FFR SF-425 submission(s) is/are overdue:\n\n###FFRItems###\n\n' +
     'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
 };
 

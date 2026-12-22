@@ -1,10 +1,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CUSTOM_CLOSING, REQUIRED_MESSAGE, SEND_EMAIL_SCRIPT, SendEmail, TO_INVALID_MESSAGE, convertEmailTemplateToEmailText, fillPlaceholders, htmlToText, isValidAddress, parseAddresses, sanitizeHtml } from '../SendEmail';
+import { CUSTOM_CLOSING, REQUIRED_MESSAGE, SEND_EMAIL_SCRIPT, SendEmail, TO_INVALID_MESSAGE, convertEmailTemplateToEmailText, endsWithClosing, fillPlaceholders, htmlToText, isValidAddress, parseAddresses, sanitizeHtml, templateBodyHtml } from '../SendEmail';
 import type { EmailContact } from '../SendEmail';
+import { grantDetailHref, recipientDetailHref } from '../RecordLinks';
 import type { EmailTemplate } from '../contactStore';
 import { SF425_OVERDUE_LEGACY_NAME, SF425_OVERDUE_TEMPLATE } from '../seed';
 import { SentEmailView } from '../SentEmailView';
+import { easternToday } from '../stores/sf425';
 import { emailTestRecipientsRaw, isContactEditEnabled, isEmailTestModeOn } from '../featureFlags';
 import { htmlPage } from '../layout';
 import { currentGroups, currentUser, navContextStorage } from './access';
@@ -145,15 +147,22 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
       documentNumber,
       budgetStarts: budgets.starts,
       budgetEnds: budgets.ends,
-      ffrItems: store.listOverdueFfrReports(ctxGrant.id, today),
+      // AB#PAM-14, U-19.4 G-EML-19 (AC3): SF-425 alerts are chosen on the Eastern calendar day, as the Grant Detail rows are.
+      ffrItems: store.listOverdueFfrReports(ctxGrant.id, easternToday()),
       templateName: tpl?.name,
     };
     const fill = (t: string) => convertEmailTemplateToEmailText(fillPlaceholders(t, values), tplContext);
     // TPL-06: every template body ends with the closing (once) before the signature.
     const withClosing = (t: string) => {
       const b = t.trimEnd();
-      return b.endsWith(CUSTOM_CLOSING) ? b : b === '' ? CUSTOM_CLOSING : `${b}\n\n${CUSTOM_CLOSING}`;
+      return endsWithClosing(b) ? b : b === '' ? CUSTOM_CLOSING : `${b}\n\n${CUSTOM_CLOSING}`;
     };
+    // AB#PAM-14, U-19.4 G-EML-17 (AC1) and G-EML-18 (AC2): the SF-425 template body is shown as paragraphs, the PMS link and the
+    // bordered items table, followed by the sender's signature (the same bold signature the text body ends with).
+    const senderSignatureHtml = `<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>`;
+    const templateHtml = tpl && tpl.body.includes('###FFRItems###')
+      ? `${templateBodyHtml(withClosing(fillPlaceholders(tpl.body, values)), tplContext)}${senderSignatureHtml}`
+      : undefined;
     // ST-009 AC2/AC3: server-side validation, test-mode routing, send, log, history and confirmation.
     let formState: { to: string; cc: string; subject: string; body: string } | undefined;
     let formError: string | undefined;
@@ -192,11 +201,16 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
           // typed body already carries the signature; that signature is removed and re-added after it.
           // TPL-06: named templates get the same closing; it is not added twice when already present.
           const customBody = endsSigned ? formState.body.trimEnd().slice(0, -signature.length).trimEnd() : formState.body;
-          const hasClosing = customBody.trimEnd().endsWith(CUSTOM_CLOSING);
+          const hasClosing = endsWithClosing(customBody);
           const alreadySigned = endsSigned && hasClosing;
-          const customHtml = endsSigned
-            ? customBody.split(/\n{2,}/).map((p) => `<p>${escHtml(p).replace(/\n/g, '<br>')}</p>`).join('')
-            : `${bodyHtml}`;
+          // AB#PAM-14, U-19.4 G-EML-18 (AC2): a body with the SF-425 items table keeps its HTML; rebuilding it from text would lose the table.
+          const signatureHtml = `<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>`;
+          const keepsTable = endsSigned && bodyHtml !== undefined && bodyHtml.includes('<table') && bodyHtml.endsWith(signatureHtml);
+          const customHtml = keepsTable
+            ? (bodyHtml ?? '').slice(0, -signatureHtml.length)
+            : endsSigned
+              ? customBody.split(/\n{2,}/).map((p) => `<p>${escHtml(p).replace(/\n/g, '<br>')}</p>`).join('')
+              : `${bodyHtml}`;
           const mail = {
             from: sender,
             // AB#PAM-12, criterion 3: the intended recipients are kept; the mailer sends only to testRecipients in test mode
@@ -258,12 +272,34 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
                 // retried again on the next send or restart
               }
             }
+            // AB#PAM-14, U-19.4 G-EML-24 (AC7): display names, not addresses; CC names first, then To names.
+            const displayNames = new Map<string, string>();
+            for (const c of [...recipientContacts, ...grantorContacts, { name: sender.name, email: sender.email }]) {
+              const k = c.email.trim().toLowerCase();
+              if (k !== '' && c.name.trim() !== '' && !displayNames.has(k)) displayNames.set(k, c.name.trim());
+            }
+            // A typed address with no contact name is shown by its name part (before the @), never as the full address.
+            const sentNames = (testMode ? testList : [...mail.cc, ...mail.to]).map((a) =>
+              displayNames.get(a.trim().toLowerCase()) ?? (a.trim().split('@')[0] || a.trim()));
+            // AB#PAM-14, U-19.4 G-EML-25 (AC8): CLOSE returns to the same Grant Detail (or Recipient Detail) page.
+            const closeHref = byGrant ? grantDetailHref(grants[0].id) : recipientDetailHref(recipientName);
             const done = createElement('main', null,
-              createElement('h1', null, 'Email sent'),
-              createElement('p', { role: 'status' }, `Your email "${mail.subject}" was sent${testMode ? ' (test mode: sent to the test recipients only)' : ''}.`),
-              // ST-042 AC1 (MSG-01): confirmation names the addresses the email was sent to.
-              createElement('p', { id: 'email-sent-addresses' }, `Email sent to ${(testMode ? testList : [...mail.to, ...mail.cc]).join('; ')}`),
-              createElement('a', { href: byGrant ? '/grants' : '/recipients', id: 'email-sent-confirm', role: 'button' }, 'Confirm'));
+              // AB#PAM-14, U-19.4 G-EML-23 (AC6): the "Action completed" toast at the top.
+              createElement('div', { id: 'email-sent-toast', role: 'status', style: { padding: '8px 16px', marginBottom: 16, background: '#1b2a4a', color: '#fff', borderRadius: 4 } }, 'Action completed'),
+              createElement('div', { id: 'email-sent-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'email-sent-title', style: { maxWidth: 480, margin: '0 auto', padding: 24, border: '1px solid #9B9C9B', borderRadius: 8, background: '#fff' } },
+                // AB#PAM-14, U-19.4 G-EML-23 (AC6): a large green circle with a white thumbs-up.
+                createElement('div', { style: { width: 96, height: 96, margin: '0 auto 16px', borderRadius: '50%', background: '#2e7d32', display: 'flex', alignItems: 'center', justifyContent: 'center' } },
+                  createElement('svg', { width: 48, height: 48, viewBox: '0 0 24 24', fill: 'none', stroke: '#fff', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', focusable: 'false' },
+                    createElement('path', { d: 'M7 10v12 M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z' }))),
+                createElement('h1', { id: 'email-sent-title', style: { textAlign: 'center' } }, 'Email Sent'),
+                // AB#PAM-14, U-19.4 G-EML-24 (AC7): the sent names, CC first, ending with a period.
+                createElement('p', { id: 'email-sent-addresses' }, `Your email was successfully sent to ${sentNames.join(', ')}.`),
+                createElement('p', null, 'A copy has also been sent to your inbox.'),
+                testMode ? createElement('p', null, 'Test mode: this email was sent to the test recipients only.') : null,
+                createElement('hr', { style: { border: 0, borderTop: '1px solid #9B9C9B', margin: '16px 0' } }),
+                // AB#PAM-14, U-19.4 G-EML-23 (AC6): CLOSE is the navy button at the bottom right.
+                createElement('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
+                  createElement('a', { href: closeHref, id: 'email-sent-close', role: 'button', style: { display: 'inline-block', padding: '6px 16px', borderRadius: 4, background: '#1b2a4a', color: '#fff', textDecoration: 'none', textTransform: 'uppercase' } }, 'CLOSE'))));
             return send(200, htmlPage('Email sent', renderToStaticMarkup(done), '/grants'));
           }
         }
@@ -290,7 +326,7 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
         // AB#PAM-14, G-EML-15 (AC8): Custom Blank starts with the signed-in user's name and email (bold, inside the editor).
         body: formState ? formState.body : tpl ? `${withClosing(fill(tpl.body))}\n\n${sender.name}\n${sender.email}` : chosen === 'custom' ? `${sender.name}\n${sender.email}` : '',
         signed: !!formState,
-        bodyHtml: bodyHtml ?? (chosen === 'custom' && !tpl ? `<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>` : undefined),
+        bodyHtml: bodyHtml ?? templateHtml ?? (chosen === 'custom' && !tpl ? `<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>` : undefined),
         bcc: bccAddress,
         testMode,
         // AB#PAM-14, G-EML-26 (AC5): the Add Recipient Contact links follow pam.feature.contactEdit (off unless set).
