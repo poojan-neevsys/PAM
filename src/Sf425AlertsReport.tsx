@@ -9,6 +9,8 @@ import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
+import { trendMonthLabel } from './recipientAlerts';
+import { chartColor } from './chartPalette';
 import type { Sf425AlertFilters, Sf425AlertRow, Sf425AlertsTab, Sf425AlertTiles, Sf425TrendSeries } from './sf425Alerts';
 
 // AB#FIX-06, criterion 1: the two tabs, in order.
@@ -43,7 +45,20 @@ const TILE_GRID_STYLE = { display: 'grid', gridTemplateColumns: 'repeat(2, minma
 // AB#PAM-15, G-RPT-59 (AC2): right-aligned, uppercase, wrapping text for the Report Status cell.
 const REPORT_STATUS_CELL_STYLE = { textAlign: 'right', textTransform: 'uppercase', whiteSpace: 'normal' } as const;
 
-const LINE_COLORS =['#005FAA', '#C0392B', '#2E7D32', '#7B1FA2'];
+// AB#PAM-15, G-RPT-61 (AC1): the trend card uses the same styles as the UEI Alerts Trend card (AB#PAM-14, G-RPT-55 and G-RPT-56).
+const TREND_SUMMARY_STYLE = { display: 'block', listStyle: 'none', cursor: 'pointer' } as const;
+const TREND_TITLE_STYLE = {
+  marginTop: 0, paddingBottom: '0.25rem', borderBottom: '1px solid #d9d9d9', fontSize: '1rem', marginBottom: 0,
+} as const;
+const TREND_DOWNLOAD_STYLE = {
+  position: 'absolute', top: 0, right: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28,
+  boxSizing: 'border-box', border: '1px solid #D4D4D4', background: '#FFFFFF', color: '#264A64', cursor: 'pointer', padding: 0,
+} as const;
+const LEGEND_STYLE = { listStyle: 'none', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.25rem 1rem', margin: '0.5rem 0 0', padding: 0, fontSize: 10 } as const;
+
+// AB#PAM-15, G-RPT-61 (AC1): the download icon saves the chart's SVG (a plain client-side download, no request). The same script as
+// the UEI Alerts Trend; the guard keeps it installed once per page.
+const CHART_DOWNLOAD_SCRIPT = `(function(){if(window.pamChartDownload)return;window.pamChartDownload=true;document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-chart-download]'):null;if(!b)return;e.preventDefault();var root=b.parentNode;var svg=root&&root.querySelector('svg');if(!svg)return;var xml=new XMLSerializer().serializeToString(svg);var url=URL.createObjectURL(new Blob([xml],{type:'image/svg+xml'}));var a=document.createElement('a');a.href=url;a.download=b.getAttribute('data-chart-download')+'.svg';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},0);});})();`;
 
 // AB#PAM-14, G-RPT-10 (AC9): the value each sortable column sorts by (the text the column shows).
 const SF425_SORT_VALUES: Record<string, (r: Sf425AlertRow) => string> = {
@@ -64,7 +79,7 @@ export interface Sf425AlertsReportProps {
   rows: Sf425AlertRow[];
   tiles: Sf425AlertTiles;
   statusChart: { label: string; value: number }[];
-  // The days of the trend window (yyyy-mm-dd) and one series per SF-425 alert over those days.
+  // The three trend dates (yyyy-mm-dd) and one series per SF-425 alert over those dates.
   trendDays: string[];
   trend: Sf425TrendSeries[];
   tab: Sf425AlertsTab;
@@ -80,65 +95,90 @@ export interface Sf425AlertsReportProps {
   controls: ReportControls;
 }
 
-// AB#PAM-12, criterion 1 (AC1, FR-RPT-07): the SF-425 review alert trend, one point per day of the last 30 days. The first, middle and
-// last days are labelled. The values are also listed in a table (one row per day), so the figures can be read without the drawing.
-function Sf425TrendChart({ days, series }: { days: string[]; series: Sf425TrendSeries[] }) {
+// AB#PAM-15, G-RPT-61 (AC1, AC2) / G-RPT-55 and G-RPT-56: the SF-425 Delinquency Alert Trend (3 months, one line per SF-425 alert
+// type). The card collapses (a details element, open by default) and has a download icon top right. Light grey grid lines, round
+// point markers, the legend below the chart, month labels (e.g. "Oct '26") and no values table.
+function Sf425DelinquencyTrendChart({ dates, series }: { dates: string[]; series: Sf425TrendSeries[] }) {
   const width = 600;
   const height = 240;
   const pad = 40;
   const max = Math.max(1, ...series.flatMap((s) => s.values));
-  const x = (i: number) => (days.length <= 1 ? width / 2 : pad + (i * (width - 2 * pad)) / (days.length - 1));
+  const x = (i: number) => (dates.length <= 1 ? width / 2 : pad + (i * (width - 2 * pad)) / (dates.length - 1));
   const y = (v: number) => height - pad - (v / max) * (height - 2 * pad);
-  const labelled = days.length <= 1 ? [0] : [...new Set([0, Math.floor((days.length - 1) / 2), days.length - 1])];
+  // The line colour of each alert (chartColor, line chart), by position in the series.
+  const colorOf = (alert: string, si: number) => chartColor(alert, si, true);
+  // Light grey horizontal grid lines at quarter steps of the axis.
+  const gridSteps = [0, 1, 2, 3, 4];
   return (
-    <section className="sf425-alerts-trend card" aria-labelledby="sf425-trend-h">
-      <h2 id="sf425-trend-h">SF-425 Review Alert Trend</h2>
-      <svg role="img" aria-labelledby="sf425-trend-h" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
-        {series.map((s, si) => (
-          <polyline
-            key={s.alert}
-            fill="none"
-            stroke={LINE_COLORS[si % LINE_COLORS.length]}
-            strokeWidth={2}
-            points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')}
-          />
-        ))}
-        {labelled.map((i) => (
-          <text key={days[i]} x={x(i)} y={height - 12} textAnchor="middle" fontSize={12}>
-            {days[i]}
-          </text>
-        ))}
-      </svg>
-      <ul aria-label="SF-425 alert lines">
-        {series.map((s, si) => (
-          <li key={s.alert}>
-            <span aria-hidden="true" style={{ color: LINE_COLORS[si % LINE_COLORS.length] }}>{'■'}</span>{' '}
-            {s.alert}
-          </li>
-        ))}
-      </ul>
-      <table>
-        <caption>SF-425 Review Alert Trend values</caption>
-        <thead>
-          <tr>
-            <th scope="col">Date</th>
-            {series.map((s) => (
-              <th key={s.alert} scope="col">{s.alert}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((d, i) => (
-            <tr key={d}>
-              <th scope="row">{d}</th>
-              {series.map((s) => (
-                <td key={s.alert}>{String(s.values[i] ?? 0)}</td>
-              ))}
-            </tr>
+    <div style={{ position: 'relative' }}>
+      <details open className="sf425-delinquency-trend">
+        <summary style={TREND_SUMMARY_STYLE}>
+          <h2 id="sf425-delinquency-trend-h" style={TREND_TITLE_STYLE}>
+            <span aria-hidden="true">{'▾ '}</span>SF-425 Delinquency Alert Trend
+          </h2>
+        </summary>
+        <svg
+          role="img"
+          aria-labelledby="sf425-delinquency-trend-h"
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+        >
+          {gridSteps.map((k) => (
+            <line
+              key={`grid-${k}`}
+              x1={pad}
+              x2={width - pad}
+              y1={y((max * k) / 4)}
+              y2={y((max * k) / 4)}
+              stroke="#E5E5E5"
+              strokeWidth={1}
+            />
           ))}
-        </tbody>
-      </table>
-    </section>
+          {series.map((s, si) => (
+            <polyline
+              key={s.alert}
+              fill="none"
+              stroke={colorOf(s.alert, si)}
+              strokeWidth={2}
+              points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ')}
+            />
+          ))}
+          {series.map((s, si) =>
+            s.values.map((v, i) => (
+              <circle key={`pt-${s.alert}-${i}`} cx={x(i)} cy={y(v)} r={3.5} fill={colorOf(s.alert, si)} />
+            ))
+          )}
+          {dates.map((d, i) => (
+            <text key={d} x={x(i)} y={height - 12} textAnchor="middle" fontSize={12}>
+              {trendMonthLabel(d)}
+            </text>
+          ))}
+        </svg>
+        {/* AB#PAM-15, G-RPT-56 (AC3): the legend sits below the chart, with a round dot per line. */}
+        <ul aria-label="SF-425 alert lines" style={LEGEND_STYLE}>
+          {series.map((s, si) => (
+            <li key={s.alert} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span aria-hidden="true" style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: colorOf(s.alert, si) }} />
+              {s.alert}
+            </li>
+          ))}
+        </ul>
+      </details>
+      {/* AB#PAM-15, G-RPT-56 (AC2): the download icon, top right of the card. */}
+      <button
+        type="button"
+        data-chart-download="sf425-delinquency-alert-trend"
+        aria-label="Download SF-425 Delinquency Alert Trend chart"
+        title="Download chart"
+        style={TREND_DOWNLOAD_STYLE}
+      >
+        <svg aria-hidden="true" focusable="false" width="12" height="12" viewBox="0 0 24 24">
+          <path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+      </button>
+      <script dangerouslySetInnerHTML={{ __html: CHART_DOWNLOAD_SCRIPT }} />
+    </div>
   );
 }
 
@@ -256,7 +296,7 @@ export function Sf425AlertsReport({
             </ul>
           </section>
           <AlertCharts title="SF-425 Status Breakdown" idPrefix="sf425-status" items={statusChart} />
-          <Sf425TrendChart days={trendDays} series={trend} />
+          <Sf425DelinquencyTrendChart dates={trendDays} series={trend} />
         </aside>
       </div>
     </main>
