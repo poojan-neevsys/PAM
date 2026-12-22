@@ -259,7 +259,8 @@ export function RecipientAlertsReport({
                     <td>{String(r.activeGrants)}</td>
                     <td>{orEmptyDash(r.uei)}</td>
                     <td>{orEmptyDash(r.expirationDate)}</td>
-                    <td>{String(r.daysFromExpiration)}</td>
+                    {/* AB#R-27, criterion 2 (AC2): no expiration date shows the dash, never "null". */}
+                    <td>{orEmptyDash(r.daysFromExpiration === null || r.daysFromExpiration === undefined ? null : String(r.daysFromExpiration))}</td>
                   </tr>
                 ))}
               </tbody>

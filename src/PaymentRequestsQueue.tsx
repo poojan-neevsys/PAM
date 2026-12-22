@@ -69,6 +69,14 @@ export const ALERT_DISPLAY_ORDER: readonly string[] = [
 ];
 const ALERT_RANK: ReadonlyMap<string, number> = new Map(ALERT_DISPLAY_ORDER.map((name, i): [string, number] => [name, i]));
 
+// AB#R-27, criterion 4 (BR-ALR-00): names stored as alerts that are not in the alert list. They are not shown as tags.
+export const NOT_AN_ALERT: readonly string[] = ['Closed Grant'];
+
+// AB#R-27, criterion 4 (BR-ALR-00): the alerts a request shows in its grid, filters, search and export (NOT_AN_ALERT left out).
+function shownAlertList(r: { alert: string; alertTags?: string[] }): string[] {
+  return paymentRequestAlertList(r).filter((a) => !NOT_AN_ALERT.includes(a));
+}
+
 // AB#ST-004, criterion 3 (BR-ALR-01): alerts in display order. Names not in the list go last, in their own order.
 export function sortAlertsByDisplayOrder(alerts: readonly string[]): string[] {
   const last = ALERT_DISPLAY_ORDER.length;
@@ -114,7 +122,9 @@ export const GRID_BADGE_LIMIT = 2;
 // AB#ST-007, AC3 (00-shared.md, Alert badges): 9px semibold tags, one per line, an empty list shows the dash.
 // AB#PAM-12, U-03b criterion 1 (AC1): at most two badges, then "+N more" for the rest.
 // AB#PAM-14, G-RPT-04 (AC6, AC7): the report grids pass all=true, so every alert of the row gets its own tag (no "+N more").
-export function AlertBadges({ alerts, all = false }: { alerts: readonly string[]; all?: boolean }) {
+export function AlertBadges({ alerts: rawAlerts, all = false }: { alerts: readonly string[]; all?: boolean }) {
+  // AB#R-27, criterion 4 (BR-ALR-00): "Closed Grant" is not an alert, so it is never shown as a tag. The stored row keeps it.
+  const alerts = rawAlerts.filter((a) => !NOT_AN_ALERT.includes(a));
   if (alerts.length === 0) return <>{GRID_EMPTY_DASH}</>;
   const sorted = sortAlertsByDisplayOrder(alerts);
   // AB#PAM-12, U-06 criterion 2: the PmtReq Needs Routing and PmtReq Overdue badges are always shown; other alerts fill the rest
@@ -327,7 +337,7 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
   const keyword = (want('keyword')[0] ?? '').trim().toLowerCase();
   const keywordMatch = (r: PaymentQueueRow) => keyword === '' || [
     String(r.requestNumber),
-    paymentRequestAlertList(r).join(' '),
+    shownAlertList(r).join(' '),
     listOf(r.fainValues, r.fain).join(' '),
     listOf(r.recipientValues, r.recipient).join(' '),
     String(r.owners),
@@ -354,7 +364,8 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
     anyMatch(gsModule, [r.gsModule]) &&
     anyMatch(gms, r.gms.split(', ')) &&
     anyMatch(gmo, r.gmo.split(', ')) &&
-    anyMatch(alert, [r.alert, ...(r.alertTags ?? [])]) &&
+    // AB#R-27, criterion 4: the ALERT filter matches only the alerts that are shown (Closed Grant is not one).
+    anyMatch(alert, shownAlertList(r)) &&
     (tab !== 'archive' ||
       (anyMatch(decision, [r.decision]) && anyMatch(decisionBy, [r.decisionBy]) && inDateRange(r.decisionOn, decisionOnFrom, decisionOnTo))));
 }
@@ -414,7 +425,7 @@ function sortValueOf(r: PaymentQueueRow, key: QueueSortKey): string | number | u
   };
   switch (key) {
     case 'requestNumber': return text(String(r.requestNumber));
-    case 'alert': return text(paymentRequestAlertList(r).join(', '));
+    case 'alert': return text(shownAlertList(r).join(', '));
     case 'fain': return text(listOf(r.fainValues, r.fain).join(', '));
     case 'recipient': return text(listOf(r.recipientValues, r.recipient).join(', '));
     case 'receivedDate': return time(String(r.receivedDate));
@@ -516,7 +527,7 @@ export function queueExportTable(rows: PaymentQueueRow[], archive: boolean): str
     ...rows.map((r) => {
       const base = [
         String(r.requestNumber),
-        paymentRequestAlertList(r).join(', '),
+        shownAlertList(r).join(', '),
         listOf(r.fainValues, r.fain).join(', '),
         listOf(r.recipientValues, r.recipient).join(', '),
         formatEtDateTime(String(r.receivedDate)),
@@ -725,7 +736,8 @@ export function PaymentRequestsQueue({
         </table>
         {/* AB#ST-007, AC3 (00-shared.md, Grid): "N items" bottom right of the grid. AB#PAM-12, U-03b criterion 2 (AC2): "1 item"
             for one row. This is the only item count; the pager shows its controls without a second count. */}
-        <p className="grid-count" id="pr-item-count"><strong>{formatCount(matching.length)}</strong>{matching.length === 1 ? ' item' : ' items'}</p>
+        {/* AB#R-27, criterion 1 (AC1): an empty grid shows no item count; its message is in the grid. */}
+        <p className="grid-count" id="pr-item-count">{matching.length > 0 && <><strong>{formatCount(matching.length)}</strong>{matching.length === 1 ? ' item' : ' items'}</>}</p>
         {/* AB#ST-013, FR-GRID-03: paging controls. */}
         <Pager
           idPrefix="pr"
