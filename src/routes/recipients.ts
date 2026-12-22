@@ -251,12 +251,17 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     // AB#PAM-10, criteria 2-3 (FR-REC-03): the Recipient Information tab. The summary card and UEI status come from the recipient's
     // grant record; the related grants are one page read in SQL with the Status and Alert filters (no filter: every status).
     const details = store.grantRecipientDetails(grantSummary.firstGrantId);
+    // AB#PAM-15, G-RDP-06 (AC1): Active Grants, Closed Grants and Last Modified of the recipient's grants.
+    const counts = store.recipientGrantCounts(name, uei);
     const summary: RecipientSummary = {
       name,
       uei: details.uei,
       recipientState: details.recipientState,
       businessType: details.businessType,
       ein: details.ein,
+      activeGrants: counts.activeGrants,
+      closedGrants: counts.closedGrants,
+      lastModified: counts.lastModified,
       ueiRegistrationStatus: details.ueiRegistrationStatus,
       ueiExpirationDate: details.ueiExpirationDate,
     };

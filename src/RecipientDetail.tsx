@@ -4,6 +4,7 @@ import { GRANT_STATUS_OPTIONS } from './contactStore';
 import { RecipientDetailTabs } from './GrantHistory';
 import type { RecipientDetailTab } from './GrantHistory';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { formatDisplayDate } from './displayFormat';
 import { GridFilterSelect } from './gridControls';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
@@ -20,6 +21,10 @@ export interface RecipientSummary {
   recipientState: string;
   businessType: string;
   ein: string;
+  // AB#PAM-15, G-RDP-06 (AC1): Active Grants, Closed Grants (BR-GEN-11) and Last Modified (the latest grant record update, stored).
+  activeGrants: number;
+  closedGrants: number;
+  lastModified: string;
   ueiRegistrationStatus: string;
   ueiExpirationDate: string;
 }
@@ -110,18 +115,25 @@ export function RecipientInformation({
     <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
     <div style={{ flex: '73 1 0', minWidth: 0 }}>
       <section aria-labelledby="recipient-summary-title" className="card">
-        <h2 id="recipient-summary-title">Summary</h2>
+        <h2 id="recipient-summary-title">Recipient Summary</h2>
+        {/* AB#PAM-15, G-RDP-06 (AC1, FR-REC-03): the Recipient Summary fields; dates as M/D/YYYY (NFR-USE-05). */}
         <dl>
           <dt>Recipient</dt>
           <dd>{orEmptyDash(summary.name)}</dd>
           <dt>UEI</dt>
           <dd>{orEmptyDash(summary.uei)}</dd>
-          <dt>State/Territory</dt>
+          <dt>State</dt>
           <dd>{orEmptyDash(summary.recipientState)}</dd>
           <dt>Business Type</dt>
           <dd>{orEmptyDash(summary.businessType)}</dd>
+          <dt>Active Grants</dt>
+          <dd>{summary.activeGrants}</dd>
+          <dt>Closed Grants</dt>
+          <dd>{summary.closedGrants}</dd>
           <dt>EIN</dt>
           <dd>{orEmptyDash(summary.ein)}</dd>
+          <dt>Last Modified</dt>
+          <dd>{formatDisplayDate(summary.lastModified)}</dd>
         </dl>
       </section>
       <section aria-labelledby="related-grants-title">
@@ -177,12 +189,15 @@ export function RecipientInformation({
       </section>
       <section aria-labelledby="uei-status-title" id="recipient-uei-status" className="card">
         <h2 id="uei-status-title">UEI Status</h2>
+        {/* AB#PAM-15, G-RDP-04 (AC2, AC3, FR-REC-03): UEI, status, expiration date (M/D/YYYY) and days from the UEI expiration. */}
         <dl>
-          <dt>UEI Registration Status</dt>
+          <dt>UEI</dt>
+          <dd>{orEmptyDash(summary.uei)}</dd>
+          <dt>Status</dt>
           <dd>{orEmptyDash(summary.ueiRegistrationStatus)}</dd>
-          <dt>UEI Expiration Date</dt>
-          <dd>{orEmptyDash(summary.ueiExpirationDate)}</dd>
-          <dt>Days from Expiration</dt>
+          <dt>Expiration Date</dt>
+          <dd>{formatDisplayDate(summary.ueiExpirationDate)}</dd>
+          <dt>Days from UEI Expiration</dt>
           <dd>{days === null ? EMPTY_VALUE : days}</dd>
         </dl>
       </section>
