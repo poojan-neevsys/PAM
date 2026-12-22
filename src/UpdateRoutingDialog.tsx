@@ -275,6 +275,18 @@ export function ActionCompletedToast() {
   );
 }
 
+// AB#PAM-15 R-25, criteria 1-2: the change was saved but the notification email failed. The redirect back to the request
+// page carries this notice, and the page shows that the change is saved and the email was not sent.
+export const EMAIL_NOT_SENT_NOTICE = 'email-not-sent';
+
+export function EmailNotSentNotice() {
+  return (
+    <div role="status" data-toast="email-not-sent" style={{ position: 'fixed', top: '16px', right: '16px', zIndex: 1000, background: '#FFF4E5', borderLeft: '4px solid #8A4B00', padding: '12px 16px', color: 'var(--text)' }}>
+      Saved. The notification email could not be sent.
+    </div>
+  );
+}
+
 // POP-06 intro text, shown as written in the story.
 export const UPDATE_ROUTING_INTRO =
   'Routing based on the Document Number -or- Sub Account + Payee Account Numbers. If a match is found, the request will be routed to the assigned GMS, GMO, and corresponding Payment Request Inbox email addresses associated to the Grant Program.';

@@ -17,6 +17,7 @@ import type { UpdateRoutingValues } from '../mpaUpdateRouting';
 import { issueReopenAck, verifyReopenAck } from '../returnOfFundsAck';
 import { currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, readBody } from './context';
+import { isSavedEmailNotSent, savedEmailNotSentLocation } from './paymentDecisions';
 
 export async function paymentUpdateRoutes({ req, url, send, store, mailer }: RouteContext): Promise<unknown> {
   // AB#ST-014 (FR-MPA-06, POP-08, VAL-01 to VAL-03, BR-MPA-30): the Update Request pop-up. GET shows it with the stored
@@ -188,6 +189,8 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
           mailer
         );
       } catch (err) {
+        // AB#PAM-15 R-25, criteria 1-2: the routing is saved; the user sees the request page with the notice.
+        if (isSavedEmailNotSent(err, requestRef)) return send(303, '', { Location: savedEmailNotSentLocation(requestRef) });
         // Fixed messages only: database and mail details are not shown to the user.
         const message = err instanceof Error ? err.message : '';
         if (message === 'Payment request not found.') return send(404, 'Not found');
@@ -369,6 +372,8 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
           mailer
         );
       } catch (err) {
+        // AB#PAM-15 R-25, criteria 1-2: the return of funds is saved; the user sees the request page with the notice.
+        if (isSavedEmailNotSent(err, requestRef)) return send(303, '', { Location: savedEmailNotSentLocation(requestRef) });
         return sendUpdateFailure(err);
       }
       return send(303, '', { Location: `/payment-requests/${requestRef}` });

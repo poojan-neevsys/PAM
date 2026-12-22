@@ -11,9 +11,27 @@ import { RejectConfirmDialog, RejectReasonDialog } from '../RejectDialog';
 import { CancelDialog } from '../CancelDialog';
 import { issueApproveConfirmToken, issueRejectConfirmToken, verifyApproveConfirmToken, verifyRejectConfirmToken } from '../approveConfirmAck';
 import { UPDATE_REQUEST_SCRIPT, UpdateRequestDialog } from '../UpdateRequestDialog';
+import { EMAIL_NOT_SENT_NOTICE } from '../UpdateRoutingDialog';
 import { currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, readBody } from './context';
 import { alreadySubmittedPage } from './payments';
+
+// Message thrown by recordPaymentRequestDecision and recordPaymentRequestUpdate after the change is committed and its email
+// could not be sent (the email stays in the outbox for a retry).
+const SAVED_EMAIL_NOT_SENT_MESSAGE = 'The decision was saved, but the email to PMS could not be sent. It will be retried.';
+
+// AB#PAM-15 R-25, criteria 1-3: true when the change was saved but its email failed. The failure is written to the log; the
+// caller then returns the user to the request page with the "Saved. The notification email could not be sent." notice.
+export function isSavedEmailNotSent(err: unknown, requestRef: string): boolean {
+  if (!(err instanceof Error) || err.message !== SAVED_EMAIL_NOT_SENT_MESSAGE) return false;
+  console.error(`Payment request ${requestRef}: change saved, notification email not sent (it stays in the outbox for a retry).`);
+  return true;
+}
+
+// AB#PAM-15 R-25, criterion 1: the request page location that carries the saved-but-not-sent notice.
+export function savedEmailNotSentLocation(requestRef: string): string {
+  return `/payment-requests/${requestRef}?notice=${EMAIL_NOT_SENT_NOTICE}`;
+}
 
 export async function paymentDecisionRoutes({ req, url, send, store, mailer }: RouteContext): Promise<unknown> {
   // AB#ST-016 (FR-MPA-08, POP-01, VAL-01, VAL-02, BR-MPA-22): Approve. GET shows the Update Request form first when the
@@ -176,6 +194,8 @@ export async function paymentDecisionRoutes({ req, url, send, store, mailer }: R
           body.get('decisionNote') ?? ''
         );
       } catch (err) {
+        // AB#PAM-15 R-25, criteria 1-2: the approval is saved; the user sees the request page with the notice.
+        if (isSavedEmailNotSent(err, requestRef)) return send(303, '', { Location: savedEmailNotSentLocation(requestRef) });
         return sendApproveFailure(err);
       }
       return send(303, '', { Location: `/payment-requests/${requestRef}` });
@@ -363,6 +383,8 @@ export async function paymentDecisionRoutes({ req, url, send, store, mailer }: R
           body.get('decisionNote') ?? ''
         );
       } catch (err) {
+        // AB#PAM-15 R-25, criteria 1-2: the rejection is saved; the user sees the request page with the notice.
+        if (isSavedEmailNotSent(err, requestRef)) return send(303, '', { Location: savedEmailNotSentLocation(requestRef) });
         return sendRejectFailure(err);
       }
       return send(303, '', { Location: `/payment-requests/${requestRef}` });
