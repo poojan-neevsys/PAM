@@ -174,6 +174,7 @@ export function navContextFor(req: http.IncomingMessage): NavContext {
     path,
     search,
     userName: user?.name ?? '',
+    userEmail: user?.email ?? '',
     groups: [...currentGroups(req)],
     csrfToken: user ? csrfTokenFor(user.email) : undefined,
   };
@@ -246,6 +247,9 @@ const ALL_USERS_PAGES: RegExp[] = [
   /^\/reports\/notes$/,
   // AB#ST-022 (FR-FLT-04): Manage My Filters lists the signed-in user's own saved filters (ALL_USERS).
   /^\/saved-filters$/,
+  // AB#PAM-16, criteria 2 and 4 (R-28): Profile shows the signed-in user's own name, email and PAM groups (read-only, ALL_USERS).
+  // The handler (routes/auth.ts) only ever reads the signed-in user, and a request with no signed-in user is refused like any page.
+  /^\/profile$/,
 ];
 
 // Assumption: PERM-01 does not map write actions to groups. Notes and email act on the user's own
