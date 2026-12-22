@@ -16,6 +16,7 @@ import { isContactEditEnabled } from '../featureFlags';
 import { htmlPage } from '../layout';
 import { LOAD_MORE_STEP, gridPaging, parseLoadMoreShown } from '../Pager';
 import { currentUser, navContextStorage } from './access';
+import { reportFilterLists } from './grantHelpers';
 import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook, textOrDash } from './context';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
@@ -58,6 +59,26 @@ function contactFiltersFrom(p: URLSearchParams): { filters: ContactFilters; scop
       source: q('source'),
     },
     scope: p.get('scope') === 'all' ? 'all' : 'active',
+  };
+}
+
+// AB#PAM-15, criterion 1 (G-CON-32): the choices of the By Contact filter boxes. Portfolio, Region, Grant Program and Program Office
+// come from the reference lists; Recipient from the grant recipients; Contact Type is the two contact kinds; Source and Organization
+// are the distinct values stored on the contacts.
+function contactFilterOptions(store: ContactStore): Record<string, string[]> {
+  const lists = reportFilterLists(store);
+  const distinct = (values: string[]) =>
+    [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
+  const rows = store.listContacts(contactFiltersFrom(new URLSearchParams()).filters, 'all').rows;
+  return {
+    portfolio: lists.portfolio,
+    region: lists.region,
+    grantProgram: lists.grantProgram,
+    programOffice: lists.programOffice,
+    contactType: ['Grantor', 'Recipient'],
+    recipient: store.listGrantRecipients(),
+    source: distinct(rows.map((r) => r.source ?? '')),
+    organization: distinct(rows.map((r) => r.organization ?? '')),
   };
 }
 
@@ -107,7 +128,7 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
     pagingQuery.delete('size');
     const paging = gridPaging(pagingQuery, url.pathname, result.rows.length, BY_CONTACT_PAGE_SIZE);
     const page = renderToStaticMarkup(
-      createElement(ContactsByContact, { result, filters, scope, paging, keyword })
+      createElement(ContactsByContact, { result, filters, scope, paging, keyword, options: contactFilterOptions(store) })
     );
     return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
   }

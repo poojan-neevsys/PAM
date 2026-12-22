@@ -1,7 +1,8 @@
 import type { ByContactResult, ContactFilters } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager, formatCount } from './Pager';
-import { FilterIconButtons, FilterSearchBox } from './gridControls';
+import { FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect } from './gridControls';
+import type { GridFilterOption } from './gridControls';
 import type { GridPaging } from './Pager';
 import { EmailLink } from './EmailLink';
 import { isContactEditEnabled } from './featureFlags';
@@ -16,6 +17,8 @@ export interface ContactsByContactProps {
   keyword?: string;
   // AB#PAM-15, criterion 3 (G-CON-31): the user's saved filters, one navy chip each above the filters.
   savedFilters?: ContactSavedFilter[];
+  // AB#PAM-15, criterion 1 (G-CON-32): the choices of each filter box (by filter name); the route supplies them.
+  options?: Record<string, string[]>;
 }
 
 // AB#PAM-15, criterion 3 (G-CON-31): a saved filter shown as a chip; clicking the chip applies its filter values.
@@ -131,9 +134,21 @@ export function ContactsByContact({
   paging,
   keyword = '',
   savedFilters = [],
+  options = {},
 }: ContactsByContactProps) {
   // AB#ST-013, FR-GRID-03: one page of the contact rows (all of them without paging).
   const rows = paging ? result.rows.slice(paging.win.start, paging.win.end) : result.rows;
+  // AB#PAM-15, criterion 1 (G-CON-32): the choices of a filter box; a value already picked is kept in the list.
+  const choicesFor = (name: keyof ContactFilters): GridFilterOption[] => {
+    const current = filters[name] ?? '';
+    const values = [...(options[name] ?? [])];
+    if (current !== '' && !values.includes(current)) values.push(current);
+    return values.map((v) => ({ value: v, label: v }));
+  };
+  // AB#PAM-15, criterion 1 (G-CON-32): one filter box of the shared filter bar (applies on pick).
+  const filterBox = (name: keyof ContactFilters, label: string) => (
+    <GridFilterSelect id={`filter-${name}`} name={name} label={label} options={choicesFor(name)} selected={filters[name] ?? ''} />
+  );
   // AB#ST-025, criterion 1 (FR-EXP-01): the export downloads the contacts that match the scope and filters (every page).
   const exportParams = new URLSearchParams({ scope });
   for (const f of TEXT_FILTERS) {
@@ -184,17 +199,31 @@ export function ContactsByContact({
             </div>
           </div>
           <form method="get" action="/contacts-by-contact" aria-label="Filters">
-            {/* AB#ST-006, criterion 3 (FR-UI-02, 00-shared.md Filter bar): the Saved filters and Refresh icon buttons at the end of the first row.
+            {/* AB#PAM-15, criteria 1-3 (G-CON-32, AC1-AC3): the shared filter bar. Row 1: the keyword search (SEARCH), PORTFOLIO, REGION,
+                GRANT PROGRAM, then the Saved filters and Refresh icon buttons. Row 2: PROGRAM OFFICE, CONTACT TYPE, RECIPIENT, SOURCE.
+                Row 3: ORGANIZATION. Each box submits the form when a value is picked (no Apply button).
                 AB#PAM-14, U-09.6 G-CON-34 (AC1): By Contact has no Export icon (no exportHref). */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-              {/* AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search of the grid. */}
-              <FilterSearchBox id="contacts-q" name="q" value={keyword} />
-              <FilterIconButtons
-                idPrefix="contacts"
-                savedFiltersHref="/saved-filters"
-                refreshHref={`/contacts-by-contact?${refreshParams.toString()}`}
-              />
-            </div>
+            <FilterRows
+              columns={4}
+              cells={[
+                <FilterSearchBox id="contacts-q" name="q" value={keyword} />,
+                filterBox('portfolio', 'Portfolio'),
+                filterBox('region', 'Region'),
+                filterBox('grantProgram', 'Grant Program'),
+                filterBox('programOffice', 'Program Office'),
+                filterBox('contactType', 'Contact Type'),
+                filterBox('recipient', 'Recipient'),
+                filterBox('source', 'Source'),
+                filterBox('organization', 'Organization'),
+              ]}
+              icons={(
+                <FilterIconButtons
+                  idPrefix="contacts"
+                  savedFiltersHref="/saved-filters"
+                  refreshHref={`/contacts-by-contact?${refreshParams.toString()}`}
+                />
+              )}
+            />
             <fieldset>
               <legend>Show</legend>
               <label>
@@ -204,27 +233,6 @@ export function ContactsByContact({
                 <input type="radio" name="scope" value="all" defaultChecked={scope === 'all'} /> All
               </label>
             </fieldset>
-            {TEXT_FILTERS.slice(0, 4).map((f) => (
-              <p key={f.name}>
-                <label htmlFor={`filter-${f.name}`}>{f.label}</label>{' '}
-                <input id={`filter-${f.name}`} name={f.name} type="text" maxLength={100} defaultValue={filters[f.name] ?? ''} />
-              </p>
-            ))}
-            <p>
-              <label htmlFor="filter-contactType">Contact Type</label>{' '}
-              <select id="filter-contactType" name="contactType" defaultValue={filters.contactType ?? ''}>
-                <option value="">Any</option>
-                <option value="Grantor">Grantor</option>
-                <option value="Recipient">Recipient</option>
-              </select>
-            </p>
-            {TEXT_FILTERS.slice(4).map((f) => (
-              <p key={f.name}>
-                <label htmlFor={`filter-${f.name}`}>{f.label}</label>{' '}
-                <input id={`filter-${f.name}`} name={f.name} type="text" maxLength={100} defaultValue={filters[f.name] ?? ''} />
-              </p>
-            ))}
-            <button type="submit">Apply filters</button>
           </form>
           {/* AB#PAM-14, U-09.6 G-CON-40 (AC7): data-no-count keeps the script from adding an "N items" line under the grid. */}
           <table style={{ width: '100%' }} data-no-count>
