@@ -136,9 +136,22 @@ export const sessionKey = (email: string) => email.trim().toLowerCase();
 // AB#FIX-08, criterion 3 (FR-MGT-06): with Azure sign-in on, a user's sign-in is recorded once per session. The first request of a
 // session creates its row (touchSession returns undefined), and that request records the sign-in. Sign-out ends the session, so
 // the next sign-in is recorded again. Without Azure sign-in every sign-in is recorded (as before).
-export function recordSignInOutcome(dbPath: string, email: string, result: SignInResult, newSession: boolean): void {
+export function recordSignInOutcome(dbPath: string, email: string, result: SignInResult, newSession: boolean, req?: http.IncomingMessage): void {
   if (signInModule().isAzureAuthOn() && !newSession) return;
-  signInModule().recordSignInEvent(dbPath, 'sign_in', result, email);
+  signInModule().recordSignInEvent(dbPath, 'sign_in', result, email, new Date(), req ? signInDetailsFor(req) : {});
+}
+
+// AB#PAM-15, criterion 1: the Source IP (first address of X-Forwarded-For, else the connection's address) and the Browser Info
+// (User-Agent header, cut to 254 characters) of a request. Both are stored with the sign-in and the sign-out of the user.
+export function signInDetailsFor(req: http.IncomingMessage): { sourceIp: string; browserInfo: string } {
+  const forwarded = req.headers['x-forwarded-for'];
+  const forwardedText = Array.isArray(forwarded) ? forwarded[0] ?? '' : forwarded ?? '';
+  const firstHop = forwardedText.split(',')[0]?.trim() ?? '';
+  const agent = req.headers['user-agent'];
+  return {
+    sourceIp: (firstHop !== '' ? firstHop : req.socket?.remoteAddress ?? '').slice(0, 254),
+    browserInfo: (Array.isArray(agent) ? agent[0] ?? '' : agent ?? '').slice(0, 254),
+  };
 }
 
 // AB#ST-002, criteria 1-4: the top navigation needs the signed-in user, the groups and the request path of the request

@@ -454,7 +454,7 @@ function formatLoginDuration(ms: number): string {
 // rows; each successful sign-in is correlated with the sign-out of the same user that ends its session, and with the user activity
 // recorded in the session. The session ends at the user's first sign-out after the sign-in and before the user's next sign-in;
 // without a sign-out the session has no logout. Last activity is the latest user activity from the sign-in up to the session end.
-// PAM does not record a Source IP, Location, Browser Info or session/user UUID, so those columns stay empty.
+// AB#PAM-15, criteria 1-2: Source IP, Location, Browser Info and the User and Session UUIDs are the values stored with the sign-in.
 export function userLoginGridRows(rows: readonly SignInEventRow[], activity: readonly LoginActivityRef[] = []): UserLoginGridRow[] {
   const norm = (e: string) => e.trim().toLowerCase();
   const time = (iso: string) => Date.parse(iso);
@@ -475,6 +475,13 @@ export function userLoginGridRows(rows: readonly SignInEventRow[], activity: rea
   const signInTimes = ofEvent('sign_in');
   const signOutTimes = ofEvent('sign_out');
   const activityTimes = timesByUser(activity);
+  // AB#PAM-15, criterion 2: the logout reason stored on each sign-out, keyed by user and instant (a sign-out without one has none).
+  const logoutReasonAt = new Map<string, string>();
+  for (const r of rows) {
+    if (r.event !== 'sign_out' || !r.logoutReason) continue;
+    const ms = time(r.occurredAt);
+    if (!Number.isNaN(ms)) logoutReasonAt.set(`${norm(r.userEmail)}|${ms}`, r.logoutReason);
+  }
   // The position of the first time at or after ms.
   const firstFrom = (times: readonly number[], ms: number): number => {
     let lo = 0;
@@ -510,13 +517,15 @@ export function userLoginGridRows(rows: readonly SignInEventRow[], activity: rea
         logoutAt: hasLogout ? iso(logoutMs) : '',
         userActivityDuration: lastMs === undefined ? '' : formatLoginDuration(lastMs - loginMs),
         sessionDuration: hasLogout ? formatLoginDuration(logoutMs - loginMs) : '',
-        logoutReason: hasLogout ? 'Sign out' : '',
+        // AB#PAM-15, criterion 2: a stored reason (SESSION_EXPIRATION) is shown as stored; otherwise a sign-out is "Sign out".
+        logoutReason: hasLogout ? logoutReasonAt.get(`${key}|${logoutMs}`) ?? 'Sign out' : '',
         status: LOGIN_STATUS_LABELS[r.result] ?? r.result,
-        sourceIp: '',
-        location: '',
-        browserInfo: '',
-        userUuid: '',
-        sessionUuid: '',
+        // AB#PAM-15, criterion 1: the captured fields of the sign-in (empty for rows stored before they were captured).
+        sourceIp: r.sourceIp ?? '',
+        location: r.location ?? '',
+        browserInfo: r.browserInfo ?? '',
+        userUuid: r.userUuid ?? '',
+        sessionUuid: r.sessionUuid ?? '',
         result: r.result,
       };
     });
