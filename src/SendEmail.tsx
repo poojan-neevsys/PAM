@@ -613,6 +613,8 @@ export function SendEmail(p: SendEmailProps) {
               <span role="img" aria-label="Message help" title="Message help" style={{ marginLeft: 'auto', fontSize: 18 }}>ⓘ</span>
             </div>
             {/* AB#PAM-14, G-EML-06 (AC6): before a template the Message is a grey, disabled area with an italic hint. */}
+            {/* AB#PAM-15, R-22 (AC1): React rejects an element that has both children and dangerouslySetInnerHTML, so the
+                HTML body and the plain-text lines are mutually exclusive props. */}
             {picked ? (
             <span
               id="email-body-editor"
@@ -626,12 +628,12 @@ export function SendEmail(p: SendEmailProps) {
               data-signature={signatureText}
               tabIndex={0}
               style={{ display: 'block', minHeight: 240, padding: 8, border: '1px solid var(--muted)', borderRadius: 8, background: '#fff' }}
-              {...(p.bodyHtml !== undefined ? { dangerouslySetInnerHTML: { __html: p.bodyHtml } } : {})}
-            >
-              {p.bodyHtml === undefined && bodyLines.map((l, i) => (
-                <span key={i} style={{ display: 'block', minHeight: '1.5em' }}>{l}</span>
-              ))}
-            </span>
+              {...(p.bodyHtml !== undefined
+                ? { dangerouslySetInnerHTML: { __html: p.bodyHtml } }
+                : { children: bodyLines.map((l, i) => (
+                    <span key={i} style={{ display: 'block', minHeight: '1.5em' }}>{l}</span>
+                  )) })}
+            />
             ) : (
             <span
               id="email-body-disabled"
