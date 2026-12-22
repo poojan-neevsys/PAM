@@ -187,10 +187,15 @@ export const UEI_EXPIRED_TEMPLATE = {
     'If you have any questions, please contact your Grants Management Team.\n\nThank you,',
 };
 
+// AB#PAM-14, G-EML-04 (AC4): the name the SF-425 template had before the rename. Databases seeded earlier still hold it, so
+// the Send Email list maps it to the current name and lists the template once.
+export const SF425_OVERDUE_LEGACY_NAME = 'SF-425 Submission Overdue';
+
 // ST-032 / TPL-03, criterion 1: body of the 'SF-425 Submission Overdue' template. Stored with the
 // ###...### tokens, replaced when the template is chosen; the sender's signature follows "Thank you,".
 export const SF425_OVERDUE_TEMPLATE = {
-  name: 'SF-425 Submission Overdue',
+  // AB#PAM-14, G-EML-04 (AC4): the template is listed as "Grant FFR SF-425 Submission Overdue".
+  name: 'Grant FFR SF-425 Submission Overdue',
   alertType: 'SF-425 Delinquent',
   // AB#PAM-12, criterion 4: the subject carries the grant's FAIN (filled from ###FAIN### when the template is chosen).
   subject: 'ACF Grant ###FAIN### SF-425 Report Submission is Overdue',

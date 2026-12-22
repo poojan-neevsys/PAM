@@ -131,6 +131,8 @@ export class EmailStore extends AlertStore {
       'uei 120 / 60 / 30 day reminder': (a) => a === 'uei exp 120 days' || a === 'uei exp 60 days' || a === 'uei exp 30 days',
       // ST-032 / TPL-03: offered by the SF-425 delinquent alerts (14+ days included).
       'sf-425 submission overdue': (a) => a === 'sf-425 delinquent' || a === 'sf-425 delinquent 14+ days',
+      // AB#PAM-14, G-EML-04 (AC4): the renamed template is offered by the same SF-425 delinquent alerts.
+      'grant ffr sf-425 submission overdue': (a) => a === 'sf-425 delinquent' || a === 'sf-425 delinquent 14+ days',
       // ST-033 / TPL-04: offered by the no drawdown alerts (No Draw 90 / 120 / 180+ Days, and the "No Drawdown" names the nightly
       // refresh stores). AB#P-06, criterion 9: any active No Drawdown alert of the grant offers the template.
       'no drawdown': (a) => a.startsWith('no draw'),
