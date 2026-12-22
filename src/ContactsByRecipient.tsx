@@ -102,61 +102,18 @@ function queryFor(filters: RecipientFilters, expanded: string[], selected?: stri
   return s ? `?${s}` : '';
 }
 
-// Key of one contact in one role: the same name in another role is another entry.
-const contactKey = (role: string, name: string): string => `${role}\u0000${name}`;
-
-// AB#ST-003, criterion 1 / AB#ST-030, criterion 1: the email and phone of a contact.
-interface ContactInfo {
-  email: string;
-  phone: string;
-}
-
-// AB#ST-003, criterion 1 / AB#ST-030, criterion 1: the email and phone of each contact (by role and name) on the given
-// grants. The first assignment in stored order is used; a missing value is ''.
-function contactEmailMap(grants: { id: number }[], assignmentsByGrant: Map<number, Assignment[]>): Map<string, ContactInfo> {
-  const emails = new Map<string, ContactInfo>();
-  for (const g of grants) {
-    for (const a of assignmentsByGrant.get(g.id) ?? []) {
-      const key = contactKey(a.role, a.name);
-      if (!emails.has(key)) emails.set(key, { email: a.email, phone: a.phone });
-    }
-  }
-  return emails;
-}
-
 // AB#PAM-10, criterion 6: a contact name is plain text (only FAIN and recipient name are links on this page).
-// AB#ST-030, criterion 1: the contact's email and phone are shown after the name (an en dash when not recorded).
-function ContactNameText({ name, role, emails }: { name: string; role: string; emails: Map<string, ContactInfo> }) {
-  const info = emails.get(contactKey(role, name));
-  return <>{`${name} (${orEmptyDash(info?.email ?? '')}, ${orEmptyDash(info?.phone ?? '')})`}</>;
-}
-
-// Comma-separated list of contact names.
-function NameList({ names, role, emails }: { names: string[]; role: string; emails: Map<string, ContactInfo> }) {
+// AB#PAM-15, G-CON-23 (criterion 3): a role cell lists every name, one per line, names only (no email, no phone, no "show more").
+function Names({ names }: { names: string[] }) {
+  // AB#ST-008, criterion 1: no contact in this role shows an en dash.
+  if (names.length === 0) return <>{EMPTY_VALUE}</>;
   return (
     <>
       {names.map((n, i) => (
-        <span key={`${i}-${n}`}>
-          {i > 0 ? ', ' : ''}
-          <ContactNameText name={n} role={role} emails={emails} />
+        <span key={`${i}-${n}`} style={{ display: 'block' }}>
+          {n}
         </span>
       ))}
-    </>
-  );
-}
-
-// ST-003 AC3: comma-separated alphabetical names; extra names behind "show more".
-function Names({ names, role, emails }: { names: string[]; role: string; emails: Map<string, ContactInfo> }) {
-  // AB#ST-008, criterion 1: no contact in this role shows an en dash.
-  if (names.length === 0) return <>{EMPTY_VALUE}</>;
-  if (names.length <= 1) return <NameList names={names} role={role} emails={emails} />;
-  return (
-    <>
-      <NameList names={names.slice(0, 1)} role={role} emails={emails} />,{' '}
-      <details>
-        <summary>show more</summary>
-        <NameList names={names.slice(1)} role={role} emails={emails} />
-      </details>
     </>
   );
 }
@@ -173,7 +130,6 @@ export function ContactsByRecipient({
   expanded = [],
   selected,
   assignmentsByFain = [],
-  assignmentsByGrant = new Map<number, Assignment[]>(),
   options = {},
   paging,
   metrics,
@@ -266,7 +222,13 @@ export function ContactsByRecipient({
         <caption>Recipients with grants that are not closed</caption>
         <thead>
           <tr>
-            <th scope="col">Recipient</th>
+            {/* AB#PAM-15, G-CON-20 (criterion 1): the default sort is Recipient ascending, shown by a thin up arrow at the right end. */}
+            <th scope="col">
+              <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Recipient</span>
+                <span aria-hidden="true" style={{ fontWeight: 300, marginLeft: '0.5em' }}>&#x2191;</span>
+              </span>
+            </th>
             <th scope="col">Active Grants</th>
             {GRANT_ROLES.map((r) => (
               <th scope="col" key={r}>{r}</th>
@@ -278,7 +240,6 @@ export function ContactsByRecipient({
           const key = recipientSelectionKey(r);
           const isOpen = expanded.includes(key);
           const nextExpanded = isOpen ? expanded.filter((e) => e !== key) : [...expanded, key];
-          const emails = contactEmailMap(r.grants, assignmentsByGrant);
           // AB#PAM-10, criterion 5 / FR-CON-02: on the Contacts By Recipient page the clicked row opens the recipient's
           // Assignments panel (grouped by FAIN, ?recipient_open=). Only the FAIN and the recipient name are links.
           const openHref = path === CONTACTS_BY_RECIPIENT_PATH ? `${path}${queryFor(filters, expanded, key, base)}` : undefined;
@@ -295,20 +256,23 @@ export function ContactsByRecipient({
                   >
                     {isOpen ? '[-]' : '[+]'}
                   </a>{' '}
-                  {/* AB#ST-003, criterion 6 / FR-GEN-03: the recipient name opens Recipient Detail. AB#PAM-10, criterion 11: a
-                      recipient with no name shows the UEI label as text. */}
-                  {r.name.trim() === '' ? displayName : <a href={recipientDetailHref(r.name)}>{displayName}</a>}
+                  {/* AB#ST-003, criterion 6 / FR-GEN-03: the recipient name opens Recipient Detail. AB#PAM-15, G-CON-22 (criterion 2):
+                      a recipient with no name is a link too, to its Recipient Detail by UEI. */}
+                  {r.name.trim() === '' ? (
+                    <a href={recipientDetailHref('', recipientUei(r))}>{displayName}</a>
+                  ) : (
+                    <a href={recipientDetailHref(r.name)}>{displayName}</a>
+                  )}
                 </th>
                 <td>{r.activeGrants}</td>
                 {GRANT_ROLES.map((role) => (
                   <td key={role}>
-                    <Names names={r.people[role]} role={role} emails={emails} />
+                    <Names names={r.people[role]} />
                   </td>
                 ))}
               </tr>
               {isOpen &&
                 r.grants.map((g) => {
-                  const grantEmails = contactEmailMap([g], assignmentsByGrant);
                   return (
                     <tr key={g.id}>
                       <th scope="row"><a href={grantDetailHref(g.id)}>{g.fain}</a></th>
@@ -316,11 +280,7 @@ export function ContactsByRecipient({
                       {GRANT_ROLES.map((role) => (
                         <td key={role}>
                           {/* AB#ST-008, criterion 1: no contact in this role shows an en dash. */}
-                          {g.people[role].length === 0 ? (
-                            EMPTY_VALUE
-                          ) : (
-                            <NameList names={g.people[role]} role={role} emails={grantEmails} />
-                          )}
+                          <Names names={g.people[role]} />
                         </td>
                       ))}
                     </tr>
