@@ -183,6 +183,21 @@ async function referenceDataRefresh(dbPath: string): Promise<object> {
   return upstreamFullRefresh('REFERENCE_DATA')(dbPath);
 }
 
+// AB#PAM-14, criterion 7 (D-014, TR-JOB-01 row 7): the alert and event history write, after the alert refresh. The refresh stores
+// each raised or cleared alert in GMPA_ALERT_EVENT; this step makes sure that history exists and logs its counts (the events
+// recorded and the alerts active after the refresh).
+function alertAndEventHistoryWrite(dbPath: string): object {
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureAlertSchema(db);
+    const events = db.prepare('SELECT COUNT(*) AS n FROM GMPA_ALERT_EVENT').get() as unknown as { n: number };
+    const active = db.prepare('SELECT COUNT(*) AS n FROM GMPA_ALERT').get() as unknown as { n: number };
+    return { alertEvents: Number(events.n), activeAlerts: Number(active.n) };
+  } finally {
+    db.close();
+  }
+}
+
 // AB#PAM-10, criteria 2-3 (FR-JOB-06): the MPA mailbox poll. It is not a step of the nightly chain, but its runs are logged in the
 // same data sync log (UPV2_LOG_DATASYNC), so the Data load monitor lists it with the chain's jobs. Its scheduledAt is 'Interval'.
 export const MAILBOX_POLL_JOB: NightlyChainStep = { code: 'MPA_MAILBOX_POLL', name: 'MPA mailbox poll', scheduledAt: 'Interval' };
@@ -204,17 +219,18 @@ export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
   { code: 'APPLICATIONS', name: 'Applications', scheduledAt: '01:00', run: upstreamFullRefresh('APPLICATIONS') },
   { code: 'RECIPIENTS', name: 'Recipients', scheduledAt: '01:00', run: upstreamFullRefresh('RECIPIENTS') },
   { code: 'REGISTRATION', name: 'Registration', scheduledAt: '01:00', run: upstreamFullRefresh('REGISTRATION') },
-  { code: 'HISTORY', name: 'History', scheduledAt: '03:00', run: upstreamFullRefresh('HISTORY') },
-  // AB#ST-049, criterion 1 (TR-JOB-02): the alert refresh runs after the sync, so it follows the last load step (HISTORY) and
-  // is skipped when that load failed (it is not independent). Its slot is 03:00 so the scheduled instant never falls before
-  // HISTORY's slot. Open decision D-014 (nominal 2 AM versus the load running until about 3 AM) is not decided here: the
-  // refresh starts as soon as the load before it has finished.
+  // AB#PAM-14, criterion 7 (D-014): the history data load is part of the data loads, so it runs before the alert refresh.
+  { code: 'HISTORY', name: 'History', scheduledAt: '01:30', run: upstreamFullRefresh('HISTORY') },
+  // AB#ST-049, criterion 1 (TR-JOB-02) and AB#PAM-14, criterion 3 (D-014, TR-JOB-01 rows 6-7): the alert refresh runs after the data
+  // loads, at 2:00 AM, and is skipped when a load failed (it is not independent).
   {
     code: 'ALERT_REFRESH',
     name: 'Alert refresh',
-    scheduledAt: '03:00',
+    scheduledAt: '02:00',
     run: (dbPath) => refreshNightlyAlerts(dbPath),
   },
+  // AB#PAM-14, criterion 7 (D-014, TR-JOB-01 row 7): the alert and event history is written at 3:00 AM, after the alert refresh.
+  { code: 'ALERT_HISTORY', name: 'Alert and event history', scheduledAt: '03:00', run: alertAndEventHistoryWrite },
   // AB#PAM-10, criterion 1 (FR-JOB-01) and AB#ST-051 (TR-JOB-04): the inactivity checks at 5:00 and 5:15 AM ET. Independent: they read
   // user sign-in data only, and a failure does not stop the usage capture or the 8:00 AM notifications.
   { code: 'INACTIVITY_DEACTIVATION', name: 'Inactivity deactivation (45 days)', scheduledAt: '05:00', run: inactivityDeactivationJob, independent: true },
@@ -229,11 +245,14 @@ export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
     run: usageAndAlertMetrics,
     independent: true,
   },
-  {
-    code: 'MPA_NOTIFICATIONS',
-    name: 'MPA notifications',
-    scheduledAt: '08:00',
-    // AB#ST-031, criterion 2: the scheduled email goes through the alerting mailer (email failure alert).
-    run: (dbPath) => sendDailyMpaNotifications(dbPath, process.env, scheduledJobMailer),
-  },
 ];
+
+// AB#PAM-14, criterion 6 (FR-JOB-04, TR-JOB-05): the daily notifications are a separate process at 8:00 AM ET (see
+// mpaDailyNotificationsCli.ts), not a step of the nightly chain, so a failed load or alert step does not stop them.
+export const DAILY_NOTIFICATIONS_STEP: NightlyChainStep = {
+  code: 'MPA_NOTIFICATIONS',
+  name: 'MPA notifications',
+  scheduledAt: '08:00',
+  // AB#ST-031, criterion 2: the scheduled email goes through the alerting mailer (email failure alert).
+  run: (dbPath) => sendDailyMpaNotifications(dbPath, process.env, scheduledJobMailer),
+};

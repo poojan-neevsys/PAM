@@ -2,8 +2,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { smtpMailer } from './mailer';
 import type { Mailer, OutgoingEmail } from './mailer';
 import { ensureMpaIntakeSchema } from './mpaIntake';
-import { mailTargets, parseAssignedEmails, readMpaRoutingSettings, uniqueEmails } from './mpaRouting';
+import {
+  OWNER_ASSIGNMENT_SOURCES,
+  findGrantIdsByDocumentNumber,
+  loadGrantOwnerAssignments,
+  mailTargets,
+  readMpaRoutingSettings,
+  uniqueEmails,
+} from './mpaRouting';
 import type { MpaRoutingSettings } from './mpaRouting';
+import { isActiveAssignment } from './mpaRouting/assignments';
 
 // ST-023 (FR-MPA-14, PF-04, BR-MPA-50, N-06): the daily "Pending Action" and "Overdue" notification emails.
 // The job runs once a day at 8:00 AM ET (TR-JOB-05, ST-052); see mpaDailyNotificationsCli.ts.
@@ -26,6 +34,8 @@ const EMAIL_TABLE_HEADERS = [
   'Recipient Name',
   'Assigned GMO',
 ];
+// AB#PAM-14, criterion 5 (N-07): the dark horizontal rule of the Overdue email.
+const DARK_RULE_STYLE = 'border: 0; border-top: 2px solid #000000; margin: 16px 0;';
 
 const ET_FORMAT = new Intl.DateTimeFormat('en-US', {
   timeZone: ZONE,
@@ -183,6 +193,8 @@ export interface NotificationRow {
   // AB#PAM-11, criterion 2 (N-06): grant program and recipient name of the request's grants.
   grantProgram: string;
   recipient: string;
+  // AB#PAM-14, criterion 3 (N-07): the assigned GMO email of the request's grant (empty when there is none).
+  gmo: string;
 }
 
 // AB#ST-023 / BR-MPA-50: the overdue notice is sent once per request. The notice time is stored on the request.
@@ -224,9 +236,27 @@ function grantDetails(db: DatabaseSync, documentNumber: string): { grantProgram:
   };
 }
 
+// AB#PAM-14, criterion 3 (N-07): the assigned GMO email of the request's grant: the primary GMO assignment of a grant with that
+// document number that is active today (BR-MPA-10/11). Empty when there is none.
+function assignedGmo(db: DatabaseSync, documentNumber: string, today: Date): string {
+  if (documentNumber === '') return '';
+  for (const grantId of findGrantIdsByDocumentNumber(db, documentNumber)) {
+    const gmo = loadGrantOwnerAssignments(db, grantId).find(
+      (a) =>
+        a.primary === true &&
+        OWNER_ASSIGNMENT_SOURCES.includes((a.source ?? '').trim()) &&
+        a.role.split(',').map((r) => r.trim()).some((r) => r === 'GMO' || r === 'GMO Assignment') &&
+        a.email.trim() !== '' &&
+        isActiveAssignment({ active: true, startDate: a.startDate, endDate: a.endDate }, today)
+    );
+    if (gmo) return gmo.email.trim();
+  }
+  return '';
+}
+
 // BR-MPA-50: candidates are the Open and Needs Routing requests that have a request ID and a due time inside [fromIso, toIso).
 // AB#PAM-11, criterion 1: the due-time range is filtered in SQL so only the requests of the two windows are read.
-function loadCandidates(db: DatabaseSync, fromIso: string, toIso: string): NotificationRow[] {
+function loadCandidates(db: DatabaseSync, fromIso: string, toIso: string, today: Date): NotificationRow[] {
   const rows = db
     .prepare(
       `SELECT ID AS id, REQUEST_REF AS ref, COALESCE(STATUS, '') AS status, DUE_AT AS dueAt,
@@ -237,23 +267,28 @@ function loadCandidates(db: DatabaseSync, fromIso: string, toIso: string): Notif
          AND DUE_AT >= ? AND DUE_AT < ?
        ORDER BY ID`
     )
-    .all(fromIso, toIso) as unknown as Omit<NotificationRow, 'grantProgram' | 'recipient'>[];
-  const details = new Map<string, { grantProgram: string; recipient: string }>();
+    .all(fromIso, toIso) as unknown as Omit<NotificationRow, 'grantProgram' | 'recipient' | 'gmo'>[];
+  const details = new Map<string, { grantProgram: string; recipient: string; gmo: string }>();
   return rows.map((r) => {
     const doc = (r.documentNumber ?? '').trim();
     let d = details.get(doc);
     if (d === undefined) {
-      d = grantDetails(db, doc);
+      d = { ...grantDetails(db, doc), gmo: assignedGmo(db, doc, today) };
       details.set(doc, d);
     }
-    return { ...r, grantProgram: d.grantProgram, recipient: d.recipient };
+    return { ...r, grantProgram: d.grantProgram, recipient: d.recipient, gmo: d.gmo };
   });
+}
+
+// AB#PAM-14, criterion 2 (BR-MPA-50): owners are split on ";" or ",". Used for the To list and for owner deduplication.
+function parseOwnerList(stored: string | null | undefined): string[] {
+  return uniqueEmails((stored ?? '').split(/[;,]/));
 }
 
 // BR-MPA-50: To = all owners of the listed requests (deduplicated); plus the dead-letter mailbox when any listed
 // request is Needs Routing. Owners of a Needs Routing request are empty, so it reaches only the dead-letter mailbox.
 export function notificationRecipients(rows: readonly NotificationRow[], settings: MpaRoutingSettings): string[] {
-  const owners = uniqueEmails(rows.flatMap((r) => parseAssignedEmails(r.assigned)));
+  const owners = uniqueEmails(rows.flatMap((r) => parseOwnerList(r.assigned)));
   const needsRouting = rows.some((r) => r.status === STATUS_NEEDS_ROUTING);
   // The dead-letter email must reach its mailbox, so the job is refused when that mailbox is not configured.
   if (needsRouting && settings.deadLetterMailbox === '') {
@@ -264,41 +299,7 @@ export function notificationRecipients(rows: readonly NotificationRow[], setting
   return addresses.length > 0 ? mailTargets(addresses, settings) : [];
 }
 
-// AB#PAM-11, criterion 1 (BR-MPA-50): the addresses one request is sent to: its assigned owners, plus the dead-letter mailbox
-// when it is Needs Routing. Throws when a Needs Routing request has no dead-letter mailbox configured.
-// AB#PAM-11, criterion 1: owners may be stored separated by ";" or ","; both are split here so each owner gets their own email.
-function parseOwnerList(stored: string | null | undefined): string[] {
-  return uniqueEmails((stored ?? '').split(/[;,]/));
-}
-
-function requestRecipients(r: NotificationRow, settings: MpaRoutingSettings): string[] {
-  const needsRouting = r.status === STATUS_NEEDS_ROUTING;
-  if (needsRouting && settings.deadLetterMailbox === '') {
-    throw new Error('MPA dead-letter mailbox is not configured.');
-  }
-  return uniqueEmails([...parseOwnerList(r.assigned), ...(needsRouting ? [settings.deadLetterMailbox] : [])]);
-}
-
-export interface OwnerNotificationGroup {
-  owner: string;
-  rows: NotificationRow[];
-}
-
-// AB#PAM-11, criterion 1 (N-06): one group per owner (case-insensitive, first-seen order) holding only that owner's requests.
-export function groupRowsByOwner(rows: readonly NotificationRow[], settings: MpaRoutingSettings): OwnerNotificationGroup[] {
-  const groups = new Map<string, OwnerNotificationGroup>();
-  for (const r of rows) {
-    for (const owner of requestRecipients(r, settings)) {
-      const key = owner.toLowerCase();
-      const group = groups.get(key) ?? { owner, rows: [] };
-      group.rows.push(r);
-      groups.set(key, group);
-    }
-  }
-  return [...groups.values()];
-}
-
-// N-06: one email per owner listing that owner's requests. Pending shows Due Time, Overdue shows Document Number.
+// N-06: one email per window listing all its requests. Pending shows Due Time, Overdue shows Document Number.
 // The table has the same columns in both emails (Payment Request ID, Request Status, Required Action, Due Time, Document Number,
 // Grant Program, Recipient Name, Assigned GMO).
 export function buildDailyNotificationEmail(
@@ -321,12 +322,19 @@ export function buildDailyNotificationEmail(
     document: (r.documentNumber ?? '').trim() || UNAVAILABLE,
     grantProgram: (r.grantProgram ?? '').trim(),
     recipient: (r.recipient ?? '').trim(),
-    gmos: parseOwnerList(r.assigned),
+    // AB#PAM-14, criterion 3 (N-07): the assigned GMO email, one address.
+    gmo: (r.gmo ?? '').trim(),
   }));
-  // AB#PAM-11, criterion 2 (N-06): the Overdue body, including the statement that no further notifications follow.
-  const intro = isPending
-    ? `The following Payment Requests are due within one (1) business day, ${tomorrowOrMonday === 'Monday' ? 'by Monday' : 'by tomorrow'}. As a reminder, Payment Requests must be completed within three (3) business days from the day the request was received. You are assigned to one or more of the following Payment Requests. Please complete before expiration.`
-    : 'The following Payment Requests were pending decision, but are now overdue, as three (3) business days have elapsed since the requests were received. You are assigned to one or more of the following Payment Requests. Please review and follow up with the Requestor to resubmit if necessary. No further notifications will be sent regarding these requests.';
+  // AB#PAM-14, criterion 4 (N-06): the Pending intro text, word for word from the Appian N-06 text.
+  const pendingIntro = `The following Payment Requests are set to become overdue ${tomorrowOrMonday}. As a reminder, Payment Requests must be completed within three (3) business days from the day the request was received. You are assigned to one or more of the following Payment Requests. Please complete before expiration.`;
+  // AB#PAM-11, criterion 2 (N-06) and AB#PAM-14, criterion 5 (N-07): the Overdue body, one sentence per paragraph.
+  const overdueSentences = [
+    'The following Payment Requests were pending decision, but are now overdue, as three (3) business days have elapsed since the requests were received.',
+    'You are assigned to one or more of the following Payment Requests.',
+    'Please review and follow up with the Requestor to resubmit if necessary.',
+    'No further notifications will be sent regarding these requests.',
+  ];
+  const intro = isPending ? pendingIntro : overdueSentences.join(' ');
   const text = [
     'Hello,',
     '',
@@ -334,26 +342,47 @@ export function buildDailyNotificationEmail(
     '',
     EMAIL_TABLE_HEADERS.join(' | '),
     ...items.map((i) =>
-      [`${i.id} (${i.viewUrl})`, i.status, i.action, i.due, i.document, i.grantProgram, i.recipient, i.gmos.join(', ')].join(' | ')
+      [`${i.id} (${i.viewUrl})`, i.status, i.action, i.due, i.document, i.grantProgram, i.recipient, i.gmo].join(' | ')
     ),
     '',
     'Thank you,',
     'PAM Support Team',
   ].join('\n');
-  const html = [
-    '<p>Hello,</p>',
-    `<p>${escapeHtml(intro)}</p>`,
-    '<table>',
-    `<thead><tr>${EMAIL_TABLE_HEADERS.map((h) => `<th>${h}</th>`).join('')}</tr></thead>`,
-    '<tbody>',
-    ...items.map(
-      (i) =>
-        `<tr><td><a href="${escapeHtml(i.viewUrl)}">${escapeHtml(i.id)}</a></td><td>${escapeHtml(i.status)}</td><td>${escapeHtml(i.action)}</td><td>${escapeHtml(i.due)}</td><td>${escapeHtml(i.document)}</td><td>${escapeHtml(i.grantProgram)}</td><td>${escapeHtml(i.recipient)}</td><td>${i.gmos.map((g) => `<a href="mailto:${escapeHtml(g)}">${escapeHtml(g)}</a>`).join(', ')}</td></tr>`
-    ),
-    '</tbody>',
-    '</table>',
-    '<p>Thank you,<br>PAM Support Team</p>',
-  ].join('');
+  const gmoLink = (g: string): string => (g === '' ? '' : `<a href="mailto:${escapeHtml(g)}">${escapeHtml(g)}</a>`);
+  const tableRows = items.map(
+    (i) =>
+      `<tr><td><a href="${escapeHtml(i.viewUrl)}">${escapeHtml(i.id)}</a></td><td>${escapeHtml(i.status)}</td><td>${escapeHtml(i.action)}</td><td>${escapeHtml(i.due)}</td><td>${escapeHtml(i.document)}</td><td>${escapeHtml(i.grantProgram)}</td><td>${escapeHtml(i.recipient)}</td><td>${gmoLink(i.gmo)}</td></tr>`
+  );
+  const html = isPending
+    ? [
+        '<p>Hello,</p>',
+        `<p>${escapeHtml(intro)}</p>`,
+        '<table>',
+        `<thead><tr>${EMAIL_TABLE_HEADERS.map((h) => `<th>${h}</th>`).join('')}</tr></thead>`,
+        '<tbody>',
+        ...tableRows,
+        '</tbody>',
+        '</table>',
+        '<p>Thank you,<br>PAM Support Team</p>',
+      ].join('')
+    : // AB#PAM-14, criterion 5 (N-07): dark rules above "Hello," and below "PAM Support Team", bold key phrases, one paragraph per
+      // sentence, and a bold table header with a rule under it.
+      [
+        `<hr style="${DARK_RULE_STYLE}">`,
+        '<p>Hello,</p>',
+        '<p>The following Payment Requests were pending decision, but are now <b>overdue, as three (3) business days have elapsed</b> since the requests were received.</p>',
+        `<p>${escapeHtml(overdueSentences[1])}</p>`,
+        '<p>Please review and <b>follow up with the Requestor to resubmit if necessary</b>.</p>',
+        `<p>${escapeHtml(overdueSentences[3])}</p>`,
+        `<table style="border-collapse: collapse;">`,
+        `<thead><tr>${EMAIL_TABLE_HEADERS.map((h) => `<th style="font-weight: bold; text-align: left; border-bottom: 1px solid #000000;">${h}</th>`).join('')}</tr></thead>`,
+        '<tbody>',
+        ...tableRows,
+        '</tbody>',
+        '</table>',
+        '<p>Thank you,<br>PAM Support Team</p>',
+        `<hr style="${DARK_RULE_STYLE}">`,
+      ].join('');
   return {
     from: { name: 'No Reply', email: settings.noReplyAddress },
     to,
@@ -370,24 +399,19 @@ export function buildDailyNotificationEmail(
   };
 }
 
-// AB#PAM-11, criterion 1 (N-06): sends one email per owner, each listing only that owner's requests. Returns false when no
-// email was sent (no owners). In test mode each email goes only to the test recipients (mailTargets).
-// onOwnerSent runs right after each owner's email is sent, with that owner's requests.
-async function sendPerOwner(
+// AB#PAM-14, criteria 1-2 (N-06, N-07, BR-MPA-50): sends one email for the window listing all its requests, to all their owners
+// (deduplicated) plus the dead-letter mailbox when one is Needs Routing. Returns false when no email was sent (no recipients).
+async function sendWindowEmail(
   kind: 'pending' | 'overdue',
   rows: readonly NotificationRow[],
   settings: MpaRoutingSettings,
   tomorrowOrMonday: string,
-  mailer: Mailer,
-  onOwnerSent: (ownerRows: readonly NotificationRow[]) => void = () => {}
+  mailer: Mailer
 ): Promise<boolean> {
-  const groups = groupRowsByOwner(rows, settings);
-  for (const g of groups) {
-    const to = mailTargets([g.owner], settings);
-    await mailer(buildDailyNotificationEmail(kind, g.rows, to, settings, tomorrowOrMonday));
-    onOwnerSent(g.rows);
-  }
-  return groups.length > 0;
+  const to = notificationRecipients(rows, settings);
+  if (to.length === 0) return false;
+  await mailer(buildDailyNotificationEmail(kind, rows, to, settings, tomorrowOrMonday));
+  return true;
 }
 
 // AB#ST-023 / BR-MPA-50: records the overdue notice on each request.
@@ -412,7 +436,8 @@ export interface DailyMpaNotificationResult {
 }
 
 // AC1-AC4 (ST-023, FR-MPA-14, PF-04, BR-MPA-50, PAM-11 N-06): sends the Pending Action email for the next business day and the
-// Overdue email for the previous business day (once per request), one email per owner. Nothing is sent for an empty group.
+// Overdue email for the previous business day (once per request), one email per window (AB#PAM-14, criterion 1). Nothing is sent
+// for an empty window.
 export async function sendDailyMpaNotifications(
   dbPath: string,
   env: Record<string, string | undefined> = process.env,
@@ -435,7 +460,7 @@ export async function sendDailyMpaNotifications(
   try {
     ensureMpaIntakeSchema(db);
     ensureOverdueNoticeColumn(db);
-    candidates = loadCandidates(db, fromIso, toIso);
+    candidates = loadCandidates(db, fromIso, toIso, now);
   } finally {
     db.close();
   }
@@ -445,19 +470,16 @@ export async function sendDailyMpaNotifications(
   const overdue = candidates.filter((r) => inWindow(r.dueAt, overdueWindow) && r.overdueNotifiedAt === null);
 
   let pendingSent = 0;
-  if (pending.length > 0 && (await sendPerOwner('pending', pending, settings, tomorrowOrMonday, mailer))) {
+  if (pending.length > 0 && (await sendWindowEmail('pending', pending, settings, tomorrowOrMonday, mailer))) {
     pendingSent = pending.length;
   }
 
   let overdueSent = 0;
-  if (overdue.length > 0) {
-    // AB#PAM-11, criterion 4: each owner's requests are recorded as notified right after that owner's email was sent,
-    // so a later failure in the run never makes an earlier owner receive the same overdue request again.
-    const atIso = now.toISOString();
-    const sent = await sendPerOwner('overdue', overdue, settings, tomorrowOrMonday, mailer, (ownerRows) =>
-      markOverdueNotified(dbPath, ownerRows.map((r) => r.id), atIso)
-    );
-    if (sent) overdueSent = overdue.length;
+  if (overdue.length > 0 && (await sendWindowEmail('overdue', overdue, settings, tomorrowOrMonday, mailer))) {
+    // AB#PAM-11, criterion 4: the listed requests are recorded as notified right after the overdue email was sent, so a
+    // later run never sends the same overdue request again.
+    markOverdueNotified(dbPath, overdue.map((r) => r.id), now.toISOString());
+    overdueSent = overdue.length;
   }
 
   return { pending: pendingSent, overdue: overdueSent };

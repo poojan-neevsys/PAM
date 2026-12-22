@@ -4,7 +4,7 @@ import type { JobFailure } from '../jobFailureEmail';
 import { logEvent, scheduledJobMailer } from '../opsMonitoring';
 import { runExclusive } from './locks';
 import { scheduledInstants } from './schedule';
-import { MAILBOX_POLL_JOB, NIGHTLY_CHAIN_STEPS, NightlyChainStep } from './steps';
+import { DAILY_NOTIFICATIONS_STEP, MAILBOX_POLL_JOB, NIGHTLY_CHAIN_STEPS, NightlyChainStep } from './steps';
 import { NightlyChainOptions, NightlyChainResult, ensureDataSyncLogSchema, isJobOn, writeLogRow } from './switches';
 
 interface StepOutcome {
@@ -89,8 +89,9 @@ export async function runNightlyChain(
 }
 
 // AB#ST-016, criterion 2 (FR-ADM-04): the job codes of the nightly chain (the only jobs an administrator can re-run).
+// AB#PAM-14, criterion 6: the daily notifications are listed with the chain's jobs, though they run outside the chain.
 export function isNightlyJobCode(code: string): boolean {
-  return NIGHTLY_CHAIN_STEPS.some((step) => step.code === code);
+  return [...NIGHTLY_CHAIN_STEPS, DAILY_NOTIFICATIONS_STEP].some((step) => step.code === code);
 }
 
 // AB#ST-020, criterion 3 (FR-JOB-07): a run that repeats a period writes no duplicate data. The jobs that write data are
@@ -106,7 +107,7 @@ export const JOB_SWITCHED_OFF = 'Job is switched off.';
 // returns whether it succeeded. Throws when the code is not a job of the chain, or when the job is switched off (AB#ST-020,
 // criterion 1). A re-run that is requested while the job is running waits until that run has finished (AB#ST-020, criterion 4).
 export async function rerunNightlyJob(dbPath: string, code: string, clock: () => Date = () => new Date()): Promise<boolean> {
-  const step = NIGHTLY_CHAIN_STEPS.find((s) => s.code === code);
+  const step = [...NIGHTLY_CHAIN_STEPS, DAILY_NOTIFICATIONS_STEP].find((s) => s.code === code);
   if (!step) throw new Error('Unknown job.');
   // AB#ST-054, criterion 1: a job switched off (in the configuration or by an administrator) cannot be re-run. The switch is read
   // again once the job lock is held, so a switch-off that lands while a re-run waits stops this re-run.
@@ -200,7 +201,7 @@ function parseCounts(raw: string | null): Record<string, unknown> | null {
 // AB#PAM-10, criterion 3: the mailbox poll's runs are listed with the chain's jobs (the default list).
 export function readLastJobRuns(
   dbPath: string,
-  steps: readonly NightlyChainStep[] = [...NIGHTLY_CHAIN_STEPS, MAILBOX_POLL_JOB]
+  steps: readonly NightlyChainStep[] = [...NIGHTLY_CHAIN_STEPS, DAILY_NOTIFICATIONS_STEP, MAILBOX_POLL_JOB]
 ): NightlyJobStatus[] {
   const db = new DatabaseSync(dbPath);
   try {
