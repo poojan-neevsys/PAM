@@ -31,3 +31,7 @@ npm start
 ```
 
 `npm start` runs `dist/server.js`, which reads `.env` from the repository root when the file exists. The database file is set by `PAM_DB_PATH` (default `pam.db`) and the port by `PORT` (default 3000).
+
+## Azure
+
+`prepare-pam-data.ps1` makes a clean copy of the real database and uploads it to the private file share `pam-data`. `deploy-pam.ps1` builds the image on this computer with Podman, pushes it to the registry `ncode6023` and deploys the Container App `pam` with Microsoft sign-in (`-Check` changes nothing). Both are safe to run again. The app runs on a local copy of the database, so changes made in PAM are lost when it restarts. Each start also gives 9 open payment requests fresh dates in that copy and makes the PAM administrators (`-AdminEmails`) extra owners of 2 of them, for testing (`PAM_REFRESH_TEST_REQUESTS`).
