@@ -125,6 +125,31 @@ export class GrantStore extends EmailStore {
       .run(ein.trim(), registrationStatus.trim(), new Date().toISOString(), grantId).changes) > 0;
   }
 
+  // AB#PAM-15, G-HOME-20 (AC2): the distinct Budget and Project Period End Date values of every grant (not only the user's),
+  // so the Home date lists show their full values even when the user has no grants. Empty values are left out.
+  listGrantEndDates(): { budgetEnd: string[]; projectEnd: string[] } {
+    const rows = this.db
+      .prepare('SELECT budget_period_end AS budgetEnd, project_period_end AS projectEnd FROM grant_record')
+      .all() as unknown as { budgetEnd: string | null; projectEnd: string | null }[];
+    const budgetEnd = new Set<string>();
+    const projectEnd = new Set<string>();
+    for (const r of rows) {
+      const b = String(r.budgetEnd ?? '').trim();
+      const p = String(r.projectEnd ?? '').trim();
+      if (b !== '') budgetEnd.add(b);
+      if (p !== '') projectEnd.add(p);
+    }
+    return { budgetEnd: [...budgetEnd], projectEnd: [...projectEnd] };
+  }
+
+  // AB#PAM-15, G-HOME-27 (AC3): every distinct note tag stored on any grant, so the Home NOTE TAG list has all of them.
+  listNoteTags(): string[] {
+    const rows = this.db
+      .prepare("SELECT DISTINCT tag AS t FROM grant_note WHERE tag IS NOT NULL AND TRIM(tag) <> ''")
+      .all() as unknown as { t: string }[];
+    return rows.map((r) => String(r.t).trim());
+  }
+
   // Home dashboard, AB#ST-001, FR-HOME-01: the grants the user holds an active GMS, GMO, PO or PAO assignment on (matched
   // by email). Active: started (no start date, or not after today) and not ended (no end date, or not before today), the
   // same rule as the By Contact active scope.

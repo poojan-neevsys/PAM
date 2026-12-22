@@ -158,10 +158,24 @@ export function peopleChoices(store: ContactStore): { options: Record<string, st
 }
 
 // G-GRT-20: the NOTE TAG values the Appian screenshot shows (it is cut after the eleventh; the rest are not documented).
-const NOTE_TAGS = [
+export const NOTE_TAGS = [
   'Amendment', 'Carryover', 'Closeout', 'Contact', 'Do Not Pay', 'FFR', 'New Grant - Establishment', 'Other', 'Payment',
   'Payment Restriction', 'Payment Restriction Lifted',
 ];
+
+// AB#PAM-15, G-HOME-27 (AC3): the NOTE TAG choices of Home: the documented values plus every tag stored on a grant, in title case
+// (a stored tag matching a documented value, ignoring case, keeps the documented spelling, e.g. FFR). Sorted alphabetically.
+export function noteTagChoices(stored: string[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const t of NOTE_TAGS) byKey.set(t.toLowerCase(), t);
+  for (const raw of stored) {
+    const key = raw.trim().toLowerCase();
+    if (key === '' || byKey.has(key)) continue;
+    const title = raw.trim().split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+    byKey.set(key, title);
+  }
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+}
 // docs/reference/lov/task-status.csv.
 const TASK_STATUSES = ['To-Do', 'In-Progress', 'Complete', 'Canceled'];
 
