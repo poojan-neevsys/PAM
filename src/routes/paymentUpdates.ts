@@ -5,8 +5,9 @@ import { formatAmountValue } from '../PaymentRequestDetail';
 import { recordPaymentRequestUpdate } from '../mpaDecision';
 import { RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REOPEN_OPTION, RETURN_OF_FUNDS_REQUIRED_MESSAGE, isDecidedRequest, validateUpdateRequestValues } from '../paymentRequestAlerts';
 import type { UpdateRequestValues } from '../paymentRequestAlerts';
+import { extractAddress } from '../mpaIntake';
 import { RETURN_OF_FUNDS_SCRIPT, ReturnOfFundsDialog } from '../ReturnOfFundsDialog';
-import type { ReturnOfFundsDialogProps, ReturnOfFundsValues } from '../ReturnOfFundsDialog';
+import type { ReturnOfFundsDialogProps } from '../ReturnOfFundsDialog';
 import { UPDATE_REQUEST_SCRIPT, UpdateRequestDialog } from '../UpdateRequestDialog';
 import type { UpdateRequestDialogProps } from '../UpdateRequestDialog';
 import { ROUTING_UPDATED_NOTICE, UPDATE_ROUTING_SCRIPT, UpdateRoutingDialog } from '../UpdateRoutingDialog';
@@ -227,12 +228,35 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
           props.view === 'confirm' ? `<script>${RETURN_OF_FUNDS_SCRIPT}</script>` : ''
         )
       );
-    // AB#ST-020, criterion 1 (VAL-06): the Request Reason and Requested Amount are required before Confirm.
-    const missingValues = (v: ReturnOfFundsValues): Record<string, string> => {
-      const errors: Record<string, string> = {};
-      if (v.requestReason.trim() === '') errors.requestReason = RETURN_OF_FUNDS_REQUIRED_MESSAGE;
-      if (v.requestedAmount.trim() === '') errors.requestedAmount = RETURN_OF_FUNDS_REQUIRED_MESSAGE;
-      return errors;
+    // AB#PAM-14, U-18.2 G-PRD-31 (FR-MPA-08, FR-MPA-06, BR-MPA-22): the Update Request form comes first when the Request
+    // Reason or Requested Amount is empty; it is the shared Update Request form, labelled Next.
+    const showUpdate = (values: UpdateRequestValues, errors: Record<string, string>, code = 200) =>
+      send(
+        code,
+        htmlPage(
+          'Update Request',
+          renderToStaticMarkup(
+            createElement(UpdateRequestDialog, {
+              requestRef,
+              values,
+              errors,
+              action: `/payment-requests/${requestRef}/confirm-return-of-funds`,
+              step: 'update',
+              submitLabel: 'Next',
+            })
+          ),
+          `/payment-requests/${requestRef}`,
+          `<script>${UPDATE_REQUEST_SCRIPT}</script>`
+        )
+      );
+    // AB#ST-020, criterion 1 (VAL-06), AB#PAM-14 G-PRD-31: the Request Reason and Requested Amount are checked with the
+    // shared Update Request validation; only their messages are used here.
+    const missingValues = (v: UpdateRequestValues): Record<string, string> => {
+      const { errors } = validateUpdateRequestValues(v);
+      const rofErrors: Record<string, string> = {};
+      if (errors.requestReason) rofErrors.requestReason = errors.requestReason;
+      if (errors.requestedAmount) rofErrors.requestedAmount = errors.requestedAmount;
+      return rofErrors;
     };
     const sendUpdateFailure = (err: unknown) => {
       // Fixed messages only: database and mail details are not shown to the user.
@@ -252,15 +276,16 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
     };
 
     if (req.method === 'GET') {
-      const stored: ReturnOfFundsValues = {
-        requestedAmount: workflow?.requestedAmount ?? '',
+      const stored: UpdateRequestValues = {
         requestReason: workflow?.requestReason ?? '',
         otherDetail: workflow?.otherDetail ?? '',
-        subaccountNumber: workflow?.subaccountNumber ?? '',
-        payeeAccountNumber: workflow?.payeeAccountNumber ?? '',
+        requestedAmount: workflow?.requestedAmount ?? '',
       };
       const missing = missingValues(stored);
-      if (Object.keys(missing).length > 0) return showPage({ requestRef, view: 'update', values: stored, errors: missing });
+      // AB#PAM-14, U-18.2 G-PRD-31 (AC3): the Update Request form opens first when a value is empty.
+      if (Object.keys(missing).length > 0) {
+        return showUpdate({ ...stored, requestedAmount: formatAmountValue(stored.requestedAmount) }, missing);
+      }
       // AB#ST-020, criterion 4 (POP-05): choosing the reopen option (GET ?choice=reopen) shows the Action Required
       // notice first. Its OK returns here with ack=1, and the confirm view keeps the reopen option selected.
       // AB#ST-020, criterion 4: the OK of the notice must carry a token the server issued for this request and user.
@@ -270,9 +295,12 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
       if (reopenChosen && !ackValid) {
         return showPage({ requestRef, view: 'action-required', ackToken: issueReopenAck(requestRef, user.email) });
       }
+      // AB#PAM-14, U-18.2 G-PRD-28 (AC1): the confirm view names the PMS requester address.
+      const requesterEmail = extractAddress(store.getPaymentRequestOriginalEmail(requestRef)?.senderEmail ?? '');
       return showPage({
         requestRef,
         view: 'confirm',
+        requesterEmail,
         selected: reopenChosen ? RETURN_OF_FUNDS_REOPEN_OPTION : '',
         ackToken: ackValid ? ackParam : '',
       });
@@ -283,22 +311,28 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
     const body = await readBody(req, 20_000);
     const step = body.get('step') ?? '';
     if (step === 'update') {
-      const submitted: ReturnOfFundsValues = {
-        requestedAmount: body.get('requestedAmount') ?? '',
-        requestReason: body.get('requestReason') ?? '',
-        otherDetail: body.get('otherDetail') ?? '',
-        subaccountNumber: body.get('subaccountNumber') ?? '',
-        payeeAccountNumber: body.get('payeeAccountNumber') ?? '',
+      const submitted: UpdateRequestValues = {
+        requestReason: (body.get('requestReason') ?? '').trim(),
+        otherDetail: (body.get('otherDetail') ?? '').trim(),
+        requestedAmount: (body.get('requestedAmount') ?? '').trim(),
       };
-      const missing = missingValues(submitted);
-      if (Object.keys(missing).length > 0) return showPage({ requestRef, view: 'update', values: submitted, errors: missing }, 400);
+      // AB#ST-014, criteria 3-4 (VAL-01 to VAL-03): field messages are shown on the form; nothing is saved.
+      const { errors, values } = validateUpdateRequestValues(submitted);
+      if (Object.keys(errors).length > 0) return showUpdate(submitted, errors, 400);
       try {
         await recordPaymentRequestUpdate(
           store.path,
           requestRef,
           'Update Request',
           actor,
-          Object.fromEntries(body.entries()),
+          {
+            requestReason: values.requestReason,
+            otherDetail: values.otherDetail,
+            requestedAmount: values.requestedAmount,
+            // The subaccount and payee account numbers are not part of this form; they are kept as stored.
+            subaccountNumber: workflow?.subaccountNumber ?? '',
+            payeeAccountNumber: workflow?.payeeAccountNumber ?? '',
+          },
           process.env,
           mailer
         );

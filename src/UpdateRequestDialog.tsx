@@ -49,7 +49,8 @@ export function UpdateRequestDialog({ requestRef, values, errors = {}, action: a
               aria-describedby={errors.requestReason ? 'ur-requestReason-error' : undefined}
               autoFocus={focusField === 'requestReason'}
             >
-              <option value="">Select a reason</option>
+              {/* AB#PAM-14, U-18.2 G-PRD-33 (08V §3): the dropdown placeholder is "--- Select ---". */}
+              <option value="">--- Select ---</option>
               {REQUEST_REASONS.map((r) => (
                 <option key={r} value={r}>
                   {r}
