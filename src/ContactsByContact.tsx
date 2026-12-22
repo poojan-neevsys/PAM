@@ -14,6 +14,15 @@ export interface ContactsByContactProps {
   paging?: GridPaging;
   // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search (q); the server has already applied it to `result.rows`.
   keyword?: string;
+  // AB#PAM-15, criterion 3 (G-CON-31): the user's saved filters, one navy chip each above the filters.
+  savedFilters?: ContactSavedFilter[];
+}
+
+// AB#PAM-15, criterion 3 (G-CON-31): a saved filter shown as a chip; clicking the chip applies its filter values.
+export interface ContactSavedFilter {
+  id: number;
+  name: string;
+  filters: ContactFilters;
 }
 
 // AB#PAM-14, U-09.6 G-CON-40 (AC5, AC7): the By Contact grid pages 25 rows at a time; there is no rows-per-page choice.
@@ -97,6 +106,17 @@ function Donut({ data }: { data: { source: string; count: number }[] }) {
   );
 }
 
+// AB#PAM-15, criterion 3 (G-CON-31): the link that applies a saved filter (its values, with the current scope).
+const savedFilterChipHref = (f: ContactFilters, scope: 'active' | 'all'): string => {
+  const p = new URLSearchParams({ scope });
+  for (const t of TEXT_FILTERS) {
+    const v = f[t.name] ?? '';
+    if (v !== '') p.set(t.name, v);
+  }
+  if (f.contactType) p.set('contactType', f.contactType);
+  return `/contacts-by-contact?${p.toString()}`;
+};
+
 // ST-004 AC1-AC3: By Contact view with Active/All toggle, filters and right rail.
 // AB#ST-023, criterion 1 (FR-UI-09): "Contacts List" card on the left; "Contact Stats" tiles and the
 // "Source System Breakdown" donut stacked on the right.
@@ -110,6 +130,7 @@ export function ContactsByContact({
   scope = 'active',
   paging,
   keyword = '',
+  savedFilters = [],
 }: ContactsByContactProps) {
   // AB#ST-013, FR-GRID-03: one page of the contact rows (all of them without paging).
   const rows = paging ? result.rows.slice(paging.win.start, paging.win.end) : result.rows;
@@ -145,8 +166,23 @@ export function ContactsByContact({
       </nav>
       <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'flex-start', gap: '24px' }}>
         {/* AB#ST-023, criterion 1: the "Contacts List" card on the left (about 73% of the width). */}
-        <section aria-labelledby="contacts-list-heading" style={{ flex: '1 1 0', minWidth: 0 }}>
+        <section className="card" aria-labelledby="contacts-list-heading" style={{ flex: '0 0 calc(73% - 12px)', minWidth: 0 }}>
           <h2 id="contacts-list-heading">Contacts List</h2>
+          {/* AB#PAM-15, criterion 3 (G-CON-31): the MY FILTERS label, then one navy chip per saved filter, above the filters. */}
+          <div style={{ marginBottom: 8 }}>
+            <div id="my-filters-label" style={{ fontSize: '11px', fontWeight: 700, marginBottom: 4 }}>MY FILTERS</div>
+            <div role="group" aria-labelledby="my-filters-label" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {savedFilters.map((f) => (
+                <a
+                  key={f.id}
+                  href={savedFilterChipHref(f.filters, scope)}
+                  style={{ display: 'inline-block', background: '#264A64', color: '#FFFFFF', padding: '4px 10px', fontSize: '12px', textDecoration: 'none' }}
+                >
+                  {f.name}
+                </a>
+              ))}
+            </div>
+          </div>
           <form method="get" action="/contacts-by-contact" aria-label="Filters">
             {/* AB#ST-006, criterion 3 (FR-UI-02, 00-shared.md Filter bar): the Saved filters and Refresh icon buttons at the end of the first row.
                 AB#PAM-14, U-09.6 G-CON-34 (AC1): By Contact has no Export icon (no exportHref). */}
@@ -244,9 +280,10 @@ export function ContactsByContact({
           {paging && <Pager idPrefix="contacts" label="Contacts pages" total={result.rows.length} appianFooter {...paging} />}
         </section>
         {/* AB#ST-023, criterion 1: the right stack holds the "Contact Stats" tiles and the "Source System Breakdown" donut.
-            AB#PAM-12, AC2: the two cards sit side by side, each about a quarter of the page width (the aside is half of it). */}
-        <aside aria-label="Contact Stats" style={{ flex: '0 0 50%', display: 'flex', flexWrap: 'nowrap', alignItems: 'flex-start', gap: '12px', minWidth: 0 }}>
-          <section className="card" aria-labelledby="contact-stats-heading" style={{ flex: '1 1 0', minWidth: 0 }}>
+            AB#PAM-15, criterion 2 (G-CON-30): the right column is about 26% of the width; "Contact Stats" sits on top and
+            "Source System Breakdown" under it. */}
+        <aside aria-label="Contact Stats" style={{ flex: '0 0 calc(26% - 12px)', display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: '16px', minWidth: 0 }}>
+          <section className="card" aria-labelledby="contact-stats-heading" style={{ minWidth: 0 }}>
             <h2 id="contact-stats-heading">Contact Stats</h2>
             {/* AB#PAM-14, U-09.6 G-CON-41 (AC8): the two totals side by side, with thousands separators; the average is a third tile
                 under them (decision). */}
@@ -270,7 +307,7 @@ export function ContactsByContact({
               ))}
             </div>
           </section>
-          <section className="card" aria-labelledby="source-breakdown-heading" style={{ flex: '1 1 0', minWidth: 0 }}>
+          <section className="card" aria-labelledby="source-breakdown-heading" style={{ minWidth: 0 }}>
             <h2 id="source-breakdown-heading">Source System Breakdown</h2>
             <Donut data={result.sourceBreakdown} />
           </section>
