@@ -2,10 +2,12 @@ import type { ReactNode } from 'react';
 import { TrendChartPeriod } from './MetricTrend';
 import { EMPTY_VALUE } from './emptyValue';
 import { formatDisplayDateTime } from './displayFormat';
-import { FilterIconButtons } from './gridControls';
+import { FilterDateRange, FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect } from './gridControls';
+import { NO_REPORT_CONTROLS, ReportFilterForm, ReportSortTh, sortReportRows } from './ReportGridControls';
 import {
   NO_LICENSE_GROUP,
   lastSuccessfulSignInByUser,
+  USER_LOGIN_SORT_VALUES,
   USER_LOGIN_STATUS_FILTERS,
   USER_LOGIN_STATUS_LABELS,
   USER_METRICS_TABS,
@@ -29,6 +31,7 @@ import type {
   UserAccountRow,
   UserActivityFilters,
   UserLoginFilters,
+  UserLoginGridRow,
   UserMetricsData,
   UserMetricsTab,
 } from './userMetrics';
@@ -442,6 +445,33 @@ function userAccountsCsv(rows: UserAccountRow[], lastLogins: ReadonlyMap<string,
   return lines.join('\r\n');
 }
 
+// AB#PAM-15, G-MGT-28 (AC1) and G-MGT-30 (AC3): the User Logins rows the filters keep, as CSV for the Export link (the date-times as
+// the grid shows them).
+function userLoginsCsv(rows: UserLoginGridRow[]): string {
+  const cell = (v: string): string => {
+    // A value a spreadsheet could read as a formula is prefixed with an apostrophe.
+    const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+  const shownAt = (iso: string): string => (iso === '' ? '' : formatLastLogin(iso));
+  const header = [
+    'Username', 'Log In Date & Time', 'Last Activity Date & Time', 'Log Out Date & Time', 'User Activity Duration', 'Session Duration',
+    'Logout Reason', 'Status', 'Source IP', 'Location', 'Browser Info', 'User UUID', 'Session UUID',
+  ];
+  const lines = [header.map(cell).join(',')];
+  for (const r of rows) {
+    lines.push(
+      [
+        r.username, shownAt(r.loginAt), shownAt(r.lastActivityAt), shownAt(r.logoutAt), r.userActivityDuration, r.sessionDuration,
+        r.logoutReason, r.status, r.sourceIp, r.location, r.browserInfo, r.userUuid, r.sessionUuid,
+      ]
+        .map(cell)
+        .join(',')
+    );
+  }
+  return lines.join('\r\n');
+}
+
 // AB#ST-002, criteria 1-2: the page's props. accountFilters are the User Accounts grid's Status and Username filters.
 // AB#ST-005, criteria 2-3: activityFilters are the User Activity grid's filters and search.
 // AB#ST-007, criterion 1 (FR-MGT-07): the complete User Metrics view without the page wrapper, so Combined Metrics can embed it.
@@ -452,7 +482,7 @@ export function UserMetricsView({
   accountFilters = { status: 'active', username: '' },
   metricFilters = { date: '', category: '', subCategory: '' },
   activityFilters = { timestamp: '', username: '', environment: '', siteUrlStub: '', recordTypeName: '', search: '' },
-  loginFilters = { timestamp: '', username: '', status: 'succeeded' },
+  loginFilters = { from: '', to: '', username: '', status: 'succeeded', search: '', sortKey: 'loginAt', sortDir: 'desc' },
   licenseCapacity,
 }: {
   data: UserMetricsData;
@@ -477,7 +507,19 @@ export function UserMetricsView({
   // AB#ST-006, criteria 1-2 (FR-MGT-06): the User Logins grid rows, the Username choices and the rows that match the filters.
   const loginRows = userLoginGridRows(data.logins, data.loginActivity ?? []);
   const loginUsernames = userLoginUsernames(loginRows);
-  const shownLoginRows = filterUserLoginRows(loginRows, loginFilters);
+  // AB#PAM-15, G-MGT-28 (AC1) and G-MGT-29 (AC2): the shown rows are sorted by the chosen column (Log In Date & Time, newest first, by default).
+  const loginSort = { key: loginFilters.sortKey, dir: loginFilters.sortDir };
+  const shownLoginRows = sortReportRows(filterUserLoginRows(loginRows, loginFilters), loginSort, USER_LOGIN_SORT_VALUES);
+  // The User Logins link with its filters and sort: the sort headers, Refresh and Export keep them.
+  const loginQuery = new URLSearchParams({ tab: 'logins', sort: loginFilters.sortKey, dir: loginFilters.sortDir });
+  if (loginFilters.search !== '') loginQuery.set('q', loginFilters.search);
+  if (loginFilters.from !== '') loginQuery.set('loginFrom', loginFilters.from);
+  if (loginFilters.to !== '') loginQuery.set('loginTo', loginFilters.to);
+  if (loginFilters.username !== '') loginQuery.set('loginUsername', loginFilters.username);
+  loginQuery.set('loginStatus', loginFilters.status);
+  const loginLink = `${path}?${loginQuery.toString()}`;
+  // AB#PAM-15, G-MGT-28 (AC1): Export downloads the shown User Logins rows as CSV (only on the User Logins tab).
+  const loginsCsvHref = tab === 'logins' ? `data:text/csv;charset=utf-8,${encodeURIComponent(userLoginsCsv(shownLoginRows))}` : undefined;
   // AB#PAM-14, U-13.4 G-MGT-18 (AC3): licences assigned per group (every account of the group, active or inactive, as the
   // assigned licences) and the figures of the card subtitle: N assigned, M total, K remaining.
   const licenseBars = data.accountBars
@@ -828,53 +870,69 @@ export function UserMetricsView({
         // AB#PAM-14, U-14.1 G-MGT-25 (AC3): one white card titled User Logins.
         <section className="card" aria-labelledby="um-logins-h">
           <h2 id="um-logins-h">User Logins</h2>
-          {/* AB#ST-006, criteria 1-2 (FR-MGT-06): Timestamp, Username and Status filters (default Succeeded); a GET form keeps the tab. */}
-          <form method="get" action={path} role="search" aria-label="Filter User Logins">
-            <input type="hidden" name="tab" value="logins" />
-            <div>
-              <label htmlFor="ul-timestamp">Timestamp</label>{' '}
-              <input id="ul-timestamp" type="date" name="loginTimestamp" defaultValue={loginFilters.timestamp} />
-            </div>
-            <ActivityFilterSelect
-              id="ul-username"
-              name="loginUsername"
-              label="Username"
-              allLabel="All usernames"
-              values={loginUsernames}
-              value={loginFilters.username}
-            />
-            <div>
-              <label htmlFor="ul-status">Status</label>{' '}
-              <select id="ul-status" name="loginStatus" defaultValue={loginFilters.status}>
-                {USER_LOGIN_STATUS_FILTERS.map((s) => (
-                  <option key={s} value={s}>{USER_LOGIN_STATUS_LABELS[s]}</option>
-                ))}
-              </select>
-            </div>
-            <p>
-              <button type="submit">Apply</button>{' '}
-              <a href={`${path}?tab=logins`}>Clear filters</a>
-            </p>
-          </form>
+          {/* AB#PAM-15, G-MGT-28 (AC1): the shared filter bar: search, TIMESTAMP range (Any - Any), USERNAME and STATUS (default
+              Succeeded), with the Export, Saved filters and Refresh icons. The filters submit at once, as on the other grids. */}
+          <ReportFilterForm
+            gridKey="ul"
+            gridName="User Logins"
+            path={path}
+            hidden={{ tab: 'logins', sort: loginFilters.sortKey, dir: loginFilters.sortDir }}
+            clearHref={`${path}?tab=logins`}
+            controls={{ ...NO_REPORT_CONTROLS, keyword: loginFilters.search, exportHref: loginsCsvHref, returnTo: loginLink }}
+            rows={[['timestamp', 'username', 'status']]}
+            boxes={{
+              timestamp: (
+                <FilterDateRange
+                  label="Timestamp"
+                  fromId="ul-from"
+                  fromName="loginFrom"
+                  from={loginFilters.from}
+                  toId="ul-to"
+                  toName="loginTo"
+                  to={loginFilters.to}
+                />
+              ),
+              username: (
+                <GridFilterSelect
+                  id="ul-username"
+                  name="loginUsername"
+                  label="Username"
+                  options={loginUsernames.map((u) => ({ value: u, label: u }))}
+                  selected={loginFilters.username}
+                />
+              ),
+              status: (
+                <GridFilterSelect
+                  id="ul-status"
+                  name="loginStatus"
+                  label="Status"
+                  noAll
+                  options={USER_LOGIN_STATUS_FILTERS.map((s) => ({ value: s, label: USER_LOGIN_STATUS_LABELS[s] }))}
+                  selected={loginFilters.status}
+                />
+              ),
+            }}
+          />
           {/* AB#ST-006, criterion 1: the grid and its thirteen column headers always render; empty states are shown in the body. */}
           <div className="table-scroll">
             <table>
-              <caption>User Logins, newest first</caption>
+              <caption>User Logins</caption>
               <thead>
+                {/* AB#PAM-15, G-MGT-29 (AC2): the sortable headers; the sorted column shows its arrow (Log In Date & Time, down, by default). */}
                 <tr>
-                  <th scope="col">Username</th>
-                  <th scope="col">Login Date &amp; Time</th>
-                  <th scope="col">Last Activity Date Time</th>
-                  <th scope="col">Logout Date &amp; Time</th>
-                  <th scope="col">User Activity Duration</th>
-                  <th scope="col">Session Duration</th>
-                  <th scope="col">Logout Reason</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Source IP</th>
-                  <th scope="col">Location</th>
-                  <th scope="col">Browser Info</th>
-                  <th scope="col">User UUID</th>
-                  <th scope="col">Session UUID</th>
+                  <ReportSortTh label="Username" sortKey="username" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Log In Date & Time" sortKey="loginAt" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Last Activity Date & Time" sortKey="lastActivityAt" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Log Out Date & Time" sortKey="logoutAt" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="User Activity Duration" sortKey="userActivityDuration" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Session Duration" sortKey="sessionDuration" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Logout Reason" sortKey="logoutReason" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Status" sortKey="status" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Source IP" sortKey="sourceIp" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Location" sortKey="location" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Browser Info" sortKey="browserInfo" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="User UUID" sortKey="userUuid" sort={loginSort} base={loginLink} />
+                  <ReportSortTh label="Session UUID" sortKey="sessionUuid" sort={loginSort} base={loginLink} />
                 </tr>
               </thead>
               <tbody>
@@ -890,9 +948,10 @@ export function UserMetricsView({
                   shownLoginRows.map((r, i) => (
                     <tr key={`${r.loginAt}-${i}`}>
                       <td>{r.username || EMPTY_VALUE}</td>
-                      <td>{r.loginAt || EMPTY_VALUE}</td>
-                      <td>{r.lastActivityAt || EMPTY_VALUE}</td>
-                      <td>{r.logoutAt || EMPTY_VALUE}</td>
+                      {/* AB#PAM-15, G-MGT-30 (AC3): the date-times as "M/D/YYYY h:mm AM/PM EST" (Eastern). */}
+                      <td>{r.loginAt ? formatLastLogin(r.loginAt) : EMPTY_VALUE}</td>
+                      <td>{r.lastActivityAt ? formatLastLogin(r.lastActivityAt) : EMPTY_VALUE}</td>
+                      <td>{r.logoutAt ? formatLastLogin(r.logoutAt) : EMPTY_VALUE}</td>
                       <td>{r.userActivityDuration || EMPTY_VALUE}</td>
                       <td>{r.sessionDuration || EMPTY_VALUE}</td>
                       <td>{r.logoutReason || EMPTY_VALUE}</td>

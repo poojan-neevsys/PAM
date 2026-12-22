@@ -6,6 +6,8 @@
   "listGrants can explicitly select closed grants",
   "listRecipientActivity includes recipient emails and UEI events for that recipient’s grants",
   "logWritebackError writes the error details to the admin writeback log",
+  "login filters default to succeeded and match all supplied values",
   "recipient contact edit history stores actor, time, record, and old/new values",
-  "saving a filter as default replaces only that user’s previous default"
+  "saving a filter as default replaces only that user’s previous default",
+  "unknown status defaults to succeeded and malformed timestamp is ignored"
 ]
