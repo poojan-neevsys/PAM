@@ -3,7 +3,6 @@
   "defaultSavedFilter returns only the signed-in user’s marked default",
   "listGrants applies recipient and status filters in its database query",
   "listGrants can explicitly select closed grants",
-  "listRecipientActivity includes recipient emails and UEI events for that recipient’s grants",
   "logWritebackError writes the error details to the admin writeback log",
   "login filters default to succeeded and match all supplied values",
   "recipient contact edit history stores actor, time, record, and old/new values",

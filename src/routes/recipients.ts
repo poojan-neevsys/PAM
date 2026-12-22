@@ -9,6 +9,7 @@ import { CONTACTS_BY_RECIPIENT_EXPORT_PATH, CONTACTS_BY_RECIPIENT_PATH, Contacts
 import { RecipientGrid } from '../RecipientGridView';
 import { RECIPIENT_GRID_DEFAULT_ALERTS, daysFromExpiration, parseRecipientGridTab, recipientGridName } from '../recipientGrid';
 import { sortAlertsByDisplayOrder } from '../PaymentRequestsQueue';
+import { reportSortFrom } from '../ReportGridControls';
 import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from '../recipientGrid';
 import { recipientMetricsFromAggregates } from '../recipientMetrics';
 import { ContactStore, GRANT_STATUS_OPTIONS } from '../contactStore';
@@ -190,8 +191,10 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     const total = store.countRecipientGridGroups(filters, tab, keyword);
     // AB#ST-013, FR-GRID-03: the grid pages 20 rows at a time by default; the tab links keep the filters and the search.
     const paging = gridPaging(url.searchParams, url.pathname, total, defaultPageSize('other'));
+    // AB#PAM-15, G-REC-14 / G-REC-15 (AC1, AC2): the sort (default Recipient ascending); the sort runs in SQL with the paging.
+    const sort = reportSortFrom(url.pathname + url.search, 'recipient', 'asc');
     const rows = store
-      .listRecipientGridPage(filters, tab, keyword, { limit: paging.win.end - paging.win.start, offset: paging.win.start })
+      .listRecipientGridPage(filters, tab, keyword, { limit: paging.win.end - paging.win.start, offset: paging.win.start }, sort)
       .map((g) => recipientGridRowOf(g, today));
     const tabBase = new URLSearchParams(url.searchParams);
     tabBase.delete('tab');
@@ -217,6 +220,7 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
         paging,
         path: url.pathname,
         metrics,
+        sort,
       })
     );
     return send(200, contactsShell('Recipients', page));
