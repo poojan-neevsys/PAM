@@ -21,6 +21,18 @@ export function splitName(full: string): { firstName: string; lastName: string }
   return { firstName: t.slice(0, i), lastName: t.slice(i).trim().replace(/\s+/g, ' ') };
 }
 
+// AB#PAM-16, criterion 1: a stored name that is a system id ("###pam###<id>" or "pam-<id>") is never shown as a name.
+const SYSTEM_ID_NAME = /^(?:###pam###|pam-)[0-9a-z]/i;
+export function isSystemIdName(name: string): boolean {
+  return SYSTEM_ID_NAME.test((name ?? '').trim());
+}
+
+// AB#PAM-16, criterion 1 (display) and criterion 2: the name to show; a system-id name shows the email instead (empty when none).
+export function displayContactName(name: string, email: string): string {
+  if (!isSystemIdName(name)) return name;
+  return (email ?? '').trim();
+}
+
 // Server-side validation; returns an error message or null.
 export function validateContact(input: ContactInput): string | null {
   const name = input.name.trim();

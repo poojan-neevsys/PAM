@@ -6,6 +6,7 @@ import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { LOAD_MORE_STEP, LoadMore } from './Pager';
 import { assignmentRoleLabel } from './contactsByGrant/filters';
 import { formatDisplayDate, formatDisplayDateTime } from './displayFormat';
+import { displayContactName } from './stores/contactModel';
 
 export interface ContactDetailProps {
   detail: Detail;
@@ -48,7 +49,8 @@ export function ContactDetail({
   return (
     <main>
       {/* AB#ST-008, criterion 1: an empty name in the detail heading shows an en dash. */}
-      <h1>Contact Detail - {dash(detail.name)}</h1>
+      {/* AB#PAM-16, criterion 1: a system-id name shows the email in the title (or a dash). */}
+      <h1>Contact Detail - {dash(displayContactName(detail.name, detail.email))}</h1>
       {/* AB#PAM-14, G-CDP-09 (AC9): each card is a white .card section on the grey page. */}
       <section className="card" aria-labelledby="summary-h">
         <h2 id="summary-h">Contact Summary</h2>
