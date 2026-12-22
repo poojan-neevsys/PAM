@@ -2,6 +2,8 @@ import { FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect } from
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { recipientDetailHref } from './RecordLinks';
 import { AlertBadges } from './PaymentRequestsQueue';
+import { ReportSortTh } from './ReportGridControls';
+import type { ReportSort } from './ReportGridControls';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from './recipientGrid';
@@ -47,6 +49,8 @@ export interface RecipientGridProps {
   metrics?: RecipientMetricsData;
   // AB#PAM-10, round 4 (NFR-PRF): when given, rows is only the page shown and total is the number of rows that match.
   total?: number;
+  // AB#PAM-15, G-REC-14 / G-REC-15 (AC1, AC2): the grid's sort (column key and direction); the Recipient column ascending by default.
+  sort?: ReportSort;
 }
 
 // AB#ST-019, AC1-AC2 (FR-UI-07, 08-09-recipients.md): the collapsible "All Recipients" card. The chevron before the title turns
@@ -61,7 +65,7 @@ const RECIPIENTS_CARD_CSS = `.recipients-all{padding:0 10px 10px;}
 .recipients-all .view-tabs a{text-transform:uppercase;}`;
 
 // AB#ST-024, FR-REC-02 (criteria 1-3): the Recipients grid with the Active and All tabs, the filters and the search.
-export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, paging, path = '/recipients', metrics, total }: RecipientGridProps) {
+export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, paging, path = '/recipients', metrics, total, sort = { key: 'recipient', dir: 'asc' } }: RecipientGridProps) {
   // With a total, the rows are already the page (read paged in SQL); otherwise the page is cut here.
   const shown = paging && total === undefined ? rows.slice(paging.win.start, paging.win.end) : rows;
   const matchCount = total ?? rows.length;
@@ -70,6 +74,13 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
   if (keyword !== '') refreshParams.set('q', keyword);
   for (const f of RECIPIENT_GRID_FILTERS) for (const v of filters[f.name] ?? []) refreshParams.append(f.name, v);
   const refreshQuery = refreshParams.toString();
+  // AB#PAM-15, G-REC-15 (AC2): a header click sorts the grid and keeps the page and rows-per-page shown.
+  const sortParams = new URLSearchParams(refreshParams);
+  if (paging) {
+    sortParams.set('page', String(paging.win.page));
+    sortParams.set('size', String(paging.pageSize));
+  }
+  const sortBase = `${path}?${sortParams.toString()}`;
   // AB#PAM-14, U-08.4 G-REC-06 (AC5): a donut segment or legend line filters the grid to its UEI alert; the same link again clears it.
   // The other filters, the search and the tab are kept.
   const ueiLinkOf = (status: UeiExpirationStatus): DonutLink => {
@@ -148,14 +159,16 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
         <table>
           <caption>{tab === 'all' ? 'All recipients' : 'Recipients with at least one active grant'}</caption>
           <thead>
+            {/* AB#PAM-15, G-REC-14 / G-REC-15 (AC1, AC2): the sortable headers (the shared ReportSortTh); the thin arrow shows on the sorted
+                column, Recipient ascending by default. Each header link keeps the tab, search and filters. Alert is not sortable. */}
             <tr>
-              <th scope="col">Recipient</th>
-              <th scope="col">State/Territory</th>
-              <th scope="col">Business Type</th>
-              <th scope="col">Active Grants</th>
-              <th scope="col">Closed Grants</th>
-              <th scope="col">UEI</th>
-              <th scope="col">Days from Expiration</th>
+              <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+              <ReportSortTh label="State/Territory" sortKey="recipientState" sort={sort} base={sortBase} />
+              <ReportSortTh label="Business Type" sortKey="businessType" sort={sort} base={sortBase} />
+              <ReportSortTh label="Active Grants" sortKey="activeGrants" sort={sort} base={sortBase} />
+              <ReportSortTh label="Closed Grants" sortKey="closedGrants" sort={sort} base={sortBase} />
+              <ReportSortTh label="UEI" sortKey="uei" sort={sort} base={sortBase} />
+              <ReportSortTh label="Days from Expiration" sortKey="daysFromExpiration" sort={sort} base={sortBase} />
               <th scope="col">Alert</th>
             </tr>
           </thead>

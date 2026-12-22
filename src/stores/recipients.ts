@@ -4,6 +4,34 @@ import { ContactDataStore } from './contacts';
 import { EVENT_TYPE_SENT_EMAIL, EXCLUDED_GRANT_EVENTS, EXCLUDED_RECIPIENT_EVENTS, GrantActivityEntry, grantRecordId } from './eventModel';
 import { GrantFilters, GrantRow, GridPage, PagedRows, RecipientFilters, RecipientGridGrant, RecipientGridGroup, RecipientRow, filterMatches, filterValues, grantStatusValue, normalizePage } from './grantModel';
 
+// AB#PAM-15, G-REC-14 / G-REC-15 (AC1, AC2): the sort of the Recipients grid: a column key and a direction.
+export interface RecipientGridSort {
+  key: string;
+  dir: 'asc' | 'desc';
+}
+
+// The display name of a grid row (a grant with no name shows the UEI text), as read in SQL from the grouped rows (alias grp).
+const RECIPIENT_GRID_NAME_SQL = "(CASE WHEN grp.name <> '' THEN grp.name ELSE '[No Recipient Name] for UEI ' || grp.uei END)";
+
+// AB#PAM-15, G-REC-14 / G-REC-15 (AC2): the ORDER BY expression of each sortable column of the Recipients grid (whitelist; no input is
+// put into SQL). Alert is not listed, so it is not sortable.
+const RECIPIENT_GRID_SORT_SQL: Record<string, string> = {
+  recipient: `${RECIPIENT_GRID_NAME_SQL} COLLATE NOCASE`,
+  recipientState: 'grp.recipientState COLLATE NOCASE',
+  businessType: 'grp.businessType COLLATE NOCASE',
+  activeGrants: 'grp.activeGrants',
+  closedGrants: 'grp.closedGrants',
+  uei: 'grp.uei COLLATE NOCASE',
+  daysFromExpiration: 'grp.expiration',
+};
+
+// AB#PAM-15, G-REC-14 (AC1): the ORDER BY of the Recipients grid page. Unknown keys sort by Recipient; ties keep the name then UEI order.
+function recipientGridOrderSql(sort?: RecipientGridSort): string {
+  const key = sort !== undefined && Object.prototype.hasOwnProperty.call(RECIPIENT_GRID_SORT_SQL, sort.key) ? sort.key : 'recipient';
+  const dir = sort?.dir === 'desc' ? 'DESC' : 'ASC';
+  return `ORDER BY ${RECIPIENT_GRID_SORT_SQL[key]} ${dir}, ${RECIPIENT_GRID_NAME_SQL} COLLATE NOCASE ASC, grp.uei COLLATE NOCASE ASC`;
+}
+
 // Recipients list, recipient grid and recipient metrics.
 export class RecipientStore extends ContactDataStore {
   // AB#PAM-10, criteria 3 and 5 (FR-REC-03): the grants of one recipient, by its exact name and, when given, its exact UEI, as a
@@ -232,9 +260,13 @@ export class RecipientStore extends ContactDataStore {
     });
   }
 
+  // AB#PAM-15, G-REC-14 / G-REC-15 (AC1, AC2): the Recipients grid sort. The key is a column of the grid (the Recipient name by default);
+  // an unknown key falls back to Recipient. dir is asc (up) or desc (down). The sort runs in SQL.
+  // Days from Expiration sorts by the UEI expiration date (a later date means more days left, so the order is the same).
+  // The Alert column is not sortable (an alert list per recipient).
   // AB#PAM-10, round 4 (FR-REC-02, NFR-PRF): one page of the Recipients grid rows, sorted by display name then UEI, read in SQL
   // (LIMIT and OFFSET). The active alerts are read for the page's rows only, with the grant id list bound in SQL.
-  listRecipientGridPage(filters: GrantFilters, tab: 'active' | 'all', keyword: string, page: GridPage): RecipientGridGroup[] {
+  listRecipientGridPage(filters: GrantFilters, tab: 'active' | 'all', keyword: string, page: GridPage, sort?: RecipientGridSort): RecipientGridGroup[] {
     if (!(page.limit > 0)) return [];
     return this.readTransaction(() => {
       const q = this.recipientGridQuery(filters, tab, keyword);
@@ -243,8 +275,7 @@ export class RecipientStore extends ContactDataStore {
           `SELECT grp.name AS name, grp.uei AS uei, grp.recipientState AS recipientState, grp.businessType AS businessType,
                   grp.expiration AS expiration, grp.activeGrants AS activeGrants, grp.closedGrants AS closedGrants
              FROM ${q.from}
-            ORDER BY (CASE WHEN grp.name <> '' THEN grp.name ELSE '[No Recipient Name] for UEI ' || grp.uei END) COLLATE NOCASE,
-                     grp.uei COLLATE NOCASE
+            ${recipientGridOrderSql(sort)}
             LIMIT ? OFFSET ?`
         )
         .all(...q.params, Math.trunc(page.limit), Math.max(0, Math.trunc(page.offset))) as unknown as {
