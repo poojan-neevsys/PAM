@@ -506,7 +506,6 @@ export function PaymentRequestDetail({
 }) {
   const base = `/payment-requests/${row.id}`;
   // AB#ST-025, criterion 1-5 (FR-MPA-15): alerts of the request, shown in the banner and on its related grant.
-  const alerts = paymentRequestAlertList(row);
   const owners = ownerEmails.length > 0 ? ownerEmails : [...new Set(grants.flatMap((g) => g.ownerEmails))];
   const { currentIndex, cancelled } = trackerPosition(status, row.decision);
   // AB#PAM-15, G-PRD-19 (AC1-AC3): the right column depends on the routing state. Not routed = status "Needs Routing".
@@ -520,8 +519,6 @@ export function PaymentRequestDetail({
     dueAt: row.dueDate,
     nowMs: nowValue,
   });
-  // AB#ST-029, criterion 4: Open is shown as In Progress; Overdue and Due Soon are calculated from the due time.
-  const shownStatus = displayRequestStatus({ status, decision: row.decision, dueAt: row.dueDate }, new Date(nowValue));
   // AB#PAM-14, G-PRD-17 (AC3-AC5): the Financial Summary values, one entry per financial line (all lines, CLOSED included).
   const financial = financialSummaryRows(financialLines, 'all');
   return (
@@ -603,13 +600,8 @@ export function PaymentRequestDetail({
       </div>
       {/* FR-MPA-12: banners at the top of the page, full width, below the tabs and actions row. */}
       <section aria-label="Banners" id="pr-banners">
-        {/* AB#ST-004, criteria 2-3: alert cards in display order, with full names. */}
-        {alerts.length > 0 && (
-          <div role="status" id="pr-alerts">
-            <AlertCards alerts={alerts} />
-          </div>
-        )}
-        {/* AB#ST-021, criteria 1-4 (BAN-01 to BAN-04): routing and due / overdue banners of an undecided request. */}
+        {/* AB#PAM-15, G-PRD-10 (AC1): no alert cards on the page; the banners below are the only state display.
+            AB#ST-021, criteria 1-4 (BAN-01 to BAN-04): routing and due / overdue banners of an undecided request. */}
         {statusBanners({ status, decision: row.decision, dueAt: row.dueDate }, new Date(nowValue)).map((b) => (
           <Banner key={b.text} kind={STATUS_BANNER_KIND[b.tone]} className={`status-banner status-banner-${b.tone}`}>
             <p>{b.text}</p>
@@ -690,7 +682,7 @@ export function PaymentRequestDetail({
       {tab === 'info' && (
         <>
           {/* AB#PAM-14, G-PRD-14 (AC1): card "Request Summary", one row of Received Date, Due Date, Request Reason and
-              Requested Amount; Status and Other Detail follow them (decision). */}
+              Requested Amount. AB#PAM-15, G-PRD-10 (AC3): no Status field; Other Detail only when the reason is Other. */}
           <section className="card" aria-labelledby="pr-summary">
             <h2 id="pr-summary">Request Summary</h2>
             {/* AB#PAM-14, G-PRD-14 (AC1): the four fields stay on one row (no wrapping). */}
@@ -712,16 +704,14 @@ export function PaymentRequestDetail({
                 <dd>{shown(formatAmountValue(requestedAmount))}</dd>
               </div>
             </dl>
-            <dl style={CARD_ROW_STYLE}>
-              <div>
-                <dt>Status</dt>
-                <dd>{shown(shownStatus)}</dd>
-              </div>
-              <div>
-                <dt>Other Detail</dt>
-                <dd>{shown(otherDetail)}</dd>
-              </div>
-            </dl>
+            {requestReason.trim().toLowerCase() === 'other' && (
+              <dl style={CARD_ROW_STYLE}>
+                <div>
+                  <dt>Other Detail</dt>
+                  <dd>{shown(otherDetail)}</dd>
+                </div>
+              </dl>
+            )}
           </section>
 
           {/* AB#PAM-14, G-PRD-17 (AC3-AC5): card "Financial Summary", shown only when the request is routed to a grant.
@@ -770,11 +760,13 @@ export function PaymentRequestDetail({
             )}
           </section>
 
-          {/* AB#PAM-10, criterion 4: attachments of the request. */}
-          <section aria-labelledby="pr-attachments">
-            <h2 id="pr-attachments">Attachments</h2>
-            <PaymentRequestAttachmentList attachments={attachments} />
-          </section>
+          {/* AB#PAM-10, criterion 4; AB#PAM-15, G-PRD-10 (AC4): attachments card, shown only when there are attachments. */}
+          {attachments.length > 0 && (
+            <section className="card" aria-labelledby="pr-attachments">
+              <h2 id="pr-attachments">Attachments</h2>
+              <PaymentRequestAttachmentList attachments={attachments} />
+            </section>
+          )}
         </>
       )}
 
@@ -815,9 +807,13 @@ export function PaymentRequestDetail({
               </table>
             </div>
           )}
-          {/* AB#PAM-10, criterion 4: attachments of the request, also on the Emails tab. */}
-          <h3 id="pr-emails-attachments">Attachments</h3>
-          <PaymentRequestAttachmentList attachments={attachments} />
+          {/* AB#PAM-10, criterion 4; AB#PAM-15, G-PRD-10 (AC4): attachments of the request, also on the Emails tab, only when there are some. */}
+          {attachments.length > 0 && (
+            <section className="card" aria-labelledby="pr-emails-attachments">
+              <h3 id="pr-emails-attachments">Attachments</h3>
+              <PaymentRequestAttachmentList attachments={attachments} />
+            </section>
+          )}
           {selectedEmail && (
             <section aria-labelledby="pr-email-view">
               <h3 id="pr-email-view">{selectedEmail.subject}</h3>
@@ -901,12 +897,6 @@ export function PaymentRequestDetail({
 
             <section className="card" aria-labelledby="pr-grant">
               <h2 id="pr-grant">Grant Summary</h2>
-              {/* AB#ST-004, criterion 2 (BR-ALR-03): the related grant's alerts as alert cards, in display order, with full names. */}
-              {alerts.length > 0 && (
-                <div id="pr-grant-alerts">
-                  <AlertCards alerts={alerts} />
-                </div>
-              )}
               {/* AB#PAM-15, G-PRD-21 (AC1-AC3): vertical label/value list per grant, in the Appian order. */}
               {grants.map((g) => (
                 <dl key={g.grantId} className="grant-summary-list">
