@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { GrantRow, RecipientContactSummary } from './contactStore';
+import type { GrantActivityEntry, GrantRow, RecipientContactSummary } from './contactStore';
 import { GRANT_STATUS_OPTIONS } from './contactStore';
 import { RecipientDetailTabs } from './GrantHistory';
 import type { RecipientDetailTab } from './GrantHistory';
@@ -10,6 +10,8 @@ import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref } from './RecordLinks';
 import { daysFromExpiration } from './recipientGrid';
 import { isContactEditEnabled } from './featureFlags';
+import { AlertCards } from './PaymentRequestDetail';
+import { activityDetail, formatRailTime } from './GrantDetailRightRail';
 
 // AB#PAM-10, criteria 2-3 (FR-REC-03): the summary card values of one recipient, read from its grants' records.
 export interface RecipientSummary {
@@ -42,12 +44,22 @@ export function RecipientDetailFrame({
 }) {
   return (
     <main className="recipients-page">
-      <h1>Recipient Detail: {name}</h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+        <h1>Recipient Detail: {name}</h1>
+        {/* AB#PAM-15, G-RDP-01 (AC1, FR-REC-03): the SEND EMAIL button at the top right opens Send Email for this recipient (/email?recipient=). */}
+        <form method="get" action="/email">
+          <input type="hidden" name="recipient" value={name} />
+          <button type="submit">SEND EMAIL</button>
+        </form>
+      </div>
       <RecipientDetailTabs name={name} uei={uei} active={active} />
       {children}
     </main>
   );
 }
+
+// AB#PAM-15, G-RDP-05 (AC4, FR-REC-03): the Recent Activity card lists this many of the latest recipient events, newest first.
+export const RECIPIENT_RECENT_ACTIVITY_LIMIT = 5;
 
 export interface RecipientInformationProps {
   summary: RecipientSummary;
@@ -64,6 +76,10 @@ export interface RecipientInformationProps {
   alertFilter: string[];
   // The Alert choices (the alerts of this recipient's grants).
   alertOptions: string[];
+  // AB#PAM-15, G-RDP-03 / G-RDP-05: the active alerts of the recipient (Recipient Alerts card), and its latest events, newest first
+  // (Recent Activity card).
+  railAlerts: string[];
+  recentActivity: GrantActivityEntry[];
   // The recipient's name (and UEI, when the link gives one), kept in the filter form and the Clear link.
   hiddenFields: Record<string, string>;
   path: string;
@@ -81,6 +97,8 @@ export function RecipientInformation({
   statusFilter,
   alertFilter,
   alertOptions,
+  railAlerts,
+  recentActivity,
   hiddenFields,
   path,
 }: RecipientInformationProps) {
@@ -88,7 +106,9 @@ export function RecipientInformation({
   const alertChoices = [...new Set([...alertOptions, ...alertFilter])].map((v) => ({ value: v, label: v }));
   const statusChoices = GRANT_STATUS_OPTIONS.map((v) => ({ value: v, label: v }));
   return (
-    <>
+    // AB#PAM-15, G-RDP-02 (AC2, FR-REC-03): two columns, the main cards about 73% and the right rail about 26%.
+    <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
+    <div style={{ flex: '73 1 0', minWidth: 0 }}>
       <section aria-labelledby="recipient-summary-title" className="card">
         <h2 id="recipient-summary-title">Summary</h2>
         <dl>
@@ -102,17 +122,6 @@ export function RecipientInformation({
           <dd>{orEmptyDash(summary.businessType)}</dd>
           <dt>EIN</dt>
           <dd>{orEmptyDash(summary.ein)}</dd>
-        </dl>
-      </section>
-      <section aria-labelledby="uei-status-title" className="card">
-        <h2 id="uei-status-title">UEI Status</h2>
-        <dl>
-          <dt>UEI Registration Status</dt>
-          <dd>{orEmptyDash(summary.ueiRegistrationStatus)}</dd>
-          <dt>UEI Expiration Date</dt>
-          <dd>{orEmptyDash(summary.ueiExpirationDate)}</dd>
-          <dt>Days from Expiration</dt>
-          <dd>{days === null ? EMPTY_VALUE : days}</dd>
         </dl>
       </section>
       <section aria-labelledby="related-grants-title">
@@ -158,7 +167,44 @@ export function RecipientInformation({
         {grants.length === 0 && <NoItemsMessage />}
         <Pager idPrefix="recipient-grants" label="Related grants pages" total={total} {...paging} />
       </section>
-    </>
+    </div>
+    {/* AB#PAM-15, G-RDP-02 (AC2): the right rail, beside the main cards. */}
+    <aside aria-label="Recipient details right rail" id="recipient-right-rail" style={{ flex: '26 1 0', minWidth: 220, maxWidth: '100%' }}>
+      {/* AB#PAM-15, G-RDP-03 (AC3, FR-REC-03): the alert cards in BR-ALR-03 colours and BR-ALR-01 order (AlertCards). */}
+      <section aria-labelledby="recipient-alerts-title" id="recipient-alerts" className="card">
+        <h2 id="recipient-alerts-title">Recipient Alerts</h2>
+        {railAlerts.length === 0 ? <p>No active alerts.</p> : <AlertCards alerts={railAlerts} />}
+      </section>
+      <section aria-labelledby="uei-status-title" id="recipient-uei-status" className="card">
+        <h2 id="uei-status-title">UEI Status</h2>
+        <dl>
+          <dt>UEI Registration Status</dt>
+          <dd>{orEmptyDash(summary.ueiRegistrationStatus)}</dd>
+          <dt>UEI Expiration Date</dt>
+          <dd>{orEmptyDash(summary.ueiExpirationDate)}</dd>
+          <dt>Days from Expiration</dt>
+          <dd>{days === null ? EMPTY_VALUE : days}</dd>
+        </dl>
+      </section>
+      {/* AB#PAM-15, G-RDP-05 (AC4, FR-REC-03): the latest recipient events, newest first (the route sorts them). */}
+      <section aria-labelledby="recipient-activity-title" id="recipient-activity" className="card">
+        <h2 id="recipient-activity-title">Recent Activity</h2>
+        {recentActivity.length === 0 ? (
+          <p>No history events.</p>
+        ) : (
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            {recentActivity.map((e, i) => (
+              <li key={`${e.createdAt}-${i}`} style={{ background: '#f2f2f2', borderRadius: '4px', padding: '0.5rem 0.75rem', marginBottom: '0.5rem' }}>
+                <strong>{e.user.trim() === '' ? 'System' : e.user}</strong>
+                <div>{formatRailTime(e.createdAt)}</div>
+                <div>{activityDetail(e) || e.eventType}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </aside>
+    </div>
   );
 }
 

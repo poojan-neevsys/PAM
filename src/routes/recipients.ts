@@ -13,7 +13,7 @@ import { recipientMetricsFromAggregates } from '../recipientMetrics';
 import { ContactStore, GRANT_STATUS_OPTIONS } from '../contactStore';
 import type { Assignment, GrantFilters, RecipientFilters, RecipientGridGroup, RecipientRow } from '../contactStore';
 import { RecipientHistoryPage, recipientHistoryView } from '../GrantHistory';
-import { RecipientContactsSection, RecipientDetailFrame, RecipientInformation } from '../RecipientDetail';
+import { RECIPIENT_RECENT_ACTIVITY_LIMIT, RecipientContactsSection, RecipientDetailFrame, RecipientInformation } from '../RecipientDetail';
 import type { RecipientSummary } from '../RecipientDetail';
 import { contactsShell } from '../layout';
 import { defaultPageSize, gridPaging, parsePage } from '../Pager';
@@ -274,6 +274,12 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     // The Alert filter choices: the alerts of every grant of this recipient, read in SQL.
     const alertOptions = distinctSorted(store.listRecipientAlertNames(name, uei));
     const hiddenFields: Record<string, string> = uei === undefined ? { name } : { name, uei };
+    // AB#PAM-15, G-RDP-03 / G-RDP-05 (AC3, AC4): the rail's Recipient Alerts are the recipient's active alerts (the same list as the
+    // Alert filter choices); Recent Activity is the latest events of the recipient, newest first, with the History tab's event scope.
+    const recentActivity = store
+      .listRecipientActivity(name, uei)
+      .filter((e) => e.recordType === 'grant' || (e.recordType === 'recipient' && uei === undefined && e.recordId === name))
+      .slice(0, RECIPIENT_RECENT_ACTIVITY_LIMIT);
     const page = renderToStaticMarkup(
       createElement(
         RecipientDetailFrame,
@@ -288,6 +294,8 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
           statusFilter,
           alertFilter,
           alertOptions,
+          railAlerts: alertOptions,
+          recentActivity,
           hiddenFields,
           path: url.pathname,
         })
