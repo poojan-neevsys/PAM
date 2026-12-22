@@ -23,7 +23,7 @@ import { NccAlertsReport } from '../NccAlertsReport';
 import { NCC_ALERT_TYPES, NCC_DEFAULT_ALERTS, NCC_SUBSTATUSES, filterNccAlertRows, nccAlertBreakdown, nccAlertRows, nccAlertTiles, nccSubstatusBreakdown, parseNccAlertTab } from '../nccAlerts';
 import type { NccAlertFilters, NccAlertTab } from '../nccAlerts';
 import { Sf425AlertsReport } from '../Sf425AlertsReport';
-import { filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425FilterOptions, sf425ReviewTrend, sf425StatusBreakdown, sf425TrendRange } from '../sf425Alerts';
+import { SF425_DEFAULT_ALERTS, filterSf425AlertRows, parseSf425AlertsTab, sf425AlertRows, sf425AlertTiles, sf425FilterOptions, sf425ReviewTrend, sf425StatusBreakdown, sf425TrendRange } from '../sf425Alerts';
 import type { Sf425AlertFilters, Sf425AlertsTab } from '../sf425Alerts';
 import { RecipientAlertsReport } from '../RecipientAlertsReport';
 import { UEI_ALERT_TYPES, parseRecipientAlertsView, ueiAlertView } from '../recipientAlerts';
@@ -767,7 +767,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const allRows = sf425AlertRows(grants, store.grantPortfolios(), (grantId) => reports.get(grantId) ?? []);
     const filters: Sf425AlertFilters = {
       q: (url.searchParams.get('q') ?? '').slice(0, 100),
-      alert: multiParam(url.searchParams, 'alert'),
+      // AB#PAM-15, G-RPT-58 (AC1): the Alert box opens on the SF-425 alerts when the request has no Alert parameter.
+      alert: url.searchParams.has('alert') ? multiParam(url.searchParams, 'alert') : [...SF425_DEFAULT_ALERTS],
       portfolio: multiParam(url.searchParams, 'portfolio'),
       region: multiParam(url.searchParams, 'region'),
       grantProgram: multiParam(url.searchParams, 'grantProgram'),
