@@ -13,6 +13,15 @@ export const SF425_ALERT_NAMES: readonly string[] = SF425_REPORT_TILES.map((t) =
 
 const isSf425Alert = (alert: string): boolean => SF425_ALERT_NAMES.some((n) => norm(n) === norm(alert));
 
+// AB#PAM-15, G-RPT-58 (AC1): the Alert filter opens on the SF-425 Delinquent, Delinquent 14+ Days, Review and Review 14+ Days alerts
+// when the request has no Alert parameter; an empty Alert value (the form's hidden field, or Clear) removes that default.
+export const SF425_DEFAULT_ALERTS: readonly string[] = [
+  'SF-425 Delinquent',
+  'SF-425 Delinquent 14+ Days',
+  'SF-425 Review',
+  'SF-425 Review 14+ Days',
+];
+
 // AB#FIX-06, criterion 1 (FR-RPT-07): the Active tab (default) lists the reports not yet submitted on grants that are not CLOSED;
 // the All tab lists every SF-425 report with an SF-425 alert.
 export type Sf425AlertsTab = 'active' | 'all';

@@ -33,13 +33,17 @@ const FILTER_LABELS: Record<keyof Omit<Sf425AlertFilters, 'q'>, string> = {
 // AB#ST-032, AC1 (23-reports-sf425 spec): two columns, the "All SF-425s" card on the left and the alert summary on the right.
 // AB#ST-032, FR-UI-17 (reference proportions): the right rail is about a quarter of the content width (about 464px at 1900px),
 // and the left card takes the rest. The rail keeps a minimum width so it wraps below the card on narrow screens.
+// AB#PAM-15, G-RPT-60 (AC3): the left card is about 73% and the right stack about 26% (the Appian "Two columns" layout).
 const LAYOUT_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-start' } as const;
-const MAIN_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
-const RAIL_STYLE = { flex: '0 1 25%', minWidth: 260 } as const;
+const MAIN_STYLE = { flex: '0 1 73%', minWidth: 0 } as const;
+const RAIL_STYLE = { flex: '0 1 26%', minWidth: 260 } as const;
 // AB#ST-032, AC1: the first tile is full width; the four report tiles sit 2 by 2 below it.
 const TILE_GRID_STYLE = { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem', listStyle: 'none', padding: 0 } as const;
 
-const LINE_COLORS = ['#005FAA', '#C0392B', '#2E7D32', '#7B1FA2'];
+// AB#PAM-15, G-RPT-59 (AC2): right-aligned, uppercase, wrapping text for the Report Status cell.
+const REPORT_STATUS_CELL_STYLE = { textAlign: 'right', textTransform: 'uppercase', whiteSpace: 'normal' } as const;
+
+const LINE_COLORS =['#005FAA', '#C0392B', '#2E7D32', '#7B1FA2'];
 
 // AB#PAM-14, G-RPT-10 (AC9): the value each sortable column sorts by (the text the column shows).
 const SF425_SORT_VALUES: Record<string, (r: Sf425AlertRow) => string> = {
@@ -215,7 +219,8 @@ export function Sf425AlertsReport({
                     <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
                     <td>{orEmptyDash(r.reportingPeriod)}</td>
                     <td>{orEmptyDash(r.reportingFrequency.toUpperCase())}</td>
-                    <td>{orEmptyDash(r.reportStatus.toUpperCase())}</td>
+                    {/* AB#PAM-15, G-RPT-59 (AC2): the Report Status cell is right-aligned and uppercase, and wraps. */}
+                    <td style={REPORT_STATUS_CELL_STYLE}>{orEmptyDash(r.reportStatus.toUpperCase())}</td>
                     <td>{orEmptyDash(r.people.GMS.join(', '))}</td>
                     <td>{orEmptyDash(r.people.GMO.join(', '))}</td>
                     <td>{orEmptyDash(r.people.PO.join(', '))}</td>
