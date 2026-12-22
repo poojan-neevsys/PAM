@@ -57,11 +57,9 @@ export async function recordPaymentRequestDecision(
   let outboxId: number | undefined;
   let outcome: MpaDecisionOutcome = { status, source, recipients: [], cc: [] };
   try {
-    // ST-017 (authorization): only a request on one of the actor's grants can be decided. Other requests are reported as
-    // not found, so their existence is not revealed.
-    // AB#PAM-14, G-PRD-35 (D-002), AC6-AC7: Cancel is open to the payment approval group on any request (the group is
-    // checked by the route), so it is not limited to the actor's grants.
-    const candidateRows = decision === 'Cancel' ? store.listAllPaymentRequestQueue() : store.listPaymentRequestQueue(actorEmail);
+    // AB#PAM-15 R-24 (D-002, G-PRD-35): every decision is open to the payment approval group on any open request (the group
+    // is checked by the route), so the request is not limited to the actor's grants or owners.
+    const candidateRows = store.listAllPaymentRequestQueue();
     const visibleRow = candidateRows.find((r) => r.requestNumber === requestRef);
     if (!visibleRow) throw new Error('Payment request not found.');
     ensureMpaIntakeSchema(db);
