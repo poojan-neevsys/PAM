@@ -6,6 +6,7 @@ import { ReportFilterForm, ReportSortTh, reportSortFrom, sortReportRows } from '
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
 import { orEmptyDash } from './emptyValue';
+import { formatDisplayDate } from './displayFormat';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
@@ -257,7 +258,8 @@ export function Sf425AlertsReport({
                     <td><AlertBadges alerts={r.alerts} all /></td>
                     <td><ValueLink href={grantDetailHref(r.grantId)} value={r.fain} /></td>
                     <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
-                    <td>{orEmptyDash(r.reportingPeriod)}</td>
+                    {/* AB#R-27, criterion 3 (AC3): the period date shows as M/D/YYYY (shared date format). */}
+                    <td>{formatDisplayDate(r.reportingPeriod)}</td>
                     <td>{orEmptyDash(r.reportingFrequency.toUpperCase())}</td>
                     {/* AB#PAM-15, G-RPT-59 (AC2): the Report Status cell is right-aligned and uppercase, and wraps. */}
                     <td style={REPORT_STATUS_CELL_STYLE}>{orEmptyDash(r.reportStatus.toUpperCase())}</td>

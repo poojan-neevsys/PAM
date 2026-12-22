@@ -6,7 +6,10 @@
 // "Open SF-425 Report" was raised by an earlier version of the nightly refresh. It is not an Appian alert (BR-ALR-00), so it is no
 // longer raised, and every read of GMPA_ALERT (alias a) leaves the stored rows out.
 export const RETIRED_ALERT_CODE = 'SF425_OPEN';
-export const SHOWN_ALERT = `a.ALERT_TYPE_CODE <> '${RETIRED_ALERT_CODE}'`;
+// AB#R-27, criterion 4 (BR-ALR-00): "Closed Grant" is not an alert in the list, so its stored rows are left out of every read too
+// (tags, the ALERT filters, the exports). The rows stay in the table; the nightly rule still writes them.
+export const HIDDEN_ALERT_CODE = 'CLOSED_GRANT';
+export const SHOWN_ALERT = `a.ALERT_TYPE_CODE NOT IN ('${RETIRED_ALERT_CODE}', '${HIDDEN_ALERT_CODE}')`;
 
 export interface CatalogueAlertType {
   // GMPA_INT_ALERT_TYPE_ID_*: the catalogue ID (1 to 28).

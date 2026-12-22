@@ -364,18 +364,22 @@ function enhance(){
 var tables=document.querySelectorAll('table');
 for(var t=0;t<tables.length;t++){var table=tables[t];
 if(!table.tHead||table.hasAttribute('data-no-grid'))continue;
-var data=0,hasEmpty=false,homeEmpty=false,ncols=table.tHead.rows.length?table.tHead.rows[0].cells.length:0;
+var data=0,hasEmpty=false,ncols=table.tHead.rows.length?table.tHead.rows[0].cells.length:0;
 var bodies=table.tBodies;
 for(var b=0;b<bodies.length;b++){var rows=bodies[b].rows;
 for(var r=0;r<rows.length;r++){var tr=rows[r];
-if(tr.querySelector('.grid-empty')){hasEmpty=true;if(tr.hasAttribute('data-home-empty'))homeEmpty=true;continue;}
+if(tr.querySelector('.grid-empty')){hasEmpty=true;continue;}
 if(tr.cells.length===0)continue;
 data++;
 if(!tr.hasAttribute('data-selectable-row'))tr.setAttribute('data-selectable-row','true');
 if(!tr.hasAttribute('tabindex'))tr.setAttribute('tabindex','0');
 for(var c=0;c<tr.cells.length;c++){var td=tr.cells[c];if(td.hasAttribute('data-blank'))continue;if(td.children.length===0&&td.textContent.trim()===''){td.textContent='–';}}
 }}
-if(data===0&&!hasEmpty&&ncols>0){
+// AB#R-27, criterion 1: "No items available" is shown once. A page that renders NoItemsMessage beside the table (outside any
+// table) already has the message, so no second copy is added inside the table.
+var beside=table.parentNode?table.parentNode.querySelector('.grid-empty'):null;
+if(beside&&beside.closest&&beside.closest('table'))beside=null;
+if(data===0&&!hasEmpty&&!beside&&ncols>0){
 var tb=bodies.length?bodies[0]:table.createTBody();
 var tr2=document.createElement('tr');var td2=document.createElement('td');td2.colSpan=ncols;
 var p2=document.createElement('p');p2.className='grid-empty';p2.setAttribute('role','status');p2.textContent='No items available';
@@ -387,9 +391,8 @@ if(next&&next.classList.contains('grid-count'))continue;
 var total=data;
 var pc=next&&next.querySelector?next.querySelector('.pager-count'):null;
 if(pc){var m=/ of ([\\d,]+)$/.exec(pc.textContent||'');if(m)total=parseInt(m[1].replace(/,/g,''),10);}
-// AB#PAM-14, U-04 G-HOME-03, G-HOME-34, G-HOME-36 (AC3): only the two Home grids (their empty row is marked data-home-empty) keep
-// the grey footer bar with no item count; every other empty grid shows "0 items".
-var emptyGrid=hasEmpty&&total===0&&homeEmpty;
+// AB#R-27, criterion 1: an empty grid (no rows) keeps its grey footer bar but shows no item count.
+var emptyGrid=data===0;
 var cp=document.createElement('p');cp.className='grid-count';
 if(!emptyGrid){var cs=document.createElement('strong');cs.textContent=total.toLocaleString('en-US');
 cp.appendChild(cs);cp.appendChild(document.createTextNode(' items'));}
@@ -617,7 +620,8 @@ tbody tr[data-selectable-row]{cursor:pointer}
 .grid-count .grid-selected{margin-right:auto}
 .grid-count strong{font-weight:700}
 /* AB#ST-007, AC4 (00-shared.md Grid): "No items available" centred, 11px. */
-.grid-empty{margin:0;text-align:center;font-size:11px}
+/* AB#R-27, criterion 1: the message is grey like other grid text. The [role=status] rule below would make it green, so this selector is more specific. */
+[role=status].grid-empty{margin:0;text-align:center;font-size:11px;color:var(--muted)}
 /* AB#PAM-12, AC1 (00-shared.md Grid): row headers are grid text, 11px. */
 tbody th[scope=row]{font-weight:400;font-size:11px}
 /* AB#PAM-12, AC2 (00-shared.md Grid): record links (FAIN and others) use the grid text size, #336A90, no underline. */
