@@ -28,6 +28,28 @@ export class RecipientStore extends ContactDataStore {
     });
   }
 
+  // AB#PAM-15, G-RDP-06 (AC1, FR-REC-03): the Active Grants and Closed Grants counts of one recipient (BR-GEN-11: closed is CLOSED
+  // status), and the latest "Last Updated" stamp of its grant records. Counted in SQL; blank name has no grants.
+  recipientGrantCounts(name: string, uei?: string): { activeGrants: number; closedGrants: number; lastModified: string } {
+    if (name.trim() === '') return { activeGrants: 0, closedGrants: 0, lastModified: '' };
+    return this.readTransaction(() => {
+      const scope = this.recipientGrantScope(name, uei);
+      const row = this.db
+        .prepare(
+          `SELECT SUM(CASE WHEN LOWER(TRIM(g.status)) IN ('c', 'closed') THEN 0 ELSE 1 END) AS activeGrants,
+                  SUM(CASE WHEN LOWER(TRIM(g.status)) IN ('c', 'closed') THEN 1 ELSE 0 END) AS closedGrants,
+                  MAX(g.updated_at) AS lastModified
+             FROM grant_record g WHERE g.id IN (${scope.sql})`
+        )
+        .get(...scope.params) as unknown as { activeGrants: number | null; closedGrants: number | null; lastModified: string | null } | undefined;
+      return {
+        activeGrants: Number(row?.activeGrants ?? 0),
+        closedGrants: Number(row?.closedGrants ?? 0),
+        lastModified: String(row?.lastModified ?? ''),
+      };
+    });
+  }
+
   // AB#PAM-10, criterion 3 (FR-REC-03): the distinct alert names of every grant of one recipient (the Alert filter choices), read in SQL.
   listRecipientAlertNames(name: string, uei?: string): string[] {
     if (name.trim() === '') return [];
