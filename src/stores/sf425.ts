@@ -21,8 +21,24 @@ function sf425RowAlerts(submitDate: string, dueDate: string, agencyReviewDate: s
   return alerts;
 }
 
+// AB#PAM-14, U-19.4 G-EML-20 (AC4): a stored yyyy-mm-dd date shown as M/D/YYYY; other text is kept as it is.
+function mdyDate(s: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.trim());
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : s;
+}
+
+// Sort key of a date: the yyyy-mm-dd form of a stored date or M/D/YYYY text; other text is compared as it is.
+function dateSortKey(s: string): string {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s.trim());
+  return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : s;
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 // The Eastern calendar day (yyyy-mm-dd), as the nightly refresh reads it.
-function easternToday(now: Date = new Date()): string {
+export function easternToday(now: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 
@@ -36,14 +52,32 @@ export class Sf425Store extends ApplicationStore {
     return { starts: rows.map((r) => r.s), ends: rows.map((r) => r.e) };
   }
 
-  // ST-026 AC2: overdue SF-425 reports of the grant (not submitted, due before today).
+  // ST-026 AC2, AB#PAM-14, U-19.4 G-EML-19 (AC3) and G-EML-20 (AC4): the SF-425 items of the grant's SF-425 email. Every report
+  // with an SF-425 alert is listed (submitted ones too), sorted by document number, reporting period and due date. The
+  // reporting period and due date are shown as M/D/YYYY.
   listOverdueFfrReports(grantId: number, today: string): { awardNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string }[] {
-    return this.db
+    const rows = this.db
       .prepare(
-        `SELECT document_number AS awardNumber, reporting_period AS reportingPeriod, reporting_frequency AS reportingFrequency, due_date AS dueDate
-         FROM grant_ffr_report WHERE grant_id = ? AND submitted = 0 AND due_date <> '' AND due_date < ? ORDER BY due_date, id`
+        `SELECT document_number AS documentNumber, reporting_period AS reportingPeriod, reporting_frequency AS reportingFrequency,
+                due_date AS dueDate, submitted, submit_date AS submitDate, agency_review_date AS agencyReviewDate, status
+         FROM grant_ffr_report WHERE grant_id = ?`
       )
-      .all(grantId, today) as unknown as { awardNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string }[];
+      .all(grantId) as unknown as {
+        documentNumber: string; reportingPeriod: string; reportingFrequency: string; dueDate: string; submitted: number;
+        submitDate: string; agencyReviewDate: string; status: string;
+      }[];
+    return rows
+      .filter((r) => sf425RowAlerts(String(r.submitDate ?? ''), String(r.dueDate ?? ''), String(r.agencyReviewDate ?? ''), String(r.status ?? ''), today).length > 0)
+      .sort((a, b) =>
+        compareText(String(a.documentNumber ?? ''), String(b.documentNumber ?? '')) ||
+        compareText(dateSortKey(String(a.reportingPeriod ?? '')), dateSortKey(String(b.reportingPeriod ?? ''))) ||
+        compareText(dateSortKey(String(a.dueDate ?? '')), dateSortKey(String(b.dueDate ?? ''))))
+      .map((r) => ({
+        awardNumber: String(r.documentNumber ?? ''),
+        reportingPeriod: mdyDate(String(r.reportingPeriod ?? '')),
+        reportingFrequency: String(r.reportingFrequency ?? ''),
+        dueDate: mdyDate(String(r.dueDate ?? '')),
+      }));
   }
 
   addDocumentBudget(grantId: number, documentNumber: string, budgetStart: string, budgetEnd: string): void {

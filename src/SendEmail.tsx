@@ -121,6 +121,49 @@ export function convertEmailTemplateToEmailText(text: string, c: TemplateContext
   return text.replace(/###(\w+)###/g, (_m, k: string) => (Object.prototype.hasOwnProperty.call(values, k) ? values[k] : ''));
 }
 
+// AB#PAM-14, U-19.4 G-EML-17 (AC1): the Payment Management Services (PMS) name in the SF-425 template is a link to PMS.
+export const PMS_LOGIN_URL = 'https://pmsapp.psc.gov/pms/app/login';
+const PMS_LINK_TEXT = 'Payment Management Services (PMS)';
+
+function escText(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// AB#PAM-14, U-19.4 G-EML-18 (AC2): the bordered 4-column items table (Award Number, Reporting Period, Reporting Frequency,
+// Report Due Date). Empty when there are no items.
+export function sf425ItemsTableHtml(items: NonNullable<TemplateContext['ffrItems']>): string {
+  if (items.length === 0) return '';
+  const head = ['Award Number', 'Reporting Period', 'Reporting Frequency', 'Report Due Date'];
+  return `<table border="1" cellpadding="4" cellspacing="0"><thead><tr>${head.map((h) => `<th>${escText(h)}</th>`).join('')}</tr></thead><tbody>${items
+    .map((i) => `<tr><td>${escText(i.awardNumber)}</td><td>${escText(i.reportingPeriod)}</td><td>${escText(i.reportingFrequency)}</td><td>${escText(i.dueDate)}</td></tr>`)
+    .join('')}</tbody></table>`;
+}
+
+// AB#PAM-14, U-19.4 G-EML-17 (AC1) and G-EML-18 (AC2): the template body as HTML. Paragraphs are separated by blank lines; the
+// ###FFRItems### token is the items table; the PMS name is a link. The text of the body is filled by convertEmailTemplateToEmailText.
+export function templateBodyHtml(text: string, c: TemplateContext): string {
+  const segments = text.split('###FFRItems###');
+  return segments
+    .map((seg, i) => {
+      const paragraphs = convertEmailTemplateToEmailText(seg, c)
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter((p) => p !== '')
+        .map((p) => {
+          const linked = escText(p).replace(PMS_LINK_TEXT, `<a href="${PMS_LOGIN_URL}">${PMS_LINK_TEXT}</a>`);
+          return `<p>${linked.replace(/\n/g, '<br>')}</p>`;
+        })
+        .join('');
+      return paragraphs + (i < segments.length - 1 ? sf425ItemsTableHtml(c.ffrItems ?? []) : '');
+    })
+    .join('');
+}
+
+// TPL-06 / ST-035: true when the text ends with the standard closing, whatever the line breaks between its sentences.
+export function endsWithClosing(text: string): boolean {
+  return text.replace(/\s+/g, ' ').trimEnd().endsWith(CUSTOM_CLOSING);
+}
+
 // ST-009 AC6: rich-text body is kept as HTML but reduced to a formatting whitelist. Attributes are dropped except the
 // href of a link, which must be http(s) or mailto.
 // AB#PAM-12, criterion 1 (rich text): bold, italic, underline, strike, links, lists and tables.
@@ -147,6 +190,9 @@ export function sanitizeHtml(input: string): string {
           const h = href ? href[1].trim() : '';
           out += SAFE_HREF.test(h) ? `<a href="${h.replace(/&/g, '&amp;')}">` : '<a>';
         }
+      } else if (tag === 'table' && m[1] !== '/') {
+        // AB#PAM-14, U-19.4 G-EML-18 (AC2): tables keep a visible border (attributes are otherwise dropped).
+        out += '<table border="1" cellpadding="4" cellspacing="0">';
       } else {
         out += `<${m[1]}${tag}>`;
       }
@@ -161,6 +207,8 @@ export function sanitizeHtml(input: string): string {
 
 export function htmlToText(html: string): string {
   return html
+    // AB#PAM-14, U-19.4 G-EML-18: table cells are separated in the plain text.
+    .replace(/<\/t[dh]>(?!<\/tr>)/g, ' | ')
     .replace(/<br>|<\/(?:p|div|li|tr)>/g, '\n')
     .replace(/<[^>]*>/g, '')
     .replace(/&nbsp;/g, ' ')
@@ -602,9 +650,12 @@ export function SendEmail(p: SendEmailProps) {
           </div>
         </div>
         {/* AB#PAM-14, G-EML-22 (AC2): CANCEL is the secondary action at the left, SEND the navy action at the right. */}
-        <footer className="modal-footer">
-          <a id="email-cancel" href={cancelHref} role="button">Cancel</a>
-          <button type="submit" id="email-send" disabled={!initiallyValid}>Send</button>
+        {/* AB#PAM-14, U-19.4 G-EML-21 (AC5): CANCEL outlined at the bottom left, SEND navy at the bottom right, under a grey rule. */}
+        <footer className="modal-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, paddingTop: 12, borderTop: '1px solid #9B9C9B' }}>
+          <a id="email-cancel" href={cancelHref} role="button"
+            style={{ display: 'inline-block', padding: '6px 16px', border: '1px solid #1b2a4a', borderRadius: 4, background: '#fff', color: '#1b2a4a', textDecoration: 'none', textTransform: 'uppercase' }}>CANCEL</a>
+          <button type="submit" id="email-send" disabled={!initiallyValid}
+            style={{ padding: '6px 16px', border: '1px solid #1b2a4a', borderRadius: 4, background: '#1b2a4a', color: '#fff', textTransform: 'uppercase' }}>SEND</button>
         </footer>
       </form>
       </ModalFrame>
