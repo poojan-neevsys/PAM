@@ -17,19 +17,14 @@ export type RequestUpdateAction = 'Confirm Return of Funds' | 'Update Request' |
 
 const REQUEST_UPDATE_ACTIONS: readonly string[] = ['Confirm Return of Funds', 'Update Request', 'Update Routing'];
 
-// The request must be on one of the actor's grants (the same scope as the Payment Request Detail), except for Confirm
-// Return of Funds (anyRequest): AB#PAM-14, G-PRD-35 (D-002) lets any payment approval group member confirm on any open
-// request. Returns its database ID and its recorded decision.
-function findVisibleRequest(
-  dbPath: string,
-  requestRef: string,
-  actorEmail: string,
-  anyRequest: boolean
-): { id: number; decision: string } {
+// AB#PAM-14, G-PRD-35 (D-002), AB#PAM-15 R-24: any payment approval group member (checked by the route) may act on any
+// open request, so the request is not limited to the actor's grants or owners. Returns its database ID and its recorded
+// decision.
+function findVisibleRequest(dbPath: string, requestRef: string): { id: number; decision: string } {
   const store = new ContactStore(dbPath);
   let visibleRow: { decision: string } | undefined;
   try {
-    const rows = anyRequest ? store.listAllPaymentRequestQueue() : store.listPaymentRequestQueue(actorEmail);
+    const rows = store.listAllPaymentRequestQueue();
     visibleRow = rows.find((r) => r.requestNumber === requestRef);
   } finally {
     store.close();
@@ -96,7 +91,7 @@ export async function recordPaymentRequestUpdate(
   if (user === '' || user.length > 254 || actorEmail === '') throw new Error('Decision user is required.');
   const nowIso = now.toISOString();
 
-  const { id: requestId, decision } = findVisibleRequest(dbPath, requestRef, actorEmail, requestAction === 'Confirm Return of Funds');
+  const { id: requestId, decision } = findVisibleRequest(dbPath, requestRef);
   // ST-028 AC1-AC3: the group is checked by the route; the request state is checked here, before any write.
   // AB#PAM-14, G-PRD-35 (D-002): any user in the payment approval group may confirm; the owners-only rule is removed.
   // AB#ST-020, criterion 6 (BR-MPA-22, BR-MPA-24): Confirm Return of Funds is refused unless the stored Request Reason

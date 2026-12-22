@@ -26,7 +26,8 @@ export async function paymentDecisionRoutes({ req, url, send, store, mailer }: R
     const user = currentUser(req);
     if (!user) return send(401, 'Sign in required.');
     const requestRef = prApprove[1];
-    const row = store.listPaymentRequestQueue(user.email).find((r) => r.requestNumber === requestRef);
+    // AB#PAM-15 R-24 (D-002): any payment approval group member may act on any open request (no grant or owner scope).
+    const row = store.listAllPaymentRequestQueue().find((r) => r.requestNumber === requestRef);
     if (!row) return send(404, 'Not found');
     const workflow = store.getPaymentRequestWorkflow(requestRef);
     // ST-028 AC4: a decided request takes no further action.
@@ -191,7 +192,8 @@ export async function paymentDecisionRoutes({ req, url, send, store, mailer }: R
     const user = currentUser(req);
     if (!user) return send(401, 'Sign in required.');
     const requestRef = prReject[1];
-    const row = store.listPaymentRequestQueue(user.email).find((r) => r.requestNumber === requestRef);
+    // AB#PAM-15 R-24 (D-002): any payment approval group member may act on any open request (no grant or owner scope).
+    const row = store.listAllPaymentRequestQueue().find((r) => r.requestNumber === requestRef);
     if (!row) return send(404, 'Not found');
     const workflow = store.getPaymentRequestWorkflow(requestRef);
     // ST-028 AC4: a decided request takes no further action.
