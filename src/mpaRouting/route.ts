@@ -1,8 +1,16 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Mailer, OutgoingEmail } from '../mailer';
-import { MpaRoutingSettings, computeOwnerEmails, dayKey, joinAssignedEmails, mailTargets, parseAssignedEmails, selectAssignmentRecipients, uniqueEmails } from './assignments';
-import { calculateDueTime, etDateString } from './dueTime';
-import { AssignmentEmailDetails, DeadLetterOriginal, assertAssignmentEmailSettings, buildAssignmentEmail, buildDeadLetterEmail } from './emails';
+import { MpaRoutingSettings, computeOwnerEmails, joinAssignedEmails, mailTargets, parseAssignedEmails, selectAssignmentRecipients, uniqueEmails } from './assignments';
+import { calculateDueTime } from './dueTime';
+import {
+  AssignmentEmailDetails,
+  DeadLetterOriginal,
+  assertAssignmentEmailSettings,
+  buildAssignmentEmail,
+  buildDeadLetterEmail,
+  formatEtDateTime,
+  formatRequestedAmount,
+} from './emails';
 import { MpaRoutingDetails, findDocumentNumberSummary, loadGrantOwnerAssignments, loadProgramInboxEmails } from './lookup';
 import { findRoutedDocumentNumberBySubaccountAndPayee } from './upstreamGrant';
 
@@ -23,7 +31,6 @@ export function resolveRoutingInput(
       : findRoutedDocumentNumberBySubaccountAndPayee(db, details.subaccountNumber ?? '', details.payeeAccountNumber ?? '');
   const base = {
     documentNumber,
-    recipientName: details.recipientName,
     requestedAmount: details.requestedAmount,
   };
   // AB#ST-007, criterion 1 (BR-MPA-10): parsed document number -> PMS document number summary -> grant -> grant program.
@@ -32,23 +39,28 @@ export function resolveRoutingInput(
   // The loaded grant (if any) is added to the summary grants; duplicates are removed.
   const grantIds = [...new Set([...(loadedGrantId !== null ? [loadedGrantId] : []), ...summary.map((g) => g.grantId)])];
   const fains: string[] = [];
+  const recipients: string[] = [];
   const owners: string[] = [];
   for (const grantId of grantIds) {
     const grant = db
-      .prepare('SELECT fain, grant_program AS grantProgram FROM grant_record WHERE id = ?')
-      .get(grantId) as unknown as { fain: string; grantProgram: string | null } | undefined;
+      .prepare('SELECT fain, grant_program AS grantProgram, recipient FROM grant_record WHERE id = ?')
+      .get(grantId) as unknown as { fain: string; grantProgram: string | null; recipient: string | null } | undefined;
     if (!grant) continue;
     fains.push(grant.fain);
+    // AB#PAM-14, G-JOB-06 (N-01, AC7): the Recipient Name of the email is the recipient of the grant record.
+    if ((grant.recipient ?? '').trim() !== '') recipients.push(grant.recipient as string);
     // AB#ST-007, criterion 1 (BR-MPA-11): owners = primary GMS/GMO assignments of the grant + active inboxes of its program.
     owners.push(
       ...computeOwnerEmails(loadGrantOwnerAssignments(db, grantId), loadProgramInboxEmails(db, grant.grantProgram ?? '', now), now)
     );
   }
-  if (fains.length === 0) return { ...base, grantNumber: null, owners: [] };
+  if (fains.length === 0) return { ...base, grantNumber: null, owners: [], recipientName: '' };
   return {
     ...base,
-    grantNumber: fains.join(', '),
+    // AB#PAM-14, G-JOB-04 (N-01, AC3): several grant numbers are joined with ";" and no space.
+    grantNumber: fains.join(';'),
     owners: uniqueEmails(owners),
+    recipientName: [...new Set(recipients)].join(', '),
   };
 }
 
@@ -58,6 +70,7 @@ export interface RoutingInput {
   documentNumber: string;
   // Owners from computeOwnerEmails.
   owners: readonly string[];
+  // Recipient of the matched grant record(s).
   recipientName: string;
   requestedAmount: string;
 }
@@ -66,7 +79,7 @@ export interface RoutingOutcome {
   status: 'Open' | 'Needs Routing';
   // Owners that are emailed by this routing.
   recipients: string[];
-  // Emails to hand to the mailer (one per recipient, or the dead-letter email).
+  // Emails to hand to the mailer (one assignment email to all recipients, or the dead-letter email).
   emails: OutgoingEmail[];
 }
 
@@ -157,7 +170,8 @@ export function routePaymentRequest(
     .all(requestId) as unknown as { filename: string; contentType: string; content: Uint8Array }[];
   const originalEmail = {
     from: row.fromAddress,
-    sent: row.sentAt,
+    // AB#PAM-14, G-JOB-08 / G-JOB-10 (N-01, N-03): the Sent value is shown as "12/15/2026 12:37 PM EST".
+    sent: formatEtDateTime(row.sentAt),
     to: row.toAddresses,
     cc: row.ccAddresses,
     subject: row.subject,
@@ -188,23 +202,26 @@ export function routePaymentRequest(
   const details: AssignmentEmailDetails = {
     paymentRequestId,
     decisionKey: row.decisionKey,
-    // AB#ST-044, criterion 2: the received date shown is the Eastern calendar date of the stored UTC instant.
-    receivedDate: dayKey(row.receivedAt) ?? row.receivedAt.slice(0, 10),
-    // AB#ST-006: the due date shown is the Eastern calendar date of the 8:00 PM ET due time.
-    dueDate: etDateString(new Date(dueAt)),
+    // AB#PAM-14, G-JOB-03 (N-01, AC2): Date Received and Date Due By show date, time and zone ("12/15/2026 12:37 PM EST").
+    // The due date is the 8:00 PM ET due time (AB#ST-006).
+    receivedDate: formatEtDateTime(row.receivedAt),
+    dueDate: formatEtDateTime(new Date(dueAt)),
     grantNumber: input.grantNumber ?? '',
     documentNumber,
     recipientName: input.recipientName,
-    requestedAmount: input.requestedAmount,
+    // AB#PAM-14, G-JOB-05 (N-01, AC4): the amount is shown as currency, "$12,545.00".
+    requestedAmount: formatRequestedAmount(input.requestedAmount),
     original: originalEmail,
     attachments,
   };
-  // N-01: no email when there is nobody new to notify; otherwise one email per target (the test list in test mode).
+  // N-01: no email when there is nobody new to notify; otherwise one email with all the new recipients in To
+  // (the test list in test mode).
+  // AB#PAM-14, G-JOB-01 (N-01, AC1): one assignment email to all recipients.
   const targets = recipients.length === 0 ? [] : mailTargets(recipients, settings);
   return {
     status: 'Open',
     recipients,
-    emails: targets.map((to) => buildAssignmentEmail(details, to, settings)),
+    emails: targets.length === 0 ? [] : [buildAssignmentEmail(details, targets, settings)],
   };
 }
 
