@@ -1,9 +1,9 @@
 import { recordUserAccount } from '../userMetrics';
-import { htmlPage } from '../layout';
+import { homeShell, htmlPage } from '../layout';
 import { endSession, isAzureAuthOn, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, startSession, touchSession } from '../signIn';
 import { noAccessPage, signInFailedPage } from '../signInPages';
 import { currentGroups, currentUser, hasActivePamAccount, recordSignInOutcome, sessionKey, signInDetailsFor } from './access';
-import { NEXT, RouteContext } from './context';
+import { NEXT, RouteContext, escHtml } from './context';
 
 export async function authRoutes({ req, url, send, store }: RouteContext): Promise<unknown> {
   // ST-018 AC1/AC2: server-side group check for every page and action (hiding UI is not enough).
@@ -34,6 +34,22 @@ export async function authRoutes({ req, url, send, store }: RouteContext): Promi
     // AB#ST-003, criterion 1: a new sign-in starts a new idle session.
     startSession(store.path, sessionKey(user.email), user.email);
     return send(303, '', { Location: next });
+  }
+
+  // AB#PAM-16, criteria 2 and 4 (R-28): Profile, a read-only page of the signed-in user's own name, email and PAM groups. The
+  // route policy (access.ts, ALL_USERS_PAGES) lets any signed-in user open it; the page never reads another user's details.
+  if (req.method === 'GET' && url.pathname === '/profile') {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    const groups = [...currentGroups(req)].sort();
+    const groupList = groups.length === 0
+      ? '<p>No PAM groups.</p>'
+      : `<ul>${groups.map((g) => `<li>${escHtml(g)}</li>`).join('')}</ul>`;
+    const body =
+      `<main><h1>Profile</h1><section class="card"><h2>Your details</h2>` +
+      `<dl><dt>Name</dt><dd>${escHtml(user.name)}</dd><dt>Email</dt><dd>${escHtml(user.email)}</dd>` +
+      `<dt>PAM groups</dt><dd>${groupList}</dd></dl></section></main>`;
+    return send(200, homeShell('Profile', body));
   }
 
   if (req.method === 'GET' && url.pathname === '/sign-out') {

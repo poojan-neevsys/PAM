@@ -106,6 +106,8 @@ export interface NavContext {
   // so the originating section stays underlined. Takes precedence over the path and query string.
   section?: NavSection;
   userName: string; // signed-in user's name; '' when no user is signed in
+  // AB#PAM-16, criterion 1 (R-28): the signed-in user's email, shown under the name in the user menu; '' without a user.
+  userEmail?: string;
   groups: string[]; // groups of the signed-in user (from the trusted SSO headers)
   // AB#ST-007, criterion 2 (NFR-SEC-08): the CSRF token of the signed-in user, set by server.ts; undefined without a user.
   csrfToken?: string;
@@ -267,6 +269,14 @@ function initialsOf(name: string): string {
   return esc(letters.toUpperCase());
 }
 
+// AB#PAM-16, criterion 1 (R-28): small line icons for the user menu links (decorative; the link text names each item).
+function menuIcon(paths: string): string {
+  return `<svg class="menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
+}
+const PROFILE_ICON = '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>';
+const SETTINGS_ICON = '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>';
+const SIGN_OUT_ICON = '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>';
+
 // `fallbackPath` is used only when no request context is set.
 export function topNav(fallbackPath: string): string {
   const ctx: NavContext = navContextSource() ?? { path: fallbackPath, userName: '', groups: [] };
@@ -319,9 +329,20 @@ export function topNav(fallbackPath: string): string {
     parts.push(navMenu('Administration', adminItems));
   }
   // AB#ST-001, criterion 1 (FR-UI-01): the user avatar (initials) opens the user menu: name, Settings, Sign out.
+  // AB#PAM-16, criteria 1-3 (R-28): a white panel with the name in bold, the email, a thin line, then Profile (/profile, every
+  // signed-in user), Settings (only for the groups that may open /admin/settings) and Sign out. Icons are decorative.
   if (ctx.userName !== '') {
+    const settingsLink = USER_ADMIN_GROUPS.some((g) => groups.has(g))
+      ? `<a href="/admin/settings">${menuIcon(SETTINGS_ICON)}Settings</a>`
+      : '';
     parts.push(
-      `<details class="nav-menu user-menu"><summary><span class="avatar" aria-hidden="true">${initialsOf(ctx.userName)}</span><span class="visually-hidden">${esc(ctx.userName)}</span></summary><div class="menu"><span class="menu-name">${esc(ctx.userName)}</span><span aria-disabled="true">Settings</span><a href="/sign-out">Sign out</a></div></details>`
+      `<details class="nav-menu user-menu"><summary><span class="avatar" aria-hidden="true">${initialsOf(ctx.userName)}</span><span class="visually-hidden">${esc(ctx.userName)}</span></summary><div class="menu">` +
+        `<div class="menu-who"><span class="menu-name">${esc(ctx.userName)}</span><span class="menu-email">${esc(ctx.userEmail ?? '')}</span></div>` +
+        `<hr class="menu-rule">` +
+        `<a href="/profile">${menuIcon(PROFILE_ICON)}Profile</a>` +
+        settingsLink +
+        `<a href="/sign-out">${menuIcon(SIGN_OUT_ICON)}Sign out</a>` +
+        `</div></details>`
     );
   }
   return `<nav class="topnav" aria-label="Main">${parts.join('')}</nav>`;
@@ -463,7 +484,15 @@ export const PAM_CSS = `
 .topnav .menu span[aria-disabled=true]{color:#fff;opacity:.6}
 .topnav .menu .menu-name{font-weight:700;text-transform:none;font-size:11px;border-bottom:1px solid var(--rule)}
 .topnav .user-menu{margin-left:auto}
-.topnav .user-menu .menu{left:auto;right:0;min-width:200px}
+/* AB#PAM-16, criteria 1 and 3 (R-28, FR-UI-01): the user menu is a white panel: the name in bold, the email under it, a thin grey line,
+   then the icon links in normal case. */
+.topnav .user-menu .menu{left:auto;right:0;min-width:220px;background:#fff;color:var(--text);box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.topnav .user-menu .menu-who{display:flex;flex-direction:column;padding:12px}
+.topnav .user-menu .menu-who span{display:block;padding:0;border-bottom:0;font-size:11px;text-transform:none;color:var(--text)}
+.topnav .user-menu .menu-who .menu-email{color:var(--muted)}
+.topnav .user-menu .menu-rule{border:0;border-top:1px solid var(--rule);margin:0}
+.topnav .user-menu .menu a{display:flex;align-items:center;gap:8px;padding:10px 12px;font-size:11px;text-transform:none;color:var(--text)}
+.topnav .user-menu .menu-icon{flex:none;color:var(--brand)}
 .topnav .user-menu summary{margin:0;padding:0 12px}
 .topnav .user-menu summary::after,.topnav .user-menu summary::before{content:none}
 /* AB#ST-001, criterion 5 (FR-UI-01): the user avatar, 28px circle, #DDDDDD with the initials in the brand colour. */
