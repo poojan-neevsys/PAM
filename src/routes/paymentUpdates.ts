@@ -9,7 +9,7 @@ import { RETURN_OF_FUNDS_SCRIPT, ReturnOfFundsDialog } from '../ReturnOfFundsDia
 import type { ReturnOfFundsDialogProps, ReturnOfFundsValues } from '../ReturnOfFundsDialog';
 import { UPDATE_REQUEST_SCRIPT, UpdateRequestDialog } from '../UpdateRequestDialog';
 import type { UpdateRequestDialogProps } from '../UpdateRequestDialog';
-import { UpdateRoutingDialog } from '../UpdateRoutingDialog';
+import { ROUTING_UPDATED_NOTICE, UPDATE_ROUTING_SCRIPT, UpdateRoutingDialog } from '../UpdateRoutingDialog';
 import type { UpdateRoutingDialogProps } from '../UpdateRoutingDialog';
 import { matchUpdateRouting, readUpdateRoutingStored, validateUpdateRoutingValues } from '../mpaUpdateRouting';
 import type { UpdateRoutingValues } from '../mpaUpdateRouting';
@@ -116,7 +116,17 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
     if (isDecidedRequest({ status: workflow?.status ?? '', decision: row.decision })) return send(403, 'Forbidden');
     const stored = readUpdateRoutingStored(store.path, requestRef);
     const showRouting = (props: UpdateRoutingDialogProps, code = 200) =>
-      send(code, htmlPage('Update Routing Info', renderToStaticMarkup(createElement(UpdateRoutingDialog, props)), `/payment-requests/${requestRef}`));
+      // AB#PAM-14, G-PRD-23: the page title is "Update Routing" (the pop-up title).
+      // AB#PAM-14, G-PRD-25 (AC3): the choose view includes UPDATE_ROUTING_SCRIPT so selecting a radio reveals its fields.
+      send(
+        code,
+        htmlPage(
+          'Update Routing',
+          renderToStaticMarkup(createElement(UpdateRoutingDialog, props)),
+          `/payment-requests/${requestRef}`,
+          props.view === 'choose' ? `<script>${UPDATE_ROUTING_SCRIPT}</script>` : ''
+        )
+      );
     if (req.method === 'GET') {
       // Both options start unselected; the owners list starts with the owners stored on the request.
       return showRouting({
@@ -184,7 +194,8 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
         }
         return send(502, 'The request could not be updated. Try again later.');
       }
-      return send(303, '', { Location: `/payment-requests/${requestRef}` });
+      // AB#PAM-14, G-PRD-27 (AC7): the detail page shows the "Action completed" message after the update.
+      return send(303, '', { Location: `/payment-requests/${requestRef}?notice=${ROUTING_UPDATED_NOTICE}` });
     }
     return send(400, 'Bad request');
   }

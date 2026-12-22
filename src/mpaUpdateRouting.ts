@@ -69,6 +69,8 @@ export interface RoutingMatchGrant {
   recipient: string;
   // PMS status of the grant (grant_record.status).
   pmsStatus: string;
+  // AB#PAM-14, G-PRD-26 (AC6): Budget Period of the grant (grant_record.budget_period_end); '' when not recorded.
+  budgetPeriod: string;
 }
 
 export interface RoutingMatch {
@@ -108,9 +110,16 @@ export function matchUpdateRouting(dbPath: string, v: UpdateRoutingValues): Rout
     if (summary.length === 0) return null;
     const grants = summary.map((g) => {
       const detail = db
-        .prepare("SELECT COALESCE(recipient, '') AS recipient, COALESCE(status, '') AS pmsStatus FROM grant_record WHERE id = ?")
-        .get(g.grantId) as unknown as { recipient: string; pmsStatus: string } | undefined;
-      return { fain: g.fain, recipient: detail?.recipient ?? '', pmsStatus: detail?.pmsStatus ?? '' };
+        .prepare(
+          "SELECT COALESCE(recipient, '') AS recipient, COALESCE(status, '') AS pmsStatus, COALESCE(budget_period_end, '') AS budgetPeriod FROM grant_record WHERE id = ?"
+        )
+        .get(g.grantId) as unknown as { recipient: string; pmsStatus: string; budgetPeriod: string } | undefined;
+      return {
+        fain: g.fain,
+        recipient: detail?.recipient ?? '',
+        pmsStatus: detail?.pmsStatus ?? '',
+        budgetPeriod: detail?.budgetPeriod ?? '',
+      };
     });
     return { documentNumber: documentNumber.trim(), grants };
   } finally {

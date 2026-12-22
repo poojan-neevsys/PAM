@@ -1,8 +1,10 @@
 import type { RoutingMatch, UpdateRoutingValues } from './mpaUpdateRouting';
+import { ModalFrame } from './ModalFrame';
+import { EMPTY_VALUE } from './emptyValue';
 
-// AB#ST-015 (FR-MPA-07, POP-06, POP-07, VAL-07 to VAL-10): the Update Routing Info pop-up and its Confirm step.
-// Server-rendered: a form posting back to /payment-requests/<Request ID>/update-routing. The step is a submit button
-// named "step": next (validate and show the confirmation), back, confirm, add-owner and remove:<row>.
+// AB#ST-015 (FR-MPA-07, POP-06, POP-07, VAL-07 to VAL-10): the Update Routing pop-up and its Confirm Update Routing step.
+// Server-rendered, in the shared modal frame: a form posting back to /payment-requests/<Request ID>/update-routing. The step
+// is a submit button named "step": next (validate and show the confirmation), back, confirm, add-owner and remove:<row>.
 
 export interface UpdateRoutingDialogProps {
   requestRef: string;
@@ -14,15 +16,29 @@ export interface UpdateRoutingDialogProps {
   match?: RoutingMatch | null;
 }
 
+// AB#PAM-14, G-PRD-25 (AC3): only the field(s) of the chosen routing option are shown. The script follows the radio
+// choice; the server renders the same state for the chosen option.
+export const UPDATE_ROUTING_SCRIPT = `(function(){var rs=document.querySelectorAll('input[name=routingOption]');
+function sync(){var v='';Array.prototype.forEach.call(rs,function(r){if(r.checked)v=r.value;});
+document.querySelectorAll('[data-routing-option]').forEach(function(el){el.hidden=el.getAttribute('data-routing-option')!==v;});}
+Array.prototype.forEach.call(rs,function(r){r.addEventListener('change',sync);});sync();})();`;
+
+// AB#PAM-14, G-PRD-26 (AC4): the text of the Confirm Update Routing pop-up, as written in the story.
+export const UPDATE_ROUTING_CONFIRM_TEXT =
+  'Based on your provided Document Number, the Payment Request will be routed to the following grant and recipient:';
+
 export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, match = null }: UpdateRoutingDialogProps) {
   const base = `/payment-requests/${requestRef}`;
   const action = `${base}/update-routing`;
   if (view === 'confirm') {
-    const recipients = [...new Set((match?.grants ?? []).map((g) => g.recipient).filter((r) => r !== ''))];
+    const grants = match?.grants ?? [];
+    const recipients = [...new Set(grants.map((g) => g.recipient).filter((r) => r !== ''))];
+    const cell: React.CSSProperties = { minWidth: 0 };
     return (
       <main>
-        <section role="dialog" aria-modal="true" aria-labelledby="urt-title">
-          <h1 id="urt-title">Confirm Updated Routing Info</h1>
+        {/* AB#PAM-14, G-PRD-23 and G-PRD-26 (AC4-AC6): the title, the text, the document box and the Linked Information card. */}
+        <ModalFrame titleId="urt-title" title="Confirm Update Routing" closeHref={base}>
+          <p>{UPDATE_ROUTING_CONFIRM_TEXT}</p>
           <form method="post" action={action}>
             <input type="hidden" name="routingOption" value={values.routingOption} />
             <input type="hidden" name="documentNumber" value={values.documentNumber} />
@@ -31,51 +47,78 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
             {values.owners.map((o, i) => (
               <input key={i} type="hidden" name="owner" value={o} />
             ))}
-            <dl>
-              <dt>Document Number</dt>
-              <dd>{match?.documentNumber ?? ''}</dd>
-              <dt>FAIN(s)</dt>
-              <dd>{(match?.grants ?? []).map((g) => g.fain).join(', ')}</dd>
-              <dt>Recipient</dt>
-              <dd>{recipients.join(', ')}</dd>
-            </dl>
-            <table aria-label="PMS status per grant">
-              <thead>
-                <tr>
-                  <th scope="col">FAIN</th>
-                  <th scope="col">Recipient</th>
-                  <th scope="col">PMS Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(match?.grants ?? []).map((g) => (
-                  <tr key={g.fain}>
-                    <td>{g.fain}</td>
-                    <td>{g.recipient}</td>
-                    <td>{g.pmsStatus}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p>
+            {/* AB#PAM-14, G-PRD-26 (AC5): the provided Document Number, centred. */}
+            <div style={{ textAlign: 'center', border: '1px solid var(--border, #d6d6d6)', padding: '12px', margin: '12px 0' }}>
+              <p>Your Provided Document Number</p>
+              <p>
+                <strong>{match?.documentNumber ?? ''}</strong>
+              </p>
+            </div>
+            {/* AB#PAM-14, G-PRD-26 (AC6): Linked Information in three columns. */}
+            <section aria-labelledby="urt-linked-title" style={{ border: '1px solid var(--border, #d6d6d6)', padding: '12px' }}>
+              <h2 id="urt-linked-title" style={{ fontSize: '1rem' }}>
+                Linked Information
+              </h2>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '16px' }}>
+                <div style={cell}>
+                  <p>
+                    <strong>Grant Number</strong>
+                  </p>
+                  {grants.map((g) => (
+                    <p key={g.fain}>{g.fain}</p>
+                  ))}
+                  <p>
+                    <strong>Budget Period</strong>
+                  </p>
+                  {grants.map((g) => (
+                    <p key={g.fain}>{g.budgetPeriod !== '' ? g.budgetPeriod : EMPTY_VALUE}</p>
+                  ))}
+                </div>
+                <div style={cell}>
+                  <p>
+                    <strong>PMS Status</strong>
+                  </p>
+                  {grants.map((g) => (
+                    <p key={g.fain}>{g.pmsStatus}</p>
+                  ))}
+                  <p>
+                    <strong>Recipient</strong>
+                  </p>
+                  {recipients.map((r) => (
+                    <p key={r}>{r}</p>
+                  ))}
+                </div>
+                <div style={cell}>
+                  <p>
+                    <strong>Owner(s)</strong>
+                  </p>
+                  {values.owners.map((o, i) => (
+                    <p key={i}>{o}</p>
+                  ))}
+                </div>
+              </div>
+            </section>
+            <footer className="modal-footer">
+              {/* AB#ST-015, criterion 5: Confirm is disabled when nothing matches. */}
               <button type="submit" name="step" value="back">
                 Back
-              </button>{' '}
-              {/* AB#ST-015, criterion 5: Confirm is disabled when nothing matches. */}
+              </button>
               <button type="submit" name="step" value="confirm" disabled={match === null}>
                 Confirm
               </button>
-            </p>
+            </footer>
           </form>
-        </section>
+        </ModalFrame>
       </main>
     );
   }
   const routingError = errors.routingOption;
+  const showDocumentNumber = values.routingOption === 'documentNumber';
+  const showAccountNumbers = values.routingOption === 'subaccount';
   return (
     <main>
-      <section role="dialog" aria-modal="true" aria-labelledby="urt-title">
-        <h1 id="urt-title">Update Routing Info</h1>
+      {/* AB#PAM-14, G-PRD-23 (AC1): the shared modal titled "Update Routing". */}
+      <ModalFrame titleId="urt-title" title="Update Routing" closeHref={base}>
         <p>{UPDATE_ROUTING_INTRO}</p>
         <form method="post" action={action} noValidate>
           {/* Pressing Enter in a text field submits Next, not the first Remove button. */}
@@ -83,7 +126,10 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
             Next
           </button>
           <fieldset>
-            <legend>Routing option</legend>
+            {/* AB#PAM-14, G-PRD-24 (AC2): bold label with the required asterisk. */}
+            <legend>
+              <strong>Select Routing Option *</strong>
+            </legend>
             {routingError && (
               <p role="alert" id="urt-routingOption-error">
                 {routingError}
@@ -112,8 +158,9 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
               <label htmlFor="urt-opt-subaccount">Sub Account and Payee Account Numbers</label>
             </p>
           </fieldset>
-          <p>
-            <label htmlFor="urt-documentNumber">Document Number</label>
+          {/* AB#PAM-14, G-PRD-25 (AC3): the field of the Document Number option. */}
+          <p data-routing-option="documentNumber" hidden={!showDocumentNumber}>
+            <label htmlFor="urt-documentNumber">Document Number *</label>
             <br />
             <input
               id="urt-documentNumber"
@@ -131,8 +178,9 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
               </span>
             )}
           </p>
-          <p>
-            <label htmlFor="urt-subaccountNumber">Subaccount Number</label>
+          {/* AB#PAM-14, G-PRD-25 (AC3): the two account fields of the Sub Account and Payee Account Numbers option. */}
+          <p data-routing-option="subaccount" hidden={!showAccountNumbers}>
+            <label htmlFor="urt-subaccountNumber">Subaccount Number *</label>
             <br />
             <input
               id="urt-subaccountNumber"
@@ -150,8 +198,8 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
               </span>
             )}
           </p>
-          <p>
-            <label htmlFor="urt-payeeAccountNumber">Payee Account Number</label>
+          <p data-routing-option="subaccount" hidden={!showAccountNumbers}>
+            <label htmlFor="urt-payeeAccountNumber">Payee Account Number *</label>
             <br />
             <input
               id="urt-payeeAccountNumber"
@@ -200,18 +248,30 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
               </button>
             </p>
           </fieldset>
-          <p>
-            {/* AB#ST-015, POP-06: Cancel returns to the request without saving. */}
+          <footer className="modal-footer">
+            {/* AB#PAM-14, POP-06: Cancel returns to the request without saving. */}
             <a href={base} role="button">
               Cancel
-            </a>{' '}
+            </a>
             <button type="submit" name="step" value="next">
               Next
             </button>
-          </p>
+          </footer>
         </form>
-      </section>
+      </ModalFrame>
     </main>
+  );
+}
+
+// AB#PAM-14, G-PRD-27 (AC7): the notice the Confirm Update Routing redirect carries to the Payment Request Detail page.
+export const ROUTING_UPDATED_NOTICE = 'routing-updated';
+
+// AB#PAM-14, G-PRD-27 (AC7): the "Action completed" message shown after a routing update (role status, read by screen readers).
+export function ActionCompletedToast() {
+  return (
+    <div role="status" data-toast="action-completed" style={{ position: 'fixed', top: '16px', right: '16px', zIndex: 1000, background: '#ECF3EC', borderLeft: '4px solid #005C0F', padding: '12px 16px', color: 'var(--text)' }}>
+      Action completed
+    </div>
   );
 }
 
