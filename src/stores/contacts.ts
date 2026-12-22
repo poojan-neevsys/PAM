@@ -4,6 +4,34 @@ import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, 
 import { RecipientContactSummary, grantStatusValue } from './grantModel';
 import { formatDisplayPeriod } from '../displayFormat';
 
+// AB#PAM-16, criteria 1, 4: the By Contact grid sorts by any of its columns; an unknown key falls back to the default (Name A to Z).
+export const CONTACT_SORT_KEYS = ['name', 'phone', 'email', 'jobTitle', 'contactType', 'organization', 'source', 'status'] as const;
+export type ContactSortKey = (typeof CONTACT_SORT_KEYS)[number];
+export interface ContactSort {
+  key: ContactSortKey;
+  dir: 'asc' | 'desc';
+}
+export const DEFAULT_CONTACT_SORT: ContactSort = { key: 'name', dir: 'asc' };
+
+// AB#PAM-16, criteria 1, 3: one comparer shared by all the rows (case-insensitive, as the grid ignores upper and lower case).
+const CONTACT_TEXT_ORDER = new Intl.Collator(undefined, { sensitivity: 'base' });
+
+// AB#PAM-16, criterion 1 (sort the full list before paging): sorts every row by the chosen column. Empty values go last in both
+// directions (criterion 3). Ties keep the order the rows came in.
+export function sortContactRows(rows: readonly ContactRow[], sort: ContactSort): ContactRow[] {
+  const sign = sort.dir === 'asc' ? 1 : -1;
+  return rows
+    .map((row, i) => ({ row, i, v: String(row[sort.key] ?? '').trim() }))
+    .sort((a, b) => {
+      if (a.v === '' || b.v === '') {
+        if (a.v === b.v) return a.i - b.i;
+        return a.v === '' ? 1 : -1;
+      }
+      return CONTACT_TEXT_ORDER.compare(a.v, b.v) * sign || a.i - b.i;
+    })
+    .map((x) => x.row);
+}
+
 // Contacts: the contact grid, contact detail and recipient contact add/edit.
 export class ContactDataStore extends AssignmentStore {
   // AB#PAM-10, criterion 4 (FR-REC-04): the contacts of one recipient, read in SQL from the assignments of its grants (the grants
@@ -393,11 +421,12 @@ export class ContactDataStore extends AssignmentStore {
   }
 
   // ST-004 AC1-AC3: By Contact rows (toggle + filters) and right-rail statistics. One row per contact: every contact record, plus
-  // each person (name and email) who is only on assignments.
+  // each person (name and email) who is only on assignments. AB#PAM-16: the rows are sorted here, before the grid pages them.
   listContacts(
     filters: ContactFilters = {},
     scope: 'active' | 'all' = 'active',
-    today: string = new Date().toISOString().slice(0, 10)
+    today: string = new Date().toISOString().slice(0, 10),
+    sort: ContactSort = DEFAULT_CONTACT_SORT
   ): ByContactResult {
     type GrantPart = Pick<ContactRow, 'recipient' | 'programOffice' | 'portfolio' | 'region' | 'grantProgram'> & { grantStatus: string };
     type AssignmentPart = Pick<ContactRow, 'name' | 'phone' | 'email' | 'source'> & { grantId: number; role: string; storedJobTitle: string; endDate: string; startDate: string };
@@ -491,14 +520,14 @@ export class ContactDataStore extends AssignmentStore {
         recipient: p.grant?.recipient ?? organization,
       });
     }
-    rows.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+    const sortedRows = sortContactRows(rows, sort);
     const grantorContacts = rows.filter((c) => c.contactType === 'Grantor').length;
     const recipientRows = rows.filter((c) => c.contactType === 'Recipient');
     const recipients = new Set(recipientRows.map((c) => c.organization));
     const bySource = new Map<string, number>();
     for (const c of rows) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
     return {
-      rows,
+      rows: sortedRows,
       stats: {
         totalGrantorContacts: grantorContacts,
         totalRecipientContacts: recipientRows.length,

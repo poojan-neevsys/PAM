@@ -12,6 +12,8 @@ import { EditRecipientContact } from '../EditRecipientContact';
 import type { EditRecipientContactProps } from '../EditRecipientContact';
 import { ContactStore, validateContact, validateRecipientContact } from '../contactStore';
 import type { ContactFilters } from '../contactStore';
+import { CONTACT_SORT_KEYS, DEFAULT_CONTACT_SORT } from '../stores/contacts';
+import type { ContactSort, ContactSortKey } from '../stores/contacts';
 import { isContactEditEnabled } from '../featureFlags';
 import { htmlPage } from '../layout';
 import { LOAD_MORE_STEP, gridPaging, parseLoadMoreShown } from '../Pager';
@@ -43,6 +45,14 @@ function go(){var q=i.value.trim(),k=++n;if(!q){box.textContent='';return;}
 fetch('/recipient-contacts/search?q='+encodeURIComponent(q)).then(function(r){return r.ok?r.json():[];}).then(function(l){if(k===n)show(l);}).catch(function(){});}
 i.addEventListener('input',function(){clearTimeout(t);t=setTimeout(go,200);});
 })();`;
+
+// AB#PAM-16, criterion 4: the By Contact sort from "sort" (a listed column) and "dir" (asc or desc); an unknown column uses the
+// default, Name A to Z.
+function contactSortFrom(p: URLSearchParams): ContactSort {
+  const key = p.get('sort') ?? '';
+  if (!(CONTACT_SORT_KEYS as readonly string[]).includes(key)) return DEFAULT_CONTACT_SORT;
+  return { key: key as ContactSortKey, dir: p.get('dir') === 'desc' ? 'desc' : 'asc' };
+}
 
 // The By Contact filters and scope of a request (the same rules as the grid).
 function contactFiltersFrom(p: URLSearchParams): { filters: ContactFilters; scope: 'active' | 'all' } {
@@ -119,7 +129,9 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
   if (req.method === 'GET' && url.pathname === '/contacts-by-contact') {
     const { filters, scope } = contactFiltersFrom(url.searchParams);
     const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
-    const all = store.listContacts(filters, scope);
+    // AB#PAM-16, criteria 1, 4: the full list is sorted in the store, then paged below.
+    const sort = contactSortFrom(url.searchParams);
+    const all = store.listContacts(filters, scope, new Date().toISOString().slice(0, 10), sort);
     // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search narrows the rows; the stats keep every contact.
     const result = keyword.trim() === '' ? all : { ...all, rows: all.rows.filter((c) => contactMatchesKeyword(c, keyword)) };
     // AB#ST-013, FR-GRID-03: the contacts grid pages 25 rows at a time (AB#PAM-14, U-09.6 G-CON-40, AC5/AC7): there is no
@@ -128,7 +140,7 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
     pagingQuery.delete('size');
     const paging = gridPaging(pagingQuery, url.pathname, result.rows.length, BY_CONTACT_PAGE_SIZE);
     const page = renderToStaticMarkup(
-      createElement(ContactsByContact, { result, filters, scope, paging, keyword, options: contactFilterOptions(store) })
+      createElement(ContactsByContact, { result, filters, scope, paging, keyword, sort, options: contactFilterOptions(store) })
     );
     return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
   }
