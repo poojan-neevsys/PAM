@@ -96,12 +96,8 @@ export async function paymentDecisionRoutes({ req, url, send, store, mailer }: R
         // AB#ST-016, criterion 1: the Update Request form opens first, with "A value is required" on each empty field.
         return showUpdate({ ...stored, requestedAmount: formatAmountValue(stored.requestedAmount) }, missing);
       }
-      // AB#ST-016, criterion 2 (FR-MPA-08): with valid values Approve first opens the Update Request form with a Next
-      // button. Next (POST step=update) then redirects to step=confirm, which shows the Confirm Approval pop-up.
-      if (url.searchParams.get('step') !== 'confirm') {
-        return showUpdate({ ...stored, requestedAmount: formatAmountValue(stored.requestedAmount) }, {});
-      }
-      // AB#ST-016, criterion 2 (POP-01): the Confirm Approval pop-up names the PMS requester address.
+      // AB#ST-016, criterion 2 (POP-01); AB#PAM-14, U-18.2 G-PRD-32 (AC5): with both values set, the Confirm Approval
+      // pop-up opens directly (no Update Request form first).: the Confirm Approval pop-up names the PMS requester address.
       const requesterEmail = extractAddress(store.getPaymentRequestOriginalEmail(requestRef)?.senderEmail ?? '');
       // AB#ST-016, criterion 3: the Confirm POST must carry the token issued with this pop-up.
       const confirmToken = issueApproveConfirmToken(requestRef, user.email);
@@ -285,7 +281,7 @@ export async function paymentDecisionRoutes({ req, url, send, store, mailer }: R
       const formValues = { ...stored, requestedAmount: formatAmountValue(stored.requestedAmount) };
       // AB#ST-018, criterion 1: the Update Request form opens first, with "A value is required" on each empty field.
       if (Object.keys(missing).length > 0) return showUpdate(formValues, missing);
-      if (url.searchParams.get('step') !== 'reason') return showUpdate(formValues, {});
+      // AB#PAM-14, U-18.2 G-PRD-32 (AC5): with both values set, the Reason for Rejection pop-up opens directly.
       return showReason('', undefined);
     }
 

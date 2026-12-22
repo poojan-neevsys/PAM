@@ -160,7 +160,12 @@ export const RETURN_OF_FUNDS_REQUEST_REASON = 'Return of Funds';
 export function isReturnOfFundsRequestReason(reason: string): boolean {
   return reason.trim().toLowerCase() === RETURN_OF_FUNDS_REQUEST_REASON.toLowerCase();
 }
-export const RETURN_OF_FUNDS_TEXT = 'PMS will be notified once the decision is made.';
+// AB#PAM-14, U-18.2 G-PRD-28 (AC1): the two paragraphs of the Return of Funds dialog, word for word from Appian (08D).
+export const RETURN_OF_FUNDS_CONFIRM_TEXT =
+  'If you need to undo or change your return of funds decision, contact PMS directly through Outlook as it cannot be changed via PAM. (Tip: Check your inbox and Reply All as you will be CC\'d on the decision email back to PMS.)';
+export function returnOfFundsConfirmText(requesterEmail: string): string {
+  return `Please confirm the return of funds for this payment request. PMS will be notified of the decision at email address ${requesterEmail}.`;
+}
 export const RETURN_OF_FUNDS_ACTION_REQUIRED_TEXT =
   'Since you have selected the Re-Open option, you will need to take action in GrantSolutions to re-open the document number and then eventually re-close once the processing has been completed.';
 export const RETURN_OF_FUNDS_BANNER_TITLE = 'Return of Funds Selected';
