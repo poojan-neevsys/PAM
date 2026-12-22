@@ -2,6 +2,7 @@ import http from 'node:http';
 import { buildXlsx, exportFileName } from '../xlsxExport';
 import type { XlsxCell } from '../xlsxExport';
 import { EMPTY_VALUE } from '../emptyValue';
+import { naturalCompare } from '../gridControls';
 import type { Mailer } from '../mailer';
 import { ContactStore } from '../contactStore';
 import type { UpstreamClient } from '../upstreamWriteback';
@@ -53,7 +54,7 @@ export function multiParam(p: URLSearchParams, k: string): string[] {
 
 // AB#ST-012, criterion 1: the distinct non-blank values, sorted (the choices of a multi-select).
 export function distinctSorted(values: string[]): string[] {
-  return [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort(naturalCompare);
 }
 
 // AB#ST-025, criteria 1-3 (FR-EXP-01): the .xlsx attachment of a grid export, named [Grid name]_YYYY-MM-DD.xlsx.

@@ -1,21 +1,9 @@
 import { GRANT_STATUS_DEFAULTS, filterValues } from '../contactStore';
 import type { GrantFilters } from '../contactStore';
-import { FilterDateRange, FilterIconButtons, FilterSearchBox } from '../gridControls';
+import { FilterDateRange, FilterIconButtons, FilterRows, FilterSearchBox } from '../gridControls';
 import { FILTER_FIELDS, PROJECT_END_FIELD, SavedFilter } from './filters';
 import type { FilterField } from './filters';
 import { MultiFilterSelect } from './grid';
-
-// AB#PAM-14, criteria 1-4 (G-GRT-06, AC1-AC4): row one is the keyword search (wider), three boxes and the icon buttons at its
-// end. Rows two to four hold four equal boxes per row (a 4-column grid). Row one holds the search and the first three filters.
-const FILTER_ROW_ONE_BOXES = 3;
-const FILTER_ROW_STYLE = { display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 6 } as const;
-const FILTER_GRID_STYLE = {
-  display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6, marginBottom: 6, minWidth: 0,
-} as const;
-const FILTER_SEARCH_CELL_STYLE = { flex: '1.5 1 0', minWidth: 0 } as const;
-const FILTER_ROW_ONE_BOX_STYLE = { flex: '1 1 0', minWidth: 0 } as const;
-// AB#PAM-14, U-09.2 G-CON-10: the Contacts By Grant bar rows are grids of equal cells (the columns are set per row).
-const CONTACTS_BAR_STYLE = { display: 'grid', gap: 6, marginBottom: 6, alignItems: 'start', minWidth: 0 } as const;
 
 // AB#PAM-14, criterion 7 (G-GRT-07, AC5): the status text of a value, shown in the box: "Reopened" reads "Re-opened" (Appian).
 const STATUS_LABELS: Record<string, string> = { Reopened: 'Re-opened' };
@@ -76,7 +64,7 @@ export function GrantFilterForm({
           links above the filter bar; they live in the Saved filters menu of the icon row. AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the keyword search (SEARCH button), the
           filter boxes and, at its end, the Export, Saved filters and Refresh icon buttons. AB#ST-011, criterion 1 (FR-GRID-01):
           the keyword travels as "q". */}
-      {/* AB#PAM-14, criterion 1-4 (G-GRT-06): row one = search (wider) + three boxes + icons; rows two to four = four equal boxes. */}
+      {/* AB#PAM-14, criterion 1-4 (G-GRT-06): row one = search + three boxes + icons; rows two to four = four boxes, in line with row one. */}
       {(() => {
         const cells = fields.map((f) => (
           f.name === PROJECT_END_FIELD ? (
@@ -106,94 +94,24 @@ export function GrantFilterForm({
             />
           )
         ));
-        // AB#PAM-14, U-09.2 G-CON-10 (AC3, AC4): the Contacts By Grant bar is full width with five equal cells per row. Row one is
-        // the search, then the boxes, then the icons. With the Assignments panel open, row one is the search, REGION and the
-        // icons, and the other boxes follow in pairs. AB#PAM-14, U-09.2 G-CON-12 (AC7): the funnel menu has no Clear Filters or
-        // Save Filters As… links on this page.
-        if (contactsView) {
-          const boxAt = (i: number) => <div key={fields[i].name}>{cells[i]}</div>;
-          const icons = (
-            <div>
-              <FilterIconButtons
-                idPrefix="grid"
-                exportHref={exportHref}
-                exportLabel="Export grants to Excel"
-                savedFiltersHref={manageHref}
-                refreshHref={refreshHref}
-              />
-            </div>
-          );
-          const searchCell = (
-            <div>
-              <FilterSearchBox id="filter-q" name="q" value={keyword} />
-            </div>
-          );
-          if (panelOpen) {
-            const pairRows: number[][] = [];
-            for (let i = 1; i < cells.length; i += 2) pairRows.push(i + 1 < cells.length ? [i, i + 1] : [i]);
-            return (
-              <>
-                <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(2, minmax(0, 1fr)) auto' }}>
-                  {searchCell}
-                  {boxAt(0)}
-                  {icons}
-                </div>
-                {pairRows.map((row, r) => (
-                  <div key={r} className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-                    {row.map(boxAt)}
-                  </div>
-                ))}
-              </>
-            );
-          }
-          const restIdx: number[] = [];
-          for (let i = 4; i < cells.length; i++) restIdx.push(i);
-          const restRows: number[][] = [];
-          for (let i = 0; i < restIdx.length; i += 5) restRows.push(restIdx.slice(i, i + 5));
-          return (
-            <>
-              <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(5, minmax(0, 1fr)) auto' }}>
-                {searchCell}
-                {[0, 1, 2, 3].map(boxAt)}
-                {icons}
-              </div>
-              {restRows.map((row, r) => (
-                <div key={r} className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
-                  {row.map(boxAt)}
-                </div>
-              ))}
-            </>
-          );
-        }
-        const rowOne = cells.slice(0, FILTER_ROW_ONE_BOXES);
-        const rest = cells.slice(FILTER_ROW_ONE_BOXES);
-        const restRows: (typeof cells)[] = [];
-        for (let i = 0; i < rest.length; i += 4) restRows.push(rest.slice(i, i + 4));
+        // AB#PAM-14, U-09.2 G-CON-10 (AC3, AC4): the Contacts By Grant bar has five cells per row, or two with the Assignments panel
+        // open. AB#PAM-14, U-09.2 G-CON-12 (AC7): its funnel menu has no Clear Filters or Save Filters As… links.
         return (
-          <>
-            <div className="pam-filter-row" style={FILTER_ROW_STYLE}>
-              <div style={FILTER_SEARCH_CELL_STYLE}>
-                <FilterSearchBox id="filter-q" name="q" value={keyword} />
-              </div>
-              {rowOne.map((c, i) => (
-                <div key={fields[i].name} style={FILTER_ROW_ONE_BOX_STYLE}>{c}</div>
-              ))}
+          <FilterRows
+            columns={contactsView ? (panelOpen ? 2 : 5) : 4}
+            cells={[<FilterSearchBox id="filter-q" name="q" value={keyword} />, ...cells]}
+            icons={(
               <FilterIconButtons
                 idPrefix="grid"
                 exportHref={exportHref}
                 exportLabel="Export grants to Excel"
                 savedFiltersHref={manageHref}
-                clearHref={clearHref}
-                saveAsHref={saveAsHref}
+                clearHref={contactsView ? undefined : clearHref}
+                saveAsHref={contactsView ? undefined : saveAsHref}
                 refreshHref={refreshHref}
               />
-            </div>
-            {restRows.map((row, r) => (
-              <div key={r} className="pam-filter-grid" style={FILTER_GRID_STYLE}>
-                {row}
-              </div>
-            ))}
-          </>
+            )}
+          />
         );
       })()}
     </form>

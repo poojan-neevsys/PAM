@@ -98,19 +98,19 @@ export function GrantSummaryCard({ summary }: { summary: GrantSummaryData }) {
     <section aria-labelledby="rail-summary-title" id="rail-summary" className="card">
       <h2 id="rail-summary-title">Grant Summary</h2>
       <div style={SUMMARY_COLUMNS_STYLE}>
-        <dl style={{ margin: 0 }}>
+        <dl style={{ margin: 0, display: 'block' }}>
           <SummaryField label="FAIN">{orEmptyDash(summary.fain)}</SummaryField>
           <SummaryField label="Current Document Number">{orEmptyDash(summary.currentDocumentNumber)}</SummaryField>
           <SummaryField label="Current PMS Budget Period">{periodText(summary.currentBudgetStart, summary.currentBudgetEnd)}</SummaryField>
           <SummaryField label="Overall Project Period">{periodText(summary.projectPeriodStart, summary.projectPeriodEnd)}</SummaryField>
         </dl>
-        <dl style={{ margin: 0 }}>
+        <dl style={{ margin: 0, display: 'block' }}>
           <SummaryField label="GS Module">{orEmptyDash(summary.gsModule)}</SummaryField>
           <SummaryField label="Grant Program">{orEmptyDash(summary.grantProgram)}</SummaryField>
           <SummaryField label="ACF Program Office">{orEmptyDash(summary.programOffice)}</SummaryField>
           <SummaryField label="OGM Portfolio">{orEmptyDash(summary.portfolio)}</SummaryField>
         </dl>
-        <dl style={{ margin: 0 }}>
+        <dl style={{ margin: 0, display: 'block' }}>
           <SummaryField label="Funding Opportunity Number">{orEmptyDash(summary.fundingOpportunityNumber)}</SummaryField>
           <SummaryField label="ACF Region">{orEmptyDash(summary.region)}</SummaryField>
           {/* AB#PAM-14, U-15.2 G-GDP-08 (AC6): the link text is "Open in new tab" (opens a new tab). */}

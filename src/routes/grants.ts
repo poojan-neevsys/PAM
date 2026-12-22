@@ -264,6 +264,7 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         assignments: store.listAssignments(selected.id),
         // AB#ST-007, criterion 2: Last Updated of the grant record (Grant Detail).
         selectedUpdatedAt: store.getGrantUpdatedAt(selected.id),
+        portfolios: store.grantPortfolios(),
         // AB#ST-023, FR-FLT-05: Grant Detail (/grants/:id) is the page the grant is shown on.
         detail: true,
         // AB#ST-013, criterion 1 (FR-GDP-02): the Grant Detail tab (?tab=); Grant Information when none is given.
@@ -358,7 +359,6 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
           paging,
           selected,
           assignments: selected ? store.listAssignments(selected.id) : [],
-          selectedUpdatedAt: selected ? store.getGrantUpdatedAt(selected.id) : '',
           // AB#ST-015, FR-GRID-05: the Related Grants grid has its own column choice (grid id = its page).
           ...gridColumnProps(store, req, url, gridIdForPath(`/${kind}`)),
           // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.

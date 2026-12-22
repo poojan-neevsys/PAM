@@ -4,8 +4,7 @@ import { ContactLink, grantDetailHref, recipientDetailHref } from './RecordLinks
 import { CloseIconLink, ContactsViewTabs, ITEM_COUNT_STYLE, MultiFilterSelect, assignmentRoleLabel } from './ContactsByGrant';
 import { ASSIGNMENT_EMAIL_LINK_STYLE, ASSIGNMENT_NAME_LINK_STYLE, ASSIGNMENTS_TOOLBAR_STYLE } from './contactsByGrant/panels';
 import { EmailLink } from './EmailLink';
-import { FilterIconButtons, FilterSearchBox } from './gridControls';
-import { formatStoredDate } from './dataFreshness';
+import { FilterIconButtons, FilterRows, FilterSearchBox } from './gridControls';
 import type { Assignment, RecipientFilters, RecipientRow } from './contactStore';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager, pageParams } from './Pager';
@@ -70,8 +69,6 @@ export const CONTACTS_BY_RECIPIENT_EXPORT_PATH = '/contacts-by-recipient/export'
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
 const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
-// AB#PAM-14, U-09.2 G-CON-11 (AC5, AC6): the Contacts By Recipient bar rows are grids of equal cells (the columns are set per row).
-const CONTACTS_BAR_STYLE = { display: 'grid', gap: 6, marginBottom: 6, alignItems: 'start', minWidth: 0 } as const;
 
 // AB#ST-012, FR-GRID-02: each Recipients filter is a multi-select.
 const FILTER_FIELDS: { name: keyof RecipientFilters; label: string }[] = [
@@ -228,6 +225,7 @@ export function ContactsByRecipient({
     <>
       {/* AB#ST-023, criteria 1-2 (FR-REC-01): metric tiles and charts, above the grid. */}
       {metrics && <RecipientMetricsPanel metrics={metrics} />}
+      <section className="card" style={{ padding: 0 }}>
       <h2 className="list-title">Contacts List by Recipients</h2>
       <form method="get" action={path} aria-label="Filters">
         {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): the filter boxes, and at the end of the first row the
@@ -236,26 +234,11 @@ export function ContactsByRecipient({
           // AB#PAM-14, U-09.2 G-CON-11 (AC5, AC6), G-CON-12 (AC8): one row (search, RECIPIENT, REGION, GRANT PROGRAM, PROGRAM OFFICE,
           // icons). With the Assignments panel open: row one is the search, RECIPIENT, REGION and the icons; row two is GRANT
           // PROGRAM and PROGRAM OFFICE. The filters apply on choice, so the bar has no Apply Filters or Clear Filters link.
-          selected !== undefined ? (
-            <>
-              <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(3, minmax(0, 1fr)) auto' }}>
-                <div><FilterSearchBox id="recipients-q" name="q" value={keyword} /></div>
-                {contactsBoxes[0]}
-                {contactsBoxes[1]}
-                <div>{recipientIcons}</div>
-              </div>
-              <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-                {contactsBoxes[2]}
-                {contactsBoxes[3]}
-              </div>
-            </>
-          ) : (
-            <div className="pam-filter-grid" style={{ ...CONTACTS_BAR_STYLE, gridTemplateColumns: 'repeat(5, minmax(0, 1fr)) auto' }}>
-              <div><FilterSearchBox id="recipients-q" name="q" value={keyword} /></div>
-              {contactsBoxes}
-              <div>{recipientIcons}</div>
-            </div>
-          )
+          <FilterRows
+            columns={selected !== undefined ? 3 : 5}
+            cells={[<FilterSearchBox id="recipients-q" name="q" value={keyword} />, ...contactsBoxes]}
+            icons={recipientIcons}
+          />
         ) : (
           <>
             <div style={FILTER_ROW_STYLE}>
@@ -351,6 +334,7 @@ export function ContactsByRecipient({
       {shownRecipients.length === 0 && <NoItemsMessage />}
       {/* AB#ST-013, FR-GRID-03: paging controls and the count of the recipients. */}
       {paging && <Pager idPrefix="recipients" label="Recipients pages" total={recipients.length} {...paging} />}
+      </section>
     </>
   );
 
@@ -360,10 +344,6 @@ export function ContactsByRecipient({
       <CloseIconLink href={`${path}${queryFor(filters, expanded, undefined, base)}`} />
       {/* AB#ST-022, AC1 (10-13 spec): the panel is titled "Assignments". */}
       <h2 id="assignments-title">Assignments</h2>
-      {isContactEditEnabled() && (
-        <a href={`/recipient-contacts/new?recipient=${encodeURIComponent(selected)}`}>Add Recipient Contact</a>
-      )}{' '}
-      <a href={`/send-email?recipient=${encodeURIComponent(selected)}`}>Send Email</a>{' '}
       {/* AB#PAM-14, U-09.4 G-CON-25 (AC1): one toolbar row: the search and SEARCH, then the Export, Saved filters and Refresh icons.
           AB#PAM-10, criterion 7: the panel's own export, keyword search and refresh. */}
       <form method="get" action={path} aria-label="Search assignments" style={ASSIGNMENTS_TOOLBAR_STYLE}>
@@ -389,9 +369,6 @@ export function ContactsByRecipient({
             <th scope="col">Phone</th>
             <th scope="col">Email</th>
             <th scope="col">Role</th>
-            {/* AB#PAM-10, criterion 7: the start and end dates of each assignment. */}
-            <th scope="col">Start Date</th>
-            <th scope="col">End Date</th>
           </tr>
         </thead>
         <tbody>
@@ -409,8 +386,6 @@ export function ContactsByRecipient({
                 {(a.email ?? '').trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} style={ASSIGNMENT_EMAIL_LINK_STYLE} />}
               </td>
               <td>{orEmptyDash(assignmentRoleLabel(a.role))}</td>
-              <td>{formatStoredDate(a.startDate) || EMPTY_VALUE}</td>
-              <td>{formatStoredDate(a.endDate) || EMPTY_VALUE}</td>
             </tr>
           )))}
         </tbody>

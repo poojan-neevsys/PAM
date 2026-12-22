@@ -4,6 +4,7 @@ import { EmailLink } from '../EmailLink';
 import { ContactLink } from '../RecordLinks';
 import { formatStoredDate } from '../dataFreshness';
 import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
+import { programOfficeLabel } from '../gridControls';
 import { NoItemsMessage } from '../Pager';
 import type { GrantSummaryData } from '../GrantDetailRightRail';
 import { GrantContactsView } from './types';
@@ -168,7 +169,7 @@ export function grantSummaryOf(
     currentBudgetEnd: stored?.currentBudgetEnd || (g.currentBudgetEnd ?? ''),
     gsModule: g.gsModule ?? '',
     grantProgram: g.grantProgram ?? '',
-    programOffice: g.programOffice ?? '',
+    programOffice: programOfficeLabel(g.programOffice ?? ''),
     portfolio: extra.portfolio ?? '',
     region: g.region ?? '',
     usaspendingUrl: extra.usaspendingUrl ?? '',

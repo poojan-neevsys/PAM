@@ -404,14 +404,16 @@ function gridRowSelectBlock(): string {
   return `<script>${GRID_ROW_SELECT_SCRIPT}</script>`;
 }
 
-// AB#ST-001, criterion 1 (02-home-nav-menu.md): a caret menu closes when the user clicks outside it or presses Esc. Esc returns
-// focus to the menu's label when focus was inside the menu.
+// AB#ST-001, criterion 1 (02-home-nav-menu.md): one menu or filter list is open at a time; it closes on a click outside it or on
+// Esc (which returns focus to its label). The menus are looked up on each event: the queue page replaces its filters by script.
 const NAV_MENU_SCRIPT = `(function(){
-var ds=document.querySelectorAll('.topnav details');
-function closeOthers(keep){for(var i=0;i<ds.length;i++){if(ds[i]!==keep)ds[i].open=false;}}
-document.addEventListener('click',function(e){var keep=null;for(var i=0;i<ds.length;i++){if(ds[i].contains(e.target)){keep=ds[i];break;}}closeOthers(keep);});
-document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;
-for(var i=0;i<ds.length;i++){if(ds[i].open&&ds[i].contains(document.activeElement)){var s=ds[i].querySelector('summary');if(s)s.focus();}ds[i].open=false;}});
+var M='.topnav details,.pam-filter-details,.pam-filter-menu';
+function closeAll(keep){document.querySelectorAll(M).forEach(function(d){if(d===keep||!d.open)return;
+if(d.contains(document.activeElement))d.querySelector('summary').focus();d.open=false;});}
+document.addEventListener('click',function(e){closeAll(e.target.closest?e.target.closest(M):null);});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')closeAll(null);});
+document.addEventListener('toggle',function(e){var p=e.target.open&&e.target.querySelector('.pam-filter-panel');
+if(p&&p.getBoundingClientRect().right>document.documentElement.clientWidth){p.style.left='auto';p.style.right='-1px';}},true);
 })();`;
 function navMenuBlock(): string {
   return `<script>${NAV_MENU_SCRIPT}</script>`;
@@ -492,6 +494,8 @@ export const PAM_CSS = `
 /* AB#PAM-12, AC3 (00-shared.md Side panel): the list and the panel wrap to the next line instead of overlapping when narrow. */
 .side-split{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;width:100%;min-width:0;padding-top:var(--s3)}
 .side-split-main{flex:60 1 0;min-width:360px}
+/* Long names and emails wrap, so each grid fits its own card. */
+.side-split td{overflow-wrap:anywhere}
 .side-split>aside#assignments-panel{position:relative;flex:40 1 0;min-width:280px;width:auto;max-width:none;display:block;overflow:visible;z-index:auto;background:var(--card-bg);border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.08);padding:12px;margin:0}
 .side-split>aside#assignments-panel h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
 .side-split .panel-close{position:absolute;top:calc(-1 * var(--s3));right:0;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:1px solid var(--text);border-radius:0;background:var(--card-bg);color:var(--text);text-decoration:none}
@@ -555,7 +559,7 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 .topbar{position:sticky;top:0;z-index:5;height:48px;display:flex;align-items:center;padding:0 var(--s2) 0 12px;background:#264A67;background:var(--brand);color:#fff}
 /* AB#PAM-14, U-05 G-SHELL-02 (AC3, AC4): the brand is inset from the left edge by the 12px page margin and is a white wordmark. */
 .topbar .brand{color:#fff;text-decoration:none;flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-start;line-height:1;margin-right:var(--s3);white-space:nowrap}
-.topbar .brand span{display:block;white-space:nowrap}
+.topbar .brand>span{display:block;white-space:nowrap}
 .topbar .brand .brand-top{font-size:9px;font-weight:600;letter-spacing:.4px;text-transform:uppercase}
 .topbar .brand .brand-main{font-family:"Arial Narrow","Roboto Condensed","Helvetica Neue",Arial,sans-serif;font-stretch:condensed;font-size:19px;font-weight:700;letter-spacing:-.3px;text-transform:uppercase;margin-top:1px}
 .topbar .brand .brand-amp{font-family:"Brush Script MT","Lucida Handwriting",cursive;font-style:italic;font-weight:400;font-size:22px;letter-spacing:0;text-transform:none}
@@ -595,15 +599,15 @@ table a{color:var(--link);text-decoration:none}
 tbody tr{background:var(--card-bg)}
 /* AB#ST-007, AC2 (00-shared.md Grid): a selected row is #264A64 with white text. */
 tbody tr[aria-selected="true"]{background:var(--brand);color:#fff}
-tbody tr[aria-selected="true"] a{color:#fff}
-tbody tr[aria-selected="true"] td{border-bottom-color:var(--brand)}
+tbody tr[aria-selected="true"] a,tbody tr[aria-selected="true"]>th>a{color:#fff}
+tbody tr[aria-selected="true"]>*{border-bottom-color:var(--brand)}
 /* AB#PAM-14, U-09.2 G-CON-08 (Shared row behavior, AC1): a hovered row has a light grey background, a thin navy outline round
-   the row and thin vertical cell lines. */
-tbody tr:hover td{background:#F2F2F2;border-top:1px solid var(--brand);border-bottom:1px solid var(--brand);border-right:1px solid var(--row-line)}
-tbody tr:hover td:first-child{border-left:1px solid var(--brand)}
-tbody tr:hover td:last-child{border-right:1px solid var(--brand)}
+   the row and thin vertical cell lines. The FAIN cell is a th, so the rules cover every cell of the row. */
+tbody tr:hover>*{background:#F2F2F2;border-top:1px solid var(--brand);border-bottom:1px solid var(--brand);border-right:1px solid var(--row-line)}
+tbody tr:hover>:first-child{border-left:1px solid var(--brand)}
+tbody tr:hover>:last-child{border-right:1px solid var(--brand)}
 /* AB#PAM-14, U-09.2 G-CON-08: a selected row keeps its navy background when hovered. */
-tbody tr[aria-selected="true"]:hover td{background:var(--brand);border-color:var(--brand)}
+tbody tr[aria-selected="true"]:hover>*{background:var(--brand);border-color:var(--brand)}
 /* AB#PAM-14, U-09.2 G-CON-09 (AC2): a link inside the selected navy row is underlined white on hover. */
 tbody tr[aria-selected="true"] a:hover{color:#fff;text-decoration:underline}
 tbody tr[data-selectable-row]{cursor:pointer}
@@ -618,6 +622,7 @@ tbody tr[data-selectable-row]{cursor:pointer}
 tbody th[scope=row]{font-weight:400;font-size:11px}
 /* AB#PAM-12, AC2 (00-shared.md Grid): record links (FAIN and others) use the grid text size, #336A90, no underline. */
 table a,tbody th[scope=row] a{font-size:11px;font-weight:400;color:var(--link);text-decoration:none}
+table a[href^="/grants/"],table a[href^="/grant-detail"]{white-space:nowrap}
 .table-scroll{overflow-x:auto;max-width:100%}
 .contacts-table td:first-child input[type=radio]{margin:0}
 input,select,textarea{font:inherit;padding:var(--s1);border:1px solid var(--muted);border-radius:4px;background:var(--card-bg);color:var(--text)}
@@ -701,13 +706,11 @@ main.recipients-page thead th{background:var(--card-bg);color:var(--text);font-w
 main.recipients-page th,main.recipients-page td{padding:8px 8px;font-size:11px;border-bottom:1px solid var(--row-line)}
 main.recipients-page tbody tr:nth-child(even){background:var(--card-bg)}
 main.recipients-page tbody th[scope=row]{font-weight:400}
-main.recipients-page tbody th[scope=row] a{color:var(--link);text-decoration:none}
 main.recipients-page thead th{border-top:1px solid var(--row-line)}
 body.contacts-shell .topbar{height:48px;background:var(--brand);padding:0 var(--s2) 0 12px}
 body.contacts-shell .topnav{margin-left:0;gap:0}
 body.contacts-shell .topnav>a{font-size:11px;text-transform:uppercase;padding:0;margin:0 12px}
 body.contacts-shell .avatar{margin-left:auto;width:28px;height:28px;border-radius:50%;background:var(--button-grey);color:var(--brand);font-size:11px;display:flex;align-items:center;justify-content:center}
-body.contacts-shell .content{padding:0}
 body.contacts-shell main.recipients-page{margin:0;padding:0;background:var(--page-bg)}
 body.contacts-shell main.recipients-page h1{margin:0 0 var(--s3)}
 body.contacts-shell main.recipients-page .list-title,body.contacts-shell main.recipients-page form[aria-label=Filters],body.contacts-shell main.recipients-page table{background:var(--card-bg)}

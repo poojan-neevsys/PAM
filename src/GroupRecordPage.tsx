@@ -23,7 +23,6 @@ export interface GroupRecordPageProps {
   selected?: GrantRow;
   assignments: Assignment[];
   // AB#ST-007, criterion 2: the selected grant record's last change time (ISO); empty when not recorded.
-  selectedUpdatedAt: string;
   // AB#ST-011: the Related Grants keyword search (already applied to `grants`); empty when none.
   keyword?: string;
   // AB#ST-012, FR-GRID-02: the choices of each Related Grants filter (by filter name).
@@ -63,7 +62,6 @@ export function GroupRecordPage({
   filters,
   selected,
   assignments,
-  selectedUpdatedAt,
   keyword = '',
   filterOptions = {},
   paging,
@@ -150,7 +148,6 @@ export function GroupRecordPage({
           <AssignmentsPanel
             selected={selected}
             assignments={assignments}
-            selectedUpdatedAt={selectedUpdatedAt}
             closeHref={`${pagePath}${queryFor(filters, undefined, rowBase, keyword)}`}
           />
         )}

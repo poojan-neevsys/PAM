@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, ReactElement, ReactNode } from 'react';
 
 // AB#ST-026, criterion 1 (NFR-USE-04): the filter select and the metric tile shared by every page that has a filter or a tile.
 // Home, the Payment Requests Queue, the Recipients grid and the Grants metric tiles all draw them from here, so they look and
@@ -39,13 +39,10 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-box[data-empty="true"] select{color:transparent;}
 .pam-filter-box[data-empty="true"] .pam-filter-text{display:none;}
 .pam-filter-box[data-empty="true"] .pam-filter-clear{display:none;}
-.pam-filter-box[data-empty="true"] input[type="date"]{color:transparent;}
-.pam-filter-box .pam-filter-range{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;height:100%;}
-.pam-filter-box .pam-filter-range input[type="date"]{flex:1 1 0;min-width:0;width:100%;height:100%;border:0;background:transparent;font-family:inherit;font-size:11px;font-weight:700;color:#222222;padding:0;}
 .pam-filter-box[data-empty="false"] .pam-filter-any{display:none;}
 .pam-filter-box .pam-filter-any{position:absolute;left:0;top:50%;transform:translateY(-50%);font-size:11px;font-style:italic;font-weight:400;text-transform:none;color:#9B9C9B;pointer-events:none;white-space:nowrap;}
 .pam-filter-box .pam-filter-clear{flex:none;width:14px;height:14px;margin-left:4px;padding:0;border:0;border-radius:50%;background:#6B6B6B;color:#FFFFFF;font-size:9px;line-height:14px;text-align:center;cursor:pointer;}
-.pam-filter-box .pam-filter-caret{flex:none;margin-left:4px;font-size:9px;color:#222222;pointer-events:none;}
+.pam-filter-caret{flex:none;width:0;height:0;margin-left:4px;border:4px solid transparent;border-top:5px solid #222222;border-bottom:0;pointer-events:none;}
 .pam-filter-box[data-multiple="true"]{padding:0;}
 .pam-filter-details{position:static;flex:1 1 auto;min-width:0;height:100%;}
 .pam-filter-summary{display:flex;align-items:center;height:100%;padding:0 6px 0 8px;cursor:pointer;list-style:none;min-width:0;}
@@ -67,23 +64,36 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-option:has(input:checked){background:#264A64;border-color:#264A64;color:#FFFFFF;}
 .pam-filter-option:has(input:checked) .pam-filter-check{color:#FFFFFF;}
 .pam-filter-option[hidden]{display:none;}
-.pam-keyword-input{flex:1 1 auto;min-width:0;border:0;outline:none;background:transparent;font-family:inherit;font-size:11px;color:#222222;}
+form[aria-label] input.pam-keyword-input.pam-keyword-input{flex:1 1 auto;width:auto;min-width:130px;padding:0;border:0;outline:none;background:transparent;font-family:"Open Sans","Segoe UI",Arial,sans-serif;font-size:11px;color:#222222;}
+form[aria-label=Filters]:has(>.pam-filter-row){row-gap:0;}
+form[aria-label=Filters]>.pam-filter-row{flex:0 0 100%;}
+.pam-filter-row[style*="--boxes"]{grid-template-columns:minmax(234px,1fr) repeat(var(--boxes),minmax(0,1fr)) minmax(108px,max-content)!important;}
+@media (max-width:1700px){
+.report-main .pam-filter-row:is([style*="--boxes:4"],[style*="--boxes:5"]){--boxes:3!important;}
+.report-main .pam-filter-row:is([style*="--boxes:4"],[style*="--boxes:5"])>div{grid-area:auto!important;}
+.report-main .pam-filter-row:is([style*="--boxes:4"],[style*="--boxes:5"])>div:last-child{grid-area:1/5/span 3!important;align-self:start;}
+}
 .pam-filter-menu>summary{list-style:none;}
 .pam-filter-menu>summary::-webkit-details-marker{display:none;}
-.pam-date-panel{right:auto;width:440px;max-width:90vw;}
-.pam-date-calendars{display:flex;gap:12px;}
-.pam-date-cal{flex:1 1 0;min-width:0;}
-.pam-date-head{display:flex;align-items:center;gap:6px;margin-bottom:4px;}
-.pam-date-input{display:flex;align-items:center;gap:6px;margin-bottom:4px;font-size:9px;font-weight:700;text-transform:uppercase;color:#222222;}
-.pam-date-input input{flex:1 1 auto;min-width:0;height:24px;box-sizing:border-box;border:1px solid #D4D4D4;background:#FFFFFF;font-family:inherit;font-size:11px;color:#222222;padding:0 4px;}
-.pam-date-month{font-size:10px;font-weight:700;text-transform:uppercase;color:#222222;}
-.pam-date-grid{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px;}
-.pam-date-grid th{padding:2px 0;font-size:9px;font-weight:700;text-transform:uppercase;color:#222222;}
-.pam-date-grid td{height:22px;padding:0;text-align:center;color:#222222;}
-.pam-date-grid td.pam-date-other{color:#BFBFBF;}
-.pam-date-grid td.pam-date-today{background:#E9E9E9;}
+.pam-date-panel{display:flex;gap:8px;padding:8px;background:#F0F0F0;}
+form .pam-date-cal{display:block;margin:0;width:270px;box-sizing:border-box;padding:8px;border:1px solid #D4D4D4;background:#FFFFFF;}
+.pam-date-input{display:flex;align-items:center;height:28px;box-sizing:border-box;padding:0 8px;border:1px solid #D4D4D4;font-size:9px;font-weight:700;text-transform:uppercase;}
+.pam-date-input:focus-within{border-color:#264A64;}
+form .pam-date-cal .pam-date-input input{flex:1 1 auto;min-width:0;height:100%;padding:0;border:0;outline:none;background:transparent;font-family:inherit;font-size:11px;font-weight:400;text-transform:none;}
+.pam-date-input input::placeholder{font-style:italic;color:#9B9C9B;opacity:1;}
+.pam-date-head{display:flex;align-items:center;gap:6px;margin:8px 0;}
+form .pam-date-cal .pam-date-head select{flex:1 1 0;min-width:0;height:26px;padding:0 4px;border:1px solid #D4D4D4;appearance:auto;font-weight:400;color:#222222;}
+.pam-date-cal button{padding:0;border:0;border-radius:0;background:transparent;font-family:inherit;font-size:11px;font-weight:400;color:#222222;cursor:pointer;}
+.pam-date-cal .pam-date-head button{flex:none;width:24px;height:26px;font-size:16px;color:#264A64;}
+.pam-date-grid{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;}
+.pam-date-grid span{font-size:9px;font-weight:700;line-height:24px;}
+.pam-date-grid button{height:26px;}
+.pam-date-grid button:hover{background:#F2F2F2;}
+.pam-date-grid button.pam-date-other{color:#9B9C9B;}
+.pam-date-grid button.pam-date-today{background:#E9E9E9;font-weight:700;}
+.pam-date-grid button[aria-pressed="true"]{background:#264A64;color:#FFFFFF;}
 .pam-date-footer{display:flex;justify-content:space-between;margin-top:6px;}
-.pam-date-footer button{padding:0;border:0;background:transparent;font-family:inherit;font-size:10px;font-weight:700;text-transform:uppercase;color:#264A64;cursor:pointer;}`;
+.pam-date-cal .pam-date-footer button{font-size:10px;font-weight:700;color:#264A64;}`;
 
 // AB#PAM-14, AC5 / G-HOME-21 / G-PRQ-12: the portfolio label "ACRONYM - FULL NAME" (lov/portfolios.csv full_name), keyed by the stored name.
 export const PORTFOLIO_LABELS: Record<string, string> = {
@@ -105,7 +115,7 @@ export function naturalCompare(a: string, b: string): number {
 }
 
 // AB#PAM-14, G-HOME-23 / G-HOME-28: the Program Office values in Appian order (value = stored name, label = lov/program-offices.csv
-// full_name). The first eleven values of the Appian list.
+// full_name).
 export const PROGRAM_OFFICE_OPTIONS: GridFilterOption[] = [
   { value: 'NATIVE AMERICANS', label: 'ANA - NATIVE AMERICANS' },
   { value: "CHILDREN'S BUREAU", label: "CB - CHILDREN'S BUREAU" },
@@ -118,7 +128,15 @@ export const PROGRAM_OFFICE_OPTIONS: GridFilterOption[] = [
   { value: 'FAMILY VIOLENCE PREVENTION AND SERVICES', label: 'OFVPS - FAMILY VIOLENCE PREVENTION AND SERVICES' },
   { value: 'HEAD START', label: 'OHS - HEAD START' },
   { value: 'OFFICE OF HUMAN SERVICES EMERGENCY PREPAREDNESS AND RESPONSE', label: 'OHSEPR - OFFICE OF HUMAN SERVICES EMERGENCY PREPAREDNESS AND RESPONSE' },
+  { value: 'OFFICE ON TRAFFICKING IN PERSONS', label: 'OTIP - OFFICE ON TRAFFICKING IN PERSONS' },
+  { value: 'PLANNING, RESEARCH, EVALUATION AND ADMIN', label: 'OPRE - PLANNING, RESEARCH, EVALUATION AND ADMIN' },
+  { value: 'REFUGEE RESETTLEMENT', label: 'ORR - REFUGEE RESETTLEMENT' },
 ];
+
+// The label of a program office, "OHS - HEAD START" (the value itself when it is not in the list).
+export function programOfficeLabel(value: string): string {
+  return PROGRAM_OFFICE_OPTIONS.find((o) => o.value === value)?.label ?? value;
+}
 
 // AB#PAM-14, AC7 / G-HOME-28: the Home ALERT values in Appian display order. Values not in this list follow, alphabetically.
 export const ALERT_DISPLAY_ORDER: string[] = [
@@ -145,14 +163,37 @@ export function rankIn(order: string[], value: string): number {
   return i === -1 ? order.length : i;
 }
 
-// Installs once per page: a click on a [data-date-today] button sets its date input (by id) to the date in data-today, and the
-// input's change event submits the form (AB#PAM-14, criterion G-HOME-29: TODAY).
-const FILTER_TODAY_SCRIPT = `(function(){if(window.pamFilterToday)return;window.pamFilterToday=true;document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-date-today]'):null;if(!b)return;e.preventDefault();var i=document.getElementById(b.getAttribute('data-date-today'));if(!i)return;i.value=b.getAttribute('data-today');i.dispatchEvent(new Event('change',{bubbles:true}));});})();`;
+// AB#PAM-14, G-HOME-29: the two calendars of a date range filter. Each .pam-date-cal keeps its date (yyyy-mm-dd) in a hidden input;
+// its days are drawn when the panel opens. Picking a day, typing m/d/yyyy, TODAY or CLEAR sets the date and submits the form.
+// Installed once per page, like the scripts below.
+const FILTER_DATE_SCRIPT = `(function(){if(window.pamFilterDate)return;window.pamFilterDate=true;
+function iso(d){return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);}
+function valueOf(c){return c.querySelector('[data-date-value]');}
+function set(c,v){valueOf(c).value=v;c.closest('form').requestSubmit();}
+function draw(c,y,m){var first=new Date(y,m,1);y=first.getFullYear();m=first.getMonth();
+var ys=c.querySelector('[data-date-year]');ys.textContent='';for(var n=y-10;n<=y+10;n++)ys.add(new Option(n,n,false,n===y));
+c.querySelector('[data-date-month]').value=m;
+var g=c.querySelector('[data-date-days]');g.textContent='';
+for(var i=0;i<42;i++){var d=new Date(y,m,1-first.getDay()+i),b=document.createElement('button');b.type='button';b.textContent=d.getDate();
+b.setAttribute('data-date-day',iso(d));b.setAttribute('aria-label',d.toDateString());b.setAttribute('aria-pressed',iso(d)===valueOf(c).value);
+b.className=(d.getMonth()!==m?'pam-date-other ':'')+(iso(d)===iso(new Date())?'pam-date-today':'');g.appendChild(b);}}
+function shown(c,step){draw(c,+c.querySelector('[data-date-year]').value,+c.querySelector('[data-date-month]').value+step);}
+document.addEventListener('toggle',function(e){if(!e.target.open)return;e.target.querySelectorAll('.pam-date-cal').forEach(function(c){
+var v=valueOf(c).value,d=v?new Date(v+'T00:00'):new Date();draw(c,d.getFullYear(),d.getMonth());});},true);
+document.addEventListener('click',function(e){var b=e.target.closest?e.target.closest('.pam-date-cal button'):null;if(!b)return;var c=b.closest('.pam-date-cal');
+if(b.hasAttribute('data-date-step'))shown(c,+b.getAttribute('data-date-step'));
+else set(c,b.hasAttribute('data-date-today')?iso(new Date()):b.getAttribute('data-date-day')||'');});
+document.addEventListener('change',function(e){var t=e.target,c=t.closest?t.closest('.pam-date-cal'):null;if(!c)return;
+if(t.tagName==='SELECT'){shown(c,0);return;}
+var p=/^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})$/.exec(t.value.trim()),d=p&&new Date(+p[3],p[1]-1,+p[2]);
+if(t.value.trim()===''){set(c,'');return;}
+var ok=d&&d.getMonth()===p[1]-1;t.setCustomValidity(ok?'':'Enter a date as mm/dd/yyyy.');if(ok)set(c,iso(d));else t.reportValidity();});
+})();`;
 
 // AB#ST-006, criterion 2: the clear icon on a selected value. It empties the filter and submits the form it belongs to (the
 // queue's own submit handler keeps the page in step). Installed once per page: the guard stops a second copy from adding a
 // second listener. A multi-select is a details element: its checkboxes are cleared (AB#PAM-12, criterion 2).
-const FILTER_CLEAR_SCRIPT = `(function(){if(window.pamFilterClear)return;window.pamFilterClear=true;document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-filter-clear]'):null;if(!b)return;e.preventDefault();var s=document.getElementById(b.getAttribute('data-filter-clear'));if(!s)return;if(s.tagName==='DETAILS'){var cb=s.querySelectorAll('input[type=checkbox]');for(var i=0;i<cb.length;i++)cb[i].checked=false;var di=s.querySelectorAll('input[type=date]');for(var k=0;k<di.length;k++)di[k].value='';}else if(s.multiple){for(var j=0;j<s.options.length;j++)s.options[j].selected=false;}else{s.value='';}var f=s.form||(s.closest?s.closest('form'):null);if(f){if(f.requestSubmit)f.requestSubmit();else f.submit();}});})();`;
+const FILTER_CLEAR_SCRIPT = `(function(){if(window.pamFilterClear)return;window.pamFilterClear=true;document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-filter-clear]'):null;if(!b)return;e.preventDefault();var s=document.getElementById(b.getAttribute('data-filter-clear'));if(!s)return;if(s.tagName==='DETAILS'){var cb=s.querySelectorAll('input[type=checkbox]');for(var i=0;i<cb.length;i++)cb[i].checked=false;var di=s.querySelectorAll('[data-date-value]');for(var k=0;k<di.length;k++)di[k].value='';}else if(s.multiple){for(var j=0;j<s.options.length;j++)s.options[j].selected=false;}else{s.value='';}var f=s.form||(s.closest?s.closest('form'):null);if(f){if(f.requestSubmit)f.requestSubmit();else f.submit();}});})();`;
 
 // AB#ST-026, criterion 1: the one filter select of the pages. Single-valued filters (Home) show an "All" choice first;
 // multi-valued filters (the queue and the Recipients grid) list their values in a checklist.
@@ -167,7 +208,7 @@ const FILTER_SEARCH_SCRIPT = `(function(){if(window.pamFilterSearch)return;windo
 // AB#PAM-14, criterion 9 (AC9) and G-PRQ-07 / G-GRT-12 / G-REC-10: picking or unpicking a value submits the filter form at once
 // (no Apply button). A single select (the "All" choice) applies at once too.
 // Installed once per page, like the scripts above.
-const FILTER_UPDATE_SCRIPT = `(function(){if(window.pamFilterUpdate)return;window.pamFilterUpdate=true;function sub(f){if(!f)return;if(f.requestSubmit)f.requestSubmit();else f.submit();}document.addEventListener('change',function(e){var t=e.target;if(!t||!t.closest)return;if(t.type==='date'){sub(t.form);return;}if(t.tagName==='SELECT'){var sb=t.closest('.pam-filter-box');if(sb&&sb.getAttribute('data-multiple')!=='true')sub(t.form);return;}if(t.type!=='checkbox')return;var d=t.closest('details.pam-filter-details');if(!d||!d.parentNode)return;var box=d.parentNode;var cbs=d.querySelectorAll('input[type=checkbox]');var names=[];for(var i=0;i<cbs.length;i++){if(cbs[i].checked)names.push(cbs[i].getAttribute('data-filter-label')||cbs[i].value);}box.setAttribute('data-empty',names.length?'false':'true');var txt=d.querySelector('.pam-filter-text');if(txt)txt.textContent=names.join(', ');sub(t.form);});})();`;
+const FILTER_UPDATE_SCRIPT = `(function(){if(window.pamFilterUpdate)return;window.pamFilterUpdate=true;function sub(f){if(!f)return;if(f.requestSubmit)f.requestSubmit();else f.submit();}document.addEventListener('change',function(e){var t=e.target;if(!t||!t.closest)return;if(t.tagName==='SELECT'){var sb=t.closest('.pam-filter-box');if(sb&&sb.getAttribute('data-multiple')!=='true')sub(t.form);return;}if(t.type!=='checkbox')return;var d=t.closest('details.pam-filter-details');if(!d||!d.parentNode)return;var box=d.parentNode;var cbs=d.querySelectorAll('input[type=checkbox]');var names=[];for(var i=0;i<cbs.length;i++){if(cbs[i].checked)names.push(cbs[i].getAttribute('data-filter-label')||cbs[i].value);}box.setAttribute('data-empty',names.length?'false':'true');var txt=d.querySelector('.pam-filter-text');if(txt)txt.textContent=names.join(', ');sub(t.form);});})();`;
 
 // AB#PAM-14, criterion 6 (AC6) / G-PRQ-09 and G-HOME-10: the magnifier icon (an SVG, not a text glyph).
 function MagnifierIcon({ size = 12 }: { size?: number }) {
@@ -175,6 +216,15 @@ function MagnifierIcon({ size = 12 }: { size?: number }) {
     <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" style={{ flex: 'none' }}>
       <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.5" />
       <path d="M15.5 15.5L21 21" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+// AB#PAM-14, G-HOME-11: the Export icon, a download arrow onto a tray.
+function DownloadIcon() {
+  return (
+    <svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24">
+      <path d="M12 3v12M6.5 10L12 15.5 17.5 10M3 16v5h18v-5" fill="none" stroke="currentColor" strokeWidth="2.5" />
     </svg>
   );
 }
@@ -195,7 +245,10 @@ function FilterSearchField({ filterId, label }: { filterId: string; label: strin
 }
 
 export function GridFilterSelect(props: GridFilterSelectProps) {
-  const { id, name, label, options } = props;
+  const { id, name, label } = props;
+  // G-HOME-21, G-HOME-23: every Portfolio and Program Office list shows "ACRONYM - FULL NAME"; the value sent is the stored name.
+  const labelOf = { portfolio: portfolioLabel, 'program office': programOfficeLabel }[label.toLowerCase()];
+  const options = labelOf ? props.options.map((o) => ({ ...o, label: labelOf(o.value) })) : props.options;
   const empty = props.multiple ? props.selected.length === 0 : props.selected === '';
 
   if (props.multiple) {
@@ -218,7 +271,7 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
             <button type="button" className="pam-filter-clear" data-filter-clear={id} aria-label={`Clear ${label}`}>
               &#x2715;
             </button>
-            <span className="pam-filter-caret" aria-hidden="true">&#x25BE;</span>
+            <span className="pam-filter-caret" aria-hidden="true" />
           </summary>
           <div className="pam-filter-panel">
             {props.search && <FilterSearchField filterId={id} label={label} />}
@@ -250,12 +303,11 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
   );
   return (
     <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'} data-multiple="false">
-      <style>{FILTER_BAR_CSS}</style>
+      <style dangerouslySetInnerHTML={{ __html: FILTER_BAR_CSS }} />
       <label htmlFor={id}>{label}</label>
       <span className="pam-filter-divider" aria-hidden="true">{' | '}</span>
       <span className="pam-filter-value">
         {empty && <span className="pam-filter-any" aria-hidden="true">Any</span>}
-        {props.search && <FilterSearchField filterId={id} label={label} />}
         {select}
       </span>
       {!empty && (
@@ -263,16 +315,49 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
           &#x2715;
         </button>
       )}
-      <span className="pam-filter-caret" aria-hidden="true">&#x25BE;</span>
+      <span className="pam-filter-caret" aria-hidden="true" />
       <script dangerouslySetInnerHTML={{ __html: FILTER_CLEAR_SCRIPT }} />
-      {props.search && <script dangerouslySetInnerHTML={{ __html: FILTER_SEARCH_SCRIPT }} />}
       <script dangerouslySetInnerHTML={{ __html: FILTER_UPDATE_SCRIPT }} />
     </div>
   );
 }
 
-// AB#PAM-14, U-07 G-PRQ-27 (AC9): a date range filter in one filter box, "LABEL | Any - Any" when empty. The two dates are
-// inclusive; a change submits the filter form (FILTER_UPDATE_SCRIPT), and each date keeps its own name for the query string.
+// AB#PAM-14, AC2 (U-03, G-RPT-03): one grid per filter block, so the boxes of every row share its columns. The last column holds the
+// icon buttons (row one). FILTER_BAR_CSS keeps the first column wide enough for the search box (--boxes: the columns after it).
+export function filterRowStyle(columns: number): CSSProperties {
+  return {
+    display: 'grid',
+    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr)) minmax(128px, max-content)`,
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+    ...(columns > 1 ? { '--boxes': columns - 1 } : {}),
+  } as CSSProperties;
+}
+
+// The rows of a filter form: the cells in order (the search box first), `columns` per row, then the icon buttons.
+export function FilterRows({ columns, cells, icons }: { columns: number; cells: ReactNode[]; icons: ReactElement }) {
+  return (
+    <div className="pam-filter-row" style={filterRowStyle(columns)}>
+      {cells.map((cell, i) => (
+        <div key={i} style={{ gridRow: Math.floor(i / columns) + 1, gridColumn: (i % columns) + 1, minWidth: 0 }}>{cell}</div>
+      ))}
+      {icons}
+    </div>
+  );
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// A yyyy-mm-dd date as M/D/YYYY ('' when blank).
+function usDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return d ? `${m}/${d}/${y}` : '';
+}
+
+// AB#PAM-14, U-07 G-PRQ-27 (AC9), G-HOME-29: a date range filter in one filter box, "LABEL | Any - Any" when empty. It opens a panel
+// with a FROM and a TO calendar (FILTER_DATE_SCRIPT). The two dates are inclusive and each keeps its own name for the query string.
 export function FilterDateRange({
   label, fromId, fromName, from, toId, toName, to,
 }: {
@@ -285,19 +370,55 @@ export function FilterDateRange({
   to: string;
 }) {
   const empty = from === '' && to === '';
+  const id = `${fromId}-range`;
   return (
-    <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'} data-multiple="false">
-      <style>{FILTER_BAR_CSS}</style>
-      <label htmlFor={fromId}>{label}</label>
-      <span className="pam-filter-divider" aria-hidden="true">{' | '}</span>
-      <span className="pam-filter-value pam-filter-range">
-        {empty && <span className="pam-filter-any" aria-hidden="true">Any - Any</span>}
-        <input id={fromId} type="date" name={fromName} defaultValue={from} aria-label={`${label} from`} />
-        <span aria-hidden="true">-</span>
-        <input id={toId} type="date" name={toName} defaultValue={to} aria-label={`${label} to`} />
-      </span>
-      <span className="pam-filter-caret" aria-hidden="true">&#x25BE;</span>
-      <script dangerouslySetInnerHTML={{ __html: FILTER_UPDATE_SCRIPT }} />
+    <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'} data-multiple="true">
+      <style dangerouslySetInnerHTML={{ __html: FILTER_BAR_CSS }} />
+      <details id={id} className="pam-filter-details">
+        <summary className="pam-filter-summary">
+          <span className="pam-filter-label">{label}</span>
+          <span className="pam-filter-divider" aria-hidden="true">{' | '}</span>
+          <span className="pam-filter-value">
+            <span className="pam-filter-any" aria-hidden="true">Any - Any</span>
+            <span className="pam-filter-text">{`${usDate(from) || 'Any'} - ${usDate(to) || 'Any'}`}</span>
+          </span>
+          <button type="button" className="pam-filter-clear" data-filter-clear={id} aria-label={`Clear ${label}`}>&#x2715;</button>
+          <span className="pam-filter-caret" aria-hidden="true" />
+        </summary>
+        <div className="pam-filter-panel pam-date-panel">
+          {[
+            { side: 'From', inputId: fromId, name: fromName, value: from },
+            { side: 'To', inputId: toId, name: toName, value: to },
+          ].map((c) => (
+            <div key={c.side} className="pam-date-cal" role="group" aria-label={`${label} ${c.side.toLowerCase()}`}>
+              <input type="hidden" name={c.name} defaultValue={c.value} data-date-value />
+              <label className="pam-date-input">
+                {c.side}
+                <span className="pam-filter-divider" aria-hidden="true">{' | '}</span>
+                <input id={c.inputId} type="text" placeholder="mm/dd/yyyy" defaultValue={usDate(c.value)} />
+              </label>
+              <div className="pam-date-head">
+                <button type="button" data-date-step="-1" aria-label="Previous month">&#x2039;</button>
+                <select data-date-month aria-label="Month">
+                  {MONTHS.map((m, i) => <option key={m} value={i}>{m}</option>)}
+                </select>
+                <select data-date-year aria-label="Year" />
+                <button type="button" data-date-step="1" aria-label="Next month">&#x203A;</button>
+              </div>
+              <div className="pam-date-grid" aria-hidden="true">
+                {WEEKDAYS.map((d) => <span key={d}>{d.toUpperCase()}</span>)}
+              </div>
+              <div className="pam-date-grid" data-date-days />
+              <div className="pam-date-footer">
+                <button type="button" data-date-today>TODAY</button>
+                <button type="button">CLEAR</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </details>
+      <script dangerouslySetInnerHTML={{ __html: FILTER_CLEAR_SCRIPT }} />
+      <script dangerouslySetInnerHTML={{ __html: FILTER_DATE_SCRIPT }} />
     </div>
   );
 }
@@ -307,9 +428,9 @@ export function FilterDateRange({
 // the box (white, navy border and text). The keyword travels as the "keyword" query parameter unless the page names it otherwise (name).
 export function FilterSearchBox({ id, value, name = 'keyword', style }: { id: string; value: string; name?: string; style?: CSSProperties }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 240px', minWidth: 0, ...style }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 240px', ...style }}>
       <style>{FILTER_BAR_CSS}</style>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 auto', minWidth: 0, height: 28, boxSizing: 'border-box', border: '1px solid #D4D4D4', background: '#FFFFFF', padding: '0 6px', color: '#264A64' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 auto', height: 28, boxSizing: 'border-box', border: '1px solid #D4D4D4', background: '#FFFFFF', padding: '0 6px', color: '#264A64' }}>
         <MagnifierIcon />
         <input
           id={id}
@@ -334,9 +455,9 @@ export function FilterSearchBox({ id, value, name = 'keyword', style }: { id: st
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the square 28px icon buttons at the end of the first filter row.
 // Export, Saved filters and Refresh are links with ids `${idPrefix}-export`, `${idPrefix}-saved-filters` and
 // `${idPrefix}-refresh`. A button is left out when its href is not given (a page with no export omits Export).
-// AB#PAM-12, criterion 2 (U-01b, AC2): the group takes the seventh column of the filter row, first row (see FILTER_ROW_STYLE).
+// AB#PAM-12, criterion 2 (U-01b, AC2): the group takes the last column of the filter grid, first row (see filterRowStyle).
 const FILTER_ICON_GROUP_STYLE: CSSProperties = {
-  display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none', gridColumn: 7, gridRow: 1,
+  display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flex: 'none', gridColumn: '-2 / -1', gridRow: 1,
 };
 const FILTER_ICON_BUTTON_STYLE: CSSProperties = {
   display: 'inline-flex', alignItems: 'center', justifyContent: 'center', position: 'relative', flex: 'none',
@@ -374,7 +495,7 @@ export function FilterIconButtons({
       <style>{FILTER_BAR_CSS}</style>
       {exportHref !== undefined && (
         <a id={`${idPrefix}-export`} href={exportHref} aria-label={exportLabel} title="Export to Excel" style={FILTER_ICON_BUTTON_STYLE}>
-          <span aria-hidden="true">&#x2B07;</span>
+          <DownloadIcon />
           <span style={SR_ONLY_STYLE}>Export</span>
         </a>
       )}
@@ -391,7 +512,7 @@ export function FilterIconButtons({
             <svg aria-hidden="true" focusable="false" width="13" height="13" viewBox="0 0 24 24">
               <path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" fill="currentColor" />
             </svg>
-            <span aria-hidden="true" style={{ fontSize: 8, lineHeight: 1 }}>&#x25BE;</span>
+            <span className="pam-filter-caret" aria-hidden="true" style={{ marginLeft: 0 }} />
           </summary>
           <div style={{ position: 'absolute', top: '100%', right: 0, zIndex: 20, marginTop: 2, minWidth: 180, padding: '4px 0', background: '#FFFFFF', border: '1px solid #D4D4D4', boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}>
             {savedFilterItems.map((f) => (

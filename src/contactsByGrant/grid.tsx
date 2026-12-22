@@ -28,6 +28,8 @@ export interface GrantsGridProps {
   // AB#PAM-12, AC4 (07-grants.md): on the Grants page only the FAIN and the Recipient name are links; the other cells are plain
   // text and a row click opens nothing.
   plainCells?: boolean;
+  // AB#PAM-14, G-CON-14: Contacts By Grant has no checkbox column.
+  selectable?: boolean;
   // AB#PAM-14, U-08.3 (G-GRT-15, G-GRT-16, AC1-AC2, FR-GRID-04): the sorted column and direction (FAIN ascending by default), and
   // the link that sorts the grid by a column. Without sortHref the headers are plain text.
   sort?: GridSort;
@@ -124,7 +126,7 @@ const GRANTS_PAGE_COLUMN_KEYS: readonly string[] = [
 // show the same columns.
 export function GrantsGrid({
   caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {},
-  alertsByGrant = new Map<number, string[]>(), renderAlerts, plainCells = false,
+  alertsByGrant = new Map<number, string[]>(), renderAlerts, plainCells = false, selectable = true,
   sort = { key: 'fain', dir: 'asc' }, sortHref,
 }: GrantsGridProps) {
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
@@ -142,7 +144,7 @@ export function GrantsGrid({
       <thead>
         <tr>
           {/* AB#ST-018, AC1-AC2 (07-grants.md): the grid starts with a selection checkbox column, then FAIN. */}
-          <th scope="col"><input type="checkbox" id="select-all-grants" aria-label="Select all grants" /></th>
+          {selectable && <th scope="col"><input type="checkbox" id="select-all-grants" aria-label="Select all grants" /></th>}
           {sortHref ? (
             <SortHeader label="FAIN" sortKey="fain" sort={sort} sortHref={sortHref} />
           ) : (
@@ -166,7 +168,7 @@ export function GrantsGrid({
             {...(plainCells ? {} : { 'data-open-panel': 'true', 'data-open-href': rowHref(g.id) })}
           >
             {/* AB#PAM-11, criterion 2 (N-03, AC2): only MGM grants can be ticked; the others show a disabled box with the reason. */}
-            <td>
+            {selectable && <td>
               {g.gsModule === REASSIGNABLE_GS_MODULE ? (
                 <input type="checkbox" data-grant-select value={g.id} aria-label={`Select grant ${g.fain}`} />
               ) : (
@@ -183,7 +185,7 @@ export function GrantsGrid({
                   <span id={`grant-select-why-${g.id}`} className="visually-hidden">{GRANT_NOT_REASSIGNABLE_TEXT}</span>
                 </>
               )}
-            </td>
+            </td>}
             {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
             <th scope="row">
               <a href={grantDetailHref(g.id)}>{g.fain}</a>

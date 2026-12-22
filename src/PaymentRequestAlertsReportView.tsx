@@ -1,6 +1,7 @@
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
+import { FilterDateRange } from './gridControls';
 import { ReportFilterForm } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
@@ -100,6 +101,7 @@ export function PaymentRequestAlertsReport({
         hidden={{ tab }}
         clearHref={`${path}?tab=${tab}`}
         controls={controls}
+        columns={5}
       >
         {/* AB#PAM-14, G-RPT-45 (AC2): row 1 is PORTFOLIO, REGION, GRANT PROGRAM, PROGRAM OFFICE; row 2 is RECIPIENT, GMM/MGM, GMS, GMO, ALERT.
             There is no Status filter (AC3). */}
@@ -113,19 +115,18 @@ export function PaymentRequestAlertsReport({
         <MultiFilterSelect name="gms" label="GMS" selected={filters.gms} options={options.gms} />
         <MultiFilterSelect name="gmo" label="GMO" selected={filters.gmo} options={options.gmo} />
         <MultiFilterSelect name="alert" label="Alert" selected={filters.alert} options={options.alert} />
+        {archive && <MultiFilterSelect name="decision" label="Decision" selected={filters.decision} options={options.decision} />}
+        {archive && <MultiFilterSelect name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options.decisionBy} />}
         {archive && (
-          <>
-            <MultiFilterSelect name="decision" label="Decision" selected={filters.decision} options={options.decision} />
-            <MultiFilterSelect name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options.decisionBy} />
-            <p>
-              <label htmlFor="pr-alerts-decision-on-from">Decision On From</label>{' '}
-              <input id="pr-alerts-decision-on-from" type="date" name="decisionOnFrom" defaultValue={filters.decisionOnFrom} />
-            </p>
-            <p>
-              <label htmlFor="pr-alerts-decision-on-to">Decision On To</label>{' '}
-              <input id="pr-alerts-decision-on-to" type="date" name="decisionOnTo" defaultValue={filters.decisionOnTo} />
-            </p>
-          </>
+          <FilterDateRange
+            label="Decision On"
+            fromId="pr-alerts-decision-on-from"
+            fromName="decisionOnFrom"
+            from={filters.decisionOnFrom}
+            toId="pr-alerts-decision-on-to"
+            toName="decisionOnTo"
+            to={filters.decisionOnTo}
+          />
         )}
       </ReportFilterForm>
       {/* AB#ST-009, criteria 2-3: one row per payment request, with the columns of the tab. */}

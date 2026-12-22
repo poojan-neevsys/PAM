@@ -37,7 +37,7 @@ const FILTER_ROW_2 = ['GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO'] as const;
 
 // Distinct, non-empty values of a list, sorted, for the choices of a filter box.
 const choicesOf = (values: readonly string[]): string[] =>
-  [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
+  [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
 export interface CarryoverAlertsReportProps {
   // The rows of the grid (the filters and the keyword applied).

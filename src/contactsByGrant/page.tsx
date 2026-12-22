@@ -1,17 +1,22 @@
 import type { ReactNode } from 'react';
+import { GRANT_ROLES } from '../contactStore';
 import type { Assignment } from '../contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from '../featureFlags';
 import { grantDetailHref } from '../RecordLinks';
 import { formatStoredDate } from '../dataFreshness';
 import { orEmptyDash } from '../emptyValue';
+import { portfolioLabel, programOfficeLabel } from '../gridControls';
 import { Pager, pageParams } from '../Pager';
 import { GrantContactsSection, grantSummaryOf } from './contactsSection';
 import { GrantFilterForm, SaveFilterDialog } from './filterForm';
 import { CONTACTS_BY_GRANT_FILTER_FIELDS, CONTACTS_BY_GRANT_PATH, FILTER_FIELDS, queryFor, savedFilterQuery } from './filters';
-import { GrantsGrid, GridColumnsPicker } from './grid';
+import { GrantsGrid } from './grid';
 import { AssignmentsPanel, ContactsViewTabs, DETAIL_ACTIONS_STYLE, DETAIL_HEADER_STYLE, GrantActionLinks } from './panels';
 import { FfrReportsSection, NccSection, PamNotesSection, PostAwardAmendmentsSection } from './sections';
 import { ContactsByGrantProps, GRANT_DETAIL_TABS, RAIL_LAYOUT_STYLE, RAIL_MAIN_STYLE } from './types';
+
+// "CH - HEAD START PROJECTS" as its code, "CH" (a name without a code is kept).
+const codeOf = (label: string): string => orEmptyDash(label.split(' - ')[0]);
 
 // The Grants page (By Grant), and Grant Detail (/grants/:id) when detail is set: the Filters form, the grid, paging,
 // the column choice and export, the Assignments panel (By Grant) or the Grant Detail tabs with the right rail (Grant Detail).
@@ -27,7 +32,6 @@ export function ContactsByGrant({
   paging,
   columns,
   portfolios = {},
-  columnPicker,
   savedFilters = [],
   assignmentsByGrant = new Map<number, Assignment[]>(),
   detail = false,
@@ -82,12 +86,12 @@ export function ContactsByGrant({
   return (
     <main>
       {paymentAlertsNode}
-      {/* AB#PAM-10, criterion 1 (FR-GDP-02): Grant Detail title "FAIN: {FAIN} | Grant Program: {program} | Program Office: {office}". */}
+      {/* AB#PAM-10, criterion 1 (FR-GDP-02): Grant Detail title "FAIN: {FAIN} | Grant Program: {code} | Program Office: {code}" (G-GDP-01). */}
       {/* AB#PAM-10, round 2: on Grant Detail the page header holds the title (left) and Send Email / Edit Grantor Assignment (top right). */}
       {/* AB#PAM-14, U-15.1 G-GDP-01 (AC1): the Grant Detail title is about 24px, normal weight (.grant-detail-title). */}
       {detail && selected ? (
         <div style={DETAIL_HEADER_STYLE}>
-          <h1 className="grant-detail-title" style={{ margin: 0 }}>{`FAIN: ${selected.fain} | Grant Program: ${orEmptyDash(selected.grantProgram)} | Program Office: ${orEmptyDash(selected.programOffice)}`}</h1>
+          <h1 className="grant-detail-title" style={{ margin: 0 }}>{`FAIN: ${selected.fain} | Grant Program: ${codeOf(selected.grantProgram)} | Program Office: ${codeOf(programOfficeLabel(selected.programOffice))}`}</h1>
           <div style={DETAIL_ACTIONS_STYLE}>
             <GrantActionLinks grant={selected} />
           </div>
@@ -168,7 +172,7 @@ export function ContactsByGrant({
             {saveOpen && <SaveFilterDialog returnTo={saveBack} notice={filterNotice} />}
             {filterNotice === 'saved' && <p role="status">Filter saved.</p>}
             {/* AB#PAM-11, criterion 1 (N-03, AC1): the count of the ticked grants (kept while paging); opens the bulk Edit Grantor Assignment. */}
-            {isAssignmentEditEnabled() && (
+            {isAssignmentEditEnabled() && !contactsView && (
               <p>
                 <a id="view-selected-grants" className="btn btn-secondary" href="/grants/edit-assignments">View 0 selected</a>
               </p>
@@ -178,7 +182,9 @@ export function ContactsByGrant({
               grants={shown}
               selectedId={selected?.id}
               rowHref={rowHref}
-              columns={columns}
+              // AB#PAM-14, G-CON-14 / G-CON-15: Contacts By Grant shows exactly FAIN and the six roles, with no checkbox column.
+              columns={contactsView ? [...GRANT_ROLES] : columns}
+              selectable={!contactsView}
               portfolios={portfolios}
               assignmentsByGrant={assignmentsByGrant}
               alertsByGrant={alertsByGrant}
@@ -188,16 +194,6 @@ export function ContactsByGrant({
             />
             {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
             {paging && <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />}
-            {/* AB#ST-015, FR-GRID-05: Show/Select Grid Columns under the grid (the grid's own saved choice).
-                AB#PAM-12, AC3: the Grants page has fixed columns in the Appian order, so it has no column picker. */}
-            {contactsView && (
-              <GridColumnsPicker
-                path={detail ? '/grants' : basePath}
-                query={queryFor(filters, detail ? undefined : selected?.id, { ...pagingBase, ...obligationBase }, keyword)}
-                checked={columnPicker?.checked}
-                error={columnPicker?.error}
-              />
-            )}
           </>
         );
         // AB#ST-017, criterion 1: on the Grants page the list is the "All Grants" card (not on Grant Detail).
@@ -219,13 +215,12 @@ export function ContactsByGrant({
         // AB#PAM-10, round 2 (story: Grant Detail is its own record page): Grant Detail draws no grants list, filters or grid.
         if (detail) return null;
         if (!selected) return allGrantsCard(listBlock);
-        return allGrantsCard(
+        return (
           <div className="side-split">
-            <div className="side-split-main">{listBlock}</div>
+            <div className="side-split-main">{allGrantsCard(listBlock)}</div>
             <AssignmentsPanel
               selected={selected}
               assignments={assignments}
-              selectedUpdatedAt={selectedUpdatedAt}
               closeHref={`${gridPath}${queryFor(filters, undefined, { ...pagingBase, ...obligationBase }, keyword)}`}
               panelHref={`${gridPath}${queryFor(filters, selected.id, { ...pagingBase, ...obligationBase }, keyword)}`}
               keyword={assignmentKeyword}
@@ -253,7 +248,7 @@ export function ContactsByGrant({
               {/* AB#PAM-14, U-15.2 G-GDP-07 (AC1): the Grant Summary card is the first card of the main column. */}
               {renderers.summary
                 ? renderers.summary(grantSummaryOf(selected, financials, {
-                    portfolio: portfolios[selected.id] ?? '',
+                    portfolio: portfolioLabel(portfolios[selected.id] ?? ''),
                     usaspendingUrl: rail?.usaspendingUrl ?? '',
                   }))
                 : null}

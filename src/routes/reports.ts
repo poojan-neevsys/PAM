@@ -787,7 +787,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const page = renderToStaticMarkup(
       createElement(Sf425AlertsReport, {
         rows,
-        tiles: sf425AlertTiles(grants, store.listActiveGrantAlerts()),
+        // The tiles count the alerts of the grid's own rows (BR-ALR-30 to BR-ALR-33), so tiles, donut and grid agree.
+        tiles: sf425AlertTiles(grants, allRows.flatMap((r) => r.alerts.map((alert) => ({ grantId: r.grantId, alert })))),
         statusChart: sf425StatusBreakdown(allRows),
         trendDays: range.days,
         trend,

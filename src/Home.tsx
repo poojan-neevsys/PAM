@@ -1,9 +1,8 @@
 import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
 import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
 import { AlertBadges } from './PaymentRequestsQueue';
-import { FilterIconButtons, FilterSearchBox, GridFilterSelect, MetricTile } from './gridControls';
+import { FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect, MetricTile } from './gridControls';
 import type { GridFilterOption } from './gridControls';
-import { filterRowStyle } from './ReportGridControls';
 import { SaveFilterDialog } from './contactsByGrant/filterForm';
 import { percentOver30Days } from './alertCards';
 import { ExternalLink, FainLink, ValueLink, grantDetailHref, grantProgramHref, paymentRequestDetailHref, programOfficeHref, recipientDetailHref } from './RecordLinks';
@@ -270,7 +269,7 @@ export function PaymentRequestsPage({ rows }: { rows: PaymentRequestRow[] }) {
 }
 
 function uniq(vals: string[]): string[] {
-  return [...new Set(vals.filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(vals.filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
 // AB#ST-026, criterion 1: the filter options of a Home filter (the values as their own labels).
@@ -468,36 +467,39 @@ export function HomePage({
             </div>
             {/* AB#PAM-14, U-06.1 (AC1-AC4, G-HOME-07/08): the filter block is four equal columns that line up across rows; row one's
                 fourth column is followed by the icon buttons (fifth column). Rows two and three fill the same four columns. */}
-            <form method="get" action="/home" aria-label="Filters" style={filterRowStyle(4)}>
+            <form method="get" action="/home" aria-label="Filters">
               {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box (SEARCH button), the
                   filter boxes and, at its end, the Export, Saved filters and Refresh icon buttons. */}
               {/* AB#ST-011, criterion 1 (FR-GRID-01): keyword search box and its placeholder. */}
               {/* AB#ST-013, criterion 2 (01-home-dashboard.md): filters in the spec order. Row 1: Search, PORTFOLIO, REGION,
                   GRANT PROGRAM, then the icon buttons. Row 2: PROGRAM OFFICE, GMM/MGM, BUDGET PERIOD END DATE, PROJECT END DATE.
                   Row 3: NOTE TAG, ALERT. */}
-              <FilterSearchBox id="h-q" name="q" value={filters.q} />
-              <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" multiple selected={filters.portfolio} options={homeOptions(uniq(allGrants.map((g) => g.portfolio)))} />
-              <GridFilterSelect id="h-region" name="region" label="Region" multiple selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />
-              <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" multiple selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />
-              {/* AB#PAM-14, U-05 G-HOME-11 (AC17, AC18) and U-06.1 (AC6, G-HOME-12): the shared 28px icon buttons (Export, the Saved
-                  filters funnel menu with Clear Filters, Save Filters As… and Manage My Filters, Refresh). The group sits in column five. */}
-              <FilterIconButtons
-                idPrefix="home"
-                style={{ gridColumn: 5, gridRow: 1, marginLeft: 0 }}
-                exportHref={`/home/export?${gridParams().toString()}`}
-                exportLabel="Export"
-                savedFiltersHref="/saved-filters?grid=my-assigned-grants"
-                clearHref="/home"
-                saveAsHref={`${homeReturnTo}&saveFilter=1`}
-                refreshHref={`/home?${gridParams().toString()}`}
+              <FilterRows
+                columns={4}
+                cells={[
+                  <FilterSearchBox id="h-q" name="q" value={filters.q} />,
+                  <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" multiple selected={filters.portfolio} options={homeOptions(uniq(allGrants.map((g) => g.portfolio)))} />,
+                  <GridFilterSelect id="h-region" name="region" label="Region" multiple selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />,
+                  <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" multiple selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />,
+                  <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" multiple selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />,
+                  <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" multiple selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />,
+                  <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" multiple selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />,
+                  <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project End Date" multiple selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />,
+                  <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" multiple selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />,
+                  <GridFilterSelect id="h-alert" name="alert" label="Alert" multiple selected={filters.alert} options={homeOptions(alertTypes)} />,
+                ]}
+                icons={(
+                  <FilterIconButtons
+                    idPrefix="home"
+                    exportHref={`/home/export?${gridParams().toString()}`}
+                    exportLabel="Export"
+                    savedFiltersHref="/saved-filters?grid=my-assigned-grants"
+                    clearHref="/home"
+                    saveAsHref={`${homeReturnTo}&saveFilter=1`}
+                    refreshHref={`/home?${gridParams().toString()}`}
+                  />
+                )}
               />
-              <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" multiple selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />
-              <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" multiple selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />
-              <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" multiple selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />
-              {/* AB#PAM-14, U-06.1 (AC5, G-HOME-09): the label is "PROJECT END DATE". */}
-              <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project End Date" multiple selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />
-              <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" multiple selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />
-              <GridFilterSelect id="h-alert" name="alert" label="Alert" multiple selected={filters.alert} options={homeOptions(alertTypes)} />
             </form>
             {/* AB#PAM-14, U-06.1 (AC6, G-HOME-12): the result of the last save, and the Save Filters As… dialog (?saveFilter=1). */}
             {saveState === 'saved' && <p role="status">Filter saved.</p>}

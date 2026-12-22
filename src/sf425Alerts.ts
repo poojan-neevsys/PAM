@@ -136,7 +136,7 @@ export function filterSf425AlertRows(rows: readonly Sf425AlertRow[], tab: Sf425A
 
 // The choices of each filter, from the rows (the alert choices are the SF-425 alerts).
 const distinctText = (values: readonly string[]): string[] =>
-  [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
+  [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
 export function sf425FilterOptions(rows: readonly Sf425AlertRow[]): Record<string, string[]> {
   const values = (pick: (r: Sf425AlertRow) => string[]) => distinctText(rows.flatMap(pick));
@@ -185,15 +185,15 @@ export function sf425AlertTiles(
   };
 }
 
-// AB#FIX-06, criterion 1 (SF-425 Status Breakdown): the reports in three groups. Assumption: a report is Pending while it is not
-// submitted; a submitted report is Certified when its status says certified, and Created otherwise. The groups add up to the rows.
+// AB#FIX-06, criterion 1 (SF-425 Status Breakdown): the reports in three groups, by their report status (the grid's Report
+// Status column): Created, Certified, and Pending for every other status. The groups add up to the rows.
 export function sf425StatusBreakdown(rows: readonly Sf425AlertRow[]): { label: string; value: number }[] {
-  const pending = rows.filter((r) => !r.submitted).length;
-  const certified = rows.filter((r) => r.submitted && norm(r.reportStatus).includes('certif')).length;
+  const created = rows.filter((r) => norm(r.reportStatus).includes('created')).length;
+  const certified = rows.filter((r) => norm(r.reportStatus).includes('certif')).length;
   return [
-    { label: 'Reports Created', value: rows.length - pending - certified },
+    { label: 'Reports Created', value: created },
     { label: 'Reports Certified', value: certified },
-    { label: 'Reports Pending', value: pending },
+    { label: 'Reports Pending', value: rows.length - created - certified },
   ];
 }
 

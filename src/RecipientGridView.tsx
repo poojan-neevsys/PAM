@@ -1,4 +1,4 @@
-import { FilterIconButtons, FilterSearchBox, GridFilterSelect } from './gridControls';
+import { FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect } from './gridControls';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { recipientDetailHref } from './RecordLinks';
 import { NoItemsMessage, Pager } from './Pager';
@@ -47,13 +47,6 @@ export interface RecipientGridProps {
   // AB#PAM-10, round 4 (NFR-PRF): when given, rows is only the page shown and total is the number of rows that match.
   total?: number;
 }
-
-// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar) / AB#PAM-14, U-08.4 G-REC-07 (AC6, AC7): two rows of five equal boxes each.
-// Row one is search + four filters, then the icon buttons in the sixth column; row two is the last five filters.
-const FILTER_ROW_STYLE = {
-  display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', alignItems: 'center', gap: 6, width: '100%', marginBottom: 6,
-} as const;
-const FILTER_ROW_ONE_STYLE = { ...FILTER_ROW_STYLE, gridTemplateColumns: 'repeat(5, minmax(0, 1fr)) auto' } as const;
 
 // AB#ST-019, AC1-AC2 (FR-UI-07, 08-09-recipients.md): the collapsible "All Recipients" card. The chevron before the title turns
 // when the card is collapsed; the tabs show in UPPERCASE ("ACTIVE", "ALL") as in the Appian page.
@@ -132,16 +125,15 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
           <input type="hidden" name="tab" value={tab} />
           {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box, the filter boxes and, at
               its end, the Saved filters and Refresh icon buttons (this grid has no export). */}
-          <div style={FILTER_ROW_ONE_STYLE}>
-            <FilterSearchBox id="recipient-grid-q" name="q" value={keyword} />
-            {/* AB#ST-026, criterion 1: the shared multi-select. Selected values stay listed even when the data no longer offers them. */}
-            {RECIPIENT_GRID_FILTERS.slice(0, 4).map(renderFilter)}
-            {/* AB#PAM-10, criterion 6 (08-09-recipients.md): the Export icon downloads the rows of the selected tab (Active or All) with the
-                same filters and search; the export link carries the tab, so the file matches the screen.
-                AB#PAM-14, U-08.4 G-REC-08 (AC8): the Export icon is on the ACTIVE tab only (the ALL tab has Saved filters and Refresh). */}
-            <FilterIconButtons
+          <FilterRows
+            columns={5}
+            // AB#ST-026, criterion 1: the shared multi-select. Selected values stay listed even when the data no longer offers them.
+            cells={[<FilterSearchBox id="recipient-grid-q" name="q" value={keyword} />, ...RECIPIENT_GRID_FILTERS.map(renderFilter)]}
+            // AB#PAM-10, criterion 6 (08-09-recipients.md): the Export icon downloads the rows of the selected tab (Active or All) with the
+            // same filters and search; the export link carries the tab, so the file matches the screen.
+            // AB#PAM-14, U-08.4 G-REC-08 (AC8): the Export icon is on the ACTIVE tab only (the ALL tab has Saved filters and Refresh).
+            icons={<FilterIconButtons
               idPrefix="recipients"
-              style={{ gridColumn: 6, gridRow: 1, marginLeft: 0 }}
               exportHref={tab === 'active' ? `/recipients/export?${refreshQuery}` : undefined}
               exportLabel="Export recipients to Excel"
               savedFiltersHref="/saved-filters"
@@ -149,10 +141,8 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
               // AB#PAM-14, criterion 14 (AC14): the menu's Save Filters As… item is given for this grid too.
               saveAsHref={`${path}?tab=${tab}&saveFilter=1`}
               refreshHref={`${path}?${refreshQuery}`}
-            />
-          </div>
-          {/* AB#PAM-14, U-08.4 G-REC-07 (AC7): row two, the five filters from State/Territory to Alert, five equal columns. */}
-          <div style={FILTER_ROW_STYLE}>{RECIPIENT_GRID_FILTERS.slice(4).map(renderFilter)}</div>
+            />}
+          />
         </form>
         <table>
           <caption>{tab === 'all' ? 'All recipients' : 'Recipients with at least one active grant'}</caption>

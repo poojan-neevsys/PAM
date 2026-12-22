@@ -1,5 +1,6 @@
 import type { PmsFinancialLine } from '../financialSummary';
 import { GRANT_ROLES, GrantRole, expandRoles, grantRoleCode, parseRoles } from './assignmentModel';
+import { alertIsOnGrant } from './alerts';
 import { EmailStore } from './emails';
 import { grantRecordId } from './eventModel';
 import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_STORE_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, normalizePage, peopleFilterName } from './grantModel';
@@ -387,14 +388,21 @@ export class GrantStore extends EmailStore {
                     SELECT d.grant_id FROM (SELECT grant_id, document_number FROM grant_document_budget
                                             UNION SELECT grant_id, document_number FROM grant_ffr_report) d
                     JOIN GMPA_ALERT a ON a.SUBJECT_KEY = d.document_number AND a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')
-                    JOIN grant_record g3 ON g3.id = d.grant_id AND g3.fain = a.GRANT_FAIN
-                    JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE WHERE LOWER(TRIM(t.NAME)) IN (${named}))`
+                    JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+                    JOIN grant_record g3 ON g3.id = d.grant_id AND ${alertIsOnGrant('g3')} WHERE LOWER(TRIM(t.NAME)) IN (${named}))`
         );
         params.push(...alertWanted, ...alertWanted);
       } else {
         clauses.push('0 = 1');
       }
     }
+    const noteTags = filterValues(filters.noteTag).map((x) => x.toLowerCase());
+    if (noteTags.length > 0) {
+      clauses.push(`EXISTS (SELECT 1 FROM grant_note n WHERE n.grant_id = g.id AND LOWER(TRIM(n.tag)) IN (${noteTags.map(() => '?').join(', ')}))`);
+      params.push(...noteTags);
+    }
+    // ponytail: grant tasks are not stored yet, so a picked task status matches no grant; filter on them once they are.
+    if (filterValues(filters.taskStatus).length > 0) clauses.push('0 = 1');
     // AB#ST-039, criterion 1 (NFR-PRF-02): the role filters (GMS, GMO, PO, PAO, AO, PI/PD) are matched in SQL against the grant's
     // assignments, so a page of grants is limited by the database. A grant matches when one of its assignments holds the role
     // and a name that passes the filter (the same rules as filterMatches).

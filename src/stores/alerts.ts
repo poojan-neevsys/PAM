@@ -1,6 +1,10 @@
 import { StoreCore } from './core';
 import { PMT_REQ_TAGS, paymentRequestAlertTags } from './paymentModel';
 
+// Whether a document alert (row a, of type t) is on the grant g. The refresh stores the SF-425 alerts without a grant FAIN: they
+// belong to the grant of their document number.
+export const alertIsOnGrant = (g: string): string => `(${g}.fain = a.GRANT_FAIN OR (a.GRANT_FAIN IS NULL AND t.NAME LIKE 'SF-425 %'))`;
+
 // Active alerts (GMPA_ALERT) read for grants, recipients and documents.
 export class AlertStore extends StoreCore {
   // AB#PAM-10, criterion 5 (FR-GDP-04, BR-MPA-70) / round 3 (performance): the payment request alert cards of one grant, read in SQL.
@@ -110,7 +114,7 @@ export class AlertStore extends StoreCore {
          JOIN (SELECT grant_id, document_number FROM grant_document_budget
                UNION SELECT grant_id, document_number FROM grant_ffr_report) d ON d.document_number = a.SUBJECT_KEY
          -- A document number can repeat across grants: the alert belongs only to the grant with the alert's FAIN.
-         JOIN grant_record g ON g.id = d.grant_id AND g.fain = a.GRANT_FAIN
+         JOIN grant_record g ON g.id = d.grant_id AND ${alertIsOnGrant('g')}
          WHERE a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')${scope('d.grant_id')}
          ORDER BY a.ID`
       )

@@ -467,7 +467,7 @@ function queueHref(tab: QueueTab, f: QueueFilters, page?: number, size?: number,
 
 function options(values: string[], label: (v: string) => string = (v) => v): { value: string; label: string }[] {
   return [...new Set(values.filter((v) => v.trim() !== ''))]
-    .sort((a, b) => a.localeCompare(b))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
     .map((v) => ({ value: v, label: label(v) }));
 }
 
@@ -530,22 +530,6 @@ export function queueExportTable(rows: PaymentQueueRow[], archive: boolean): str
   ];
 }
 
-// AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): row layout and the 28px square icon buttons at the end of row one.
-// AB#PAM-12, U-01b (AC1, AC2): the same grid as ReportGridControls' FILTER_ROW_STYLE (six equal boxes, then the icon column).
-// AB#PAM-14, U-07 G-PRQ-04 (AC5, AC6): equal boxes in a row (5 on Active, Needs Routing and Overdue; 7 on Archive), then the
-// icon column, which is the last column of row one (see FilterIconButtons). Row two has no icons, so it has no icon column.
-function filterRowStyle(boxes: number, iconColumn = true): CSSProperties {
-  return {
-    display: 'grid',
-    gridTemplateColumns: iconColumn
-      ? `repeat(${boxes}, minmax(0, 1fr)) minmax(128px, max-content)`
-      : `repeat(${boxes}, minmax(0, 1fr))`,
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 6,
-  };
-}
-
 // AB#PAM-12, U-06 criterion 1 (00-shared.md, Tabs): UPPERCASE 10px bold page tabs, e.g. "ACTIVE (34)".
 const TAB_BAR_STYLE: CSSProperties = { textTransform: 'uppercase', fontSize: 10, fontWeight: 700, marginBottom: 12 };
 // AB#PAM-12, U-06 criterion 2 (00-shared.md, Card): the white card holding the title, the filters and the grid.
@@ -577,7 +561,7 @@ export function PaymentRequestsQueue({
 }) {
   const { Pager, NoItemsMessage, defaultPageSize, pageWindow, formatCount } = pagerModule();
   // AB#ST-026, criterion 1: every filter of the queue is the shared multi-select.
-  const { GridFilterSelect, FilterSearchBox, FilterIconButtons, FilterDateRange } = gridControlsModule();
+  const { GridFilterSelect, FilterSearchBox, FilterIconButtons, FilterDateRange, FilterRows } = gridControlsModule();
   // AB#PAM-11, criteria 2-4 (N-02): a reference-list filter lists its reference values and the values already picked; without
   // reference values the rows on screen are the choices.
   const choice = (key: 'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'gsModule' | 'alert', fromRows: string[]) =>
@@ -604,10 +588,6 @@ export function PaymentRequestsQueue({
   // AB#PAM-14, U-07 G-PRQ-02 (AC4): DUE SOON is listed only when at least one request is due soon (not counting the filters).
   const dueSoonCount = rows.filter((r) => inQueueTab('dueSoon', r, nowMs)).length;
   const shownTabs = QUEUE_TABS.filter((t) => t.key !== 'dueSoon' || dueSoonCount > 0);
-  // AB#PAM-14, U-07 G-PRQ-04 (AC5, AC6): row one uses five boxes (seven on Archive) and then the icons; row two has five
-  // boxes (six filters on Archive) and no icon column.
-  const filterRow = filterRowStyle(archive ? 7 : 5);
-  const filterRowTwo = filterRowStyle(archive ? 6 : 5, false);
   return (
     <main>
       <h1>Payment Requests Queue</h1>
@@ -632,63 +612,50 @@ export function PaymentRequestsQueue({
         {order !== undefined && <input type="hidden" name="order" value={order} />}
         {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): row one holds the search box, the first filters and,
             at its end, the Export, Saved filters and Refresh icon buttons. */}
-        <div className="pr-filter-row" style={filterRow}>
-          <FilterSearchBox id="pq-keyword" value={filters.keyword?.[0] ?? ''} />
-          <GridFilterSelect multiple id="pq-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={choice('portfolio', rows.map((r) => r.portfolio))} />
-          <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={choice('region', rows.map((r) => r.region))} />
-          <GridFilterSelect multiple id="pq-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={choice('grantProgram', rows.map((r) => r.grantProgram))} />
-          <GridFilterSelect multiple id="pq-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={choice('programOffice', rows.map((r) => r.programOffice))} />
-          {/* AB#ST-016, criterion 2 (docs/ui-reference/03-06-payment-requests-queue.md, Archive): the Archive tab's first row also holds
-              RECIPIENT and GMM/MGM, before the icon buttons. */}
-          {archive && (
-            <>
-              <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
-              <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={choice('gsModule', rows.map((r) => r.gsModule))} />
-            </>
-          )}
-          {/* AB#ST-006, criterion 3: the Saved filters icon opens the user's saved filters.
-              AB#ST-016, criterion 1: Refresh reloads the queue at its current URL, so the applied filters stay applied.
-              AB#PAM-14, U-07 G-PRQ-05 (AC7): no Export icon on this page; row one ends with Saved filters and Refresh. */}
-          <FilterIconButtons
+        {/* AB#PAM-14, U-07 G-PRQ-04 (AC5, AC6): five cells per row (seven on Archive); the boxes of row two line up with row one. */}
+        <FilterRows
+          columns={archive ? 7 : 5}
+          cells={[
+            <FilterSearchBox id="pq-keyword" value={filters.keyword?.[0] ?? ''} />,
+            <GridFilterSelect multiple id="pq-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={choice('portfolio', rows.map((r) => r.portfolio))} />,
+            <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={choice('region', rows.map((r) => r.region))} />,
+            <GridFilterSelect multiple id="pq-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={choice('grantProgram', rows.map((r) => r.grantProgram))} />,
+            <GridFilterSelect multiple id="pq-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={choice('programOffice', rows.map((r) => r.programOffice))} />,
+            <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />,
+            <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={choice('gsModule', rows.map((r) => r.gsModule))} />,
+            <GridFilterSelect multiple search id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={personOptions('gms')} />,
+            <GridFilterSelect multiple search id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={personOptions('gmo')} />,
+            <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={choice('alert', rows.flatMap((r) => paymentRequestAlertList(r)))} />,
+            ...(archive ? [
+              // AB#PAM-14, U-07 G-PRQ-28 (AC10): the DECISION values are always listed, in the Appian order (not sorted).
+              <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={QUEUE_DECISION_CHOICES.map((v) => ({ value: v, label: v }))} />,
+              <GridFilterSelect multiple id="pq-decisionBy" name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options(rows.map((r) => r.decisionBy))} />,
+              // AB#PAM-14, U-07 G-PRQ-27 (AC9): DECISION ON is a date range (inclusive).
+              <FilterDateRange
+              label="Decision On"
+              fromId="pq-decisionOnFrom"
+              fromName="decisionOnFrom"
+              from={filters.decisionOnFrom[0] ?? ''}
+              toId="pq-decisionOnTo"
+              toName="decisionOnTo"
+              to={filters.decisionOnTo[0] ?? ''}
+            />,
+            ] : []),
+          ]}
+          // AB#ST-006, criterion 3: the Saved filters icon opens the user's saved filters.
+          // AB#ST-016, criterion 1: Refresh reloads the queue at its current URL, so the applied filters stay applied.
+          // AB#PAM-14, U-07 G-PRQ-05 (AC7): no Export icon on this page; row one ends with Saved filters and Refresh.
+          icons={(
+            <FilterIconButtons
             idPrefix="pr"
             savedFiltersHref="/saved-filters"
             clearHref={`/payment-requests?tab=${tab}`}
             // AB#PAM-14, criterion 14 (AC14): the menu's Save Filters As… item is given for this queue too.
             saveAsHref={`/payment-requests?tab=${tab}&saveFilter=1`}
             refreshHref={queueHref(tab, filters, undefined, undefined, order, requestId)}
-            // AB#PAM-14, U-07 G-PRQ-04: the icon group takes the next free column of row one (no fixed seventh column).
-            style={{ gridColumn: 'auto', gridRow: 'auto' }}
           />
-        </div>
-        <div className="pr-filter-row" style={filterRowTwo}>
-          {/* AB#ST-016, criterion 1 (spec, Active / Needs Routing / Overdue): row two holds RECIPIENT and GMM/MGM. */}
-          {!archive && (
-            <>
-              <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />
-              <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={choice('gsModule', rows.map((r) => r.gsModule))} />
-            </>
           )}
-          <GridFilterSelect multiple search id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={personOptions('gms')} />
-          <GridFilterSelect multiple search id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={personOptions('gmo')} />
-          <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={choice('alert', rows.flatMap((r) => paymentRequestAlertList(r)))} />
-          {archive && (
-            <>
-              {/* AB#PAM-14, U-07 G-PRQ-28 (AC10): the DECISION values are always listed, in the Appian order (not sorted). */}
-              <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={QUEUE_DECISION_CHOICES.map((v) => ({ value: v, label: v }))} />
-              <GridFilterSelect multiple id="pq-decisionBy" name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options(rows.map((r) => r.decisionBy))} />
-              {/* AB#PAM-14, U-07 G-PRQ-27 (AC9): DECISION ON is a date range (inclusive). */}
-              <FilterDateRange
-                label="Decision On"
-                fromId="pq-decisionOnFrom"
-                fromName="decisionOnFrom"
-                from={filters.decisionOnFrom[0] ?? ''}
-                toId="pq-decisionOnTo"
-                toName="decisionOnTo"
-                to={filters.decisionOnTo[0] ?? ''}
-              />
-            </>
-          )}
-        </div>
+        />
       </form>
       <div className="table-scroll" id="pr-list">
         {/* AB#ST-007, AC2: a row can be selected (one at a time, shown in #264A64). */}

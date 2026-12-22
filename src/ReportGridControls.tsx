@@ -1,6 +1,7 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { Children } from 'react';
+import type { ReactNode } from 'react';
 import { SaveFilterDialog } from './contactsByGrant/filterForm';
-import { FilterIconButtons, FilterSearchBox } from './gridControls';
+import { FilterIconButtons, FilterRows, FilterSearchBox } from './gridControls';
 
 // AB#PAM-10, FR-GRID-01, FR-EXP-01, FR-FLT-01 to FR-FLT-04: the one set of grid controls every report uses. Row one holds the
 // keyword search, the report's filter boxes (children) and the Export, Saved filters and Refresh icons; below it the saved filters
@@ -100,26 +101,9 @@ export function ReportSortTh({ label, sortKey, sort, base }: { label: string; so
   );
 }
 
-// The filter row: the search box, the filter boxes, then the icon buttons at the end (as on the Grants grid).
-// AB#PAM-12, criterion 1 and 2 (U-01b, AC1, AC2): shared by every report, so the Closeout card draws the same row. A row is a grid of
-// six equal-width columns (the search box and up to five filter boxes), so every box on every row has the same width and the rows
-// fill the card. The seventh column holds the icon buttons, at the end of the first row (the icons set their own column, see gridControls).
-// AB#PAM-14, AC2 (U-03, G-RPT-03): one grid per filter block; every rows' boxes share its columns, so the boxes line up in
-// columns and have equal widths. The last column holds the icon buttons (row one).
-export function filterRowStyle(columns: number): CSSProperties {
-  return {
-    display: 'grid',
-    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr)) minmax(128px, max-content)`,
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 6,
-  };
-}
-
-export const FILTER_ROW_STYLE = filterRowStyle(6);
-
+// The filter rows: the search box, the filter boxes, then the icon buttons at the end of row one (as on the Grants grid).
 export function ReportFilterForm({
-  gridKey, gridName, path, hidden = {}, clearHref, controls = NO_REPORT_CONTROLS, rows, boxes = {}, children,
+  gridKey, gridName, path, hidden = {}, clearHref, controls = NO_REPORT_CONTROLS, rows, boxes = {}, columns = 6, children,
 }: {
   // The grid's key (its element ids are built from it, for example "sf425-alerts-q").
   gridKey: string;
@@ -132,20 +116,18 @@ export function ReportFilterForm({
   clearHref: string;
   controls?: ReportControls;
   // AB#PAM-14, AC1 (U-03): the filter rows. Each row lists its filter keys in order; row one starts with the keyword search.
-  // A key names a box in `boxes`. Without rows, the children are drawn in one row (the report's own boxes).
+  // A key names a box in `boxes`. Every row but the last is full. Without rows, the children fill rows of `columns` cells.
   rows?: string[][];
   boxes?: Record<string, ReactNode>;
+  columns?: number;
   // The report's filter boxes (none for a report with no filter boxes).
   children?: ReactNode;
 }) {
-  // AB#PAM-14, AC2 (U-03): the cells of each row, placed on explicit grid lines so every row shares the same columns.
-  // The search box is the first cell of row one. The icon buttons take the last column of row one.
-  const rowCells: ReactNode[][] = rows
-    ? rows.map((keys, i) => [...(i === 0 ? [<FilterSearchBox key="q" id={`${gridKey}-q`} name="q" value={controls.keyword} />] : []),
-      ...keys.map((k) => boxes[k] ?? null)])
-    : [];
-  const columns = Math.max(1, ...rowCells.map((cells) => cells.length));
-  const rowStyle = filterRowStyle(rows ? columns : 6);
+  const cells: ReactNode[] = [
+    <FilterSearchBox id={`${gridKey}-q`} name="q" value={controls.keyword} />,
+    ...(rows ? rows.flat().map((k) => boxes[k] ?? null) : Children.toArray(children)),
+  ];
+  const rowLength = rows ? Math.max((rows[0]?.length ?? 0) + 1, ...rows.map((keys) => keys.length)) : columns;
   // A report drawn without its request (controls not given) shows the search, filter boxes and Clear, with no saved filters.
   return (
     <>
@@ -155,35 +137,25 @@ export function ReportFilterForm({
         {Object.entries(hidden).map(([name, value]) => (
           <input key={name} type="hidden" name={name} value={value} />
         ))}
-        <div className="pam-filter-row" style={rowStyle}>
-          {rows ? (
-            // AB#PAM-14, AC1-2 (U-03): each cell sits on its row and column line.
-            rowCells.map((cells, i) =>
-              cells.map((cell, j) => (
-                <div key={`${i}-${j}`} style={{ gridRow: i + 1, gridColumn: j + 1, minWidth: 0 }}>{cell}</div>
-              )),
-            )
-          ) : (
-            <>
-              {/* AB#PAM-10, FR-GRID-01: the keyword search (name "q"). */}
-              <FilterSearchBox id={`${gridKey}-q`} name="q" value={controls.keyword} />
-              {children}
-            </>
+        {/* AB#PAM-10, FR-EXP-01 and FR-FLT-04: Export (the rows that match), Saved filters (Manage My Filters). */}
+        {/* AB#PAM-12, criterion 2: Refresh reloads the report's own link (its filters, without paging or save controls). */}
+        {/* AB#PAM-14, G-RPT-02 (AC3-AC5): the funnel menu holds the saved filters, Clear Filters and Save Filters As…. */}
+        <FilterRows
+          columns={rowLength}
+          cells={cells}
+          icons={(
+            <FilterIconButtons
+              idPrefix={gridKey}
+              exportHref={controls.exportHref}
+              exportLabel={`Export ${gridName} to Excel`}
+              savedFiltersHref={`/saved-filters?grid=${encodeURIComponent(gridKey)}`}
+              savedFilterItems={controls.savedFilters}
+              clearHref={clearHref}
+              saveAsHref={controls.saveAsHref || undefined}
+              refreshHref={controls.returnTo || path}
+            />
           )}
-          {/* AB#PAM-10, FR-EXP-01 and FR-FLT-04: Export (the rows that match), Saved filters (Manage My Filters). */}
-          {/* AB#PAM-12, criterion 2: Refresh reloads the report's own link (its filters, without paging or save controls). */}
-          {/* AB#PAM-14, G-RPT-02 (AC3-AC5): the funnel menu holds the saved filters, Clear Filters and Save Filters As…. */}
-          <FilterIconButtons
-            idPrefix={gridKey}
-            exportHref={controls.exportHref}
-            exportLabel={`Export ${gridName} to Excel`}
-            savedFiltersHref={`/saved-filters?grid=${encodeURIComponent(gridKey)}`}
-            savedFilterItems={controls.savedFilters}
-            clearHref={clearHref}
-            saveAsHref={controls.saveAsHref || undefined}
-            refreshHref={controls.returnTo || path}
-          />
-        </div>
+        />
       </form>
       {controls.saveOpen && (
         <SaveFilterDialog

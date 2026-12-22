@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { AlertCharts } from './AlertCharts';
 import { MultiFilterSelect } from './ContactsByGrant';
 import { AlertBadges } from './PaymentRequestsQueue';
@@ -16,27 +17,18 @@ const TABS: { tab: Sf425AlertsTab; label: string }[] = [
   { tab: 'all', label: 'ALL' },
 ];
 
-// AB#ST-032, FR-UI-17 (AC1): the filters of the grid in the order of the screen, in three rows. Row 1 starts with the Search box.
-const FILTER_ROWS: { name: keyof Omit<Sf425AlertFilters, 'q'>; label: string }[][] = [
-  [
-    { name: 'portfolio', label: 'Portfolio' },
-    { name: 'region', label: 'Region' },
-    { name: 'grantProgram', label: 'Grant Program' },
-    { name: 'programOffice', label: 'Program Office' },
-  ],
-  [
-    { name: 'gsModule', label: 'GMM/MGM' },
-    { name: 'frequency', label: 'Frequency' },
-    { name: 'status', label: 'Status' },
-    { name: 'gms', label: 'GMS' },
-    { name: 'gmo', label: 'GMO' },
-  ],
-  [
-    { name: 'po', label: 'PO' },
-    { name: 'pao', label: 'PAO' },
-    { name: 'alert', label: 'Alert' },
-  ],
+// G-RPT-57: the filters of the grid, three cells per row. Row 1 starts with the Search box.
+const FILTER_ROWS: string[][] = [
+  ['portfolio', 'region'],
+  ['grantProgram', 'programOffice', 'gsModule'],
+  ['frequency', 'status', 'gms'],
+  ['gmo', 'po', 'pao'],
+  ['alert'],
 ];
+const FILTER_LABELS: Record<keyof Omit<Sf425AlertFilters, 'q'>, string> = {
+  portfolio: 'Portfolio', region: 'Region', grantProgram: 'Grant Program', programOffice: 'Program Office', gsModule: 'GMM/MGM',
+  frequency: 'Frequency', status: 'Status', gms: 'GMS', gmo: 'GMO', po: 'PO', pao: 'PAO', alert: 'Alert',
+};
 
 // AB#ST-032, AC1 (23-reports-sf425 spec): two columns, the "All SF-425s" card on the left and the alert summary on the right.
 // AB#ST-032, FR-UI-17 (reference proportions): the right rail is about a quarter of the content width (about 464px at 1900px),
@@ -146,7 +138,7 @@ function Sf425TrendChart({ days, series }: { days: string[]; series: Sf425TrendS
   );
 }
 
-// AB#FIX-06, FR-RPT-07 (criteria 1-3), AB#ST-032, FR-UI-17 (AC1): the SF-425s report. The "All SF-425s" card (tabs, three filter rows
+// AB#FIX-06, FR-RPT-07 (criteria 1-3), AB#ST-032, FR-UI-17 (AC1): the SF-425s report. The "All SF-425s" card (tabs, filters
 // and the grid) is on the left; the alert tiles, the status donut and the delinquency trend are on the right. Read-only; the values
 // are rendered as React text (escaped).
 export function Sf425AlertsReport({
@@ -156,12 +148,18 @@ export function Sf425AlertsReport({
   const sortBase = controls.returnTo || path;
   const sort = reportSortFrom(sortBase, 'alerts', 'desc');
   const shown = sortReportRows(rows, sort, SF425_SORT_VALUES).slice(paging.win.start, paging.win.end);
+  const boxes: Record<string, ReactNode> = {};
+  for (const [name, label] of Object.entries(FILTER_LABELS)) {
+    boxes[name] = (
+      <MultiFilterSelect name={name} label={label} selected={filters[name as keyof typeof FILTER_LABELS]} options={options[name] ?? []} />
+    );
+  }
   return (
     <main>
       <h1>SF-425s</h1>
       <div style={LAYOUT_STYLE}>
         <div style={MAIN_STYLE}>
-          {/* AB#ST-032, AC1: the card "All SF-425s" with the grid tabs, the three filter rows and the grid. */}
+          {/* AB#ST-032, AC1: the card "All SF-425s" with the grid tabs, the filters and the grid. */}
           <section className="card" aria-labelledby="sf425-card-h">
             <h2 id="sf425-card-h">All SF-425s</h2>
             {/* AB#FIX-06, criterion 1: the grid tabs. */}
@@ -177,8 +175,8 @@ export function Sf425AlertsReport({
                 </a>
               ))}
             </nav>
-            {/* AB#FIX-06, criterion 3 / AB#ST-032, AC1: the Search box and the filters of the grid, in three rows. */}
-            {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls; the three filter rows are its boxes. */}
+            {/* AB#FIX-06, criterion 3 / AB#ST-032, AC1: the Search box and the filters of the grid, three per row. */}
+            {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls; */}
             <ReportFilterForm
               gridKey={REPORT_GRIDS.sf425.key}
               gridName={REPORT_GRIDS.sf425.name}
@@ -186,41 +184,9 @@ export function Sf425AlertsReport({
               hidden={{ tab }}
               clearHref={`${path}?tab=${tab}`}
               controls={controls}
-            >
-              <div className="filter-row" style={{ width: '100%' }}>
-                {FILTER_ROWS[0].map((f) => (
-                  <MultiFilterSelect
-                    key={f.name}
-                    name={f.name}
-                    label={f.label}
-                    selected={filters[f.name]}
-                    options={options[f.name] ?? []}
-                  />
-                ))}
-              </div>
-              <div className="filter-row" style={{ width: '100%' }}>
-                {FILTER_ROWS[1].map((f) => (
-                  <MultiFilterSelect
-                    key={f.name}
-                    name={f.name}
-                    label={f.label}
-                    selected={filters[f.name]}
-                    options={options[f.name] ?? []}
-                  />
-                ))}
-              </div>
-              <div className="filter-row" style={{ width: '100%' }}>
-                {FILTER_ROWS[2].map((f) => (
-                  <MultiFilterSelect
-                    key={f.name}
-                    name={f.name}
-                    label={f.label}
-                    selected={filters[f.name]}
-                    options={options[f.name] ?? []}
-                  />
-                ))}
-              </div>
-            </ReportFilterForm>
+              rows={FILTER_ROWS}
+              boxes={boxes}
+            />
             {/* AB#FIX-06, criterion 2: one row per SF-425 report with an SF-425 alert, with the listed columns. */}
             <table>
               <caption>{tab === 'all' ? 'All SF-425 reports with SF-425 alerts' : 'Active SF-425 reports with SF-425 alerts'}</caption>

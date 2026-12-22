@@ -172,7 +172,6 @@ export function AlertMetricsPage({
                 id="alert-metrics-sub-category"
                 name="subCategory"
                 label="Sub-Category"
-                search
                 options={subCategoryOptions}
                 selected={filters.subCategory}
               />

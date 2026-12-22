@@ -1,7 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { Assignment, GrantRow } from '../contactStore';
 import { isAssignmentEditEnabled, isContactEditEnabled } from '../featureFlags';
-import { formatStoredDate } from '../dataFreshness';
 import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
 import { NoItemsMessage } from '../Pager';
 import { FilterIconButtons, FilterSearchBox } from '../gridControls';
@@ -16,7 +15,7 @@ export const ASSIGNMENT_NAME_LINK_STYLE: CSSProperties = { color: '#336A90' };
 export const ASSIGNMENT_EMAIL_LINK_STYLE: CSSProperties = { color: '#336A90', textDecoration: 'underline dotted' };
 // AB#PAM-14, U-09.4 G-CON-25 (AC1): the panel toolbar is one row: the search box and SEARCH, then the icon buttons at the right.
 export const ASSIGNMENTS_TOOLBAR_STYLE: CSSProperties = {
-  display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6,
+  display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6,
 };
 
 // The Assignments pop-out panel of the selected grant. Shared by By Grant and the record pages (AB#ST-010, criterion 2).
@@ -24,18 +23,13 @@ export const ASSIGNMENTS_TOOLBAR_STYLE: CSSProperties = {
 export function AssignmentsPanel({
   selected,
   assignments,
-  selectedUpdatedAt,
   closeHref,
-  showActions = true,
   panelHref,
   keyword = '',
 }: {
   selected: GrantRow;
   assignments: Assignment[];
-  selectedUpdatedAt: string;
   closeHref: string;
-  // AB#ST-012: Grant Detail shows these actions in its header instead, so the panel leaves them out there.
-  showActions?: boolean;
   // AB#PAM-10, criterion 7: the grid's URL with this grant selected (the panel's search form and Refresh keep it).
   panelHref?: string;
   // AB#PAM-10, criterion 7: the panel's own keyword search (name, role, phone or email).
@@ -56,9 +50,6 @@ export function AssignmentsPanel({
       <CloseIconLink href={closeHref} />
       {/* AB#ST-022, AC1 (FR-UI-08, 10-13 spec): the panel is titled "Assignments". */}
       <h2 id="assignments-title">Assignments</h2>
-      {/* AB#ST-007, criterion 2: the Last Updated date of the grant record (yyyy-mm-dd). */}
-      <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>
-      {showActions && <GrantActionLinks grant={selected} />}
       {/* AB#PAM-10, criterion 7: the export holds the rows the panel shows for its search (aq), not every assignment. */}
       {/* AB#PAM-14, U-09.4 G-CON-25 (AC1): one toolbar row: the search and SEARCH, then the Export, Saved filters and Refresh icons.
           AB#PAM-10, criterion 7: the panel's keyword search and Refresh (the grid's own URL with this grant selected). */}
@@ -84,9 +75,6 @@ export function AssignmentsPanel({
             <th scope="col">Phone</th>
             <th scope="col">Email</th>
             <th scope="col">Role</th>
-            {/* AB#PAM-10, criterion 7: the start and end dates of each assignment. */}
-            <th scope="col">Start Date</th>
-            <th scope="col">End Date</th>
           </tr>
         </thead>
         <tbody>
@@ -103,8 +91,6 @@ export function AssignmentsPanel({
                 {(a.email ?? '').trim() === '' ? EMPTY_VALUE : <EmailLink address={a.email} style={ASSIGNMENT_EMAIL_LINK_STYLE} />}
               </td>
               <td>{orEmptyDash(assignmentRoleLabel(a.role))}</td>
-              <td>{formatStoredDate(a.startDate) || EMPTY_VALUE}</td>
-              <td>{formatStoredDate(a.endDate) || EMPTY_VALUE}</td>
             </tr>
           ))}
         </tbody>
