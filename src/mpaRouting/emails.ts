@@ -7,6 +7,45 @@ export const DECISION_KEY_LABEL = 'Decision Key (DO NOT EDIT): ';
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
+// AB#PAM-14, G-JOB-03 (N-01): a stored instant ("YYYY-MM-DD HH:MM[:SS]" or ISO). A value with no zone is read as UTC.
+function parseStoredInstant(value: string): Date | null {
+  const t = value.trim();
+  if (t === '') return null;
+  const withZone = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(t) ? `${t.replace(' ', 'T')}Z` : t;
+  const d = new Date(withZone);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+const ET_DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+  timeZoneName: 'short',
+});
+
+// AB#PAM-14, G-JOB-03 (N-01, N-03): "12/15/2026 12:37 PM EST" in US Eastern time with its zone abbreviation.
+// A value that cannot be read is returned as given.
+export function formatEtDateTime(value: string | Date): string {
+  const instant = value instanceof Date ? value : parseStoredInstant(value);
+  if (instant === null || isNaN(instant.getTime())) return typeof value === 'string' ? value : '';
+  const parts: Record<string, string> = {};
+  for (const p of ET_DATE_TIME_FORMAT.formatToParts(instant)) parts[p.type] = p.value;
+  return `${parts.month.padStart(2, '0')}/${parts.day.padStart(2, '0')}/${parts.year} ${parts.hour}:${parts.minute} ${parts.dayPeriod} ${parts.timeZoneName}`;
+}
+
+const USD_FORMAT = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+// AB#PAM-14, G-JOB-05 (N-01): the requested amount as currency, "$12,545.00". A value that is not a plain number is returned as given.
+export function formatRequestedAmount(value: string): string {
+  const n = value.trim().replace(/[$,\s]/g, '');
+  if (!/^\d+(\.\d+)?$/.test(n)) return value;
+  return USD_FORMAT.format(Number(n));
+}
+
 // Values of the request and of the original PMS email that the assignment email shows.
 export interface AssignmentEmailDetails {
   paymentRequestId: string;
@@ -32,9 +71,10 @@ export interface AssignmentEmailDetails {
 
 // N-01: "You Have a Payment Request Assignment for Document Number ###DocumentNumber###", from No Reply,
 // HTML with a plain-text alternative. Every value is escaped for HTML.
+// AB#PAM-14, G-JOB-01 (N-01): one email to all the recipients (the To list), not one email per recipient.
 export function buildAssignmentEmail(
   d: AssignmentEmailDetails,
-  to: string,
+  to: readonly string[],
   settings: MpaRoutingSettings
 ): OutgoingEmail {
   const subject = `You Have a Payment Request Assignment for Document Number ${d.documentNumber}`;
@@ -44,12 +84,16 @@ export function buildAssignmentEmail(
   const mailto = (action: 'Approve' | 'Reject' | 'Cancel') => {
     const decisionWord = { Approve: 'Approved', Reject: 'Rejected', Cancel: 'Cancelled' }[action];
     const subject = `${decisionWord} Payment Request ${d.paymentRequestId}`;
+    // AB#PAM-14, G-JOB-09 (N-02): the pre-filled decision body is framed by "=====" lines and "***DO NOT EDIT THIS MESSAGE***".
+    const rule = '='.repeat(51);
     const body = [
-      '*DO NOT EDIT THIS MESSAGE*',
+      rule,
+      '***DO NOT EDIT THIS MESSAGE***',
       'The following information will be sent to PAM for processing:',
       `Decision: ${decisionWord}`,
       `Payment Request ID: ${d.paymentRequestId}`,
       `${DECISION_KEY_LABEL}${d.decisionKey ?? ''}`,
+      rule,
     ].join('\n');
     return `mailto:${settings.decisionAddress}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
@@ -69,51 +113,68 @@ export function buildAssignmentEmail(
     ['CC', d.original.cc],
     ['Subject', d.original.subject],
   ];
-  const introSentence =
-    'There is a PMS Payment Approval Request that has been assigned to you in the Post-Award Manager (PAM). A decision is due within three (3) business days.';
-  const actions = [
-    `Approve: ${mailto('Approve')}`,
-    `Reject: ${mailto('Reject')}`,
-    `Cancel: ${mailto('Cancel')}`,
-  ];
+  // AB#PAM-14, G-JOB-02 (N-01, AC5): the intro ends with "(3) business days." in bold.
+  const introLead =
+    'There is a PMS Payment Approval Request that has been assigned to you in the Post-Award Manager (PAM). A decision is due within three ';
+  const introBold = '(3) business days.';
+  // AB#PAM-14, G-JOB-07 (N-01, AC6): the action links sit inside these sentences.
+  const decisionRest =
+    ' this request by clicking on the preceding links. The decision will be communicated to PMS and a confirmation email will be generated.';
+  const cancelRest =
+    ' if this request was created (1) erroneously, (2) for an account in Payment Restriction, or (3) for an account on Do Not Pay status. Once a request is cancelled, no further email correspondence will be sent out. Please continue to handle the request outside of PAM until further notice.';
+  const viewLinkText = 'view this request here';
+  const link = (href: string, text: string): string => `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
+  // AB#PAM-14, G-JOB-08 (N-01): From and To are links to the address; an empty value is shown as empty.
+  const mailLink = (value: string): string => {
+    const address = value.trim();
+    return address === '' ? '' : link(`mailto:${address}`, address);
+  };
   const text = [
     'Hello,',
     '',
-    introSentence,
+    `${introLead}${introBold}`,
+    '',
     ...fields.map(([k, v]) => `${k}: ${v}`),
     '',
-    'Approve or Reject this request by clicking on the preceding links. The decision will be communicated to PMS and a confirmation email will be generated.',
-    'Cancel if this request was created (1) erroneously, (2) for an account in Payment Restriction, or (3) for an account on Do Not Pay status. Once a request is cancelled, no further email correspondence will be sent out. Please continue to handle the request outside of PAM until further notice.',
-    ...actions,
-    `View this request: ${viewUrl}`,
+    `Approve or Reject${decisionRest}`,
+    `Cancel${cancelRest}`,
+    `Approve: ${mailto('Approve')}`,
+    `Reject: ${mailto('Reject')}`,
+    `Cancel: ${mailto('Cancel')}`,
+    `Additionally, you can ${viewLinkText}: ${viewUrl}`,
     '',
     'Thank you,',
     'PAM Support Team',
     '',
-    '----- Original email -----',
+    '----------------------------------------',
     ...originalFields.map(([k, v]) => `${k}: ${v}`),
     '',
     d.original.text,
   ].join('\n');
+  const originalHtmlFields = [
+    ['From', mailLink(d.original.from)],
+    ['Sent', escapeHtml(d.original.sent)],
+    ['To', mailLink(d.original.to)],
+    ['CC', escapeHtml(d.original.cc)],
+    ['Subject', escapeHtml(d.original.subject)],
+  ]
+    .map(([k, v]) => `<b>${k}:</b> ${v}`)
+    .join('<br>');
   const html = [
     '<p>Hello,</p>',
-    `<p>${escapeHtml(introSentence)}</p>`,
-    '<ul>',
-    ...fields.map(([k, v]) => `<li>${escapeHtml(k)}: ${escapeHtml(v)}</li>`),
-    '</ul>',
-    '<p>Approve or Reject this request by clicking on the preceding links. The decision will be communicated to PMS and a confirmation email will be generated.</p>',
-    '<p>Cancel if this request was created (1) erroneously, (2) for an account in Payment Restriction, or (3) for an account on Do Not Pay status. Once a request is cancelled, no further email correspondence will be sent out. Please continue to handle the request outside of PAM until further notice.</p>',
-    `<p><a href="${escapeHtml(mailto('Approve'))}">Approve</a> <a href="${escapeHtml(mailto('Reject'))}">Reject</a> <a href="${escapeHtml(mailto('Cancel'))}">Cancel</a></p>`,
-    `<p>You can view this request <a href="${escapeHtml(viewUrl)}">here</a>.</p>`,
+    `<p>${escapeHtml(introLead)}<b>${escapeHtml(introBold)}</b></p>`,
+    `<p>${fields.map(([k, v]) => `<b>${escapeHtml(k)}:</b> ${escapeHtml(v)}`).join('<br>')}</p>`,
+    `<p>${link(mailto('Approve'), 'Approve')} or ${link(mailto('Reject'), 'Reject')}${escapeHtml(decisionRest)}</p>`,
+    `<p>${link(mailto('Cancel'), 'Cancel')}${escapeHtml(cancelRest)}</p>`,
+    `<p>Additionally, you can ${link(viewUrl, viewLinkText)}.</p>`,
     '<p>Thank you,<br>PAM Support Team</p>',
     '<hr>',
-    '<p><b>Original email</b></p>',
-    '<p>' + originalFields.map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(v)}`).join('<br>') + '</p>',
+    `<p>${originalHtmlFields}</p>`,
     `<p>${escapeHtml(d.original.text)}</p>`,
   ].join('');
   return {
     from: { name: 'No Reply', email: settings.noReplyAddress },
-    to: [to],
+    to: [...to],
     cc: [],
     bcc: [],
     subject,
@@ -148,15 +209,13 @@ export function buildDeadLetterEmail(
   if (settings.supportMailbox === '') {
     throw new Error('PAM support mailbox is not configured.');
   }
-  const support = ` If you have any questions, please contact ${settings.supportMailbox}.`;
-  const introSentence = [
-    'We received a Payment Request, but were unable to identify an associated GMO, GMS, or Payment Review Inbox for routing.',
-    `Please update the routing information for Payment Request ${paymentRequestId}.`,
+  // AB#PAM-14, G-JOB-10 (N-03): the body is separate paragraphs, as in n-03-needs-routing.html.
+  const paragraphs = [
+    `We received a Payment Request, but were unable to identify an associated GMO, GMS, or Payment Review Inbox for routing. Please update the routing information for Payment Request ${paymentRequestId}.`,
     'Please note that the Payment Request will expire in three (3) business days from the original received date, regardless of its routing status.',
-    'Cancel if this request was created (1) erroneously, (2) for an account in Payment Restriction, or (3) for an account on Do Not Pay status.',
-    'Once a request is cancelled, no further email correspondence will be sent out.',
-    'Please continue to handle the request outside of PAM until further notice.',
-  ].join(' ') + support;
+    'Cancel if this request was created (1) erroneously, (2) for an account in Payment Restriction, or (3) for an account on Do Not Pay status. Once a request is cancelled, no further email correspondence will be sent out. Please continue to handle the request outside of PAM until further notice.',
+    `If you have any questions, please contact ${settings.supportMailbox}.`,
+  ];
   const originalFields: [string, string][] = original
     ? [
         ['From', original.from],
@@ -168,18 +227,15 @@ export function buildDeadLetterEmail(
     : [];
   const text = [
     'Hello,',
-    '',
-    introSentence,
-    '',
-    'Thank you,',
-    'PAM Support Team',
+    ...paragraphs,
+    'Thank you,\nPAM Support Team',
     ...(original
-      ? ['', '----- Original email -----', ...originalFields.map(([k, v]) => `${k}: ${v}`), '', original.text]
+      ? [`----- Original email -----\n${originalFields.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${original.text}`]
       : []),
-  ].join('\n');
+  ].join('\n\n');
   const html = [
     '<p>Hello,</p>',
-    `<p>${escapeHtml(introSentence)}</p>`,
+    ...paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`),
     '<p>Thank you,<br>PAM Support Team</p>',
     ...(original
       ? [
