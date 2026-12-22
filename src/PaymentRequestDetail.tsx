@@ -463,6 +463,9 @@ export function PaymentRequestDetail({
   const alerts = paymentRequestAlertList(row);
   const owners = ownerEmails.length > 0 ? ownerEmails : [...new Set(grants.flatMap((g) => g.ownerEmails))];
   const { currentIndex, cancelled } = trackerPosition(status, row.decision);
+  // AB#PAM-15, G-PRD-19 (AC1-AC3): the right column depends on the routing state. Not routed = status "Needs Routing".
+  // Assumption: every other status counts as routed.
+  const isRouted = status.trim().toLowerCase() !== 'needs routing';
   const nowValue = nowMs ?? Date.now();
   const actions = requestActions({
     status,
@@ -675,57 +678,11 @@ export function PaymentRequestDetail({
             </dl>
           </section>
 
-          <section aria-labelledby="pr-owners">
-            <h2 id="pr-owners">Owners</h2>
-            {owners.length === 0 ? (
-              <p>No owners assigned.</p>
-            ) : (
-              <ul>
-                {owners.map((e) => (
-                  <li key={e}><EmailLink address={e} /></li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section aria-labelledby="pr-grant">
-            <h2 id="pr-grant">Grant Summary</h2>
-            {/* AB#ST-004, criterion 2 (BR-ALR-03): the related grant's alerts as alert cards, in display order, with full names. */}
-            {alerts.length > 0 && (
-              <div id="pr-grant-alerts">
-                <AlertCards alerts={alerts} />
-              </div>
-            )}
-            <div className="table-scroll">
-              <table aria-label="Grant Summary">
-                <thead>
-                  <tr>
-                    <th scope="col">FAIN</th>
-                    <th scope="col">Recipient</th>
-                    <th scope="col">Grant Program</th>
-                    <th scope="col">Document Number</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {grants.map((g) => (
-                    <tr key={g.grantId}>
-                      {/* AB#ST-003, criteria 1-2: FAIN opens Grant Detail, recipient opens Recipient Detail, Grant Program its page. */}
-                      <td><ValueLink href={grantDetailHref(g.grantId)} value={g.fain} /></td>
-                      <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
-                      {/* AB#ST-003, criterion 2 (FR-GEN-09): the Grant Program opens the record of that value. */}
-                      <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
-                      <td>{shown(g.documentNumber)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
           {/* AB#PAM-14, G-PRD-17 (AC3-AC5): card "Financial Summary", shown only when the request is routed to a grant.
               Row 1: Budget Period, PMS Status, CAN (one per line), Remaining Amount. Row 2: Authorized, Charged, Disbursed,
-              Expired. Currency is US dollars (e.g. $84,784,693.00). */}
-          {grants.length > 0 && (
+              Expired. Currency is US dollars (e.g. $84,784,693.00).
+              AB#PAM-15, G-PRD-19 (AC2): not shown when the request is not routed. */}
+          {isRouted && grants.length > 0 && (
             <section className="card" aria-labelledby="pr-financial">
               <h2 id="pr-financial">Financial Summary</h2>
               {/* AB#PAM-14, G-PRD-17 (AC3): row 1 stays on one line. */}
@@ -880,12 +837,71 @@ export function PaymentRequestDetail({
         </section>
       )}
       </div>
-      {/* AB#PAM-12, U-07 criterion 3: Notes card on the right. No notes list is supplied to this page, so it shows the empty state. */}
-      <aside aria-label="Notes" className="pr-side" style={{ flex: '0 0 26%', minWidth: '280px' }}>
-        <section className="card" aria-labelledby="pr-notes">
-          <h2 id="pr-notes">Notes</h2>
-          <p>No notes to display</p>
-        </section>
+      {/* AB#PAM-12, U-07 criterion 3: right column. AB#PAM-15, G-PRD-19 (AC1-AC3): by routing state.
+          Not routed: only the Notes card (empty state). Routed: Owner(s) card, then Grant Summary; no Notes card. */}
+      <aside aria-label={isRouted ? 'Owners and grant summary' : 'Notes'} className="pr-side" style={{ flex: '0 0 26%', minWidth: '280px' }}>
+        {isRouted ? (
+          <>
+            {/* AB#PAM-15, G-PRD-20 (AC4): card "Payment Request Owner(s)"; bold label "Owner(s)", one plain-text email per line. */}
+            <section className="card" aria-labelledby="pr-owners">
+              <h2 id="pr-owners">Payment Request Owner(s)</h2>
+              <p><strong>Owner(s)</strong></p>
+              {owners.length === 0 ? (
+                <p>No owners assigned.</p>
+              ) : (
+                owners.map((e) => <div key={e}>{e}</div>)
+              )}
+            </section>
+
+            <section className="card" aria-labelledby="pr-grant">
+              <h2 id="pr-grant">Grant Summary</h2>
+              {/* AB#ST-004, criterion 2 (BR-ALR-03): the related grant's alerts as alert cards, in display order, with full names. */}
+              {alerts.length > 0 && (
+                <div id="pr-grant-alerts">
+                  <AlertCards alerts={alerts} />
+                </div>
+              )}
+              <div className="table-scroll">
+                <table aria-label="Grant Summary">
+                  <thead>
+                    <tr>
+                      <th scope="col">FAIN</th>
+                      <th scope="col">Recipient</th>
+                      <th scope="col">Grant Program</th>
+                      <th scope="col">Document Number</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {grants.map((g) => (
+                      <tr key={g.grantId}>
+                        {/* AB#ST-003, criteria 1-2: FAIN opens Grant Detail, recipient opens Recipient Detail, Grant Program its page. */}
+                        <td><ValueLink href={grantDetailHref(g.grantId)} value={g.fain} /></td>
+                        <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
+                        {/* AB#ST-003, criterion 2 (FR-GEN-09): the Grant Program opens the record of that value. */}
+                        <td><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></td>
+                        <td>{shown(g.documentNumber)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        ) : (
+          /* AB#PAM-15, G-PRD-19 (AC1): card "Notes" with a notes icon and the centered empty text. */
+          <section className="card" aria-labelledby="pr-notes">
+            <h2 id="pr-notes">Notes</h2>
+            <div style={{ textAlign: 'center' }}>
+              <svg aria-hidden="true" focusable="false" width="32" height="32" viewBox="0 0 16 16" data-icon="notes" style={{ display: 'block', margin: '8px auto' }}>
+                <rect x="2" y="1" width="12" height="14" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                <line x1="5" y1="5" x2="11" y2="5" stroke="currentColor" strokeWidth="1.2" />
+                <line x1="5" y1="8" x2="11" y2="8" stroke="currentColor" strokeWidth="1.2" />
+                <line x1="5" y1="11" x2="9" y2="11" stroke="currentColor" strokeWidth="1.2" />
+              </svg>
+              <p>No notes to display</p>
+            </div>
+          </section>
+        )}
       </aside>
       </div>
     </main>
