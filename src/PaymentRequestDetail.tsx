@@ -1,3 +1,4 @@
+import { Children, cloneElement, isValidElement } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import type { EventLogEntry, PaymentQueueRow, PaymentRequestEmail, PaymentRequestGrantLine } from './contactStore';
 import { formatEtDateTime, sortAlertsByDisplayOrder } from './PaymentRequestsQueue';
@@ -28,12 +29,23 @@ const bannerStyle = (k: BannerKind): CSSProperties => ({
   background: BANNER_KINDS[k].background,
   color: 'var(--text)',
   borderLeft: `4px solid ${BANNER_KINDS[k].bar}`,
-  padding: '12px',
-  marginBottom: '12px',
+  // AB#PAM-15, G-PRD-09 (AC1): a compact card, one line of text with its icon.
+  padding: '6px 12px',
+  marginBottom: '8px',
+  lineHeight: 1.3,
   display: 'flex',
-  alignItems: 'flex-start',
+  alignItems: 'center',
   gap: '0.5rem',
 });
+
+// AB#PAM-15, G-PRD-09 (AC1): the banner text is one row; the paragraphs of a banner sit side by side with no margin.
+const BANNER_TEXT_STYLE: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  columnGap: '0.75rem',
+  minWidth: 0,
+};
 
 // AB#PAM-14, G-PRD-09 (AC3): the warning icon is a triangle with "!", the error icon a circle with "!", the success icon a check.
 function BannerIcon({ kind }: { kind: BannerKind }) {
@@ -68,7 +80,9 @@ function Banner({ kind, className, children }: { kind: BannerKind; className?: s
   return (
     <div role="status" className={className} style={bannerStyle(kind)}>
       <BannerIcon kind={kind} />
-      <div>{children}</div>
+      <div style={BANNER_TEXT_STYLE}>
+        {Children.map(children, (c) => (isValidElement<{ style?: CSSProperties }>(c) ? cloneElement(c, { style: { margin: 0 } }) : c))}
+      </div>
     </div>
   );
 }
@@ -739,7 +753,8 @@ export function PaymentRequestDetail({
           )}
 
           {/* AB#PAM-14, G-PRD-18 (AC6-AC7): card "Original Email Request"; bold inline labels, then "Body:" and the body as sent. */}
-          <section className="card" aria-labelledby="pr-original">
+          {/* AB#PAM-15, G-PRD-18 (AC3): long links and text wrap inside the card. */}
+          <section className="card" aria-labelledby="pr-original" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
             <h2 id="pr-original">Original Email Request</h2>
             {originalEmail ? (
               <>

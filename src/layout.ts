@@ -728,7 +728,9 @@ body.contacts-shell main.recipients-page table{margin:0}
 .tracker-step:not(:last-child)::before{content:"";position:absolute;top:11px;left:50%;width:100%;height:2px;background:#9B9C9B}
 .tracker-circle{position:relative;z-index:1;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:#9B9C9B}
 .tracker-label{display:block;margin-top:var(--s1);color:#6B6B6B}
-.tracker-completed::before{background:#005C0F}
+/* AB#PAM-15, G-PRD-12 (AC2): the line from a finished step to the next (up to the current step) is green; the grey default above is
+   more specific, so the green rule names the step too. */
+.tracker-step.tracker-completed:not(:last-child)::before{background:#005C0F}
 .tracker-completed .tracker-circle{background:#005C0F}
 .tracker-completed .tracker-label{color:#005C0F}
 .tracker-current .tracker-circle{background:var(--brand)}
