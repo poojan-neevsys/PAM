@@ -12,6 +12,7 @@ import { ValueLink, grantDetailHref } from './RecordLinks';
 import { daysFromExpiration } from './recipientGrid';
 import { isContactEditEnabled } from './featureFlags';
 import { AlertCards } from './PaymentRequestDetail';
+import { AlertBadges } from './PaymentRequestsQueue';
 import { activityDetail, formatRailTime } from './GrantDetailRightRail';
 
 // AB#PAM-10, criteria 2-3 (FR-REC-03): the summary card values of one recipient, read from its grants' records.
@@ -90,6 +91,11 @@ export interface RecipientInformationProps {
   path: string;
 }
 
+// AB#PAM-15, G-RDP-07 (AC1): the names of one role on a grant ("" when none), joined for the grid cell.
+function peopleOfRole(g: GrantRow, role: string): string {
+  return ((g.people as Record<string, string[] | undefined>)[role] ?? []).join(', ');
+}
+
 // AB#PAM-10, criterion 3 (FR-REC-03): the Recipient Information tab. The summary card, the UEI status, and the related grants with
 // their Status and Alert filters (the same multi-select filters as the other grids).
 export function RecipientInformation({
@@ -155,11 +161,16 @@ export function RecipientInformation({
           <caption>{`Grants related to ${summary.name}`}</caption>
           <thead>
             <tr>
+              {/* AB#PAM-15, G-RDP-07 (AC1): the Related Grants columns in Appian order. */}
               <th scope="col">FAIN</th>
-              <th scope="col">Status</th>
+              <th scope="col">Alerts</th>
               <th scope="col">Grant Program</th>
-              <th scope="col">Program Office</th>
-              <th scope="col">Alert</th>
+              <th scope="col">Project Period</th>
+              <th scope="col">PMS Status</th>
+              <th scope="col">GMS</th>
+              <th scope="col">GMO</th>
+              <th scope="col">PO</th>
+              <th scope="col">PAO</th>
             </tr>
           </thead>
           <tbody>
@@ -168,10 +179,17 @@ export function RecipientInformation({
                 <th scope="row">
                   <ValueLink href={grantDetailHref(g.id)} value={g.fain} />
                 </th>
-                <td>{orEmptyDash(g.status ?? '')}</td>
+                {/* AB#PAM-15, G-RDP-08 (AC2): one BR-ALR-02 tag per alert, each on its own line (AlertBadges, all alerts). */}
+                <td>
+                  <AlertBadges alerts={alertsByGrant.get(g.id) ?? []} all />
+                </td>
                 <td>{orEmptyDash(g.grantProgram)}</td>
-                <td>{orEmptyDash(g.programOffice)}</td>
-                <td>{orEmptyDash((alertsByGrant.get(g.id) ?? []).join(', '))}</td>
+                <td>{orEmptyDash(formatDisplayDate(g.projectPeriodEnd ?? ''))}</td>
+                <td>{orEmptyDash(g.status ?? '')}</td>
+                <td>{orEmptyDash(peopleOfRole(g, 'GMS'))}</td>
+                <td>{orEmptyDash(peopleOfRole(g, 'GMO'))}</td>
+                <td>{orEmptyDash(peopleOfRole(g, 'PO'))}</td>
+                <td>{orEmptyDash(peopleOfRole(g, 'PAO'))}</td>
               </tr>
             ))}
           </tbody>
