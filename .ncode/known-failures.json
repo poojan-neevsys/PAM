@@ -1,11 +1,6 @@
 [
   "activity grid maps a record visit into the record columns",
-  "defaultSavedFilter returns only the signed-in user’s marked default",
   "listGrants applies recipient and status filters in its database query",
-  "listGrants can explicitly select closed grants",
-  "logWritebackError writes the error details to the admin writeback log",
   "login filters default to succeeded and match all supplied values",
-  "recipient contact edit history stores actor, time, record, and old/new values",
-  "saving a filter as default replaces only that user’s previous default",
   "unknown status defaults to succeeded and malformed timestamp is ignored"
 ]
