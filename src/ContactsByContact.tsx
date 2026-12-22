@@ -6,11 +6,15 @@ import type { GridFilterOption } from './gridControls';
 import type { GridPaging } from './Pager';
 import { EmailLink } from './EmailLink';
 import { isContactEditEnabled } from './featureFlags';
+import { ReportSortTh } from './ReportGridControls';
+import type { ContactSort } from './stores/contacts';
 
 export interface ContactsByContactProps {
   result?: ByContactResult;
   filters?: ContactFilters;
   scope?: 'active' | 'all';
+  // AB#PAM-16, criteria 1-2, 4: the grid's sort (column key and direction); Name ascending by default.
+  sort?: ContactSort;
   // AB#ST-013, FR-GRID-03: the page of contact rows shown, with its paging controls. Without it every row is shown.
   paging?: GridPaging;
   // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search (q); the server has already applied it to `result.rows`.
@@ -135,6 +139,7 @@ export function ContactsByContact({
   keyword = '',
   savedFilters = [],
   options = {},
+  sort = { key: 'name', dir: 'asc' },
 }: ContactsByContactProps) {
   // AB#ST-013, FR-GRID-03: one page of the contact rows (all of them without paging).
   const rows = paging ? result.rows.slice(paging.win.start, paging.win.end) : result.rows;
@@ -159,6 +164,8 @@ export function ContactsByContact({
   // The Refresh link keeps the keyword as well (the export does not take it).
   const refreshParams = new URLSearchParams(exportParams);
   if (keyword.trim() !== '') refreshParams.set('q', keyword);
+  // AB#PAM-16, criterion 4: a header click keeps the search, the filters and the scope; the page is left out, so it goes back to page 1.
+  const sortBase = `/contacts-by-contact?${refreshParams.toString()}`;
   return (
     <main>
       {/* AB#PAM-10, criterion 8: the page title on the left, the action buttons at the top right. */}
@@ -224,6 +231,9 @@ export function ContactsByContact({
                 />
               )}
             />
+            {/* AB#PAM-16, criterion 4: a search or filter change keeps the current sort. */}
+            <input type="hidden" name="sort" value={sort.key} />
+            <input type="hidden" name="dir" value={sort.dir} />
             <fieldset>
               <legend>Show</legend>
               <label>
@@ -239,15 +249,16 @@ export function ContactsByContact({
             <caption>{scope === 'all' ? 'All contacts' : 'Active contacts'}</caption>
             <thead>
               <tr>
-                {/* AB#PAM-14, U-09.6 G-CON-37 (AC2): the default sort is Name ascending, shown by the up arrow. */}
-                <th scope="col">Name <span aria-hidden="true">↑</span></th>
-                <th scope="col">Phone</th>
-                <th scope="col">Email</th>
-                <th scope="col">Job Title</th>
-                <th scope="col">Contact Type</th>
-                <th scope="col">Organization</th>
-                <th scope="col">Source</th>
-                <th scope="col">Status</th>
+                {/* AB#PAM-14, U-09.6 G-CON-37 (AC2): the default sort is Name ascending, shown by the up arrow.
+                    AB#PAM-16, criteria 1-2: every column is a sort header (the shared ReportSortTh); only the active one shows an arrow. */}
+                <ReportSortTh label="Name" sortKey="name" sort={sort} base={sortBase} />
+                <ReportSortTh label="Phone" sortKey="phone" sort={sort} base={sortBase} />
+                <ReportSortTh label="Email" sortKey="email" sort={sort} base={sortBase} />
+                <ReportSortTh label="Job Title" sortKey="jobTitle" sort={sort} base={sortBase} />
+                <ReportSortTh label="Contact Type" sortKey="contactType" sort={sort} base={sortBase} />
+                <ReportSortTh label="Organization" sortKey="organization" sort={sort} base={sortBase} />
+                <ReportSortTh label="Source" sortKey="source" sort={sort} base={sortBase} />
+                <ReportSortTh label="Status" sortKey="status" sort={sort} base={sortBase} />
               </tr>
             </thead>
             <tbody>
