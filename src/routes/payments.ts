@@ -7,7 +7,7 @@ import { PaymentRequestsQueue, QUEUE_CHANGE_SCRIPT, QUEUE_SCRIPT, QUEUE_SORT_KEY
 import type { QueueFilters, QueueSortKey } from '../PaymentRequestsQueue';
 import { defaultPageSize, parsePage, parsePageSize } from '../Pager';
 import { PaymentRequestDetail, parseDetailTab } from '../PaymentRequestDetail';
-import { ActionCompletedToast, ROUTING_UPDATED_NOTICE } from '../UpdateRoutingDialog';
+import { ActionCompletedToast, EMAIL_NOT_SENT_NOTICE, EmailNotSentNotice, ROUTING_UPDATED_NOTICE } from '../UpdateRoutingDialog';
 import { DECISION_ALREADY_SUBMITTED_SUBJECT, isAlreadySubmittedError, readRequestDecisionStamp, readRequestRejectionReason, readReturnOfFundsResponse, recordPaymentRequestDecision, recordPaymentRequestUpdate } from '../mpaDecision';
 import { readPaymentRequestAttachments } from '../mpaIntake';
 import { currentGroups, currentUser } from './access';
@@ -195,10 +195,14 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
     // ST-011 AC2: every action ends on this page, so it also tells open queues to refresh.
     // AB#PAM-14, G-PRD-01 (AC1): the page title is the Request ID only.
     // AB#PAM-14, G-PRD-27 (AC7): after Confirm Update Routing the page shows the "Action completed" message.
+    // AB#PAM-15 R-25, criteria 1-2: a saved change whose email failed returns here with the "Saved..." notice.
+    const noticeParam = url.searchParams.get('notice');
     const routingNotice =
-      url.searchParams.get('notice') === ROUTING_UPDATED_NOTICE
+      noticeParam === ROUTING_UPDATED_NOTICE
         ? renderToStaticMarkup(createElement(ActionCompletedToast))
-        : '';
+        : noticeParam === EMAIL_NOT_SENT_NOTICE
+          ? renderToStaticMarkup(createElement(EmailNotSentNotice))
+          : '';
     return send(200, homeShell(row.requestNumber, routingNotice + page, `<script>${QUEUE_CHANGE_SCRIPT}</script>`));
   }
 
