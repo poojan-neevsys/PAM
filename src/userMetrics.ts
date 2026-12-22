@@ -353,16 +353,15 @@ export function userActivityFilterOptions(rows: readonly UserActivityGridRow[]):
 }
 
 // AB#ST-006, criteria 1-2 (FR-MGT-06): the Status filter of the User Logins grid. Succeeded is the default.
-export type UserLoginStatusFilter = 'succeeded' | 'failed' | 'no_access' | 'all';
-export const USER_LOGIN_STATUS_FILTERS: readonly UserLoginStatusFilter[] = ['succeeded', 'failed', 'no_access', 'all'];
+export type UserLoginStatusFilter = 'succeeded' | 'failed' | 'no_access';
+export const USER_LOGIN_STATUS_FILTERS: readonly UserLoginStatusFilter[] = ['succeeded', 'failed', 'no_access'];
 export const USER_LOGIN_STATUS_LABELS: Record<UserLoginStatusFilter, string> = {
   succeeded: 'Succeeded',
   failed: 'Failed',
   no_access: 'No access',
-  all: 'All statuses',
 };
 // The pam_login_event result each Status choice matches.
-const LOGIN_RESULT_FOR_STATUS: Record<Exclude<UserLoginStatusFilter, 'all'>, string> = {
+const LOGIN_RESULT_FOR_STATUS: Record<UserLoginStatusFilter, string> = {
   succeeded: 'success',
   failed: 'failed',
   no_access: 'no_access',
@@ -370,23 +369,54 @@ const LOGIN_RESULT_FOR_STATUS: Record<Exclude<UserLoginStatusFilter, 'all'>, str
 // The Status column label of each stored result.
 const LOGIN_STATUS_LABELS: Record<string, string> = { success: 'Succeeded', failed: 'Failed', no_access: 'No access' };
 
-// AB#ST-006, criteria 1-2: the Timestamp (a yyyy-mm-dd day), Username and Status filters of the User Logins grid.
+// AB#PAM-15, G-MGT-28 (AC1) and AB#ST-006, criteria 1-2: the sort keys of the User Logins grid (the column keys).
+export const USER_LOGIN_SORT_KEYS: readonly string[] = [
+  'username', 'loginAt', 'lastActivityAt', 'logoutAt', 'userActivityDuration', 'sessionDuration', 'logoutReason', 'status',
+  'sourceIp', 'location', 'browserInfo', 'userUuid', 'sessionUuid',
+];
+
+// AB#PAM-15, G-MGT-28 (AC1) and AB#ST-006, criteria 1-2: the TIMESTAMP range (from and to, yyyy-mm-dd Eastern days, inclusive), the
+// USERNAME and STATUS filters, the search text and the sort (the default is Log In Date & Time, descending).
 export interface UserLoginFilters {
-  timestamp: string; // yyyy-mm-dd (UTC day), or '' for every time
+  from: string; // yyyy-mm-dd, or '' for no start day
+  to: string; // yyyy-mm-dd, or '' for no end day
   username: string; // '' for every username
   status: UserLoginStatusFilter;
+  search: string; // '' for no search text
+  sortKey: string;
+  sortDir: 'asc' | 'desc';
 }
 
-// AB#ST-006, criteria 1-2: the filters are read from the query string. A timestamp that is not a yyyy-mm-dd day is ignored; a
-// missing or unknown status is Succeeded (the default).
+// AB#PAM-15, G-MGT-28 (AC1) and AB#ST-006, criteria 1-2: the filters are read from the query string. A day that is not a yyyy-mm-dd
+// day is ignored; a missing or unknown status is Succeeded (the default); an unknown sort is the default sort.
 export function userLoginFiltersFrom(p: URLSearchParams): UserLoginFilters {
-  const day = (p.get('loginTimestamp') ?? '').trim();
+  const day = (k: string) => {
+    const v = (p.get(k) ?? '').trim();
+    return METRIC_DATE_PATTERN.test(v) ? v : '';
+  };
   const status = (p.get('loginStatus') ?? '').trim();
+  const sortKey = (p.get('sort') ?? '').trim();
+  const sortDir = (p.get('dir') ?? '').trim();
   return {
-    timestamp: METRIC_DATE_PATTERN.test(day) ? day : '',
+    from: day('loginFrom'),
+    to: day('loginTo'),
     username: (p.get('loginUsername') ?? '').trim().slice(0, 254),
     status: (USER_LOGIN_STATUS_FILTERS as readonly string[]).includes(status) ? (status as UserLoginStatusFilter) : 'succeeded',
+    search: (p.get('q') ?? '').trim().slice(0, 100),
+    sortKey: USER_LOGIN_SORT_KEYS.includes(sortKey) ? sortKey : 'loginAt',
+    sortDir: sortDir === 'asc' || sortDir === 'desc' ? sortDir : 'desc',
   };
+}
+
+// AB#PAM-15, G-MGT-30 (AC3): the Eastern calendar day (yyyy-mm-dd) of an instant, '' when it is not a time. The filter and the shown
+// date-time use the same zone.
+const EASTERN_DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+function easternDay(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return '';
+  const parts = EASTERN_DAY.formatToParts(new Date(ms));
+  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
 // AB#ST-006, criterion 1 (FR-MGT-06): one user activity event of pam_user_activity, used to find the last activity of a session.
@@ -492,16 +522,38 @@ export function userLoginGridRows(rows: readonly SignInEventRow[], activity: rea
     });
 }
 
-// AB#ST-006, criterion 2: only the rows that match every filter that is set (the Timestamp day as a prefix of the login time,
-// the exact Username and the Status choice).
+// AB#PAM-15, G-MGT-28 (AC1) and AB#ST-006, criterion 2: only the rows that match every filter that is set (the TIMESTAMP range by
+// the Eastern day of the login, the exact Username, the Status choice, and the search text in Username, Status or Logout Reason).
 export function filterUserLoginRows(rows: readonly UserLoginGridRow[], f: UserLoginFilters): UserLoginGridRow[] {
-  return rows.filter(
-    (r) =>
-      (f.timestamp === '' || r.loginAt.startsWith(f.timestamp)) &&
+  const q = f.search.toLowerCase();
+  return rows.filter((r) => {
+    const day = easternDay(r.loginAt);
+    return (
+      (f.from === '' || day >= f.from) &&
+      (f.to === '' || day <= f.to) &&
       (f.username === '' || r.username === f.username) &&
-      (f.status === 'all' || r.result === LOGIN_RESULT_FOR_STATUS[f.status])
-  );
+      r.result === LOGIN_RESULT_FOR_STATUS[f.status] &&
+      (q === '' || [r.username, r.status, r.logoutReason].some((v) => v.toLowerCase().includes(q)))
+    );
+  });
 }
+
+// AB#PAM-15, G-MGT-29 (AC2): the User Logins grid's sort values, by column key (the date-times sort by their stored instant).
+export const USER_LOGIN_SORT_VALUES: Record<string, (r: UserLoginGridRow) => string> = {
+  username: (r) => r.username,
+  loginAt: (r) => r.loginAt,
+  lastActivityAt: (r) => r.lastActivityAt,
+  logoutAt: (r) => r.logoutAt,
+  userActivityDuration: (r) => r.userActivityDuration,
+  sessionDuration: (r) => r.sessionDuration,
+  logoutReason: (r) => r.logoutReason,
+  status: (r) => r.status,
+  sourceIp: (r) => r.sourceIp,
+  location: (r) => r.location,
+  browserInfo: (r) => r.browserInfo,
+  userUuid: (r) => r.userUuid,
+  sessionUuid: (r) => r.sessionUuid,
+};
 
 // AB#ST-006, criterion 2: the choices of the Username filter (sorted, no blanks).
 export function userLoginUsernames(rows: readonly UserLoginGridRow[]): string[] {

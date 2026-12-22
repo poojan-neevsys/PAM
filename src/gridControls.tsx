@@ -18,6 +18,8 @@ type GridFilterSelectProps = {
   // AB#PAM-11, criterion 6 (AC6): a search box above the list that narrows the options as the user types (people filters).
   // AB#PAM-14, AC5: only a filter flagged search has the search box (short lists have none).
   search?: boolean;
+  // AB#PAM-15, G-MGT-28 (AC1): a single select with no "All" choice (the User Logins Status choices are the statuses only).
+  noAll?: boolean;
 } & (
   // Multi-select: a checklist of selected values, no "All" choice (nothing selected means the filter is not applied).
   | { multiple: true; selected: string[] }
@@ -296,7 +298,7 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
 
   const select = (
     <select id={id} name={name} defaultValue={props.selected}>
-      <option value="">All</option>
+      {!props.noAll && <option value="">All</option>}
       {options.map((o) => (
         <option key={o.value} value={o.value}>{o.label}</option>
       ))}
