@@ -66,6 +66,17 @@ export const CALCULATED_ALERT_TYPES: readonly CalculatedAlertType[] = [
   { name: 'PmtReq Pending', label: 'PmtReq Pending' },
 ];
 
+// AB#R-26, criteria 1 and 3 (BR-ALR-50 to 54 and 60): the recipient alerts, the only alerts the Recipients grid shows (its Alerts column,
+// its ALERT filter, its search and its export). In the BR-ALR-01 display order. Grant alerts (SF-425, No GMS, Closed Grant, ...) are left out.
+export const RECIPIENT_GRID_ALERTS: readonly string[] = [
+  'New Recipient',
+  'UEI Expired',
+  'UEI Exp 30 Days',
+  'UEI Exp 60 Days',
+  'UEI Exp 120 Days',
+  'UEI Registration Missing',
+];
+
 // AB#ST-016, criterion 1: the catalogue type with the given ID, or undefined when the ID is not in the catalogue.
 export function alertTypeById(id: number): CatalogueAlertType | undefined {
   return ALERT_TYPE_CATALOGUE.find((t) => t.id === id);

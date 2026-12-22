@@ -1,4 +1,4 @@
-import { SHOWN_ALERT } from '../alertCatalogue';
+import { RECIPIENT_GRID_ALERTS, SHOWN_ALERT } from '../alertCatalogue';
 import { GRANT_ROLES, GrantRole } from './assignmentModel';
 import { ContactDataStore } from './contacts';
 import { EVENT_TYPE_SENT_EMAIL, EXCLUDED_GRANT_EVENTS, EXCLUDED_RECIPIENT_EVENTS, GrantActivityEntry, grantRecordId } from './eventModel';
@@ -220,7 +220,12 @@ export class RecipientStore extends ContactDataStore {
     keyword: string
   ): { from: string; params: unknown[]; scope: { where: string; params: unknown[] } } {
     // The Alert filter: the two spellings of a UEI window name the same alert (as in recipientGrid.ts, alertMatchKey).
-    const alert = filterValues(filters.alert).flatMap((v) => {
+    // AB#R-26, criterion 3: only the recipient alerts narrow the grid; a grant alert in the request is ignored.
+    const recipientAlertKeys = RECIPIENT_GRID_ALERTS.map((a) => a.toLowerCase());
+    const alert = filterValues(filters.alert).filter((v) => {
+      const t = v.toLowerCase();
+      return recipientAlertKeys.includes(t) || /^uei exp(?:iring in)? \d+ days$/.test(t);
+    }).flatMap((v) => {
       const t = v.toLowerCase();
       const m = /^uei exp(?:iring in)? (\d+) days$/.exec(t);
       return m ? [`uei exp ${m[1]} days`, `uei expiring in ${m[1]} days`] : [t];
@@ -296,7 +301,8 @@ export class RecipientStore extends ContactDataStore {
           expiration: String(r.expiration ?? ''),
           activeGrants: Number(r.activeGrants),
           closedGrants: Number(r.closedGrants),
-          alerts: [...new Set(this.activeAlertRows(ids).map((a) => a.alert))],
+          // AB#R-26, criterion 2: only the recipient alerts of the grants are shown (a recipient with grant alerts only has none).
+          alerts: [...new Set(this.activeAlertRows(ids).map((a) => a.alert))].filter((a) => RECIPIENT_GRID_ALERTS.includes(a)),
         };
       });
     });
@@ -367,15 +373,16 @@ export class RecipientStore extends ContactDataStore {
   listRecipientGridChoices(): Record<'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'recipientState' | 'businessType' | 'alert', string[]> {
     const distinct = (column: string): string[] =>
       (this.db.prepare(`SELECT DISTINCT TRIM(${column}) AS v FROM grant_record`).all() as unknown as { v: string }[]).map((r) => String(r.v ?? ''));
+    // AB#R-26, criterion 3: the ALERT choices are the recipient alerts only.
     const alert = this.alertTablesExist()
       ? (this.db
           .prepare(
             `SELECT DISTINCT t.NAME AS v FROM GMPA_ALERT a
                JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
                JOIN grant_record g ON g.fain = a.GRANT_FAIN
-              WHERE ${SHOWN_ALERT}`
+              WHERE ${SHOWN_ALERT} AND t.NAME IN (${RECIPIENT_GRID_ALERTS.map(() => '?').join(', ')})`
           )
-          .all() as unknown as { v: string }[]).map((r) => String(r.v ?? ''))
+          .all(...RECIPIENT_GRID_ALERTS) as unknown as { v: string }[]).map((r) => String(r.v ?? ''))
       : [];
     return {
       portfolio: distinct('portfolio'),

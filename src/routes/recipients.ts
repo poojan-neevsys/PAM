@@ -7,6 +7,7 @@ import { EMPTY_VALUE } from '../emptyValue';
 import { recordUserActivity } from '../userActivity';
 import { CONTACTS_BY_RECIPIENT_EXPORT_PATH, CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient, NAMELESS_RECIPIENT_KEY_PREFIX, matchesAssignmentKeyword, recipientMatchesKeyword, recipientSelectionKey, recipientUei } from '../ContactsByRecipient';
 import { RecipientGrid } from '../RecipientGridView';
+import { RECIPIENT_GRID_ALERTS } from '../alertCatalogue';
 import { RECIPIENT_GRID_DEFAULT_ALERTS, daysFromExpiration, parseRecipientGridTab, recipientGridName } from '../recipientGrid';
 import { sortAlertsByDisplayOrder } from '../PaymentRequestsQueue';
 import { reportSortFrom } from '../ReportGridControls';
@@ -94,7 +95,8 @@ function recipientGridChoices(store: ContactStore): Record<string, string[]> {
     region: lists.region,
     grantProgram: lists.grantProgram,
     programOffice: lists.programOffice,
-    alert: lists.alert,
+    // AB#R-26, criterion 3: the ALERT filter lists only the six recipient alerts, in BR-ALR-01 order.
+    alert: [...RECIPIENT_GRID_ALERTS],
   };
 }
 
