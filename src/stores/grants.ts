@@ -20,14 +20,6 @@ const GRANT_SORT_COLUMNS: ReadonlyMap<string, string[]> = new Map([
   ['status', ['g.status']],
 ]);
 
-// AB#PAM-14, U-08.3 (AC1-AC3): the ORDER BY of the grid: the chosen column in the chosen direction, then FAIN and the grant id.
-// FAIN ascending when no sort is given (or the sort key is unknown).
-function grantOrderSql(filters: GrantFilters): string {
-  const key = filters.sort !== undefined && GRANT_SORT_COLUMNS.has(filters.sort) ? filters.sort : 'fain';
-  const dir = filters.sortDir === 'desc' ? 'DESC' : 'ASC';
-  const columns = [...new Set([...(GRANT_SORT_COLUMNS.get(key) ?? ['g.fain']), 'g.fain', 'g.id'])];
-  return columns.map((c) => `${c} ${dir}`).join(', ');
-}
 
 // Grant grid, grant record, grid columns and grant financials.
 export class GrantStore extends EmailStore {
@@ -317,9 +309,10 @@ export class GrantStore extends EmailStore {
     return this.readTransaction(() => {
       if (from !== undefined) {
         const { where, params } = this.grantWhere(filters);
+        const order = this.grantOrder(filters);
         const ids = this.db
-          .prepare(`SELECT g.id AS id FROM grant_record g WHERE ${where} ORDER BY ${grantOrderSql(filters)}`)
-          .all(...params) as unknown as { id: number }[];
+          .prepare(`SELECT g.id AS id FROM grant_record g WHERE ${where} ORDER BY ${order.sql}`)
+          .all(...params, ...order.params) as unknown as { id: number }[];
         const byId = new Map(from.map((g) => [g.id, g]));
         const rows = ids.map((r) => byId.get(r.id)).filter((g): g is GrantRow => g !== undefined);
         if (rows.length === ids.length) return rows;
@@ -491,16 +484,40 @@ export class GrantStore extends EmailStore {
     return { where: clauses.length === 0 ? '1 = 1' : clauses.join(' AND '), params };
   }
 
+  // AB#PAM-14, U-08.3 (AC1-AC3): the ORDER BY of the grid: the chosen column in the chosen direction, then FAIN and the grant id.
+  // FAIN ascending when no sort is given (or the sort key is unknown). A role column sorts by the first name shown in its cell
+  // (the alphabetically first name of the role, as the cell lists them); a grant with nobody in the role has no name, and
+  // those grants go last in both directions (AC3). Role codes are bound as a JSON list of the stored roles that carry the code.
+  protected grantOrder(filters: GrantFilters): { sql: string; params: unknown[] } {
+    const key = filters.sort !== undefined && (GRANT_SORT_COLUMNS.has(filters.sort) || (GRANT_ROLES as readonly string[]).includes(filters.sort))
+      ? filters.sort
+      : 'fain';
+    const dir = filters.sortDir === 'desc' ? 'DESC' : 'ASC';
+    const items: { sql: string; params: unknown[] }[] = [];
+    if ((GRANT_ROLES as readonly string[]).includes(key)) {
+      const roles = this.assignmentRoles().filter((r) => parseRoles(r).some((x) => grantRoleCode(x) === key));
+      const firstName = `(SELECT MIN(LOWER(TRIM(a.name))) FROM grant_assignment a WHERE a.grant_id = g.id AND +a.role IN (SELECT value FROM json_each(?)) AND TRIM(a.name) <> '' AND ${CURRENT_ASSIGNMENT_SQL})`;
+      items.push({ sql: `${firstName} IS NULL ASC`, params: [JSON.stringify(roles)] });
+      items.push({ sql: `${firstName} ${dir}`, params: [JSON.stringify(roles)] });
+    } else {
+      for (const c of GRANT_SORT_COLUMNS.get(key) ?? ['g.fain']) items.push({ sql: `${c} ${dir}`, params: [] });
+    }
+    for (const c of ['g.fain', 'g.id']) items.push({ sql: `${c} ${dir}`, params: [] });
+    const seen = new Set<string>();
+    const unique = items.filter((i) => (seen.has(i.sql) ? false : (seen.add(i.sql), true)));
+    return { sql: unique.map((i) => i.sql).join(', '), params: unique.flatMap((i) => i.params) };
+  }
+
   // Grant rows of the filters (or of one grant id), CLOSED grants left out by the status defaults.
   protected grantRows(filters: GrantFilters, grantId?: number, page?: GridPage, exceptId?: number): GrantRow[] {
     const { where, params } = this.grantWhere(filters, grantId, exceptId);
     // AB#PAM-14, U-08.3 (AC3): the order is set in SQL, so a page is cut from the sorted list.
-    const order = grantOrderSql(filters);
+    const order = this.grantOrder(filters);
     // AB#ST-039, criterion 1 (TR-ARC-03): a page is limited in SQL (LIMIT and OFFSET) in the same order as the full list.
     const p = page === undefined ? undefined : normalizePage(page);
     const limitSql = p === undefined ? '' : ' LIMIT ? OFFSET ?';
-    const gridParams: unknown[] = p === undefined ? params : [...params, p.limit, p.offset];
-    const scope = { sql: `SELECT g.id FROM grant_record g WHERE ${where}${p === undefined ? '' : ` ORDER BY ${order}${limitSql}`}`, params: gridParams };
+    const gridParams: unknown[] = p === undefined ? params : [...params, ...order.params, p.limit, p.offset];
+    const scope = { sql: `SELECT g.id FROM grant_record g WHERE ${where}${p === undefined ? '' : ` ORDER BY ${order.sql}${limitSql}`}`, params: gridParams };
     const grants = this.db
       .prepare(
         `SELECT g.id AS id, g.fain AS fain, g.recipient AS recipient, g.region AS region, g.grant_program AS grantProgram,
@@ -508,9 +525,9 @@ export class GrantStore extends EmailStore {
                 g.recipient_state AS recipientState, g.business_type AS businessType,
                 g.project_period_end AS projectPeriodEnd, g.budget_period_end AS budgetPeriodEnd,
                 g.project_period_start AS projectPeriodStart, g.funding_opportunity_number AS fundingOpportunityNumber
-         FROM grant_record g WHERE ${where} ORDER BY ${order}${limitSql}`
+         FROM grant_record g WHERE ${where} ORDER BY ${order.sql}${limitSql}`
       )
-      .all(...gridParams) as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
+      .all(...(p === undefined ? [...params, ...order.params] : gridParams)) as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
     const currentBudget = this.currentBudgetByGrant(undefined, scope);
     // The stored roles that count toward a grid role, each with its role codes. A stored role can be a comma-separated list.
     // AB#FIX-10, criterion 5: a long role name (e.g. "GMS Assignment") lists the name under its role code.
