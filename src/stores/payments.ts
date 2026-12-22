@@ -268,9 +268,24 @@ export class PaymentStore extends RecipientStore {
     const ownersStmt = this.db.prepare(
       "SELECT DISTINCT TRIM(email) AS e FROM grant_assignment WHERE grant_id = ? AND TRIM(email) <> '' AND ((',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMS,%' OR (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%') ORDER BY e"
     );
+    // AB#PAM-15, G-PRD-21 (AC1-AC3): the Grant Summary values. The current PMS budget period is the period of the routed
+    // document number; the overall project period, grant type, GMM/MGM and OGM portfolio are read from the grant record.
+    const budgetStmt = this.hasTable('grant_document_budget')
+      ? this.db.prepare(
+          "SELECT COALESCE(budget_start, '') AS budgetStart, COALESCE(budget_end, '') AS budgetEnd FROM grant_document_budget WHERE grant_id = ? AND document_number = ? ORDER BY id LIMIT 1"
+        )
+      : undefined;
+    const periodStmt = this.db.prepare(
+      "SELECT COALESCE(project_period_start, '') AS projectPeriodStart, COALESCE(project_period_end, '') AS projectPeriodEnd, COALESCE(funding_type, '') AS fundingType FROM grant_record WHERE id = ?"
+    );
     const lines: PaymentRequestGrantLine[] = [];
     for (const g of this.grantsForDocument(request.documentNumber)) {
       if (email !== undefined && !this.grantAssignedTo(g.grantId, email)) continue;
+      const budget = request.documentNumber !== '' && budgetStmt
+        ? (budgetStmt.get(g.grantId, request.documentNumber) as unknown as { budgetStart: string; budgetEnd: string } | undefined)
+        : undefined;
+      const period = periodStmt.get(g.grantId) as unknown as
+        { projectPeriodStart: string; projectPeriodEnd: string; fundingType: string } | undefined;
       lines.push({
         grantId: g.grantId,
         fain: g.fain,
@@ -279,6 +294,13 @@ export class PaymentStore extends RecipientStore {
         programOffice: g.programOffice,
         documentNumber: request.documentNumber,
         ownerEmails: (ownersStmt.all(g.grantId) as unknown as { e: string }[]).map((x) => x.e),
+        budgetStart: budget?.budgetStart ?? '',
+        budgetEnd: budget?.budgetEnd ?? '',
+        projectPeriodStart: period?.projectPeriodStart ?? '',
+        projectPeriodEnd: period?.projectPeriodEnd ?? '',
+        fundingType: period?.fundingType ?? '',
+        gsModule: g.gsModule,
+        portfolio: g.portfolio,
       });
     }
     return lines;

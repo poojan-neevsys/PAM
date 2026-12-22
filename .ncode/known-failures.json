@@ -1,7 +1,11 @@
 [
   "Cancel and modal close target the grant detail",
-  "Grant Detail rail card is titled Alerts",
-  "Recipient Details uses the requested labels and uppercase linked recipient name",
   "SF-425 and NCC share percentages are whole numbers",
-  "grantor primary assignments render one bordered row per role with names"
+  "defaultSavedFilter returns only the signed-in user’s marked default",
+  "listGrants applies recipient and status filters in its database query",
+  "listGrants can explicitly select closed grants",
+  "listRecipientActivity includes recipient emails and UEI events for that recipient’s grants",
+  "logWritebackError writes the error details to the admin writeback log",
+  "recipient contact edit history stores actor, time, record, and old/new values",
+  "saving a filter as default replaces only that user’s previous default"
 ]
