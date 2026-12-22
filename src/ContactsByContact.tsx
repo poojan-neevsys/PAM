@@ -8,6 +8,7 @@ import { EmailLink } from './EmailLink';
 import { isContactEditEnabled } from './featureFlags';
 import { ReportSortTh } from './ReportGridControls';
 import type { ContactSort } from './stores/contacts';
+import { displayContactName } from './stores/contactModel';
 
 export interface ContactsByContactProps {
   result?: ByContactResult;
@@ -265,11 +266,14 @@ export function ContactsByContact({
               {rows.map((c, i) => (
                 <tr key={i}>
                   {/* AB#PAM-14, U-09.6 G-CON-37 (AC2): the name opens Contact Detail. */}
+                  {/* AB#PAM-16, criterion 1-2: a system-id name shows the email (or a dash); the link to Contact Detail stays. */}
                   <td>
                     {c.name.trim() === '' ? (
                       EMPTY_VALUE
                     ) : (
-                      <a href={contactDetailHrefFor(c.name, c.email, c.contactType === 'Grantor', scope)}>{c.name}</a>
+                      <a href={contactDetailHrefFor(c.name, c.email, c.contactType === 'Grantor', scope)}>
+                        {orEmptyDash(displayContactName(c.name, c.email))}
+                      </a>
                     )}
                   </td>
                   <td>{orEmptyDash(c.phone)}</td>

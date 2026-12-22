@@ -1,6 +1,6 @@
 import { ASSIGNMENT_STATUS_COLORS, CURRENT_ASSIGNMENT_SQL, assignmentStatus, expandRoles, grantRoleCode, joinRoles, parseRoles, roleSortOrder } from './assignmentModel';
 import { AssignmentStore } from './assignments';
-import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, ContactRow, ContactType, EditContactInput, EditableContact, ExistingContact, RECIPIENT_CONTACT_ROLES, RecipientContactInput, contactTypeOfRole, formatPhone, splitName, validateRecipientContact } from './contactModel';
+import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, ContactRow, ContactType, EditContactInput, EditableContact, ExistingContact, RECIPIENT_CONTACT_ROLES, RecipientContactInput, contactTypeOfRole, formatPhone, isSystemIdName, splitName, validateRecipientContact } from './contactModel';
 import { RecipientContactSummary, grantStatusValue } from './grantModel';
 import { formatDisplayPeriod } from '../displayFormat';
 
@@ -21,7 +21,8 @@ const CONTACT_TEXT_ORDER = new Intl.Collator(undefined, { sensitivity: 'base' })
 export function sortContactRows(rows: readonly ContactRow[], sort: ContactSort): ContactRow[] {
   const sign = sort.dir === 'asc' ? 1 : -1;
   return rows
-    .map((row, i) => ({ row, i, v: String(row[sort.key] ?? '').trim() }))
+    // AB#PAM-16, criterion 2: a system-id name sorts as an empty name, so it goes last.
+    .map((row, i) => ({ row, i, v: (sort.key === 'name' && isSystemIdName(row.name) ? '' : String(row[sort.key] ?? '')).trim() }))
     .sort((a, b) => {
       if (a.v === '' || b.v === '') {
         if (a.v === b.v) return a.i - b.i;
@@ -524,8 +525,12 @@ export class ContactDataStore extends AssignmentStore {
     const grantorContacts = rows.filter((c) => c.contactType === 'Grantor').length;
     const recipientRows = rows.filter((c) => c.contactType === 'Recipient');
     const recipients = new Set(recipientRows.map((c) => c.organization));
+    // AB#PAM-16, criteria 3-4: a contact's source text can hold several sources ("A, B"); each one is counted on its own, once per contact.
     const bySource = new Map<string, number>();
-    for (const c of rows) bySource.set(c.source, (bySource.get(c.source) ?? 0) + 1);
+    for (const c of rows) {
+      const sources = new Set(c.source.split(',').map((s) => s.trim()).filter((s) => s !== ''));
+      for (const s of sources) bySource.set(s, (bySource.get(s) ?? 0) + 1);
+    }
     return {
       rows: sortedRows,
       stats: {
@@ -534,8 +539,9 @@ export class ContactDataStore extends AssignmentStore {
         averageContactsPerRecipient:
           recipients.size === 0 ? 0 : Math.round((recipientRows.length / recipients.size) * 100) / 100,
       },
+      // AB#PAM-16, criterion 3: the legend lists single sources, largest first.
       sourceBreakdown: [...bySource.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
         .map(([source, count]) => ({ source, count })),
     };
   }
