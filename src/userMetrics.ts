@@ -235,8 +235,27 @@ export function userAccountMetricOptions(rows: readonly UserAccountMetricRow[]):
   };
 }
 
-// AB#ST-005, criterion 1 (FR-MGT-05): the labels of the Type column.
-export const USER_ACTIVITY_LABELS: Record<string, string> = { export: 'Export', page_visit: 'Page visit', record_visit: 'Record visit' };
+// AB#PAM-15, G-MGT-34 (Action Type values) and AC1-AC2: the list pages (their paths have no record id). A page of the list is logged
+// as View Record List. Assumption: the list pages are the record list routes of PAM.
+const LIST_PAGE_PATHS: ReadonlySet<string> = new Set(['/grants', '/recipients', '/contacts', '/payment-requests', '/sent-emails']);
+// AB#PAM-15, G-MGT-34 (Action Type values) and AC2: the dashboard page (Dashboard Metrics).
+const DASHBOARD_PAGE_PATH = '/dashboard-metrics';
+
+// AB#PAM-15, G-MGT-34 (AC1): the record detail pages (a grant, recipient, contact, payment request or sent email by its id). Same
+// pattern as RECORD_PAGE_PATH in userActivity.ts, kept here so the pure grid functions need no require at load time.
+const RECORD_DETAIL_PATH = /^(\/grants\/\d+|\/recipient-detail|\/contact-detail|\/payment-requests\/(\d+|PA-\d{8}-\d{8})|\/sent-emails\/\d+)$/;
+
+// AB#PAM-15, G-MGT-34 (Action Type values), AC1 and AC2: the Action Type of one recorded activity, decided by the stored page path (no
+// query string). The dashboard is View Record Dashboard, a list page View Record List, a record detail page View Site Record View.
+// Every other page (including exports) is View Site Interface.
+export function userActionType(activity: string, path: string): string {
+  void activity;
+  const pathOnly = path.split(/[?#]/)[0];
+  if (pathOnly === DASHBOARD_PAGE_PATH) return 'View Record Dashboard';
+  if (LIST_PAGE_PATHS.has(pathOnly)) return 'View Record List';
+  if (RECORD_DETAIL_PATH.test(pathOnly)) return 'View Site Record View';
+  return 'View Site Interface';
+}
 
 // AB#ST-005, criterion 1: the record type of a record page, by its first path segment (the record pages of ST-002).
 const RECORD_TYPE_NAMES = new Map<string, string>([
@@ -281,7 +300,7 @@ export function userActivityGridRows(rows: readonly UserActivityRow[]): UserActi
     return {
       timestamp: r.at,
       username: r.email,
-      type: USER_ACTIVITY_LABELS[r.activity] ?? r.activity,
+      type: userActionType(r.activity, r.detail),
       recordTypeName: record?.name ?? '',
       recordTypeUrlStub: record?.stub ?? '',
       identifier: record?.identifier ?? '',

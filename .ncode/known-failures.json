@@ -1,6 +1,5 @@
 [
-  "Cancel and modal close target the grant detail",
-  "SF-425 and NCC share percentages are whole numbers",
+  "activity grid maps a record visit into the record columns",
   "defaultSavedFilter returns only the signed-in user’s marked default",
   "listGrants applies recipient and status filters in its database query",
   "listGrants can explicitly select closed grants",
