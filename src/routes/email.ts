@@ -84,9 +84,17 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
     // grantor role, so roles such as "Other" or none are included); the grantor roles form the CC list.
     const GRANTOR_ROLES = ['GMS', 'GMO', 'PO', 'PAO'];
     const recipientContacts = pick((role) => !GRANTOR_ROLES.includes(role));
-    // AB#PAM-12, criterion 2: the signed-in user is offered in CC (and starts checked) even when not a grantor contact.
+    // AB#PAM-14, G-EML-13 (AC5): the Grantor picker lists every grantor staff of the grant (all grantor roles, including rows
+    // that hold several roles), and the signed-in user is offered in CC (and starts checked) even when not a grantor contact.
     const grantorContacts = ((): EmailContact[] => {
-      const list = pick((role) => GRANTOR_ROLES.includes(role));
+      const seen = new Set<string>();
+      const list: EmailContact[] = [];
+      for (const a of grants.flatMap((g) => store.listGrantorAssignments(g.id))) {
+        const k = a.email.trim().toLowerCase();
+        if (k === '' || seen.has(k)) continue;
+        seen.add(k);
+        list.push({ name: a.name, email: a.email.trim(), role: a.role });
+      }
       return list.some((c) => c.email.toLowerCase() === sender.email.toLowerCase())
         ? list
         : [{ name: sender.name, email: sender.email, role: 'Signed-in user' }, ...list];
@@ -167,7 +175,8 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
       // AB#PAM-12, criterion 2: CC is required.
       if (ccList.length === 0) fieldErrors.cc = REQUIRED_MESSAGE;
       if (formState.subject.trim() === '') fieldErrors.subject = REQUIRED_MESSAGE;
-      if (formState.body === '') fieldErrors.body = REQUIRED_MESSAGE;
+      // AB#PAM-14, G-EML-15 (AC8): the signature alone (the Custom Blank starting text) is not a message.
+      if (formState.body === '' || formState.body === `${sender.name}\n${sender.email}`) fieldErrors.body = REQUIRED_MESSAGE;
       if (Object.keys(fieldErrors).length > 0) formError = 'Correct the errors below and try again.';
       else if (!ccList.every(isValidAddress)) formError = 'Enter valid CC addresses.';
       // The PAM shared mailbox is always BCC'd, so sending requires it to be configured.
@@ -193,7 +202,8 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
             // AB#PAM-12, criterion 3: the intended recipients are kept; the mailer sends only to testRecipients in test mode
             // and lists these addresses in the body.
             to: toList,
-            cc: ccList,
+            // AB#PAM-14, G-EML-13 (AC6): the signed-in user is locked in CC, so it is always copied.
+            cc: ccList.some((a) => a.toLowerCase() === sender.email.toLowerCase()) ? ccList : [...ccList, sender.email],
             // ST-010 AC3/AC4: the shared mailbox is BCC'd outside test mode.
             bcc: testMode ? [] : [bccAddress],
             // AB#PAM-12, criterion 3: the mailer uses the same validated MPA test list the confirmation names.
@@ -266,6 +276,8 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
         sender,
         recordQuery: byGrant ? { key: 'grant', value: String(grants[0].id) } : { key: 'recipient', value: recipientName },
         recordLabel: byGrant ? grants[0].fain : grants[0].recipient,
+        // AB#PAM-14, G-EML-12 (AC2): picker titles name the recipient.
+        recipientName: grants[0].recipient,
         recipientContacts,
         grantorContacts,
         templates,
@@ -275,9 +287,10 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
         cc: formState ? formState.cc : sender.email,
         subject: formState ? formState.subject : tpl ? fill(tpl.subject) : '',
         // ST-030 AC1: a template's filled Body ends with the sender's signature line.
-        body: formState ? formState.body : tpl ? `${withClosing(fill(tpl.body))}\n\n${sender.name}\n${sender.email}` : '',
+        // AB#PAM-14, G-EML-15 (AC8): Custom Blank starts with the signed-in user's name and email (bold, inside the editor).
+        body: formState ? formState.body : tpl ? `${withClosing(fill(tpl.body))}\n\n${sender.name}\n${sender.email}` : chosen === 'custom' ? `${sender.name}\n${sender.email}` : '',
         signed: !!formState,
-        bodyHtml,
+        bodyHtml: bodyHtml ?? (chosen === 'custom' && !tpl ? `<p><strong>${escHtml(sender.name)}</strong><br><strong>${escHtml(sender.email)}</strong></p>` : undefined),
         bcc: bccAddress,
         testMode,
         // AB#PAM-14, G-EML-26 (AC5): the Add Recipient Contact links follow pam.feature.contactEdit (off unless set).
