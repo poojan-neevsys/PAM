@@ -1,4 +1,4 @@
-import { AssignmentStatus } from './assignmentModel';
+import { AssignmentStatus, GRANTOR_ASSIGNMENT_ROLES, grantRoleCode } from './assignmentModel';
 
 export interface Contact {
   id: number;
@@ -113,8 +113,11 @@ export function validateRecipientContact(i: RecipientContactInput): Record<strin
 
 export type ContactType = 'Grantor' | 'Recipient';
 
-// Assumption: recipient-side roles; all other roles are grantor staff.
-export const RECIPIENT_ROLES: string[] = ['AO', 'PI/PD'];
+// The contact type of a role, for contacts without a stored type: GMS, GMO, PO and PAO are grantor staff, every other role is a
+// recipient contact.
+export function contactTypeOfRole(role: string): ContactType {
+  return GRANTOR_ASSIGNMENT_ROLES.includes(grantRoleCode(role)) ? 'Grantor' : 'Recipient';
+}
 
 export interface ContactFilters {
   portfolio?: string;
@@ -140,7 +143,8 @@ export interface ContactRow {
   grantProgram: string;
   programOffice: string;
   recipient: string;
-  status: AssignmentStatus;
+  // A contact record is Active or Inactive; a person who is only on assignments has the status of those.
+  status: AssignmentStatus | 'Inactive';
   statusColor: string;
 }
 

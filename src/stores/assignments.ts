@@ -1,4 +1,4 @@
-import { ASSIGNMENT_STATUS_COLORS, Assignment, GRANTOR_ASSIGNMENT_ROLES, assignmentStatus, expandRoles, isPrimaryAssignment, parseRoles, sortAssignments } from './assignmentModel';
+import { ASSIGNMENT_STATUS_COLORS, Assignment, CURRENT_ASSIGNMENT_SQL, GRANTOR_ASSIGNMENT_ROLES, assignmentStatus, expandRoles, isPrimaryAssignment, parseRoles, sortAssignments } from './assignmentModel';
 import { EVENT_TYPE_EDIT_GMO, EVENT_TYPE_EDIT_GMS, grantRecordId } from './eventModel';
 import { GrantContactRow, grantStatusValue } from './grantModel';
 import { UeiStore } from './uei';
@@ -181,7 +181,7 @@ export class AssignmentStore extends UeiStore {
   listAssignmentsByGrant(): Map<number, Assignment[]> {
     const rows = this.db
       .prepare(
-        'SELECT grant_id AS grantId, role, name, phone, email, start_date AS startDate, end_date AS endDate FROM grant_assignment ORDER BY id'
+        `SELECT grant_id AS grantId, role, name, phone, email, start_date AS startDate, end_date AS endDate FROM grant_assignment WHERE ${CURRENT_ASSIGNMENT_SQL} ORDER BY id`
       )
       .all() as unknown as ({ grantId: number } & Assignment)[];
     const byGrant = new Map<number, Assignment[]>();
@@ -193,10 +193,11 @@ export class AssignmentStore extends UeiStore {
     return byGrant;
   }
 
+  // The assignments of a grant that are current (the Assignments panel, its export, the primary cards and the email pre-fill).
   listAssignments(grantId: number): Assignment[] {
     const rows = this.db
       .prepare(
-        'SELECT role, name, phone, email, start_date AS startDate, end_date AS endDate FROM grant_assignment WHERE grant_id = ?'
+        `SELECT role, name, phone, email, start_date AS startDate, end_date AS endDate FROM grant_assignment WHERE grant_id = ? AND ${CURRENT_ASSIGNMENT_SQL}`
       )
       .all(grantId) as unknown as Assignment[];
     return sortAssignments(expandRoles(rows));
@@ -247,7 +248,7 @@ export class AssignmentStore extends UeiStore {
   // primary role (the primary ones are the Primary Assignments cards), one entry per role, with the stored Source. Parameterized.
   listGrantAssociationContacts(grantId: number): { role: string; name: string; phone: string; email: string; source: string }[] {
     const rows = this.db
-      .prepare('SELECT role, name, phone, email, source FROM grant_assignment WHERE grant_id = ? ORDER BY id')
+      .prepare(`SELECT role, name, phone, email, source FROM grant_assignment WHERE grant_id = ? AND ${CURRENT_ASSIGNMENT_SQL} ORDER BY id`)
       .all(grantId) as unknown as { role: string; name: string; phone: string; email: string; source: string }[];
     return expandRoles(rows)
       .filter((r) => !isPrimaryAssignment(r.role))

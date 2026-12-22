@@ -1,3 +1,4 @@
+import { CURRENT_ASSIGNMENT_SQL, OWNER_ASSIGNMENT_SQL } from './assignmentModel';
 import { EventLogEntry } from './eventModel';
 import { GridPage, PagedRows, normalizePage, uniqueText } from './grantModel';
 import { DECIDED_STATUSES, PaymentGrantRef, PaymentQueueRow, PaymentRequestEmail, PaymentRequestEmailLog, PaymentRequestGrantLine, PaymentRequestRow, PaymentRequestWorkflow, PaymentWorkflowRow, ReceivedEmailRow, isDecidedRequest, paymentRequestAlertTags, toReceivedEmail } from './paymentModel';
@@ -136,7 +137,7 @@ export class PaymentStore extends RecipientStore {
   protected paymentQueueRowFor(r: PaymentWorkflowRow, now: Date): PaymentQueueRow {
     const grants = this.grantsForDocument(r.documentNumber);
     const namesStmt = this.db.prepare(
-      "SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE ? ORDER BY name"
+      `SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE ? AND ${CURRENT_ASSIGNMENT_SQL} ORDER BY name`
     );
     const roleNames = (role: string): string[] =>
       grants.flatMap((g) => (namesStmt.all(g.grantId, `%,${role},%`) as unknown as { name: string }[]).map((x) => x.name));
@@ -266,7 +267,7 @@ export class PaymentStore extends RecipientStore {
     const request = this.paymentRequestWorkflowRows().find((r) => r.requestNumber === requestNumber);
     if (!request) return [];
     const ownersStmt = this.db.prepare(
-      "SELECT DISTINCT TRIM(email) AS e FROM grant_assignment WHERE grant_id = ? AND TRIM(email) <> '' AND ((',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMS,%' OR (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%') ORDER BY e"
+      `SELECT DISTINCT TRIM(email) AS e FROM grant_assignment WHERE grant_id = ? AND TRIM(email) <> '' AND ((',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMS,%' OR (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%') AND ${OWNER_ASSIGNMENT_SQL} ORDER BY e`
     );
     // AB#PAM-15, G-PRD-21 (AC1-AC3): the Grant Summary values. The current PMS budget period is the period of the routed
     // document number; the overall project period, grant type, GMM/MGM and OGM portfolio are read from the grant record.

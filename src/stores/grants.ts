@@ -1,5 +1,5 @@
 import type { PmsFinancialLine } from '../financialSummary';
-import { GRANT_ROLES, GrantRole, expandRoles, grantRoleCode, parseRoles } from './assignmentModel';
+import { CURRENT_ASSIGNMENT_SQL, GRANT_ROLES, GrantRole, expandRoles, grantRoleCode, parseRoles } from './assignmentModel';
 import { SHOWN_ALERT } from '../alertCatalogue';
 import { alertIsOnGrant } from './alerts';
 import { EmailStore } from './emails';
@@ -181,7 +181,7 @@ export class GrantStore extends EmailStore {
          ORDER BY g.fain, g.id`
       )
       .all(email) as unknown as Omit<AssignedGrantRow, 'gmo' | 'alerts' | 'noteTags'>[]).filter((r) => activeGrantIds.has(r.id));
-    const gmoStmt = this.db.prepare("SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%' ORDER BY name");
+    const gmoStmt = this.db.prepare(`SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE '%,GMO,%' AND ${CURRENT_ASSIGNMENT_SQL} ORDER BY name`);
     const tagStmt = this.db.prepare("SELECT DISTINCT tag AS t FROM grant_note WHERE grant_id = ? AND tag <> '' ORDER BY tag");
     // AB#FIX-02, criterion 1: the active alerts of the grants listed, read from GMPA_ALERT (see activeAlertRows).
     const alertsByGrant = new Map<number, { alert: string; since: string }[]>();
@@ -485,7 +485,7 @@ export class GrantStore extends EmailStore {
         params.push(`%${term}%`);
       }
       clauses.push(
-        `EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND INSTR(',' || REPLACE(a.role, ' ', '') || ',', ?) > 0 AND ${nameTest})`
+        `EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND INSTR(',' || REPLACE(a.role, ' ', '') || ',', ?) > 0 AND ${nameTest} AND ${CURRENT_ASSIGNMENT_SQL})`
       );
     }
     return { where: clauses.length === 0 ? '1 = 1' : clauses.join(' AND '), params };
@@ -522,7 +522,7 @@ export class GrantStore extends EmailStore {
     // AB#ST-015, criterion 1 (NFR-PRF-02): only the assignments of those roles are read, grouped by grant in one pass. The unary plus
     // keeps SQLite on the (grant_id, name, role) index, which already holds them in name order.
     const assignments = this.db
-      .prepare(`SELECT grant_id AS grantId, role, name FROM grant_assignment WHERE +role IN (SELECT value FROM json_each(?)) AND grant_id IN (${scope.sql}) ORDER BY grant_id, name`)
+      .prepare(`SELECT grant_id AS grantId, role, name FROM grant_assignment WHERE +role IN (SELECT value FROM json_each(?)) AND grant_id IN (${scope.sql}) AND ${CURRENT_ASSIGNMENT_SQL} ORDER BY grant_id, name`)
       .all(JSON.stringify([...codesOf.keys()]), ...gridParams) as unknown as { grantId: number; role: string; name: string }[];
     const noPeople = (): Record<GrantRole, string[]> => ({ GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] });
     const peopleByGrant = new Map<number, Record<GrantRole, string[]>>();
@@ -617,7 +617,7 @@ export class GrantStore extends EmailStore {
     return (this.db
       .prepare(
         `SELECT DISTINCT TRIM(name) AS name, LOWER(TRIM(email)) AS email
-           FROM (SELECT DISTINCT role, name, email FROM grant_assignment WHERE role IN (SELECT value FROM json_each(?)))
+           FROM (SELECT DISTINCT role, name, email FROM grant_assignment WHERE role IN (SELECT value FROM json_each(?)) AND ${CURRENT_ASSIGNMENT_SQL})
           WHERE TRIM(name) <> ''
           ORDER BY TRIM(name), LOWER(TRIM(email))`
       )
@@ -683,7 +683,7 @@ export class GrantStore extends EmailStore {
       where: `(LOWER(g.fain) LIKE ? ESCAPE '!' OR LOWER(g.recipient) LIKE ? ESCAPE '!' OR LOWER(n.tag) LIKE ? ESCAPE '!'
         OR LOWER(n.note) LIKE ? ESCAPE '!' OR LOWER(n.created_by) LIKE ? ESCAPE '!' OR LOWER(n.created_at) LIKE ? ESCAPE '!'
         OR LOWER(?) LIKE ? ESCAPE '!' OR LOWER(${day}) LIKE ? ESCAPE '!'
-        OR EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(a.name) LIKE ? ESCAPE '!'))`,
+        OR EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(a.name) LIKE ? ESCAPE '!' AND ${CURRENT_ASSIGNMENT_SQL}))`,
       params: [like, like, like, like, like, like, GRANT_NOTE_TYPE, like, like, like],
     };
   }
@@ -716,7 +716,7 @@ export class GrantStore extends EmailStore {
       const chunk = grantIds.slice(i, i + 500);
       assignments.push(...(this.db
         .prepare(
-          `SELECT grant_id AS grantId, role, name FROM grant_assignment WHERE grant_id IN (${chunk.map(() => '?').join(', ')}) ORDER BY name`
+          `SELECT grant_id AS grantId, role, name FROM grant_assignment WHERE grant_id IN (${chunk.map(() => '?').join(', ')}) AND ${CURRENT_ASSIGNMENT_SQL} ORDER BY name`
         )
         .all(...chunk) as unknown as { grantId: number; role: string; name: string }[]));
     }

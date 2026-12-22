@@ -57,9 +57,11 @@ export function paaActive1YearCandidates(rows: readonly PaaActiveRow[], today: s
 // whose grant end date is on or before today (Eastern day of the run). Unlike the Active rules, a CLOSED grant is not excluded.
 // Assumptions: the grant end date is grant_record.project_period_end (as in the carryover rule); a missing or invalid end date
 // does not raise the alert on its own; CLOSED is the stored status CLOSED or the PMS code C.
+// First match wins, in the order of the rules: an amendment that is PAA Active 45+ Days or 1+ Year is not also Past End Date.
 export interface PaaPastEndRow {
   applicationNumber: string;
   fain: string;
+  dateReceived?: string;
   status: string;
   grantStatus: string | null;
   projectEnd: string | null;
@@ -78,6 +80,8 @@ export function paaPastEndCandidates(rows: readonly PaaPastEndRow[], today: stri
     const projectEnd = isoDay(r.projectEnd);
     const endPassed = projectEnd !== '' && projectEnd <= todayDay;
     if (!grantClosed && !endPassed) continue;
+    const days = daysSinceReceived(r.dateReceived ?? '', new Date(`${todayDay}T00:00:00Z`));
+    if (!grantClosed && days !== null && days >= PAA_ACTIVE_MIN_DAYS) continue;
     out.set(app, { subjectKey: app, grantFain: r.fain });
   }
   return [...out.values()];
@@ -234,7 +238,9 @@ function openApplicationCandidates(rows: readonly OpenApplicationRow[], otherAle
 }
 
 // AB#ST-031, criterion 1 (BR-ALR-50a): PAA Open. The PAA Active rules exclude CLOSED grants; PAA Past End Date does not.
-export interface PaaOpenRow extends PaaActiveRow, PaaPastEndRow {}
+export interface PaaOpenRow extends PaaActiveRow, PaaPastEndRow {
+  dateReceived: string;
+}
 
 export function paaOpenCandidates(rows: readonly PaaOpenRow[], today: string): AlertCandidate[] {
   const notClosed = rows.filter((r) => !isClosedGrantStatus(r.grantStatus));

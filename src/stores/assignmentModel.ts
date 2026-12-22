@@ -40,6 +40,15 @@ export function isActiveAssignment(
   return end !== null && end >= t;
 }
 
+// BR-ASG-01 as an SQL condition on grant_assignment, for the role columns, filters and exports (the same rule as isActiveAssignment,
+// which the No GMS / GMO / PO / PAO alerts use): started and not ended today; a row with no start date needs an end date, so an undated row
+// is left out. A row flagged inactive in the source is stored with the end date it got when it was switched off, so its date hides it.
+export const CURRENT_ASSIGNMENT_SQL =
+  "(start_date <= date('now') AND (end_date >= date('now') OR (end_date = '' AND start_date <> '')))";
+
+// The owners a payment request falls back on: as above, but undated rows are kept, because some open requests have no other owner.
+export const OWNER_ASSIGNMENT_SQL = "(start_date = '' OR start_date <= date('now')) AND (end_date = '' OR end_date >= date('now'))";
+
 export type AssignmentStatus = 'Upcoming' | 'Expired' | 'Active';
 
 export const ASSIGNMENT_STATUS_COLORS: Record<AssignmentStatus, string> = {

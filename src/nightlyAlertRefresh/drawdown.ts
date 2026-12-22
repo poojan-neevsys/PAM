@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { wholeDaysBetween } from './applications';
 import { grantDocumentKey, isoDay } from './grantRules';
-import { AlertCandidate, remainingAmount, selectAll, zonedDate } from './shared';
+import { AlertCandidate, selectAll, zonedDate } from './shared';
 
 // AB#P-06, criterion 6 (BR-ALR-21 to 23, 40 to 43): the drawdown and closeout alert names (the same names as drawdownAlerts.ts
 // and closeoutAlerts.ts, except the Past Due name, which is the catalogue name).
@@ -19,16 +19,15 @@ export const CLOSEOUT_PERIOD_RULE_ALERT = 'Closeout Period';
 
 export const CLOSEOUT_PAST_DUE_RULE_ALERT = 'Closeout Past Due';
 
-// Assumptions (the rule text of BR-ALR-21 to 23 and 40 to 43 is not in the repository): days are whole days from the first budget
-// start of the document number (drawdown) or from the grant end date (closeout), counted to the Eastern day of the run.
-// No Drawdown 90 Days: no disbursement and 90 to 119 days; No Drawdown 120 Days: no disbursement and 120 to 179 days;
-// No Drawdown 180+ Days: no disbursement and 180 or more days. Full Drawdown 120 Days: disbursed, fully drawn (no remaining
-// amount) and within 120 days. Closeout Ready: 0 to 89 days after the grant end date; Closeout Period: 90 to 120 days after it;
-// Closeout Past Due: more than 120 days after it. Closeout needs an eligible grant: not CLOSED, no CLOSED document number and
+// Days are whole days from the first budget start of the document number (drawdown) or from the grant end date (closeout), counted to
+// the Eastern day of the run. Drawdown (BR-ALR-40 to 43): the grant's current document number (BR-GEN-04) with Authorized > 0.
+// No Drawdown: nothing charged and nothing disbursed, 90 to 119 days, 120 to 179 days, or 180 or more days. Full Drawdown 120 Days:
+// charged and disbursed both equal authorized, 120 days or less. Closeout Ready: 1 to 90 days after the grant end date; Closeout Period: 91 to 365 days after it;
+// Closeout Past Due: more than 365 days after it. Closeout needs an eligible grant: not CLOSED, no CLOSED document number and
 // every SF-425 report submitted (a submit date).
-const CLOSEOUT_READY_MAX_DAYS = 89;
+const CLOSEOUT_READY_MAX_DAYS = 90;
 
-const CLOSEOUT_PERIOD_MAX_DAYS = 120;
+const CLOSEOUT_PERIOD_MAX_DAYS = 365;
 
 const NO_DRAWDOWN_90_MIN_DAYS = 90;
 
@@ -44,35 +43,40 @@ interface DocumentDrawdownRow {
   fain: string;
   documentNumber: string;
   authorized: number | null;
+  charged: number | null;
   disbursed: number | null;
-  expired: number | null;
   days: number | null;
 }
 
 // AB#P-06, criterion 6 and criterion 8 (performance): the SQL window of each drawdown alert. It is a superset of the exact rule
 // (documentDrawdownAlert, which still decides the alert in code), so only the document rows of that alert are read.
 const DRAWDOWN_SQL_WINDOW: Readonly<Record<string, string>> = {
-  [NO_DRAWDOWN_90_ALERT]: 'disbursed <= 0 AND days >= 90 AND days < 120',
-  [NO_DRAWDOWN_120_ALERT]: 'disbursed <= 0 AND days >= 120 AND days < 180',
-  [NO_DRAWDOWN_180_ALERT]: 'disbursed <= 0 AND days >= 180',
-  [FULL_DRAWDOWN_120_ALERT]: 'disbursed > 0 AND days >= 0 AND days <= 120 AND authorized > 0 AND authorized - disbursed - expired < 0.01',
+  [NO_DRAWDOWN_90_ALERT]: 'days >= 90 AND days < 120',
+  [NO_DRAWDOWN_120_ALERT]: 'days >= 120 AND days < 180',
+  [NO_DRAWDOWN_180_ALERT]: 'days >= 180',
+  [FULL_DRAWDOWN_120_ALERT]: 'days <= 120',
 };
 
-// The drawdown alert of one document number from its days since the first budget start, its disbursed amount and its remaining amount.
-function documentDrawdownAlert(days: number, authorized: number, disbursed: number, remaining: number): string | null {
-  if (disbursed <= 0) {
+// The drawdown alert of one document number (BR-ALR-40 to 43) from its days since the first budget start and its amounts. The line
+// amounts are summed, so they are compared to the cent.
+function documentDrawdownAlert(days: number, authorized: number, charged: number, disbursed: number): string | null {
+  const zero = (amount: number): boolean => Math.round(amount * 100) === 0;
+  if (authorized <= 0 || zero(authorized)) return null;
+  if (zero(charged) && zero(disbursed)) {
     if (days >= NO_DRAWDOWN_180_MIN_DAYS) return NO_DRAWDOWN_180_ALERT;
     if (days >= NO_DRAWDOWN_120_MIN_DAYS) return NO_DRAWDOWN_120_ALERT;
     if (days >= NO_DRAWDOWN_90_MIN_DAYS) return NO_DRAWDOWN_90_ALERT;
     return null;
   }
-  if (days <= FULL_DRAWDOWN_MAX_DAYS && authorized > 0 && remaining <= 0) return FULL_DRAWDOWN_120_ALERT;
+  if (days <= FULL_DRAWDOWN_MAX_DAYS && zero(authorized - charged) && zero(authorized - disbursed)) return FULL_DRAWDOWN_120_ALERT;
   return null;
 }
 
 // AB#P-06, criteria 6 and 8 (BR-ALR-21 to 23, 40 to 43): the candidates of one drawdown alert, one per grant and document number.
 // The document rows are summed per grant and document number in SQL, and only the rows that can carry
-// this alert (DRAWDOWN_SQL_WINDOW) are read. The days are whole days from the document's first budget start (a budget start
+// this alert (DRAWDOWN_SQL_WINDOW) are read. Only the grant's current document number is read (BR-GEN-04): the data has no current flag, so
+// it is the one with the latest budget start, then the latest budget end, then the lowest number (the same document as the Appian flag on
+// 98% of the open documents). The days are whole days from the document's first budget start (a budget start
 // that is not a real day gives no days, so no alert) to the Eastern day of the run. Only active grants (not CLOSED) and active
 // document lines (not CLOSED) are read.
 // Assumption: the stored subject key is "<FAIN> <document number>", so one grant and document pair has its own alert and the
@@ -84,18 +88,22 @@ export function drawdownCandidates(db: DatabaseSync, now: Date, alert: string): 
   // The days are computed in the inner query (today is the only bound value); the window only names the inner columns.
   const rows = db
     .prepare(
-      `SELECT grantId, fain, documentNumber, authorized, disbursed, expired, days FROM (
+      `SELECT grantId, fain, documentNumber, authorized, charged, disbursed, days FROM (
          SELECT f.grant_id AS grantId, g.fain AS fain, TRIM(f.document_number) AS documentNumber,
-                SUM(f.authorized) AS authorized, SUM(f.disbursed) AS disbursed, SUM(COALESCE(f.expired, 0)) AS expired,
+                SUM(f.authorized) AS authorized, SUM(f.charged) AS charged, SUM(f.disbursed) AS disbursed,
                 ROUND(julianday(?) - julianday(s.firstStart)) AS days
          FROM grant_pms_fco_line f
          JOIN grant_record g ON g.id = f.grant_id
          JOIN (
-           SELECT b.grant_id AS grant_id, TRIM(b.document_number) AS doc, MIN(SUBSTR(TRIM(b.budget_start), 1, 10)) AS firstStart
+           SELECT b.grant_id AS grant_id, TRIM(b.document_number) AS doc, MIN(SUBSTR(TRIM(b.budget_start), 1, 10)) AS firstStart,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY b.grant_id
+                    ORDER BY MIN(SUBSTR(TRIM(b.budget_start), 1, 10)) DESC, MAX(SUBSTR(TRIM(b.budget_end), 1, 10)) DESC, TRIM(b.document_number)
+                  ) AS place
            FROM grant_document_budget b JOIN grant_record gb ON gb.id = b.grant_id
            WHERE TRIM(b.document_number) <> '' AND UPPER(TRIM(COALESCE(gb.status, ''))) NOT IN ('CLOSED', 'C')
            GROUP BY b.grant_id, TRIM(b.document_number)
-         ) s ON s.grant_id = f.grant_id AND s.doc = TRIM(f.document_number)
+         ) s ON s.place = 1 AND s.grant_id = f.grant_id AND s.doc = TRIM(f.document_number)
          WHERE TRIM(f.document_number) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
            AND UPPER(TRIM(COALESCE(f.document_status, ''))) <> 'CLOSED'
          GROUP BY f.grant_id, g.fain, TRIM(f.document_number), s.firstStart
@@ -114,11 +122,7 @@ export function drawdownCandidates(db: DatabaseSync, now: Date, alert: string): 
     const pairKey = grantDocumentKey(Number(l.grantId), doc);
     if (out.has(pairKey)) continue;
     const days = Math.round(Number(l.days));
-    if (days < 0) continue;
-    const authorized = Number(l.authorized ?? 0);
-    const disbursed = Number(l.disbursed ?? 0);
-    const remaining = remainingAmount(authorized, disbursed, Number(l.expired ?? 0));
-    if (documentDrawdownAlert(days, authorized, disbursed, remaining) !== alert) continue;
+    if (documentDrawdownAlert(days, Number(l.authorized ?? 0), Number(l.charged ?? 0), Number(l.disbursed ?? 0)) !== alert) continue;
     out.set(pairKey, { subjectKey: `${fain} ${doc}`, grantFain: fain });
   }
   return [...out.values()];
@@ -154,7 +158,7 @@ export function closeoutCandidates(db: DatabaseSync, now: Date, alert: string): 
     if (fain === '' || end === '') continue;
     const daysSinceEnd = wholeDaysBetween(end, todayDay);
     let rule: string | null = null;
-    if (daysSinceEnd >= 0 && daysSinceEnd <= CLOSEOUT_READY_MAX_DAYS) rule = CLOSEOUT_READY_RULE_ALERT;
+    if (daysSinceEnd > 0 && daysSinceEnd <= CLOSEOUT_READY_MAX_DAYS) rule = CLOSEOUT_READY_RULE_ALERT;
     else if (daysSinceEnd > CLOSEOUT_READY_MAX_DAYS && daysSinceEnd <= CLOSEOUT_PERIOD_MAX_DAYS) rule = CLOSEOUT_PERIOD_RULE_ALERT;
     else if (daysSinceEnd > CLOSEOUT_PERIOD_MAX_DAYS) rule = CLOSEOUT_PAST_DUE_RULE_ALERT;
     if (rule !== alert) continue;

@@ -119,8 +119,8 @@ export interface AlertRule {
   name: string;
   subjectKind: AlertSubjectKind;
   // AB#ST-018, BR-ALR-10: a superseded rule is kept in the list but is not calculated, because another rule raises the
-  // same alert (so the same missing role never gives two alerts). The run does not calculate it, so it does not clear or
-  // re-create its stored alerts (AB#P-06, criterion 7).
+  // same alert (so the same missing role never gives two alerts). The run does not calculate it, so its stored alerts are
+  // cleared.
   superseded?: boolean;
   // The refresh time is passed in so that date-based rules (active assignments, BR-ASG-01) use the run's day.
   evaluate(db: DatabaseSync, now?: Date): AlertCandidate[];

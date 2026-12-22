@@ -137,17 +137,13 @@ export function refreshNightlyAlerts(
       );
       for (const rule of rules) upsertType.run(rule.code, rule.name, rule.subjectKind);
 
-      // AB#P-06, criterion 7: only the stored alerts of the types this run calculates are read, so the run never clears or
-      // re-creates an alert of another type. Superseded rules are not calculated, so their stored alerts are not in the set.
-      // Filtered in SQL.
-      const ruleCodes = [...new Set(rules.filter((r) => !r.superseded).map((r) => r.code))];
-      const storedRows = db
-        .prepare(
-          `SELECT ALERT_TYPE_CODE AS typeCode, SUBJECT_KIND AS subjectKind, SUBJECT_KEY AS subjectKey, GRANT_FAIN AS grantFain
-           FROM GMPA_ALERT WHERE ALERT_TYPE_CODE IN (${ruleCodes.map(() => '?').join(', ')})`
-        )
-        .all(...ruleCodes) as unknown as StoredAlert[];
-      const stored: StoredAlert[] = storedRows;
+      // Every stored alert is read, so an alert whose type is superseded or has no rule any more is cleared too: this run is the only
+      // writer of GMPA_ALERT, and an alert it does not calculate no longer applies.
+      const stored = selectAll<StoredAlert>(
+        db,
+        `SELECT ALERT_TYPE_CODE AS typeCode, SUBJECT_KIND AS subjectKind, SUBJECT_KEY AS subjectKey, GRANT_FAIN AS grantFain
+         FROM GMPA_ALERT`
+      );
       const storedKeys = new Set(stored.map((s) => alertKey(s.typeCode, s.subjectKind, s.subjectKey)));
 
       // AB#ST-046, criterion 1: the alert row references its type by ALERT_TYPE_ID (the type was upserted above in this transaction).

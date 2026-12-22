@@ -158,7 +158,7 @@ export const ALERT_RULES: readonly AlertRule[] = [
       paaPastEndCandidates(
         selectAll<PaaPastEndRow>(
           db,
-          `SELECT p.application_number AS applicationNumber, g.fain AS fain, p.status AS status,
+          `SELECT p.application_number AS applicationNumber, g.fain AS fain, p.date_received AS dateReceived, p.status AS status,
                   g.status AS grantStatus, g.project_period_end AS projectEnd
            FROM grant_paa p JOIN grant_record g ON g.id = p.grant_id
            ORDER BY p.application_number`
@@ -284,7 +284,7 @@ export const ALERT_RULES: readonly AlertRule[] = [
     code: 'UEI_EXP_120',
     name: 'UEI Exp 120 Days',
     subjectKind: 'GRANT',
-    // AB#P-06, BR-ALR-50 to 53: replaced by the UEI rules below; not calculated, so the run leaves its stored alerts untouched.
+    // AB#P-06, BR-ALR-50 to 53: replaced by the UEI rules below; not calculated, so the run clears its stored alerts.
     superseded: true,
     evaluate: (db, now = new Date()) =>
       ueiExp120Candidates(
@@ -303,7 +303,7 @@ export const ALERT_RULES: readonly AlertRule[] = [
     code: 'UEI_EXP_60',
     name: 'UEI Exp 60 Days',
     subjectKind: 'GRANT',
-    // AB#P-06, BR-ALR-50 to 53: replaced by the UEI rules below; not calculated, so the run leaves its stored alerts untouched.
+    // AB#P-06, BR-ALR-50 to 53: replaced by the UEI rules below; not calculated, so the run clears its stored alerts.
     superseded: true,
     evaluate: (db, now = new Date()) =>
       ueiExp60Candidates(
@@ -322,7 +322,7 @@ export const ALERT_RULES: readonly AlertRule[] = [
     code: 'UEI_EXP_30',
     name: 'UEI Exp 30 Days',
     subjectKind: 'GRANT',
-    // AB#P-06, BR-ALR-50 to 53: replaced by the UEI rules below; not calculated, so the run leaves its stored alerts untouched.
+    // AB#P-06, BR-ALR-50 to 53: replaced by the UEI rules below; not calculated, so the run clears its stored alerts.
     superseded: true,
     evaluate: (db, now = new Date()) =>
       ueiExp30Candidates(

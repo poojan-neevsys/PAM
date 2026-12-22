@@ -1,10 +1,12 @@
 # Makes a clean copy of the real PAM database and uploads it to the private file share "pam-data".
-# The original is only read. Safe to run again: it replaces the clean copy and the uploaded file.
+# The contact types come from the Appian copy, and the alerts are recalculated for today. No email is sent.
+# The original and the Appian copy are only read. Safe to run again: it replaces the clean copy and the uploaded file.
 #   .\prepare-pam-data.ps1             clean copy, then upload
 #   .\prepare-pam-data.ps1 -NoUpload   clean copy only
 param(
   [string]$Source = "$HOME\Desktop\pam-seed\pam-real.db",
   [string]$Clean = "$HOME\Desktop\pam-seed\pam-clean.db",
+  [string]$Appian = "$HOME\Desktop\pam-seed\appian.db",
   [switch]$NoUpload
 )
 $ErrorActionPreference = 'Stop'
@@ -13,8 +15,11 @@ $group = 'ncode-rg'
 $account = 'ncode6023store'
 $share = 'pam-data'
 
-if (-not (Test-Path $Source)) { throw "Database not found: $Source" }
-node --no-warnings "$PSScriptRoot\prepare-pam-data.cjs" $Source $Clean
+foreach ($file in $Source, $Appian) { if (-not (Test-Path $file)) { throw "Database not found: $file" } }
+# The alert refresh is the app's own code, so it is built first.
+npm --prefix $PSScriptRoot run build
+if ($LASTEXITCODE -ne 0) { throw 'The build failed. Nothing was made or uploaded.' }
+node --no-warnings "$PSScriptRoot\prepare-pam-data.cjs" $Source $Clean $Appian
 if ($LASTEXITCODE -ne 0) { throw 'The clean copy was not made. Nothing was uploaded.' }
 
 # The container checks this hash after copying the file, so it never starts on a half-uploaded database.

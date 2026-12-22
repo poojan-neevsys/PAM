@@ -1,14 +1,14 @@
-import { ASSIGNMENT_STATUS_COLORS, assignmentStatus, expandRoles, grantRoleCode, joinRoles, parseRoles, roleSortOrder } from './assignmentModel';
+import { ASSIGNMENT_STATUS_COLORS, CURRENT_ASSIGNMENT_SQL, assignmentStatus, expandRoles, grantRoleCode, joinRoles, parseRoles, roleSortOrder } from './assignmentModel';
 import { AssignmentStore } from './assignments';
-import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, ContactRow, ContactType, EditContactInput, EditableContact, ExistingContact, RECIPIENT_CONTACT_ROLES, RECIPIENT_ROLES, RecipientContactInput, formatPhone, splitName, validateRecipientContact } from './contactModel';
+import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, ContactRow, ContactType, EditContactInput, EditableContact, ExistingContact, RECIPIENT_CONTACT_ROLES, RecipientContactInput, contactTypeOfRole, formatPhone, splitName, validateRecipientContact } from './contactModel';
 import { RecipientContactSummary, grantStatusValue } from './grantModel';
 import { formatDisplayPeriod } from '../displayFormat';
 
 // Contacts: the contact grid, contact detail and recipient contact add/edit.
 export class ContactDataStore extends AssignmentStore {
   // AB#PAM-10, criterion 4 (FR-REC-04): the contacts of one recipient, read in SQL from the assignments of its grants (the grants
-  // with that recipient name; with a UEI given, only those with that UEI). Recipient contacts hold a recipient-side role (AO, PI/PD);
-  // grantor contacts hold any other role. Each contact lists its roles and the number of its grants that are not CLOSED.
+  // with that recipient name; with a UEI given, only those with that UEI). Grantor contacts hold a grantor role (GMS, GMO, PO,
+  // PAO); recipient contacts hold any other role. Each contact lists its roles and the number of its grants that are not CLOSED.
   listRecipientContacts(recipient: string, uei?: string): { recipientContacts: RecipientContactSummary[]; grantorContacts: RecipientContactSummary[] } {
     const clauses = ['TRIM(g.recipient) = ?'];
     const params: string[] = [recipient.trim()];
@@ -21,7 +21,7 @@ export class ContactDataStore extends AssignmentStore {
         `SELECT a.name AS name, a.email AS email, a.phone AS phone, a.job_title AS jobTitle, a.source AS source,
                 a.role AS role, g.id AS grantId, g.status AS status
            FROM grant_assignment a JOIN grant_record g ON g.id = a.grant_id
-          WHERE ${clauses.join(' AND ')}
+          WHERE ${clauses.join(' AND ')} AND ${CURRENT_ASSIGNMENT_SQL}
           ORDER BY a.name, a.id`
       )
       .all(...params) as unknown as {
@@ -33,7 +33,7 @@ export class ContactDataStore extends AssignmentStore {
     for (const r of expandRoles(rows)) {
       const role = grantRoleCode(r.role);
       if (role === '') continue;
-      const recipientSide = RECIPIENT_ROLES.includes(role);
+      const recipientSide = contactTypeOfRole(role) === 'Recipient';
       const key = `${recipientSide ? 'R' : 'G'}\u0000${r.name}\u0000${r.email}`;
       let group = groups.get(key);
       if (group === undefined) {
@@ -86,7 +86,7 @@ export class ContactDataStore extends AssignmentStore {
       .all(like, like) as unknown as ExistingContact[];
     const fromContacts = this.db
       .prepare(
-        `SELECT name, email, '' AS phone, 'PAM' AS source FROM contact
+        `SELECT name, email, phone, CASE WHEN source = '' THEN 'PAM' ELSE source END AS source FROM contact
          WHERE LOWER(name) LIKE ? ESCAPE '!' OR LOWER(email) LIKE ? ESCAPE '!'`
       )
       .all(like, like) as unknown as ExistingContact[];
@@ -97,12 +97,13 @@ export class ContactDataStore extends AssignmentStore {
       if (!prev) merged.set(k, { ...c });
       else {
         if (prev.phone === '') prev.phone = c.phone;
+        prev.source = c.source;
       }
     }
-    // Only a row in the contact table reliably proves the contact was created in PAM;
+    // Only the contact table reliably says where a contact comes from (no source: created in PAM);
     // legacy assignments default to source 'PAM' and are not trusted.
     for (const c of merged.values()) {
-      c.source = this.hasPamContactRow(c.name, c.email) ? 'PAM' : c.source === 'PAM' ? 'Unknown' : c.source;
+      if (c.source === 'PAM' && !this.hasPamContactRow(c.name, c.email)) c.source = 'Unknown';
     }
     return [...merged.values()]
       .sort((a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email))
@@ -391,91 +392,106 @@ export class ContactDataStore extends AssignmentStore {
     }
   }
 
-  // ST-004 AC1-AC3: By Contact rows (toggle + filters) and right-rail statistics.
+  // ST-004 AC1-AC3: By Contact rows (toggle + filters) and right-rail statistics. One row per contact: every contact record, plus
+  // each person (name and email) who is only on assignments.
   listContacts(
     filters: ContactFilters = {},
     scope: 'active' | 'all' = 'active',
     today: string = new Date().toISOString().slice(0, 10)
   ): ByContactResult {
-    // The grants, the assignments and the name order (read from the name index) are three plain reads joined here: a sort of the wide
-    // joined rows in SQL is several times slower.
     type GrantPart = Pick<ContactRow, 'recipient' | 'programOffice' | 'portfolio' | 'region' | 'grantProgram'> & { grantStatus: string };
-    type AssignmentPart = Pick<ContactRow, 'name' | 'phone' | 'email' | 'source'> & { id: number; grantId: number; role: string; storedJobTitle: string; endDate: string; startDate: string };
+    type AssignmentPart = Pick<ContactRow, 'name' | 'phone' | 'email' | 'source'> & { grantId: number; role: string; storedJobTitle: string; endDate: string; startDate: string };
+    type StoredContact = Pick<ContactRow, 'name' | 'phone' | 'email' | 'source' | 'jobTitle' | 'organization'> & { storedType: string; isActive: number };
+    // stored: has a contact record. grant: the first grant of the contact that passes the grant filters.
+    type Person = StoredContact & { stored: boolean; grantor: boolean; status: ContactRow['status']; grant?: GrantPart };
     const grants = new Map((this.db
       .prepare(
         `SELECT id, recipient, program_office AS programOffice, portfolio, region, grant_program AS grantProgram, status AS grantStatus
            FROM grant_record`
       )
       .all() as unknown as (GrantPart & { id: number })[]).map((g) => [g.id, g] as const));
+    const people = new Map<string, Person>();
+    for (const c of this.db
+      .prepare(
+        `SELECT name, phone, email, source, job_title AS jobTitle, organization, contact_type AS storedType, is_active AS isActive
+           FROM contact ORDER BY id`
+      )
+      .all() as unknown as StoredContact[]) {
+      const key = `${c.name}|${c.email}`;
+      if (!people.has(key)) people.set(key, { ...c, stored: true, grantor: false, status: c.isActive === 0 ? 'Inactive' : 'Active' });
+    }
+    const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
+    const passes = (g: GrantPart) =>
+      has(g.portfolio, filters.portfolio) &&
+      has(g.region, filters.region) &&
+      has(g.grantProgram, filters.grantProgram) &&
+      has(g.programOffice, filters.programOffice) &&
+      has(g.recipient, filters.recipient);
+    const grantFilter = !!(filters.portfolio || filters.region || filters.grantProgram || filters.programOffice);
+    // A contact with a stored type needs its assignments only for the grant filters, so the others are not read.
+    const wanted = [`id IN (SELECT a.id FROM (SELECT email, name FROM grant_assignment GROUP BY email, name) p
+             JOIN grant_assignment a ON a.email = p.email AND a.name = p.name
+            WHERE NOT EXISTS (SELECT 1 FROM contact c WHERE c.email = p.email AND c.name = p.name AND c.contact_type <> ''))`];
+    const params: string[] = [];
+    if (grantFilter || filters.recipient) {
+      wanted.push('grant_id IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify([...grants].filter(([, g]) => passes(g)).map(([id]) => id)));
+    }
     // Active: started (no start date or not after today) and not ended.
-    const assignments: AssignmentPart[] = [];
     for (const a of this.db
       .prepare(
-        `SELECT id, grant_id AS grantId, name, phone, email, role, job_title AS storedJobTitle, source, end_date AS endDate, start_date AS startDate
-           FROM grant_assignment${scope === 'active' ? " WHERE (end_date = '' OR end_date >= ?) AND (start_date = '' OR start_date <= ?)" : ''}`
+        `SELECT grant_id AS grantId, name, phone, email, role, job_title AS storedJobTitle, source, end_date AS endDate, start_date AS startDate
+           FROM grant_assignment WHERE (${wanted.join(' OR ')})${scope === 'active' ? " AND (end_date = '' OR end_date >= ?) AND (start_date = '' OR start_date <= ?)" : ''}
+          ORDER BY id`
       )
-      .all(...(scope === 'active' ? [today, today] : [])) as unknown as AssignmentPart[]) assignments[a.id] = a;
-    // The same role texts and dates repeat over many assignments, so each is worked out once.
-    const rolesOf = new Map<string, string[]>();
-    const statusOf = new Map<string, ReturnType<typeof assignmentStatus>>();
-    const inNameOrder = this.db.prepare('SELECT id FROM grant_assignment ORDER BY name, id').all() as unknown as { id: number }[];
-    const has = (v: string, f?: string) => !f || v.toLowerCase().includes(f.trim().toLowerCase());
-    const seen = new Set<string>();
-    const rows: ContactRow[] = [];
-    // AB#PAM-14, U-09.6 G-CON-39 (AC4): the role (expanded per held role) decides Recipient or Grantor; the Job Title shown
-    // is the stored job title, uppercase, or empty (shown as "–").
-    for (const { id } of inNameOrder) {
-      const a = assignments[id];
-      const g = a && grants.get(a.grantId);
-      if (a === undefined || g === undefined) continue;
-      const statusKey = `${a.startDate}|${a.endDate}|${g.grantStatus}`;
-      let status = statusOf.get(statusKey);
-      if (status === undefined) statusOf.set(statusKey, (status = assignmentStatus(a, g.grantStatus, today)));
-      // An assignment holds one role or a comma-separated list; an empty role counts as one.
-      let roles = rolesOf.get(a.role);
-      if (roles === undefined) {
-        const held = parseRoles(a.role);
-        rolesOf.set(a.role, (roles = held.length === 0 ? [''] : held));
+      .all(...params, ...(scope === 'active' ? [today, today] : [])) as unknown as AssignmentPart[]) {
+      const g = grants.get(a.grantId);
+      if (g === undefined) continue;
+      const key = `${a.name}|${a.email}`;
+      let p = people.get(key);
+      if (p === undefined) {
+        p = { name: a.name, phone: '', email: a.email, source: '', jobTitle: '', organization: '', storedType: '', isActive: 1, stored: false, grantor: false, status: 'Expired' };
+        people.set(key, p);
       }
-      for (const role of roles) {
-        const contactType: ContactType = RECIPIENT_ROLES.includes(role) ? 'Recipient' : 'Grantor';
-        const organization = contactType === 'Recipient' ? g.recipient : g.programOffice;
-        // ST-024: assignments with different statuses stay separate rows so each keeps its own status.
-        const key = [a.email === '' ? a.name : a.email, role, organization, a.source, status].join('|');
-        if (seen.has(key)) continue;
-        if (
-          !(
-            has(g.portfolio, filters.portfolio) &&
-            has(g.region, filters.region) &&
-            has(g.grantProgram, filters.grantProgram) &&
-            has(g.programOffice, filters.programOffice) &&
-            (!filters.contactType || filters.contactType === contactType) &&
-            has(g.recipient, filters.recipient) &&
-            has(organization, filters.organization) &&
-            has(a.source, filters.source)
-          )
-        ) {
-          continue;
-        }
-        seen.add(key);
-        rows.push({
-          status,
-          statusColor: ASSIGNMENT_STATUS_COLORS[status],
-          name: a.name,
-          phone: a.phone,
-          email: a.email,
-          jobTitle: (a.storedJobTitle ?? '').trim().toUpperCase(),
-          contactType,
-          organization,
-          source: a.source,
-          portfolio: g.portfolio,
-          region: g.region,
-          grantProgram: g.grantProgram,
-          programOffice: g.programOffice,
-          recipient: g.recipient,
-        });
+      if (!p.stored && p.status !== 'Active') {
+        const status = assignmentStatus(a, g.grantStatus, today);
+        if (status !== 'Expired') p.status = status;
       }
+      if (!p.grantor) p.grantor = parseRoles(a.role).some((r) => contactTypeOfRole(r) === 'Grantor');
+      if (!p.phone) p.phone = a.phone;
+      if (!p.source) p.source = a.source;
+      if (!p.jobTitle) p.jobTitle = a.storedJobTitle;
+      if (p.grant === undefined && passes(g)) p.grant = g;
     }
+    const rows: ContactRow[] = [];
+    for (const p of people.values()) {
+      if (scope === 'active' && p.status === 'Inactive') continue;
+      const contactType: ContactType =
+        p.storedType === 'Grantor' || p.storedType === 'Recipient' ? p.storedType : p.grantor ? 'Grantor' : 'Recipient';
+      const organization = p.organization || (contactType === 'Recipient' ? p.grant?.recipient : p.grant?.programOffice) || '';
+      // A contact with no grant that passes is still shown when its own organization is the recipient looked for.
+      if (p.grant === undefined && (grantFilter || (filters.recipient && !has(organization, filters.recipient)))) continue;
+      if (filters.contactType && filters.contactType !== contactType) continue;
+      if (!has(organization, filters.organization) || !has(p.source, filters.source)) continue;
+      rows.push({
+        status: p.status,
+        statusColor: p.status === 'Inactive' ? ASSIGNMENT_STATUS_COLORS.Expired : ASSIGNMENT_STATUS_COLORS[p.status],
+        name: p.name,
+        phone: p.phone ?? '',
+        email: p.email,
+        // AB#PAM-14, U-09.6 G-CON-39 (AC4): the stored job title, uppercase, or empty (shown as "–").
+        jobTitle: (p.jobTitle ?? '').trim().toUpperCase(),
+        contactType,
+        organization,
+        source: p.source,
+        portfolio: p.grant?.portfolio ?? '',
+        region: p.grant?.region ?? '',
+        grantProgram: p.grant?.grantProgram ?? '',
+        programOffice: p.grant?.programOffice ?? '',
+        recipient: p.grant?.recipient ?? organization,
+      });
+    }
+    rows.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
     const grantorContacts = rows.filter((c) => c.contactType === 'Grantor').length;
     const recipientRows = rows.filter((c) => c.contactType === 'Recipient');
     const recipients = new Set(recipientRows.map((c) => c.organization));
@@ -530,11 +546,26 @@ export class ContactDataStore extends AssignmentStore {
       projectPeriodEnd: string;
       updatedAt?: string;
     }[];
+    const record = (this.db
+      .prepare(
+        `SELECT contact_type AS storedType, organization, source AS storedSource, phone, job_title AS jobTitle
+           FROM contact WHERE name = ? AND email = ? ORDER BY id LIMIT 1`
+      )
+      .all(name, email) as unknown as { storedType: string; organization: string; storedSource: string; phone: string; jobTitle: string }[])[0];
+    const isStoredType = record?.storedType === contactType;
     const recipientRows = expandRoles(raw)
-      // ST-006 AC1: grantor detail uses the non-recipient roles.
-      .filter((r) => RECIPIENT_ROLES.includes(r.role) === (contactType === 'Recipient'))
+      // ST-006 AC1: a contact of the stored type shows all its roles; otherwise the role decides the side it is on.
+      .filter((r) => isStoredType || contactTypeOfRole(r.role) === contactType)
       .sort((x, y) => (x.fain < y.fain ? -1 : x.fain > y.fain ? 1 : 0));
-    if (recipientRows.length === 0) return undefined;
+    if (recipientRows.length === 0) {
+      // A contact record that is on no grant.
+      if (!isStoredType) return undefined;
+      return {
+        name, email, phone: record.phone, jobTitle: record.jobTitle, comment: '',
+        recipients: record.organization === '' ? [] : [record.organization],
+        departments: [], sources: record.storedSource === '' ? [] : [record.storedSource], lastUpdated: '', assignments: [], grantAssociations: [],
+      };
+    }
     const first = recipientRows[0];
     const uniq = (v: string[]) => [...new Set(v.filter((x) => x !== ''))].sort((x, y) => x.localeCompare(y));
     // AB#PAM-14, G-CDP-06 (criterion 6): the grant's project period as M/D/YYYY-M/D/YYYY (the dash when not recorded).

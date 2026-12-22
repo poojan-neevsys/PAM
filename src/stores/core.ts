@@ -104,7 +104,8 @@ export class StoreCore {
     }
     // AB#ST-014, FR-GDP-03: Funding Opportunity Number and the overall project period start (Grant Summary card), added for
     // existing databases; empty when not recorded.
-    // AB#PAM-15, G-PRD-21 (AC2): Grant Type (funding type of the grant), added for existing databases; empty when not recorded.
+    // AB#PAM-15, G-PRD-21 (AC2) and AB#ST-019 (BR-ALR-20): Grant Type (funding type; DISCRETIONARY for a discretionary grant, used by
+    // the Carryover Available alert), added for existing databases; empty when not recorded.
     for (const col of ['funding_opportunity_number', 'project_period_start', 'funding_type']) {
       if (!gcols.some((c) => c.name === col)) {
         this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
@@ -163,11 +164,6 @@ export class StoreCore {
       if (!gcols.some((c) => c.name === col)) {
         this.db.exec(`ALTER TABLE grant_record ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
       }
-    }
-    // AB#ST-019, criterion 1 (BR-ALR-20): the funding type of the grant (DISCRETIONARY for a discretionary grant), used by
-    // the Carryover Available alert; empty when not recorded (such a grant is not discretionary).
-    if (!gcols.some((c) => c.name === 'funding_type')) {
-      this.db.exec("ALTER TABLE grant_record ADD COLUMN funding_type TEXT NOT NULL DEFAULT ''");
     }
     if (!alcols.some((c) => c.name === 'document_number')) {
       this.db.exec("ALTER TABLE grant_alert ADD COLUMN document_number TEXT NOT NULL DEFAULT ''");
@@ -308,6 +304,7 @@ export class StoreCore {
       ['source', "TEXT NOT NULL DEFAULT ''"],
       ['job_title', "TEXT NOT NULL DEFAULT ''"],
       ['is_active', 'INTEGER NOT NULL DEFAULT 1'],
+      ['phone', "TEXT NOT NULL DEFAULT ''"],
     ]);
     this.addMissingColumns('grant_ffr_report', [
       ['received_date', "TEXT NOT NULL DEFAULT ''"],
@@ -372,9 +369,13 @@ export class StoreCore {
       'CREATE INDEX IF NOT EXISTS idx_grant_record_status ON grant_record (status)',
       'CREATE INDEX IF NOT EXISTS idx_grant_assignment_name ON grant_assignment (name)',
       'CREATE INDEX IF NOT EXISTS idx_grant_assignment_role ON grant_assignment (role)',
+      // By Contact finds the people who are only on assignments.
+      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_person ON grant_assignment (email, name)',
       // The grids read each grant's staff in name order, and each people filter reads the names of one role: both from the index alone.
-      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_grant_name ON grant_assignment (grant_id, name, role)',
-      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_role_person ON grant_assignment (role, name, email)',
+      'DROP INDEX IF EXISTS idx_grant_assignment_grant_name',
+      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_grant_people ON grant_assignment (grant_id, name, role, start_date, end_date)',
+      'DROP INDEX IF EXISTS idx_grant_assignment_role_person',
+      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_role_people ON grant_assignment (role, name, email, start_date, end_date)',
       // The Recipients grid finds the grants of each recipient shown by its trimmed name and UEI.
       'CREATE INDEX IF NOT EXISTS idx_grant_record_recipient_uei ON grant_record (TRIM(recipient), TRIM(uei))',
       'CREATE INDEX IF NOT EXISTS idx_grant_alert_type ON grant_alert (alert_type)',
