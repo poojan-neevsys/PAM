@@ -88,6 +88,8 @@ export interface HomeProps {
   saveOpen?: boolean;
   // AB#PAM-14, U-06.1 (G-HOME-12): the result of the last save ("saved", or the refused name).
   saveState?: 'saved' | 'saveError' | 'duplicate';
+  // AB#PAM-15, G-HOME-20 / G-HOME-27 (AC2, AC3): the full value list of each filter (not only the values on the user's grants).
+  filterLists?: Partial<Record<'portfolio' | 'region' | 'gmo' | 'grantProgram' | 'programOffice' | 'alert' | 'noteTag' | 'budgetEnd' | 'projectEnd', string[]>>;
 }
 
 // AB#ST-003, criterion 1: the four Grant Progress tiles in their 2x2 order.
@@ -277,6 +279,14 @@ function homeOptions(values: string[]): GridFilterOption[] {
   return values.map((v) => ({ value: v, label: v }));
 }
 
+// AB#PAM-15, G-HOME-20 (AC2): the choices of a filter are its full value list, plus any value on the user's grants that the list lacks.
+// The full list keeps its own (Appian) order; a value only on the user's grants is added after it.
+function listOptions(listed: string[] | undefined, fromGrants: string[]): GridFilterOption[] {
+  const values = (listed ?? []).filter((v) => v !== '');
+  for (const v of uniq(fromGrants)) if (!values.includes(v)) values.push(v);
+  return homeOptions(values);
+}
+
 const TOP_NAV: { href: string; label: string }[] = [
   { href: '/home', label: 'Home' },
   { href: '/grants', label: 'Grants' },
@@ -290,7 +300,7 @@ export function HomePage({
   // AB#PAM-14, U-06.4 (AC2, G-HOME-32): My Assigned Grants is sorted by Project Period End Date, descending, by default.
   sort = 'projectPeriodEnd', dir = 'desc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
   showPaymentRequests = true, grantProgress = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 },
-  myActivity = [], grantTotal, paymentRequestRows, appianCounts, saveOpen = false, saveState,
+  myActivity = [], grantTotal, paymentRequestRows, appianCounts, saveOpen = false, saveState, filterLists = {},
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#PAM-14, U-06.1 (AC6, G-HOME-12): the Save Filters As… link and its dialog return to this grid with its filters and sort.
   const homeReturnTo = (() => {
@@ -478,15 +488,15 @@ export function HomePage({
                 columns={4}
                 cells={[
                   <FilterSearchBox id="h-q" name="q" value={filters.q} />,
-                  <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" multiple selected={filters.portfolio} options={homeOptions(uniq(allGrants.map((g) => g.portfolio)))} />,
-                  <GridFilterSelect id="h-region" name="region" label="Region" multiple selected={filters.region} options={homeOptions(uniq(allGrants.map((g) => g.region)))} />,
-                  <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" multiple selected={filters.grantProgram} options={homeOptions(uniq(allGrants.map((g) => g.grantProgram)))} />,
-                  <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" multiple selected={filters.programOffice} options={homeOptions(uniq(allGrants.map((g) => g.programOffice)))} />,
-                  <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" multiple selected={filters.gmo} options={homeOptions(uniq(allGrants.map((g) => g.gmo)))} />,
-                  <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" multiple selected={filters.budgetEnd} options={homeOptions(uniq(allGrants.map((g) => g.budgetPeriodEnd)))} />,
-                  <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project End Date" multiple selected={filters.projectEnd} options={homeOptions(uniq(allGrants.map((g) => g.projectPeriodEnd)))} />,
-                  <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" multiple selected={filters.noteTag} options={homeOptions(uniq(allGrants.flatMap((g) => g.noteTags)))} />,
-                  <GridFilterSelect id="h-alert" name="alert" label="Alert" multiple selected={filters.alert} options={homeOptions(alertTypes)} />,
+                  <GridFilterSelect id="h-portfolio" name="portfolio" label="Portfolio" multiple selected={filters.portfolio} options={listOptions(filterLists.portfolio, allGrants.map((g) => g.portfolio))} />,
+                  <GridFilterSelect id="h-region" name="region" label="Region" multiple selected={filters.region} options={listOptions(filterLists.region, allGrants.map((g) => g.region))} />,
+                  <GridFilterSelect id="h-grantProgram" name="grantProgram" label="Grant Program" multiple search selected={filters.grantProgram} options={listOptions(filterLists.grantProgram, allGrants.map((g) => g.grantProgram))} />,
+                  <GridFilterSelect id="h-programOffice" name="programOffice" label="Program Office" multiple search selected={filters.programOffice} options={listOptions(filterLists.programOffice, allGrants.map((g) => g.programOffice))} />,
+                  <GridFilterSelect id="h-gmo" name="gmo" label="GMM/MGM" multiple selected={filters.gmo} options={listOptions(filterLists.gmo, allGrants.map((g) => g.gmo))} />,
+                  <GridFilterSelect id="h-budgetEnd" name="budgetEnd" label="Budget Period End Date" multiple selected={filters.budgetEnd} options={listOptions(filterLists.budgetEnd, allGrants.map((g) => g.budgetPeriodEnd))} />,
+                  <GridFilterSelect id="h-projectEnd" name="projectEnd" label="Project End Date" multiple selected={filters.projectEnd} options={listOptions(filterLists.projectEnd, allGrants.map((g) => g.projectPeriodEnd))} />,
+                  <GridFilterSelect id="h-noteTag" name="noteTag" label="Note Tag" multiple search selected={filters.noteTag} options={listOptions(filterLists.noteTag, allGrants.flatMap((g) => g.noteTags))} />,
+                  <GridFilterSelect id="h-alert" name="alert" label="Alert" multiple search selected={filters.alert} options={listOptions(filterLists.alert, alertTypes)} />,
                 ]}
                 icons={(
                   <FilterIconButtons

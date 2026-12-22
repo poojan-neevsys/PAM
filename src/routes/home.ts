@@ -11,6 +11,7 @@ import { LOAD_MORE_STEP, clampLoadMoreShown, parseLoadMoreShown } from '../Pager
 import { paymentRequestAlertList } from '../paymentRequestAlerts';
 import { currentGroups, currentUser } from './access';
 import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook } from './context';
+import { noteTagChoices, reportFilterLists } from './grantHelpers';
 
 export async function homeRoutes({ req, res, url, send, store }: RouteContext): Promise<unknown> {
   // Home page (AB#ST-028, NFR-USE-06: report wording): grants are limited to those assigned to the signed-in user; payment requests to those whose owner
@@ -94,9 +95,19 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
     // list's total and at 500 rows; the exact totals are passed beside it.
     const grantPageLimit = clampLoadMoreShown(parseLoadMoreShown(url.searchParams.get('grantLimit'), LOAD_MORE_STEP), grants.length);
     const prPageLimit = clampLoadMoreShown(parseLoadMoreShown(url.searchParams.get('prLimit'), 3), paymentRequests.length);
+    // AB#PAM-15, G-HOME-20 / G-HOME-27 (AC2, AC3): the full value lists of the filters (the reference lists and the note tags),
+    // so every list shows its values even when the user has no grants.
+    const lists = reportFilterLists(store);
+    // AB#PAM-15, G-HOME-20 (AC2): the date lists take the end dates of every grant, not only the user's.
+    const endDates = store.listGrantEndDates();
     const page = renderToStaticMarkup(
       createElement(HomePage, {
         assignedCount: all.length,
+        filterLists: {
+          portfolio: lists.portfolio, region: lists.region, gmo: lists.gsModule, grantProgram: lists.grantProgram,
+          programOffice: lists.programOffice, alert: lists.alert, noteTag: noteTagChoices(store.listNoteTags()),
+          budgetEnd: endDates.budgetEnd, projectEnd: endDates.projectEnd,
+        },
         showPaymentRequests: inPaymentGroup,
         paymentRequests,
         paymentRequestRows: sortOldestFirst(paymentRequests).slice(0, prPageLimit),

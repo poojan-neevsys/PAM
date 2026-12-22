@@ -56,6 +56,7 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-search svg{position:absolute;left:7px;top:50%;transform:translateY(-50%);color:#264A64;pointer-events:none;}
 .pam-filter-search input[type="search"]{width:100%;box-sizing:border-box;height:24px;margin:0;padding:0 6px 0 24px;border:1px solid #D4D4D4;background:#FFFFFF;font-family:inherit;font-size:11px;color:#222222;}
 .pam-filter-search input:focus{outline:none;border-color:#264A64;}
+.pam-filter-search input::placeholder{font-style:italic;color:#9B9C9B;opacity:1;}
 .pam-filter-search input::placeholder,.pam-keyword-input::placeholder{font-style:italic;color:#9B9C9B;opacity:1;}
 .pam-filter-list{max-height:308px;overflow-y:auto;scrollbar-width:thin;}
 .pam-filter-option{position:relative;display:flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 6px;border:1px solid transparent;font-size:12px;line-height:26px;color:#222222;white-space:nowrap;cursor:pointer;}
