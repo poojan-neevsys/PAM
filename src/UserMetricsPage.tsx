@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { TrendChartPeriod } from './MetricTrend';
 import { EMPTY_VALUE } from './emptyValue';
 import { formatDisplayDateTime } from './displayFormat';
-import { FilterDateRange, FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect } from './gridControls';
+import { FilterDateRange, FilterIconButtons, GridFilterSelect } from './gridControls';
 import { NO_REPORT_CONTROLS, ReportFilterForm, ReportSortTh, sortReportRows } from './ReportGridControls';
 import {
   NO_LICENSE_GROUP,
@@ -14,6 +14,7 @@ import {
   USER_METRICS_TAB_LABELS,
   filterUserAccountMetricRows,
   filterUserAccountRows,
+  USER_ACTIVITY_SORT_VALUES,
   filterUserActivityRows,
   filterUserLoginRows,
   userAccountMetricOptions,
@@ -23,6 +24,7 @@ import {
   userLoginGridRows,
   userLoginUsernames,
 } from './userMetrics';
+import type { UserActivityGridRow } from './userMetrics';
 import type {
   AccountStatusBar,
   DailyUsage,
@@ -365,35 +367,6 @@ export function UserMetricsSummary({ data }: { data: UserMetricsData }) {
 }
 
 // AB#ST-002, criteria 1-2: the User Metrics page. Read-only; administrators only (route policy in server.ts).
-// AB#ST-005, criteria 2-3: one filter of the User Activity grid as a select; the first choice shows every value.
-function ActivityFilterSelect({
-  id,
-  name,
-  label,
-  allLabel,
-  values,
-  value,
-}: {
-  id: string;
-  name: string;
-  label: string;
-  allLabel: string;
-  values: string[];
-  value: string;
-}) {
-  return (
-    <div>
-      <label htmlFor={id}>{label}</label>{' '}
-      <select id={id} name={name} defaultValue={value}>
-        <option value="">{allLabel}</option>
-        {values.map((v) => (
-          <option key={v} value={v}>{v}</option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
 // AB#PAM-14, U-14.1 G-MGT-27 (AC6): a group list, one group per line in uppercase; the dash when the list is empty.
 function GroupLines({ groups }: { groups: string[] }) {
   if (groups.length === 0) return <>{EMPTY_VALUE}</>;
@@ -472,6 +445,31 @@ function userLoginsCsv(rows: UserLoginGridRow[]): string {
   return lines.join('\r\n');
 }
 
+// AB#PAM-15, G-MGT-32 (AC1): the User Activity rows the filters keep, as CSV for the Export link (the Timestamp as the grid shows it).
+function userActivityCsv(rows: UserActivityGridRow[]): string {
+  const cell = (v: string): string => {
+    // A value a spreadsheet could read as a formula is prefixed with an apostrophe.
+    const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+  const header = [
+    'Timestamp', 'Username', 'Action Type', 'Record Type Name', 'Record Type URL Stub', 'Identifier', 'View', 'Filter', 'Environment',
+    'Site URL Stub',
+  ];
+  const lines = [header.map(cell).join(',')];
+  for (const r of rows) {
+    lines.push(
+      [
+        r.timestamp === '' ? '' : formatLastLogin(r.timestamp), r.username, r.type, r.recordTypeName, r.recordTypeUrlStub, r.identifier,
+        r.view, r.filter, r.environment, r.siteUrlStub,
+      ]
+        .map(cell)
+        .join(',')
+    );
+  }
+  return lines.join('\r\n');
+}
+
 // AB#ST-002, criteria 1-2: the page's props. accountFilters are the User Accounts grid's Status and Username filters.
 // AB#ST-005, criteria 2-3: activityFilters are the User Activity grid's filters and search.
 // AB#ST-007, criterion 1 (FR-MGT-07): the complete User Metrics view without the page wrapper, so Combined Metrics can embed it.
@@ -481,7 +479,7 @@ export function UserMetricsView({
   path,
   accountFilters = { status: 'active', username: '' },
   metricFilters = { date: '', category: '', subCategory: '' },
-  activityFilters = { timestamp: '', username: '', environment: '', siteUrlStub: '', recordTypeName: '', search: '' },
+  activityFilters = { from: '', to: '', username: '', type: '', recordTypeName: '', search: '', sortDir: 'desc' },
   loginFilters = { from: '', to: '', username: '', status: 'succeeded', search: '', sortKey: 'loginAt', sortDir: 'desc' },
   licenseCapacity,
 }: {
@@ -499,7 +497,20 @@ export function UserMetricsView({
   // AB#ST-005, criteria 1-3: the User Activity grid rows, the filter choices and the rows that match the filters.
   const activityRows = userActivityGridRows(data.activity);
   const activityOptions = userActivityFilterOptions(activityRows);
-  const shownActivityRows = filterUserActivityRows(activityRows, activityFilters);
+  // AB#PAM-15, G-MGT-35 (AC3): the shown rows are sorted by the Timestamp, newest first by default.
+  const activitySort = { key: 'timestamp', dir: activityFilters.sortDir };
+  const shownActivityRows = sortReportRows(filterUserActivityRows(activityRows, activityFilters), activitySort, USER_ACTIVITY_SORT_VALUES);
+  // The User Activity link with its filters and sort: the Timestamp header, Refresh and Export keep them.
+  const activityQuery = new URLSearchParams({ tab: 'activity', sort: 'timestamp', dir: activityFilters.sortDir });
+  if (activityFilters.search !== '') activityQuery.set('q', activityFilters.search);
+  if (activityFilters.from !== '') activityQuery.set('activityFrom', activityFilters.from);
+  if (activityFilters.to !== '') activityQuery.set('activityTo', activityFilters.to);
+  if (activityFilters.username !== '') activityQuery.set('activityUsername', activityFilters.username);
+  if (activityFilters.type !== '') activityQuery.set('activityType', activityFilters.type);
+  if (activityFilters.recordTypeName !== '') activityQuery.set('activityRecordTypeName', activityFilters.recordTypeName);
+  const activityLink = `${path}?${activityQuery.toString()}`;
+  // AB#PAM-15, G-MGT-32 (AC1): Export downloads the shown User Activity rows as CSV (only on the User Activity tab).
+  const activityCsvHref = tab === 'activity' ? `data:text/csv;charset=utf-8,${encodeURIComponent(userActivityCsv(shownActivityRows))}` : undefined;
   // AB#ST-004, criteria 1-2: the User Account metrics grid rows, the filter choices and the rows that match the filters.
   const metricRows = userAccountMetricRows(data.daily);
   const metricOptions = userAccountMetricOptions(metricRows);
@@ -770,63 +781,67 @@ export function UserMetricsView({
         // AB#PAM-14, U-14.1 G-MGT-25 (AC3): one white card titled User Activity.
         <section className="card" aria-labelledby="um-activity-h">
           <h2 id="um-activity-h">User Activity</h2>
-          {/* AB#ST-005, criteria 2-3 (FR-MGT-05): Timestamp, Username, Environment, Site URL Stub and Record Type Name filters and
-              a search; a GET form keeps the tab. */}
-          <form method="get" action={path} role="search" aria-label="Filter and search User Activity">
-            <input type="hidden" name="tab" value="activity" />
-            <div>
-              <label htmlFor="ua-activity-ts">Timestamp</label>{' '}
-              <input id="ua-activity-ts" type="date" name="activityTimestamp" defaultValue={activityFilters.timestamp} />
-            </div>
-            <ActivityFilterSelect
-              id="ua-activity-username"
-              name="activityUsername"
-              label="Username"
-              allLabel="All usernames"
-              values={activityOptions.usernames}
-              value={activityFilters.username}
-            />
-            <ActivityFilterSelect
-              id="ua-activity-environment"
-              name="activityEnvironment"
-              label="Environment"
-              allLabel="All environments"
-              values={activityOptions.environments}
-              value={activityFilters.environment}
-            />
-            <ActivityFilterSelect
-              id="ua-activity-site"
-              name="activitySiteUrlStub"
-              label="Site URL Stub"
-              allLabel="All site URL stubs"
-              values={activityOptions.siteUrlStubs}
-              value={activityFilters.siteUrlStub}
-            />
-            <ActivityFilterSelect
-              id="ua-activity-record-type"
-              name="activityRecordTypeName"
-              label="Record Type Name"
-              allLabel="All record types"
-              values={activityOptions.recordTypeNames}
-              value={activityFilters.recordTypeName}
-            />
-            <div>
-              <label htmlFor="ua-activity-q">Search User Activity</label>{' '}
-              <input id="ua-activity-q" type="search" name="activitySearch" defaultValue={activityFilters.search} />
-            </div>
-            <p>
-              <button type="submit">Apply</button>{' '}
-              <a href={`${path}?tab=activity`}>Clear filters</a>
-            </p>
-          </form>
+          {/* AB#PAM-15, G-MGT-32 (AC1): the shared filter bar: search, TIMESTAMP range (Any - Any), USERNAME, ACTION and RECORD TYPE NAME,
+              with the Export, Saved filters and Refresh icons. The filters submit at once, as on the other grids. */}
+          <ReportFilterForm
+            gridKey="ua"
+            gridName="User Activity"
+            path={path}
+            hidden={{ tab: 'activity', sort: 'timestamp', dir: activityFilters.sortDir }}
+            clearHref={`${path}?tab=activity`}
+            controls={{ ...NO_REPORT_CONTROLS, keyword: activityFilters.search, exportHref: activityCsvHref, returnTo: activityLink }}
+            rows={[['timestamp', 'username', 'type', 'recordTypeName']]}
+            boxes={{
+              timestamp: (
+                <FilterDateRange
+                  label="Timestamp"
+                  fromId="ua-from"
+                  fromName="activityFrom"
+                  from={activityFilters.from}
+                  toId="ua-to"
+                  toName="activityTo"
+                  to={activityFilters.to}
+                />
+              ),
+              username: (
+                <GridFilterSelect
+                  id="ua-username"
+                  name="activityUsername"
+                  label="Username"
+                  options={activityOptions.usernames.map((u) => ({ value: u, label: u }))}
+                  selected={activityFilters.username}
+                />
+              ),
+              type: (
+                <GridFilterSelect
+                  id="ua-type"
+                  name="activityType"
+                  label="Action"
+                  options={activityOptions.types.map((t) => ({ value: t, label: t }))}
+                  selected={activityFilters.type}
+                />
+              ),
+              recordTypeName: (
+                <GridFilterSelect
+                  id="ua-record-type"
+                  name="activityRecordTypeName"
+                  label="Record Type Name"
+                  options={activityOptions.recordTypeNames.map((t) => ({ value: t, label: t }))}
+                  selected={activityFilters.recordTypeName}
+                />
+              ),
+            }}
+          />
           <div className="table-scroll">
             <table>
               <caption>User Activity, newest first</caption>
               <thead>
+                {/* AB#PAM-15, G-MGT-35 (AC3): the Timestamp header is sortable; the arrow shows newest first (down) by default. */}
                 <tr>
-                  <th scope="col">Timestamp</th>
+                  <ReportSortTh label="Timestamp" sortKey="timestamp" sort={activitySort} base={activityLink} />
                   <th scope="col">Username</th>
-                  <th scope="col">Type</th>
+                  {/* AB#PAM-15, G-MGT-33 (AC2): the header reads "Action Type". */}
+                  <th scope="col">Action Type</th>
                   <th scope="col">Record Type Name</th>
                   <th scope="col">Record Type URL Stub</th>
                   <th scope="col">Identifier</th>
@@ -848,7 +863,8 @@ export function UserMetricsView({
                 ) : (
                   shownActivityRows.map((a, i) => (
                     <tr key={`${a.timestamp}-${i}`}>
-                      <td>{a.timestamp}</td>
+                      {/* AB#PAM-15, G-MGT-35 (AC3): the Timestamp as "M/D/YYYY h:mm AM/PM EST" (Eastern). */}
+                      <td>{a.timestamp ? formatLastLogin(a.timestamp) : EMPTY_VALUE}</td>
                       <td>{a.username}</td>
                       <td>{a.type}</td>
                       <td>{a.recordTypeName || EMPTY_VALUE}</td>

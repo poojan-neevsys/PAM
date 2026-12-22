@@ -293,61 +293,82 @@ export function userActivityGridRows(rows: readonly UserActivityRow[]): UserActi
   });
 }
 
-// AB#ST-005, criteria 2-3: the Timestamp, Username, Environment, Site URL Stub and Record Type Name filters, and the search text.
+// AB#PAM-15, G-MGT-32 (AC1) and G-MGT-35 (AC3): the User Activity filters: the TIMESTAMP range (from and to, yyyy-mm-dd Eastern days,
+// inclusive), the USERNAME, ACTION (Action Type) and RECORD TYPE NAME filters, the search text and the sort direction of the Timestamp
+// column (newest first by default).
 export interface UserActivityFilters {
-  timestamp: string; // yyyy-mm-dd (UTC day), or '' for every time
-  username: string;
-  environment: string;
-  siteUrlStub: string;
-  recordTypeName: string;
-  search: string;
+  from: string; // yyyy-mm-dd, or '' for no start day
+  to: string; // yyyy-mm-dd, or '' for no end day
+  username: string; // '' for every username
+  type: string; // the Action Type label, '' for every action
+  recordTypeName: string; // '' for every record type
+  search: string; // '' for no search text
+  sortDir: 'asc' | 'desc';
 }
 
-// AB#ST-005, criteria 2-3: the filters are read from the query string. A timestamp that is not a yyyy-mm-dd day is ignored.
+// AB#PAM-15, G-MGT-32 (AC1) and G-MGT-35 (AC3): the filters are read from the query string. A day that is not a yyyy-mm-dd day is
+// ignored; a missing or unknown sort direction is descending (newest first).
 export function userActivityFiltersFrom(p: URLSearchParams): UserActivityFilters {
   const text = (k: string, max: number) => (p.get(k) ?? '').trim().slice(0, max);
-  const day = text('activityTimestamp', 10);
+  const day = (k: string) => {
+    const v = (p.get(k) ?? '').trim();
+    return METRIC_DATE_PATTERN.test(v) ? v : '';
+  };
+  const sortDir = (p.get('dir') ?? '').trim();
   return {
-    timestamp: METRIC_DATE_PATTERN.test(day) ? day : '',
+    from: day('activityFrom'),
+    to: day('activityTo'),
     username: text('activityUsername', 254),
-    environment: text('activityEnvironment', 200),
-    siteUrlStub: text('activitySiteUrlStub', 200),
+    type: text('activityType', 200),
     recordTypeName: text('activityRecordTypeName', 200),
-    search: text('activitySearch', 100),
+    search: text('q', 100),
+    sortDir: sortDir === 'asc' ? 'asc' : 'desc',
   };
 }
 
-// AB#ST-005, criteria 2-3: rows that match every filter that is set (exact match on the selected values, the Timestamp day as a
-// prefix of the time), and whose Username, Type, Record Type Name, Record Type URL Stub, Identifier, View, Environment or
-// Site URL Stub contains the search text (case-insensitive).
+// AB#PAM-15, G-MGT-32 (AC1): rows that match every filter that is set (the TIMESTAMP range by the Eastern day of the activity, exact
+// matches on Username, Action Type and Record Type Name), and whose Username, Type, Record Type Name, Record Type URL Stub, Identifier,
+// View, Environment or Site URL Stub contains the search text (case-insensitive).
 export function filterUserActivityRows(rows: readonly UserActivityGridRow[], f: UserActivityFilters): UserActivityGridRow[] {
-  const q = f.search.toLowerCase();
-  return rows.filter(
-    (r) =>
-      (f.timestamp === '' || r.timestamp.startsWith(f.timestamp)) &&
-      (f.username === '' || r.username === f.username) &&
-      (f.environment === '' || r.environment === f.environment) &&
-      (f.siteUrlStub === '' || r.siteUrlStub === f.siteUrlStub) &&
-      (f.recordTypeName === '' || r.recordTypeName === f.recordTypeName) &&
+  // A missing filter value is the same as an empty one (no filter), so each filter applies only when it is set.
+  const from = f.from ?? '';
+  const to = f.to ?? '';
+  const username = f.username ?? '';
+  const type = f.type ?? '';
+  const recordTypeName = f.recordTypeName ?? '';
+  const q = (f.search ?? '').toLowerCase();
+  return rows.filter((r) => {
+    const day = easternDay(r.timestamp);
+    // AB#PAM-15, G-MGT-32 (AC1): when a range bound is set, a row whose timestamp is not a valid day is excluded.
+    const inRange = (from === '' && to === '') || (day !== '' && (from === '' || day >= from) && (to === '' || day <= to));
+    return (
+      inRange &&
+      (username === '' || r.username === username) &&
+      (type === '' || r.type === type) &&
+      (recordTypeName === '' || r.recordTypeName === recordTypeName) &&
       (q === '' ||
         [r.username, r.type, r.recordTypeName, r.recordTypeUrlStub, r.identifier, r.view, r.environment, r.siteUrlStub].some((v) =>
           v.toLowerCase().includes(q)
         ))
-  );
+    );
+  });
 }
 
-// AB#ST-005, criteria 2: the choices of the Username, Environment, Site URL Stub and Record Type Name filters (sorted, no blanks).
+// AB#PAM-15, G-MGT-35 (AC3): the User Activity grid's sort values, by column key (the Timestamp sorts by its stored instant).
+export const USER_ACTIVITY_SORT_VALUES: Record<string, (r: UserActivityGridRow) => string> = {
+  timestamp: (r) => r.timestamp,
+};
+
+// AB#PAM-15, G-MGT-32 (AC1): the choices of the Username, Action Type and Record Type Name filters (sorted, no blanks).
 export function userActivityFilterOptions(rows: readonly UserActivityGridRow[]): {
   usernames: string[];
-  environments: string[];
-  siteUrlStubs: string[];
+  types: string[];
   recordTypeNames: string[];
 } {
   const sorted = (values: string[]) => [...new Set(values.filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
   return {
     usernames: sorted(rows.map((r) => r.username)),
-    environments: sorted(rows.map((r) => r.environment)),
-    siteUrlStubs: sorted(rows.map((r) => r.siteUrlStub)),
+    types: sorted(rows.map((r) => r.type)),
     recordTypeNames: sorted(rows.map((r) => r.recordTypeName)),
   };
 }
