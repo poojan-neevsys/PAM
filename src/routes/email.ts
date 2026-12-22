@@ -2,6 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CUSTOM_CLOSING, REQUIRED_MESSAGE, SEND_EMAIL_SCRIPT, SendEmail, TO_INVALID_MESSAGE, convertEmailTemplateToEmailText, fillPlaceholders, htmlToText, isValidAddress, parseAddresses, sanitizeHtml } from '../SendEmail';
 import type { EmailContact } from '../SendEmail';
+import type { EmailTemplate } from '../contactStore';
+import { SF425_OVERDUE_LEGACY_NAME, SF425_OVERDUE_TEMPLATE } from '../seed';
 import { SentEmailView } from '../SentEmailView';
 import { emailTestRecipientsRaw, isEmailTestModeOn } from '../featureFlags';
 import { htmlPage } from '../layout';
@@ -86,10 +88,18 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
         ? list
         : [{ name: sender.name, email: sender.email, role: 'Signed-in user' }, ...list];
     })();
-    const templates = [
-      ...new Map(grants.flatMap((g) => store.listEmailTemplates(g.id)).map((t) => [t.id, t])).values(),
-    ];
-    const chosen = param('template') ?? 'custom';
+    // AB#PAM-14, G-EML-04 (AC4): this grant's alert templates, each listed once under its current name. A database seeded before
+    // the rename still holds the old SF-425 name, which is mapped here. "Custom" rows are not listed: Custom Blank is the blank option.
+    const listedTemplateNames = new Set<string>();
+    const templates: EmailTemplate[] = grants.flatMap((g) => store.listEmailTemplates(g.id)).flatMap((t) => {
+      const name = t.name.trim().toLowerCase() === SF425_OVERDUE_LEGACY_NAME.toLowerCase() ? SF425_OVERDUE_TEMPLATE.name : t.name;
+      const key = name.trim().toLowerCase();
+      if (key.startsWith('custom') || listedTemplateNames.has(key)) return [];
+      listedTemplateNames.add(key);
+      return [{ ...t, name }];
+    });
+    // AB#PAM-14, G-EML-03 (AC3): no template is chosen until the user picks one ('' = the placeholder).
+    const chosen = param('template') ?? '';
     const tpl = templates.find((t) => String(t.id) === chosen);
     // AB#PAM-12, criterion 3: test mode is the same switch the mailer applies (PAM_TEST_MODE, the user email switch, or a
     // non-production deployment). In test mode the email goes only to the MPA test recipients (PAM_MPA_TEST_RECIPIENTS,
@@ -256,7 +266,7 @@ export async function emailRoutes({ req, url, send, store, mailer }: RouteContex
         recipientContacts,
         grantorContacts,
         templates,
-        template: tpl ? String(tpl.id) : 'custom',
+        template: tpl ? String(tpl.id) : chosen === 'custom' ? 'custom' : '',
         to: formState ? formState.to : recipientContacts.map((c) => c.email).join('; '),
         // AB#PAM-12, criterion 2: CC starts with the signed-in user.
         cc: formState ? formState.cc : sender.email,

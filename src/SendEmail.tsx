@@ -1,4 +1,6 @@
 import type { EmailTemplate } from './contactStore';
+import { ModalFrame } from './ModalFrame';
+import { grantDetailHref, recipientDetailHref } from './RecordLinks';
 
 export interface EmailContact {
   name: string;
@@ -232,11 +234,11 @@ sync();});});
 var nc=el('no-contacts-close');if(nc)nc.addEventListener('click',function(){var d=el('no-contacts-dialog');if(d)d.style.display='none';var t=el('email-to');if(t)t.focus();});
 var cd=el('custom-template-dialog'),cbtn=el('custom-template-close'),ts=el('email-template');
 function bg(enable){['template-form','email-form'].forEach(function(id){var f=el(id);if(f){if(enable)f.setAttribute('inert','');else f.removeAttribute('inert');}});}
-function openC(){if(!cd)return;cd.style.display='flex';bg(true);if(cbtn)cbtn.focus();}
 function closeC(){if(!cd)return;cd.style.display='none';bg(false);var t=el('email-to');if(t)t.focus();}
 if(cbtn)cbtn.addEventListener('click',closeC);
 if(cd)cd.addEventListener('keydown',function(e){if(e.key==='Escape')closeC();else if(e.key==='Tab'){e.preventDefault();if(cbtn)cbtn.focus();}});
-if(ts)ts.addEventListener('change',function(){if(ts.value==='custom')openC();});
+// AB#PAM-14, G-EML-05 (AC5): choosing a template applies it at once (the page reloads with its Subject and Message); the Custom Email pop-up is shown by the server on that reload.
+if(ts)ts.addEventListener('change',function(){var f=el('template-form');if(f)f.submit();});
 if(cd&&cd.style.display!=='none')bg(true);
 sync();})();`;
 
@@ -303,11 +305,14 @@ export function SendEmail(p: SendEmailProps) {
     toList.length > 0 && toList.every(isValidAddress) && ccList.length > 0 && ccList.every(isValidAddress) &&
     p.subject.trim() !== '' && p.body.trim() !== '';
   const bodyLines = p.body.split(/\r?\n/);
-  // AB#PAM-12, criterion 1: Cancel returns to the grant or recipient list the dialog was opened from.
-  const cancelHref = p.recordQuery.key === 'grant' ? '/grants' : '/recipients';
+  // AB#PAM-14, G-EML-22 (AC2): Cancel and × close the dialog and return to the record it was opened from (Grant Detail).
+  const cancelHref = p.recordQuery.key === 'grant' ? grantDetailHref(Number(p.recordQuery.value)) : recipientDetailHref(p.recordQuery.value);
+  // AB#PAM-14, G-EML-06 (AC6, AC7): nothing of the message is offered until a template is chosen ('' means none chosen).
+  const picked = p.template !== '';
   return (
     <main>
-      <h1>Send Email - {p.recordLabel}</h1>
+      {/* AB#PAM-14, G-EML-01 / G-EML-02 (AC1): the shared modal, titled "Send Email", with × at the top right. */}
+      <ModalFrame titleId="send-email-title" title="Send Email" closeHref={cancelHref}>
       {p.recipientContacts.length === 0 && (
         // ST-039 AC1 (POP-09): pop-up when Send Email has no recipient contacts.
         <div id="no-contacts-dialog"
@@ -328,14 +333,17 @@ export function SendEmail(p: SendEmailProps) {
         <p>
           <label htmlFor="email-template">Select Template</label>{' '}
           <select id="email-template" name="template" defaultValue={p.template}>
+            {/* AB#PAM-14, G-EML-03 (AC3): the placeholder is the default choice, shown in italics. */}
+            <option value="" style={{ fontStyle: 'italic' }}>--- Select a Template ---</option>
+            {/* AB#PAM-14, G-EML-04 (AC4): Custom Blank first, then this grant's alert templates. */}
+            {/* AB#PAM-12, criterion 3: Custom Blank leaves Subject and Message empty (the form posts template=custom). */}
+            <option value="custom">Custom Blank</option>
             {p.templates.map((t) => (
               <option key={t.id} value={String(t.id)}>{t.name}</option>
             ))}
-            {/* AB#PAM-12, criterion 3: Custom Blank leaves Subject and Message empty (the form posts template=custom). */}
-            <option value="custom">Custom Blank</option>
           </select>
         </p>
-        <button type="submit" className="btn-secondary">Apply template</button>
+        {/* AB#PAM-14, G-EML-05 (AC5): no Apply button; the change of the select submits this form. */}
       </form>
       {/* ST-040 AC1 (POP-10): pop-up when the Custom Email template is chosen (on select change, or shown on load when already custom). */}
       <div id="custom-template-dialog"
@@ -358,11 +366,14 @@ export function SendEmail(p: SendEmailProps) {
         {/* AB#PAM-12, criterion 1: two columns. Left: Subject, From, To, CC. Right: Message. */}
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 24, alignItems: 'start' }}>
           <div>
+            {/* AB#PAM-14, G-EML-06 (AC6): Subject is hidden until a template is chosen. */}
+            {picked && (
             <div>
               <label htmlFor="email-subject"><strong>Subject *</strong></label>
               <input id="email-subject" name="subject" type="text" maxLength={500} defaultValue={p.subject} aria-describedby="email-subject-error" aria-invalid={fe.subject ? true : undefined} style={{ display: 'block', width: '100%' }} />
               <span id="email-subject-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.subject}</span>
             </div>
+            )}
             <div style={{ marginTop: 12 }}>
               <span id="email-from-label"><strong>From</strong></span>
               <p aria-labelledby="email-from-label" style={{ margin: '4px 0' }}>{p.sender.email}</p>
@@ -373,14 +384,17 @@ export function SendEmail(p: SendEmailProps) {
               <input id="email-to" name="to" type="text" maxLength={2000} defaultValue={p.to} aria-describedby="email-to-hint email-to-error" aria-invalid={fe.to ? true : undefined} style={{ display: 'block', width: '100%' }} />
               <span id="email-to-hint">{ADDRESS_HINT}</span>
               <span id="email-to-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.to}</span>
-              <Checklist
-                legend="Select Recipient Contacts (On Grant)"
-                name="rc"
-                target="email-to"
-                contacts={p.recipientContacts}
-                emptyLink={{ href: '/recipient-contacts/new', text: 'Add a recipient contact' }}
-                checked={toList}
-              />
+              {/* AB#PAM-14, G-EML-06 (AC7): the Select ... Contacts (On Grant) links show once a template is chosen. */}
+              {picked && (
+                <Checklist
+                  legend="Select Recipient Contacts (On Grant)"
+                  name="rc"
+                  target="email-to"
+                  contacts={p.recipientContacts}
+                  emptyLink={{ href: '/recipient-contacts/new', text: 'Add a recipient contact' }}
+                  checked={toList}
+                />
+              )}
             </div>
             <div style={{ marginTop: 12 }}>
               <label htmlFor="email-cc"><strong>CC *</strong></label>
@@ -388,13 +402,15 @@ export function SendEmail(p: SendEmailProps) {
               <input id="email-cc" name="cc" type="text" maxLength={2000} defaultValue={p.cc} aria-describedby="email-cc-hint email-cc-error" aria-invalid={fe.cc ? true : undefined} style={{ display: 'block', width: '100%' }} />
               <span id="email-cc-hint">{ADDRESS_HINT}</span>
               <span id="email-cc-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.cc}</span>
-              <Checklist
-                legend="Select Grantor Contacts (On Grant)"
-                name="gc"
-                target="email-cc"
-                contacts={p.grantorContacts}
-                checked={ccList}
-              />
+              {picked && (
+                <Checklist
+                  legend="Select Grantor Contacts (On Grant)"
+                  name="gc"
+                  target="email-cc"
+                  contacts={p.grantorContacts}
+                  checked={ccList}
+                />
+              )}
             </div>
             <div style={{ marginTop: 12 }}>
               <span id="email-bcc-label"><strong>BCC</strong></span>
@@ -405,11 +421,13 @@ export function SendEmail(p: SendEmailProps) {
             <span id="email-body-label"><strong>Message</strong></span>
             <div role="toolbar" aria-labelledby="email-body-label" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, margin: '4px 0' }}>
               {RICH_TEXT_TOOLS.map((t) => (
-                <button key={t.cmd} type="button" data-rt={t.cmd} aria-label={t.label} title={t.label} className="btn-secondary">
+                <button key={t.cmd} type="button" data-rt={t.cmd} aria-label={t.label} title={t.label} className="btn-secondary" disabled={!picked}>
                   {t.text}
                 </button>
               ))}
             </div>
+            {/* AB#PAM-14, G-EML-06 (AC6): before a template the Message is a grey, disabled area with an italic hint. */}
+            {picked ? (
             <span
               id="email-body-editor"
               contentEditable
@@ -427,6 +445,18 @@ export function SendEmail(p: SendEmailProps) {
                 <span key={i} style={{ display: 'block', minHeight: '1.5em' }}>{l}</span>
               ))}
             </span>
+            ) : (
+            <span
+              id="email-body-disabled"
+              role="textbox"
+              aria-multiline="true"
+              aria-disabled="true"
+              aria-labelledby="email-body-label"
+              style={{ display: 'block', minHeight: 240, padding: 8, border: '1px solid var(--muted)', borderRadius: 8, background: '#e6e6e6', color: '#555' }}
+            >
+              <em>Select a template to create and edit your message.</em>
+            </span>
+            )}
             <span id="email-body-error" role="alert" style={{ display: 'block', color: '#b00020' }}>{fe.body}</span>
             {/* Signature is shown outside the editor and appended by the server; it is not message content. */}
             {!p.body.includes(CUSTOM_CLOSING) && (
@@ -442,11 +472,13 @@ export function SendEmail(p: SendEmailProps) {
             <input type="hidden" id="email-body" name="body" defaultValue={p.body} />
           </div>
         </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16 }}>
-          <a id="email-cancel" href={cancelHref} className="btn-secondary">Cancel</a>
+        {/* AB#PAM-14, G-EML-22 (AC2): CANCEL is the secondary action at the left, SEND the navy action at the right. */}
+        <footer className="modal-footer">
+          <a id="email-cancel" href={cancelHref} role="button">Cancel</a>
           <button type="submit" id="email-send" disabled={!initiallyValid}>Send</button>
-        </div>
+        </footer>
       </form>
+      </ModalFrame>
     </main>
   );
 }
