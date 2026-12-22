@@ -1,5 +1,6 @@
 import type { RecipientGridGrant } from './contactStore';
 import { sortAlertsByDisplayOrder } from './PaymentRequestsQueue';
+import { RECIPIENT_GRID_ALERTS } from './alertCatalogue';
 
 // AB#PAM-15, G-REC-11 (AC1): the ALERT filter opens set to these alerts, on ACTIVE and ALL (08-09-recipients.md).
 export const RECIPIENT_GRID_DEFAULT_ALERTS: readonly string[] = ['UEI Expired', 'UEI Exp 30 Days', 'UEI Exp 60 Days', 'UEI Exp 120 Days'];
@@ -149,8 +150,9 @@ export function recipientGridRows(
     // AB#ST-024, criterion 4 (BR-GEN-11): CLOSED grants count as closed; every other grant counts as active.
     if (g.status.trim().toLowerCase() === 'closed') group.closedGrants += 1;
     else group.activeGrants += 1;
+    // AB#R-26, criterion 2: only the recipient alerts are shown on the grid.
     for (const a of g.alerts) {
-      if (a.trim() !== '') group.alerts.add(a.trim());
+      if (RECIPIENT_GRID_ALERTS.includes(a.trim())) group.alerts.add(a.trim());
     }
   }
 
