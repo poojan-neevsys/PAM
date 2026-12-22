@@ -1,3 +1,4 @@
+import { SHOWN_ALERT } from '../alertCatalogue';
 import { GRANT_ROLES, GrantRole } from './assignmentModel';
 import { ContactDataStore } from './contacts';
 import { EVENT_TYPE_SENT_EMAIL, EXCLUDED_GRANT_EVENTS, EXCLUDED_RECIPIENT_EVENTS, GrantActivityEntry, grantRecordId } from './eventModel';
@@ -340,7 +341,8 @@ export class RecipientStore extends ContactDataStore {
           .prepare(
             `SELECT DISTINCT t.NAME AS v FROM GMPA_ALERT a
                JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
-               JOIN grant_record g ON g.fain = a.GRANT_FAIN`
+               JOIN grant_record g ON g.fain = a.GRANT_FAIN
+              WHERE ${SHOWN_ALERT}`
           )
           .all() as unknown as { v: string }[]).map((r) => String(r.v ?? ''))
       : [];

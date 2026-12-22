@@ -405,3 +405,14 @@ export interface GrantRelationshipRows {
   // Grant program -> Payment Review Inbox (active emails for the grant's program).
   paymentReviewInboxEmails: string[];
 }
+
+// Rows read in one query, as lists by grant id (in row order).
+export function groupByGrant<R extends { grantId: number }, T>(rows: readonly R[], view: (row: R) => T): Map<number, T[]> {
+  const byGrant = new Map<number, T[]>();
+  for (const r of rows) {
+    const list = byGrant.get(r.grantId);
+    if (list === undefined) byGrant.set(r.grantId, [view(r)]);
+    else list.push(view(r));
+  }
+  return byGrant;
+}

@@ -48,16 +48,18 @@ export function formatDisplayDateTime(value: string | Date | null | undefined): 
   return formatEtParts(d, false);
 }
 
+// One shared formatter: a report formats a date for each of its rows.
+const ET_PARTS = new Intl.DateTimeFormat('en-US', {
+  timeZone: DISPLAY_ZONE,
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+});
 function formatEtParts(d: Date, dateOnly: boolean): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: DISPLAY_ZONE,
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  }).formatToParts(d);
+  const parts = ET_PARTS.formatToParts(d);
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
   const date = `${get('month')}/${get('day')}/${get('year')}`;
   if (dateOnly) return date;

@@ -1,5 +1,5 @@
 import { ApplicationStore } from './applications';
-import { FfrReportView, GridPage, normalizePage } from './grantModel';
+import { FfrReportView, GridPage, groupByGrant, normalizePage } from './grantModel';
 import { isSf425Delinquent, isSf425Delinquent14Days, isSf425Review, isSf425Review14Days } from '../nightlyAlertRefresh/sf425';
 
 // AB#PAM-14, U-15.4 G-GDP-20 (AC6): the SF-425 alert names of one report row.
@@ -38,8 +38,9 @@ function compareText(a: string, b: string): number {
 }
 
 // The Eastern calendar day (yyyy-mm-dd), as the nightly refresh reads it.
+const EASTERN_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
 export function easternToday(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  return EASTERN_DAY.format(now);
 }
 
 // SF-425 (FFR) reports and document budgets.
@@ -110,26 +111,37 @@ export class Sf425Store extends ApplicationStore {
   // G-GDP-20, AC6). The rows are sorted by document number, descending (AB#PAM-14, U-15.4 G-GDP-19, AC3).
   // Parameterized; the grant id is a bound value.
   listFfrReports(grantId: number, includeAll = false): FfrReportView[] {
+    return [...this.ffrReportsByGrant(grantId).values()].flat().filter((r) => includeAll || !r.submitted || r.alerts.length > 0);
+  }
+
+  // The SF-425 reports of one grant, or without a grant id every report that carries an SF-425 alert, by grant id, read in one query
+  // (the SF-425 Alerts report). Every SF-425 alert needs a report with no submit date or no agency review date.
+  ffrReportsByGrant(grantId?: number): Map<number, FfrReportView[]> {
     const today = easternToday();
+    const where = grantId === undefined ? "TRIM(submit_date) = '' OR TRIM(agency_review_date) = ''" : 'grant_id = ?';
     const rows = this.db
       .prepare(
-        `SELECT document_number AS documentNumber, reporting_period AS reportingPeriod, reporting_frequency AS frequency,
+        `SELECT grant_id AS grantId, document_number AS documentNumber, reporting_period AS reportingPeriod, reporting_frequency AS frequency,
                 due_date AS dueDate, submitted, submit_date AS submitDate, agency_review_date AS agencyReviewDate, status,
                 received_date AS receivedDate, review_status AS reviewStatus, reviewer, days_in_review AS daysInReview,
                 compliance_status AS complianceStatus
-         FROM grant_ffr_report WHERE grant_id = ? ORDER BY document_number DESC, id`
+         FROM grant_ffr_report WHERE ${where} ORDER BY document_number DESC, id`
       )
-      .all(grantId) as unknown as {
-        documentNumber: string; reportingPeriod: string; frequency: string; dueDate: string; submitted: number;
+      .all(...(grantId === undefined ? [] : [grantId])) as unknown as {
+        grantId: number; documentNumber: string; reportingPeriod: string; frequency: string; dueDate: string; submitted: number;
         submitDate: string; agencyReviewDate: string; status: string; receivedDate: string; reviewStatus: string;
         reviewer: string; daysInReview: number | null; complianceStatus: string;
       }[];
-    return rows
-      .map((r) => {
+    // Many reports share the same dates and status, so each combination is worked out once.
+    const alertsOf = new Map<string, string[]>();
+    return groupByGrant(rows, (r) => {
         const submitDate = String(r.submitDate ?? '');
         const dueDate = String(r.dueDate ?? '');
         const agencyReviewDate = String(r.agencyReviewDate ?? '');
         const status = String(r.status ?? '');
+        const key = JSON.stringify([submitDate, dueDate, agencyReviewDate, status]);
+        const alerts = alertsOf.get(key) ?? sf425RowAlerts(submitDate, dueDate, agencyReviewDate, status, today);
+        alertsOf.set(key, alerts);
         return {
           documentNumber: String(r.documentNumber ?? ''),
           reportingPeriod: String(r.reportingPeriod ?? ''),
@@ -144,10 +156,9 @@ export class Sf425Store extends ApplicationStore {
           reviewer: String(r.reviewer ?? ''),
           daysInReview: r.daysInReview === null || r.daysInReview === undefined ? null : Number(r.daysInReview),
           complianceStatus: String(r.complianceStatus ?? ''),
-          alerts: sf425RowAlerts(submitDate, dueDate, agencyReviewDate, status, today),
+          alerts,
         };
-      })
-      .filter((r) => includeAll || !r.submitted || r.alerts.length > 0);
+      });
   }
 
   // AB#P-01, criterion 1 and 3 (FR-GRID-03): the number of SF-425 reports the Reports page lists (every grant, no restriction).

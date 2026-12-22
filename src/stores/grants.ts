@@ -1,9 +1,10 @@
 import type { PmsFinancialLine } from '../financialSummary';
 import { GRANT_ROLES, GrantRole, expandRoles, grantRoleCode, parseRoles } from './assignmentModel';
+import { SHOWN_ALERT } from '../alertCatalogue';
 import { alertIsOnGrant } from './alerts';
 import { EmailStore } from './emails';
 import { grantRecordId } from './eventModel';
-import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_STORE_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, normalizePage, peopleFilterName } from './grantModel';
+import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_STORE_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, groupByGrant, normalizePage, peopleFilterName } from './grantModel';
 
 // AB#PAM-10, FR-RPT-01: the Type shown for a grant note on the Notes report (the keyword search matches it too).
 export const GRANT_NOTE_TYPE = 'Grant note';
@@ -34,27 +35,44 @@ export class GrantStore extends EmailStore {
   // its document number links to, in grant number order, with each grant's PMS status (BR-GEN-12, BR-MPA-31); alerts are the
   // active alerts recorded on the document number. The filters (Active / All) are applied by financialSummary.ts.
   listFinancialLines(grantId: number): PmsFinancialLine[] {
+    return this.financialLinesByGrant([grantId]).get(grantId) ?? [];
+  }
+
+  // The same lines for several grants, by grant id, read in one query each for the lines, their grants and their alerts (the
+  // Drawdown Alerts and Carryover Alerts reports).
+  financialLinesByGrant(grantIds: number[]): Map<number, PmsFinancialLine[]> {
+    const ids = JSON.stringify(grantIds);
     const rows = this.db
       .prepare(
-        'SELECT document_number AS documentNumber, document_status AS documentStatus, fy, can, obligation_start AS obligationStart, obligation_end AS obligationEnd, authorized, charged, disbursed, expired FROM grant_pms_fco_line WHERE grant_id = ? ORDER BY document_number DESC, id'
+        `SELECT grant_id AS grantId, document_number AS documentNumber, document_status AS documentStatus, fy, can, obligation_start AS obligationStart,
+                obligation_end AS obligationEnd, authorized, charged, disbursed, expired
+           FROM grant_pms_fco_line WHERE grant_id IN (SELECT value FROM json_each(?)) ORDER BY document_number DESC, id`
       )
-      .all(grantId) as unknown as Omit<PmsFinancialLine, 'alerts' | 'grants'>[];
-    const grantRows = this.db
-      .prepare('SELECT g.fain AS grantNumber, l.pms_status AS pmsStatus FROM grant_pms_fco_line l JOIN grant_record g ON g.id = l.grant_id WHERE l.document_number = ? ORDER BY g.fain, l.id');
-    // AB#FIX-02, criterion 1: the document alerts of the grant, read from GMPA_ALERT (see activeAlertRows).
-    const documentAlerts = this.activeAlertRows([grantId]).filter((a) => a.documentNumber !== '');
-    return rows.map((r) => {
+      .all(ids) as unknown as (Omit<PmsFinancialLine, 'alerts' | 'grants'> & { grantId: number })[];
+    const grantsByDocument = new Map<string, PmsFinancialLine['grants']>();
+    for (const g of this.db
+      .prepare(
+        `SELECT l.document_number AS documentNumber, g.fain AS grantNumber, l.pms_status AS pmsStatus
+           FROM grant_pms_fco_line l JOIN grant_record g ON g.id = l.grant_id
+          WHERE l.document_number IN (SELECT document_number FROM grant_pms_fco_line WHERE grant_id IN (SELECT value FROM json_each(?)))
+          ORDER BY g.fain, l.id`
+      )
+      .all(ids) as unknown as { documentNumber: string; grantNumber: string; pmsStatus: string }[]) {
+      const list = grantsByDocument.get(String(g.documentNumber)) ?? [];
+      list.push({ grantNumber: String(g.grantNumber), pmsStatus: String(g.pmsStatus) });
+      grantsByDocument.set(String(g.documentNumber), list);
+    }
+    // AB#FIX-02, criterion 1: the document alerts of the grants, read from GMPA_ALERT (see activeAlertRows).
+    const documentAlerts = new Map<string, Set<string>>();
+    for (const a of this.activeAlertRows(grantIds)) {
+      const key = `${a.grantId} ${a.documentNumber}`;
+      documentAlerts.set(key, (documentAlerts.get(key) ?? new Set<string>()).add(a.alert));
+    }
+    return groupByGrant(rows, (r) => {
       const documentNumber = String(r.documentNumber);
       const linked = documentNumber.trim() === '';
-      const alerts = linked
-        ? []
-        : [...new Set(documentAlerts.filter((a) => a.documentNumber === documentNumber).map((a) => a.alert))];
-      const grants = linked
-        ? []
-        : (grantRows.all(documentNumber) as unknown as { grantNumber: string; pmsStatus: string }[]).map((g) => ({
-            grantNumber: String(g.grantNumber),
-            pmsStatus: String(g.pmsStatus),
-          }));
+      const alerts = linked ? [] : [...(documentAlerts.get(`${r.grantId} ${documentNumber}`) ?? [])];
+      const grants = linked ? [] : (grantsByDocument.get(documentNumber) ?? []);
       return {
         documentNumber,
         documentStatus: String(r.documentStatus),
@@ -269,8 +287,20 @@ export class GrantStore extends EmailStore {
 
   // ST-002 AC1/AC2: By Grant rows, excluding CLOSED grants, with filters.
   // AB#ST-039, criterion 1: read in a read-only transaction.
-  listGrants(filters: GrantFilters = {}): GrantRow[] {
-    return this.readTransaction(() => this.grantRows(filters));
+  // from: grants the page has already read. When it holds every match, only the matching ids are read and the rows come from it.
+  listGrants(filters: GrantFilters = {}, from?: readonly GrantRow[]): GrantRow[] {
+    return this.readTransaction(() => {
+      if (from !== undefined) {
+        const { where, params } = this.grantWhere(filters);
+        const ids = this.db
+          .prepare(`SELECT g.id AS id FROM grant_record g WHERE ${where} ORDER BY ${grantOrderSql(filters)}`)
+          .all(...params) as unknown as { id: number }[];
+        const byId = new Map(from.map((g) => [g.id, g]));
+        const rows = ids.map((r) => byId.get(r.id)).filter((g): g is GrantRow => g !== undefined);
+        if (rows.length === ids.length) return rows;
+      }
+      return this.grantRows(filters);
+    });
   }
 
   // AB#ST-039, criterion 1 (TR-ARC-03): one page of the By Grant rows (SQL LIMIT and OFFSET, same order as listGrants), with the
@@ -383,13 +413,13 @@ export class GrantStore extends EmailStore {
         const named = alertWanted.map(() => '?').join(', ');
         clauses.push(
           `g.id IN (SELECT g2.id FROM grant_record g2 JOIN GMPA_ALERT a ON a.GRANT_FAIN = g2.fain
-                    JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE WHERE LOWER(TRIM(t.NAME)) IN (${named})
+                    JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE WHERE LOWER(TRIM(t.NAME)) IN (${named}) AND ${SHOWN_ALERT}
                     UNION
                     SELECT d.grant_id FROM (SELECT grant_id, document_number FROM grant_document_budget
                                             UNION SELECT grant_id, document_number FROM grant_ffr_report) d
                     JOIN GMPA_ALERT a ON a.SUBJECT_KEY = d.document_number AND a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')
                     JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
-                    JOIN grant_record g3 ON g3.id = d.grant_id AND ${alertIsOnGrant('g3')} WHERE LOWER(TRIM(t.NAME)) IN (${named}))`
+                    JOIN grant_record g3 ON g3.id = d.grant_id AND ${alertIsOnGrant('g3')} WHERE LOWER(TRIM(t.NAME)) IN (${named}) AND ${SHOWN_ALERT})`
         );
         params.push(...alertWanted, ...alertWanted);
       } else {
@@ -445,7 +475,7 @@ export class GrantStore extends EmailStore {
     const p = page === undefined ? undefined : normalizePage(page);
     const limitSql = p === undefined ? '' : ' LIMIT ? OFFSET ?';
     const gridParams: unknown[] = p === undefined ? params : [...params, p.limit, p.offset];
-    const scope = { sql: `SELECT g.id FROM grant_record g WHERE ${where} ORDER BY ${order}${limitSql}`, params: gridParams };
+    const scope = { sql: `SELECT g.id FROM grant_record g WHERE ${where}${p === undefined ? '' : ` ORDER BY ${order}${limitSql}`}`, params: gridParams };
     const grants = this.db
       .prepare(
         `SELECT g.id AS id, g.fain AS fain, g.recipient AS recipient, g.region AS region, g.grant_program AS grantProgram,
@@ -457,25 +487,28 @@ export class GrantStore extends EmailStore {
       )
       .all(...gridParams) as unknown as (Omit<GrantRow, 'people' | 'status'> & { status: string; portfolio: string; recipientState: string; businessType: string })[];
     const currentBudget = this.currentBudgetByGrant(undefined, scope);
+    // The stored roles that count toward a grid role, each with its role codes. A stored role can be a comma-separated list.
+    // AB#FIX-10, criterion 5: a long role name (e.g. "GMS Assignment") lists the name under its role code.
+    const codesOf = new Map<string, GrantRole[]>();
+    for (const role of this.assignmentRoles()) {
+      const codes = parseRoles(role).map(grantRoleCode).filter((c): c is GrantRole => (GRANT_ROLES as readonly string[]).includes(c));
+      if (codes.length > 0) codesOf.set(role, codes);
+    }
+    // AB#ST-015, criterion 1 (NFR-PRF-02): only the assignments of those roles are read, grouped by grant in one pass. The unary plus
+    // keeps SQLite on the (grant_id, name, role) index, which already holds them in name order.
     const assignments = this.db
-      .prepare(`SELECT grant_id AS grantId, role, name FROM grant_assignment WHERE grant_id IN (${scope.sql}) ORDER BY name`)
-      .all(...gridParams) as unknown as { grantId: number; role: string; name: string }[];
-    // AB#ST-015, criterion 1 (NFR-PRF-02): the expanded assignments grouped by grant in one pass, so each grant reads only its
-    // own assignments (the work grows with grants plus assignments, not grants times assignments).
-    const expandedByGrant = new Map<number, { role: string; name: string }[]>();
-    for (const a of expandRoles(assignments)) {
-      const list = expandedByGrant.get(a.grantId) ?? [];
-      list.push(a);
-      expandedByGrant.set(a.grantId, list);
+      .prepare(`SELECT grant_id AS grantId, role, name FROM grant_assignment WHERE +role IN (SELECT value FROM json_each(?)) AND grant_id IN (${scope.sql}) ORDER BY grant_id, name`)
+      .all(JSON.stringify([...codesOf.keys()]), ...gridParams) as unknown as { grantId: number; role: string; name: string }[];
+    const noPeople = (): Record<GrantRole, string[]> => ({ GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] });
+    const peopleByGrant = new Map<number, Record<GrantRole, string[]>>();
+    for (const a of assignments) {
+      let people = peopleByGrant.get(a.grantId);
+      if (people === undefined) peopleByGrant.set(a.grantId, (people = noPeople()));
+      for (const code of codesOf.get(a.role) ?? []) people[code].push(a.name);
     }
     const rows: GrantRow[] = grants.map((g) => {
-      const people = { GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] } as Record<GrantRole, string[]>;
-      for (const a of expandedByGrant.get(g.id) ?? []) {
-        // AB#FIX-10, criterion 5: a long role name (e.g. "GMS Assignment") lists the name under its role code.
-        const code = grantRoleCode(a.role);
-        if (code in people) people[code as GrantRole].push(a.name);
-      }
-      for (const r of GRANT_ROLES) people[r].sort((x, y) => x.localeCompare(y));
+      const people = peopleByGrant.get(g.id) ?? noPeople();
+      for (const r of GRANT_ROLES) if (people[r].length > 1) people[r].sort((x, y) => x.localeCompare(y));
       return {
         id: g.id, fain: g.fain, recipient: g.recipient, region: g.region, grantProgram: g.grantProgram,
         programOffice: g.programOffice, gsModule: g.gsModule, people,
@@ -531,16 +564,39 @@ export class GrantStore extends EmailStore {
       .all() as unknown as { r: string }[]).map((r) => String(r.r));
   }
 
+  // The distinct stored roles of the assignments, found one index step per role (a DISTINCT would read every assignment).
+  protected assignmentRoles(): string[] {
+    return (this.db
+      .prepare(
+        `WITH RECURSIVE r(role) AS (
+           SELECT MIN(role) FROM grant_assignment
+           UNION ALL SELECT (SELECT MIN(a.role) FROM grant_assignment a WHERE a.role > r.role) FROM r WHERE r.role IS NOT NULL)
+         SELECT role FROM r WHERE role IS NOT NULL`
+      )
+      .all() as unknown as { role: string }[]).map((r) => r.role);
+  }
+
+  // The distinct recipient names of the not-closed grants (the Contacts By Recipient filter's choices).
+  listOpenRecipientNames(): string[] {
+    const { where, params } = this.grantWhere({});
+    return (this.db
+      .prepare(`SELECT DISTINCT g.recipient AS r FROM grant_record g WHERE ${where}`)
+      .all(...params) as unknown as { r: string }[]).map((r) => String(r.r));
+  }
+
   // AB#PAM-11, criterion 6 (AC6, FR-FLT-04): the grantor staff who hold a role (GMS, GMO, PO, PAO, AO, PI/PD), one entry per name and
   // email, read in SQL (distinct) so the people filters do not depend on the grid rows. The role match is the one grantWhere uses.
   listGrantPeople(role: string): { name: string; email: string }[] {
+    const roles = this.assignmentRoles().filter((r) => `,${r.replace(/ /g, '')},`.includes(`,${role},`));
+    // The plain columns are read distinct (straight from the role index); the few names left are trimmed and joined in SQL.
     return (this.db
       .prepare(
-        `SELECT DISTINCT TRIM(name) AS name, LOWER(TRIM(email)) AS email FROM grant_assignment
-          WHERE TRIM(name) <> '' AND INSTR(',' || REPLACE(role, ' ', '') || ',', ?) > 0
+        `SELECT DISTINCT TRIM(name) AS name, LOWER(TRIM(email)) AS email
+           FROM (SELECT DISTINCT role, name, email FROM grant_assignment WHERE role IN (SELECT value FROM json_each(?)))
+          WHERE TRIM(name) <> ''
           ORDER BY TRIM(name), LOWER(TRIM(email))`
       )
-      .all(`,${role},`) as unknown as { name: string; email: string }[]).map((r) => ({
+      .all(JSON.stringify(roles)) as unknown as { name: string; email: string }[]).map((r) => ({
       name: String(r.name),
       email: String(r.email ?? ''),
     }));

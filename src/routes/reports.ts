@@ -8,12 +8,12 @@ import { AssignmentAlertsReport } from '../AssignmentAlertsReport';
 import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from '../assignmentAlerts';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab } from '../assignmentAlerts';
 import { CarryoverAlertsReport } from '../CarryoverAlertsReport';
-import { carryoverAlertRows, carryoverFiltersFrom, carryoverTile, carryoverTotals, filterCarryoverRows } from '../carryoverAlerts';
+import { CARRYOVER_ALERT, carryoverAlertRows, carryoverFiltersFrom, carryoverTile, carryoverTotals, filterCarryoverRows } from '../carryoverAlerts';
 import { CloseoutAlertsReport } from '../CloseoutAlertsReport';
 import { CLOSEOUT_TILES, closeoutAlertRows, closeoutFiltersFrom, closeoutTiles, filterCloseoutRows } from '../closeoutAlerts';
 import type { CloseoutAlertRow, CloseoutFilters } from '../closeoutAlerts';
 import { DrawdownAlertsReport } from '../DrawdownAlertsReport';
-import { drawdownAlertRows, drawdownFiltersFrom, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from '../drawdownAlerts';
+import { DRAWDOWN_ALERTS, drawdownAlertRows, drawdownFiltersFrom, drawdownTiles, filterDrawdownRows, parseDrawdownTab } from '../drawdownAlerts';
 import type { DrawdownAlertFilters, DrawdownTab } from '../drawdownAlerts';
 import { AmendmentAlertsReport } from '../AmendmentAlertsReport';
 import { PAA_ALERT_TYPES, PAA_DEFAULT_ALERTS, PAA_SUBSTATUSES, amendmentAlertRows, amendmentTiles, filterAmendmentRows, paaAlertBreakdown, paaSubstatusBreakdown, parseAmendmentTab } from '../amendmentAlerts';
@@ -425,10 +425,14 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const defaultHref = reportDefaultHref(store, user, REPORT_GRIDS.carryover, url);
     if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
     const today = new Date().toISOString().slice(0, 10);
+    // The grants with the alert, with all their alerts and Financial Summary lines (one read each).
+    const carryoverAlerts = store.listActiveGrantAlerts({ names: [CARRYOVER_ALERT] });
+    const grantIds = carryoverAlerts.map((a) => a.grantId);
+    const lines = store.financialLinesByGrant(grantIds);
     const allRows = carryoverAlertRows(
       store.listGrants({}),
-      grantAlertsByGrant(store),
-      (grantId) => store.listFinancialLines(grantId),
+      grantAlertsByGrant(store, { grantIds }),
+      (grantId) => lines.get(grantId) ?? [],
       today,
       store.grantPortfolios()
     );
@@ -443,7 +447,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         rows,
         choiceRows: allRows,
         filters,
-        tile: carryoverTile(allRows, store.listActiveGrantAlerts(), today),
+        tile: carryoverTile(allRows, carryoverAlerts, today),
         // AB#PAM-12, criterion 2 (AC2): the Total Remaining Amount tile is over the rows of the current filters.
         totals: carryoverTotals(rows),
         paging,
@@ -461,7 +465,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const defaultHref = reportDefaultHref(store, user, REPORT_GRIDS.closeout, url);
     if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
     const today = new Date().toISOString().slice(0, 10);
-    const allRows = closeoutAlertRows(store.listGrants({}), grantAlertsByGrant(store), today, store.grantPortfolios());
+    const names = CLOSEOUT_TILES.map((t) => t.alert);
+    const allRows = closeoutAlertRows(store.listGrants({}), grantAlertsByGrant(store, { names }), today, store.grantPortfolios());
     // AB#PAM-14, U-11.1 (AC3, AC4): the filter boxes narrow the rows, then the keyword search; the export holds the same rows (before paging).
     const filters: CloseoutFilters = closeoutFiltersFrom(url.searchParams);
     const keyword = reportKeywordFrom(url.searchParams);
@@ -472,7 +477,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const page = renderToStaticMarkup(
       createElement(CloseoutAlertsReport, {
         rows,
-        tiles: closeoutTiles(allRows, store.listActiveGrantAlerts(), today),
+        tiles: closeoutTiles(allRows, store.listActiveGrantAlerts({ names }), today),
         filters,
         options: closeoutOptions(allRows, reportFilterLists(store)),
         paging,
@@ -492,9 +497,13 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const defaultHref = reportDefaultHref(store, user, REPORT_GRIDS.drawdown, url);
     if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
     const tab: DrawdownTab = parseDrawdownTab(url.searchParams.get('tab'));
-    const linesOf = (grantId: number) => store.listFinancialLines(grantId);
+    // Only the lines of the grants with a drawdown alert can give a row or count in a tile, so only those are read (one read for all).
+    const lines = store.financialLinesByGrant(store.listActiveGrantAlerts({ names: DRAWDOWN_ALERTS }).map((a) => a.grantId));
+    const linesOf = (grantId: number) => lines.get(grantId) ?? [];
+    const everyGrant = tab === 'all' ? store.listGrants({ status: [] }) : undefined;
+    const openGrants = store.listGrants({}, everyGrant);
     // An explicit empty status (status: []) keeps every status, closed grants included (the All tab).
-    const scope = store.listGrants(tab === 'all' ? { status: [] } : {});
+    const scope = everyGrant ?? openGrants;
     const allRows = drawdownAlertRows(scope, linesOf, tab, store.grantPortfolios());
     // AB#PAM-14, G-RPT-34 (AC3-AC5), G-RPT-35 (AC6): every filter box narrows the rows; the ALERT box opens on the four drawdown alerts.
     const filters: DrawdownAlertFilters = drawdownFiltersFrom(url.searchParams);
@@ -516,7 +525,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const page = renderToStaticMarkup(
       createElement(DrawdownAlertsReport, {
         rows,
-        tiles: drawdownTiles(allRows, store.listGrants({}), linesOf),
+        tiles: drawdownTiles(allRows, openGrants, linesOf),
         tab,
         tabHref,
         filters,
@@ -540,9 +549,11 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const tab: AmendmentTab = parseAmendmentTab(url.searchParams.get('tab'));
     const today = new Date();
     // An explicit empty status (status: []) keeps every grant, closed grants included (an amendment is not closed with its grant).
+    const grants = store.listGrants({ status: [] });
+    const amendments = store.postAwardAmendmentsByGrant();
     const allRows = amendmentAlertRows(
-      store.listGrants({ status: [] }),
-      (grantId) => store.listPostAwardAmendments(grantId),
+      grants,
+      (grantId) => amendments.get(grantId) ?? [],
       today,
       store.grantPortfolios()
     );
@@ -604,7 +615,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       createElement(AmendmentAlertsReport, {
         rows,
         // AB#PAM-14, G-RPT-25 (AC6): the active grants (not CLOSED) are the share's denominator.
-        tiles: amendmentTiles(allRows, store.listGrants({ status: [] }).filter((g) => !isClosedGrantStatus(g.status)).length),
+        tiles: amendmentTiles(allRows, grants.filter((g) => !isClosedGrantStatus(g.status)).length),
         alertChart,
         substatusChart,
         tab,
@@ -646,9 +657,11 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const tab: NccAlertTab = parseNccAlertTab(url.searchParams.get('tab'));
     const today = new Date();
     // An explicit empty status (status: []) keeps every grant, closed grants included (an NCC is not closed with its grant).
+    const grants = store.listGrants({ status: [] });
+    const continuations = store.nonCompetingContinuationsByGrant();
     const allRows = nccAlertRows(
-      store.listGrants({ status: [] }),
-      (grantId) => store.listNonCompetingContinuations(grantId),
+      grants,
+      (grantId) => continuations.get(grantId) ?? [],
       today,
       store.grantPortfolios()
     );
@@ -709,7 +722,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       createElement(NccAlertsReport, {
         rows,
         // AB#PAM-14, G-RPT-42 (AC8): the active grants (not CLOSED) are the share's denominator.
-        tiles: nccAlertTiles(allRows, store.listGrants({ status: [] }).filter((g) => !isClosedGrantStatus(g.status)).length),
+        tiles: nccAlertTiles(allRows, grants.filter((g) => !isClosedGrantStatus(g.status)).length),
         alertChart,
         substatusChart,
         tab,
@@ -750,7 +763,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const tab: Sf425AlertsTab = parseSf425AlertsTab(url.searchParams.get('tab'));
     // An explicit empty status (status: []) keeps every grant, closed grants included (the tiles count the not-closed grants).
     const grants = store.listGrants({ status: [] });
-    const allRows = sf425AlertRows(grants, store.grantPortfolios(), (grantId) => store.listFfrReports(grantId, true));
+    const reports = store.ffrReportsByGrant();
+    const allRows = sf425AlertRows(grants, store.grantPortfolios(), (grantId) => reports.get(grantId) ?? []);
     const filters: Sf425AlertFilters = {
       q: (url.searchParams.get('q') ?? '').slice(0, 100),
       alert: multiParam(url.searchParams, 'alert'),

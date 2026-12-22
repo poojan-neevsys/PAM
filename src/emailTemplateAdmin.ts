@@ -29,7 +29,7 @@ export function emailTemplatesPage(templates: AdminEmailTemplate[], view: EmailT
               `<td>${esc(t.alertType)}</td>` +
               `<td>${esc(t.subject)}</td>` +
               // AB#ST-015, criterion 1: the template text, shown on request (escaped, never raw HTML).
-              `<td><details><summary>View text of ${esc(t.name)}</summary><pre>${esc(t.body)}</pre></details></td>` +
+              `<td><details><summary>View text of ${esc(t.name)}</summary><pre style="font-family:inherit">${esc(t.body)}</pre></details></td>` +
               `<td>${state}</td>` +
               `<td><form method="post" action="/admin/email-templates">` +
               `<input type="hidden" name="id" value="${t.id}">` +

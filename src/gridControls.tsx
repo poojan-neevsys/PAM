@@ -31,7 +31,7 @@ type GridFilterSelectProps = {
 // AB#PAM-12, criterion 2: a multi-select is one line too; its checklist opens below it (a native details element, no listbox).
 // AB#PAM-14, criteria 3-5 and 8: the option rows (28px, 12px text, faint check, hover box, navy picked row), the search field
 // with a magnifier, the keyword placeholder in italic grey, the SEARCH button outside the keyword box, and the Saved filters menu.
-const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position:relative;flex:1 1 180px;min-width:0;height:28px;box-sizing:border-box;border:1px solid #D4D4D4;background:#FFFFFF;padding:0 6px 0 8px;font-family:"Open Sans","Segoe UI",Arial,sans-serif;font-size:9px;font-weight:700;text-transform:uppercase;color:#222222;}
+const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position:relative;flex:1 1 180px;min-width:0;height:28px;box-sizing:border-box;border:1px solid #D4D4D4;background:#FFFFFF;padding:0 6px 0 8px;font-family:inherit;font-size:9px;font-weight:700;text-transform:uppercase;color:#222222;}
 .pam-filter-box>label,.pam-filter-box .pam-filter-label{flex:none;white-space:nowrap;line-height:26px;}
 .pam-filter-box .pam-filter-divider{flex:none;white-space:pre;font-size:11px;font-weight:400;text-transform:none;line-height:26px;color:#222222;}
 .pam-filter-box .pam-filter-value{position:relative;flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;}
@@ -64,7 +64,7 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-option:has(input:checked){background:#264A64;border-color:#264A64;color:#FFFFFF;}
 .pam-filter-option:has(input:checked) .pam-filter-check{color:#FFFFFF;}
 .pam-filter-option[hidden]{display:none;}
-form[aria-label] input.pam-keyword-input.pam-keyword-input{flex:1 1 auto;width:auto;min-width:130px;padding:0;border:0;outline:none;background:transparent;font-family:"Open Sans","Segoe UI",Arial,sans-serif;font-size:11px;color:#222222;}
+form[aria-label] input.pam-keyword-input.pam-keyword-input{flex:1 1 auto;width:auto;min-width:130px;padding:0;border:0;outline:none;background:transparent;font-family:inherit;font-size:11px;color:#222222;}
 form[aria-label=Filters]:has(>.pam-filter-row){row-gap:0;}
 form[aria-label=Filters]>.pam-filter-row{flex:0 0 100%;}
 .pam-filter-row[style*="--boxes"]{grid-template-columns:minmax(234px,1fr) repeat(var(--boxes),minmax(0,1fr)) minmax(108px,max-content)!important;}
@@ -110,8 +110,9 @@ export function portfolioLabel(value: string): string {
 }
 
 // AB#PAM-14, AC6 / G-HOME-22 / G-PRQ-13: Region 1, Region 2, ... Region 10 (numeric order, not text order).
+const NATURAL_ORDER = new Intl.Collator(undefined, { numeric: true });
 export function naturalCompare(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { numeric: true });
+  return NATURAL_ORDER.compare(a, b);
 }
 
 // AB#PAM-14, G-HOME-23 / G-HOME-28: the Program Office values in Appian order (value = stored name, label = lov/program-offices.csv
@@ -468,7 +469,7 @@ const SR_ONLY_STYLE: CSSProperties = { position: 'absolute', width: 1, height: 1
 // AB#PAM-14, criterion 13-14 (G-PRQ-15, G-GRT-21, G-REC-21, G-CON-13): the Saved filters menu items.
 const MENU_ITEM_STYLE: CSSProperties = {
   display: 'block', padding: '5px 10px', fontSize: 11, color: '#222222', textDecoration: 'none', whiteSpace: 'nowrap',
-  fontFamily: '"Open Sans","Segoe UI",Arial,sans-serif',
+  fontFamily: 'inherit',
 };
 
 export function FilterIconButtons({
@@ -549,7 +550,7 @@ export function FilterIconButtons({
 // label 11px #6B6B6B, value 20px bold #264A64.
 const METRIC_TILE_STYLE: CSSProperties = {
   background: '#FFFFFF', border: '1px solid #D4D4D4', borderRadius: 0, boxShadow: 'none', padding: 10, minHeight: 84,
-  boxSizing: 'border-box', listStyle: 'none', fontFamily: '"Open Sans","Segoe UI",Arial,sans-serif',
+  boxSizing: 'border-box', listStyle: 'none', fontFamily: 'inherit',
 };
 export function MetricTile({ label, value, children }: { label: string; value: ReactNode; children?: ReactNode }) {
   return (

@@ -67,21 +67,6 @@ export const ALERT_RULES: readonly AlertRule[] = [
          GROUP BY document_number ORDER BY document_number`
       ).map((r) => ({ subjectKey: r.documentNumber, grantFain: null })),
   },
-  // AB#ST-012, criterion 1: SF-425 report alert, one report per grant and fiscal year with an open PMS line.
-  // AB#ST-017, criterion 3: no alert is raised on a CLOSED grant (only CLOSED_GRANT itself is an exception).
-  {
-    code: 'SF425_OPEN',
-    name: 'Open SF-425 Report',
-    subjectKind: 'SF425',
-    evaluate: (db) =>
-      selectAll<{ fain: string; fy: string }>(
-        db,
-        `SELECT g.fain AS fain, f.fy AS fy FROM grant_pms_fco_line f
-         JOIN grant_record g ON g.id = f.grant_id
-         WHERE f.document_status = 'OPEN' AND TRIM(f.fy) <> '' AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')
-         GROUP BY g.fain, f.fy ORDER BY g.fain, f.fy`
-      ).map((r) => ({ subjectKey: `${r.fain} FY${r.fy}`, grantFain: r.fain })),
-  },
   // AB#ST-031, criterion 1 (BR-ALR-50a): PAA Open on an open Post-Award Amendment that has none of the other PAA alerts
   // (see paaOpenCandidates). Stored on the application number. Applications on a CLOSED grant do not raise it (AB#ST-017, criterion 3).
   {

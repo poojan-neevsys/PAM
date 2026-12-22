@@ -11,6 +11,7 @@ the HTTPS/TLS listener and start-up checks. Each page's routes live in a route m
 
 | Module | Owns |
 |---|---|
+| `staticFiles.ts` (in `src/`) | `/pam.css` and the self-hosted Open Sans files under `/fonts/` (no sign-in needed) |
 | `routes/context.ts` | `RouteContext`, `NEXT`, and shared request/response helpers (body reading, query lists, Excel export, export-too-large page) |
 | `routes/access.ts` | Who the user is and what they may do: identity headers, groups, page and action policy, same-site and CSRF checks, nav context |
 | `routes/auth.ts` | `/sign-in` and `/sign-out` (run before the sign-in gate) |

@@ -12,7 +12,8 @@ import { demoTablesEmpty, seedDemoData, seedDemoGrantDetails, seedEmailTemplates
 import { testModeStartupError } from './featureFlags';
 import { unconfiguredUpstreamClient } from './upstreamWriteback';
 import type { UpstreamClient } from './upstreamWriteback';
-import { PAM_CSS, SESSION_IDLE_MS, setDataFreshnessSource, setNavContextSource } from './layout';
+import { sendStaticFile } from './staticFiles';
+import { SESSION_IDLE_MS, setDataFreshnessSource, setNavContextSource } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
 import { endSession, isAzureAuthOn, readSsoLoginUrl, readSupportMailbox, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError, touchSession } from './signIn';
 import { noAccessPage } from './signInPages';
@@ -57,10 +58,8 @@ export function createServer(
     try {
             const url = new URL(req.url ?? '/', 'http://localhost');
 
-      // Shared stylesheet used by every page.
-      if (req.method === 'GET' && url.pathname === '/pam.css') {
-        return send(200, PAM_CSS, { 'Content-Type': 'text/css; charset=utf-8' });
-      }
+      // Shared stylesheet and fonts used by every page.
+      if (sendStaticFile(req, res, url.pathname)) return;
 
       // AB#ST-031, criterion 1 (NFR-MNT-03): the health check endpoint. Platform probes call it without signing in. It shows
       // only the application status, the database check and the uptime (503 when the database cannot be reached).

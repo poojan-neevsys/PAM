@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ensureAlertSchema, refreshNightlyAlerts } from '../nightlyAlertRefresh';
 import { sendDailyMpaNotifications } from '../mpaDailyNotifications';
 import { captureDailyUsage, refreshUserLicenses } from '../usageCapture';
+import { SHOWN_ALERT } from '../alertCatalogue';
 import type * as AlertMetricsSnapshot from '../alertMetricsSnapshot';
 import { scheduledJobMailer } from '../opsMonitoring';
 import { loadUpstreamTableRows } from '../upstreamGrantSource';
@@ -146,7 +147,7 @@ function usageAndAlertMetrics(dbPath: string, now: Date = new Date()): object {
     db.exec('BEGIN');
     try {
       metrics.storeAlertMetricsSnapshot(db, metrics.zonedDate(now), now);
-      const row = db.prepare('SELECT COUNT(*) AS n FROM GMPA_ALERT').get() as unknown as { n: number };
+      const row = db.prepare(`SELECT COUNT(*) AS n FROM GMPA_ALERT a WHERE ${SHOWN_ALERT}`).get() as unknown as { n: number };
       db.exec('COMMIT');
       return { activeAlerts: Number(row.n), metricsDate: metrics.zonedDate(now) };
     } catch (e) {
@@ -191,7 +192,7 @@ function alertAndEventHistoryWrite(dbPath: string): object {
   try {
     ensureAlertSchema(db);
     const events = db.prepare('SELECT COUNT(*) AS n FROM GMPA_ALERT_EVENT').get() as unknown as { n: number };
-    const active = db.prepare('SELECT COUNT(*) AS n FROM GMPA_ALERT').get() as unknown as { n: number };
+    const active = db.prepare(`SELECT COUNT(*) AS n FROM GMPA_ALERT a WHERE ${SHOWN_ALERT}`).get() as unknown as { n: number };
     return { alertEvents: Number(events.n), activeAlerts: Number(active.n) };
   } finally {
     db.close();

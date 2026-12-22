@@ -1,3 +1,4 @@
+import { SHOWN_ALERT } from '../alertCatalogue';
 import { StoreCore } from './core';
 import { PMT_REQ_TAGS, paymentRequestAlertTags } from './paymentModel';
 
@@ -50,9 +51,10 @@ export class AlertStore extends StoreCore {
   // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): every active grant alert with the day it became active (yyyy-mm-dd, empty
   // when unknown). The Grants metric tiles count these per grant; parameterized, no input is read here.
   // AB#FIX-02, criterion 1: read from GMPA_ALERT joined to GMPA_ALERT_TYPE. One entry per grant and alert; the earliest day kept.
-  listActiveGrantAlerts(): { grantId: number; alert: string; since: string }[] {
+  // The scope limits the read to the given alert names or grants.
+  listActiveGrantAlerts(scope: { names?: readonly string[]; grantIds?: number[] } = {}): { grantId: number; alert: string; since: string }[] {
     const byKey = new Map<string, { grantId: number; alert: string; since: string }>();
-    for (const r of this.activeAlertRows()) {
+    for (const r of this.activeAlertRows(scope.grantIds, undefined, scope.names)) {
       const key = JSON.stringify([r.grantId, r.alert]);
       const prev = byKey.get(key);
       if (prev === undefined) byKey.set(key, { grantId: r.grantId, alert: r.alert, since: r.since });
@@ -69,18 +71,21 @@ export class AlertStore extends StoreCore {
   // is active. since is the day raised (yyyy-mm-dd, empty when unknown). grantIds limits the result when given. Empty until the
   // refresh has created the tables. Parameterized; the ids are bound values.
   // grantScope (AB#PAM-10, criterion 3) is a grant id subquery with its bound values, used instead of a list of ids.
+  // names limits the result to those alert names.
   protected activeAlertRows(
     grantIds?: number[],
-    grantScope?: { sql: string; params: unknown[] }
+    grantScope?: { sql: string; params: unknown[] },
+    names?: readonly string[]
   ): { grantId: number; alert: string; documentNumber: string; since: string }[] {
     if (!this.alertTablesExist()) return [];
     const ids = grantIds === undefined ? undefined : [...new Set(grantIds)].filter((id) => Number.isInteger(id));
     if (ids !== undefined && ids.length === 0) return [];
-    const params: unknown[] = ids ?? grantScope?.params ?? [];
-    const scope = (column: string) => {
-      if (ids !== undefined) return ` AND ${column} IN (${ids.map(() => '?').join(', ')})`;
-      return grantScope === undefined ? '' : ` AND ${column} IN (${grantScope.sql})`;
-    };
+    const idParams: unknown[] = ids !== undefined ? [JSON.stringify(ids)] : (grantScope?.params ?? []);
+    const nameParams: unknown[] = names === undefined ? [] : [JSON.stringify(names.map((n) => n.trim().toLowerCase()))];
+    const params = [...idParams, ...nameParams];
+    const idSql = ids !== undefined ? 'SELECT value FROM json_each(?)' : grantScope?.sql;
+    const inScope = (column: string) => (idSql === undefined ? '' : ` AND ${column} IN (${idSql})`);
+    const shown = ` AND ${SHOWN_ALERT}${names === undefined ? '' : ' AND LOWER(TRIM(t.NAME)) IN (SELECT value FROM json_each(?))'}`;
     // AB#P-06, criterion 8: a document alert of the refresh with a composite subject key ("<FAIN> <document number>", the drawdown
     // rules) is read by the document query below, not as a grant-level row, so each one is listed once with its document number.
     const byFain = this.db
@@ -89,7 +94,7 @@ export class AlertStore extends StoreCore {
          FROM GMPA_ALERT a
          JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
          JOIN grant_record g ON g.fain = a.GRANT_FAIN
-         WHERE NOT (a.SUBJECT_KIND = 'DOCUMENT' AND SUBSTR(a.SUBJECT_KEY, 1, LENGTH(a.GRANT_FAIN) + 1) = a.GRANT_FAIN || ' ')${scope('g.id')}
+         WHERE NOT (a.SUBJECT_KIND = 'DOCUMENT' AND SUBSTR(a.SUBJECT_KEY, 1, LENGTH(a.GRANT_FAIN) + 1) = a.GRANT_FAIN || ' ')${inScope('g.id')}${shown}
          ORDER BY a.ID`
       )
       .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
@@ -103,22 +108,23 @@ export class AlertStore extends StoreCore {
          JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
          JOIN grant_record g ON g.fain = a.GRANT_FAIN
          JOIN grant_document_budget d ON d.grant_id = g.id AND a.SUBJECT_KEY = g.fain || ' ' || TRIM(d.document_number)
-         WHERE a.SUBJECT_KIND = 'DOCUMENT' AND a.GRANT_FAIN IS NOT NULL${scope('g.id')}`
+         WHERE a.SUBJECT_KIND = 'DOCUMENT' AND a.GRANT_FAIN IS NOT NULL${inScope('g.id')}${shown}`
       )
       .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
+    // With a grant scope the documents of those grants are read first, then their alerts (CROSS JOIN keeps that order).
+    const documents = `(SELECT grant_id, document_number FROM grant_document_budget WHERE 1 = 1${inScope('grant_id')}
+               UNION SELECT grant_id, document_number FROM grant_ffr_report WHERE 1 = 1${inScope('grant_id')}) d`;
     const byDocument = this.db
       .prepare(
         `SELECT d.grant_id AS grantId, t.NAME AS alert, a.SUBJECT_KEY AS documentNumber, a.RAISED_AT AS raisedAt
-         FROM GMPA_ALERT a
+         FROM ${idSql === undefined ? `GMPA_ALERT a JOIN ${documents}` : `${documents} CROSS JOIN GMPA_ALERT a`} ON d.document_number = a.SUBJECT_KEY
          JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
-         JOIN (SELECT grant_id, document_number FROM grant_document_budget
-               UNION SELECT grant_id, document_number FROM grant_ffr_report) d ON d.document_number = a.SUBJECT_KEY
          -- A document number can repeat across grants: the alert belongs only to the grant with the alert's FAIN.
          JOIN grant_record g ON g.id = d.grant_id AND ${alertIsOnGrant('g')}
-         WHERE a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')${scope('d.grant_id')}
+         WHERE a.SUBJECT_KIND IN ('SF425', 'DOCUMENT')${shown}
          ORDER BY a.ID`
       )
-      .all(...params) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
+      .all(...idParams, ...idParams, ...nameParams) as unknown as { grantId: number; alert: string; documentNumber: string; raisedAt: string }[];
     return [...byFain, ...byDocument, ...byFainDocument]
       .map((r) => ({
         grantId: Number(r.grantId),
@@ -140,19 +146,26 @@ export class AlertStore extends StoreCore {
     return this.hasTable('GMPA_ALERT') && this.hasTable('GMPA_ALERT_TYPE');
   }
 
-  // AB#FIX-02, criterion 1: the active alert names of one application number (PAA or NCC) of a grant, from GMPA_ALERT
-  // (subject kind APPLICATION, on the grant's FAIN). Parameterized.
-  protected applicationAlerts(grantId: number, applicationNumber: string): string[] {
-    if (!this.alertTablesExist()) return [];
-    const rows = this.db
-      .prepare(
-        `SELECT t.NAME AS alert FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
-         WHERE a.SUBJECT_KIND = 'APPLICATION' AND a.SUBJECT_KEY = ?
-           AND a.GRANT_FAIN IN (SELECT g.fain FROM grant_record g WHERE g.id = ?)
-         ORDER BY a.ID`
-      )
-      .all(applicationNumber, grantId) as unknown as { alert: string }[];
-    return [...new Set(rows.map((a) => String(a.alert)))];
+  // AB#FIX-02, criterion 1: the active alert names of each application number (PAA or NCC) of a grant, or of every grant, from
+  // GMPA_ALERT (subject kind APPLICATION, on the grant's FAIN). Parameterized.
+  protected applicationAlerts(grantId?: number): (grantId: number, applicationNumber: string) => string[] {
+    const byApplication = new Map<string, Set<string>>();
+    if (this.alertTablesExist()) {
+      const rows = this.db
+        .prepare(
+          `SELECT g.id AS grantId, a.SUBJECT_KEY AS applicationNumber, t.NAME AS alert
+             FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE JOIN grant_record g ON g.fain = a.GRANT_FAIN
+            WHERE a.SUBJECT_KIND = 'APPLICATION'${grantId === undefined ? '' : ' AND g.id = ?'}
+            ORDER BY a.ID`
+        )
+        .all(...(grantId === undefined ? [] : [grantId])) as unknown as { grantId: number; applicationNumber: string; alert: string }[];
+      for (const r of rows) {
+        const key = `${r.grantId} ${r.applicationNumber}`;
+        const names = byApplication.get(key) ?? new Set<string>();
+        byApplication.set(key, names.add(String(r.alert)));
+      }
+    }
+    return (id, applicationNumber) => [...(byApplication.get(`${id} ${applicationNumber}`) ?? [])];
   }
 
   // ST-026 AC1: document number of the active alert that the template (by id) matches on the grant.

@@ -66,7 +66,7 @@ export function readAlertMetricRows(dbPath: string, range: AlertMetricRange): Al
       .prepare(
         `SELECT m.METRIC_DATE AS date, m.ALERT_TYPE_CODE AS code, COALESCE(t.NAME, m.ALERT_TYPE_CODE) AS name, m.METRIC_COUNT AS count
          FROM GMPA_METRIC m LEFT JOIN GMPA_ALERT_TYPE t ON t.CODE = m.ALERT_TYPE_CODE
-         WHERE m.METRIC_DATE >= ? AND m.METRIC_DATE <= ?`
+         WHERE m.METRIC_DATE >= ? AND m.METRIC_DATE <= ? AND m.ALERT_TYPE_CODE <> '${catalogue.RETIRED_ALERT_CODE}'`
       )
       .all(range.start, range.end) as unknown as { date: string; code: string; name: string; count: number }[];
     // AB#ST-001, criterion 2 (AC2): the per-level counts of each day (APPLICATION and GRANT), keyed by day, code and level.

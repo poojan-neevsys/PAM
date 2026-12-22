@@ -3,8 +3,6 @@ import { createElement } from 'react';
 import { savedFilterQuery } from '../ContactsByGrant';
 import type { GrantContactsView, GrantViewRenderers } from '../ContactsByGrant';
 import { GrantMetricTiles } from '../GrantMetricTilesView';
-import { obligationBucket } from '../grantObligationPeriod';
-import type { ObligationKey } from '../grantObligationPeriod';
 import { GRANT_GRID_ID, gridColumnKeysFor, pickerChecked } from '../gridColumns';
 import { ContactStore, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, filterValues } from '../contactStore';
 import { PAYMENT_REQUEST_ALERT_AREA, REFERENCE_LIST, readReferenceLists, readReferencePairs } from '../configTables';
@@ -76,9 +74,10 @@ export function grantFiltersFrom(p: URLSearchParams): { filters: GrantFilters; k
 }
 
 // AB#ST-004, criterion 1 (BR-ALR-02) / AB#ST-010, AC1: the active alerts of each grant, by grant id (the Alerts column).
-export function grantAlertsByGrant(store: ContactStore): Map<number, string[]> {
+// The scope limits the read to the given alert names or grants.
+export function grantAlertsByGrant(store: ContactStore, scope?: { names?: readonly string[]; grantIds?: number[] }): Map<number, string[]> {
   const byGrant = new Map<number, string[]>();
-  for (const a of store.listActiveGrantAlerts()) {
+  for (const a of store.listActiveGrantAlerts(scope)) {
     const list = byGrant.get(a.grantId) ?? [];
     if (!list.includes(a.alert)) list.push(a.alert);
     byGrant.set(a.grantId, list);
@@ -267,19 +266,6 @@ export function paymentRequestAlertCardsFor(store: ContactStore, grantId: number
     requestId: r.requestNumber,
     href: paymentRequestDetailHref(r.id),
   }));
-}
-
-// AB#ST-009, criteria 1-4 (FR-GRT-02, BR-GEN-09): the obligation bucket of each grant, from its current budget period.
-// The lookup reads each grant once; a grant with no recorded budget period has no bucket (null).
-export function obligationBucketLookup(store: ContactStore, now: Date): (grantId: number) => ObligationKey | null {
-  const cache = new Map<number, ObligationKey | null>();
-  return (grantId) => {
-    if (!cache.has(grantId)) {
-      const g = store.getGrant(grantId);
-      cache.set(grantId, g ? obligationBucket(g.currentBudgetStart, g.currentBudgetEnd, now) : null);
-    }
-    return cache.get(grantId) ?? null;
-  };
 }
 
 // AB#ST-015, AC2/AC3 (FR-GRID-05): the grid props for the signed-in user: the saved columns of this grid (the defaults when

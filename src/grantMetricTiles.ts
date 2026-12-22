@@ -1,4 +1,5 @@
 // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles of the Grants page.
+import { SF425_REPORT_TILES } from './alertCatalogue';
 import { TREND_DAYS_DEFAULT } from './metricTrends';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -15,7 +16,7 @@ export interface GrantAlertRow {
 export const GRANT_ALERT_TILES: { key: string; label: string; alerts: readonly string[] }[] = [
   { key: 'assignment', label: 'Grants with Assignment Alerts', alerts: ['No GMS', 'No GMO'] },
   { key: 'drawdown', label: 'Grants with Drawdown Alerts', alerts: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days'] },
-  { key: 'sf425', label: 'Grants with SF-425 Alerts', alerts: ['SF-425 Delinquent'] },
+  { key: 'sf425', label: 'Grants with SF-425 Alerts', alerts: SF425_REPORT_TILES.map((t) => t.alert) },
   { key: 'uei', label: 'Grants with UEI Alerts', alerts: ['UEI Exp 120 Days', 'UEI Expired'] },
 ];
 

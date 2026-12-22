@@ -62,6 +62,9 @@ export function reportSortFrom(base: string, defaultKey: string, defaultDir: Rep
   return { key: key ?? defaultKey, dir: dir === 'asc' || dir === 'desc' ? dir : defaultDir };
 }
 
+// One shared comparer: building one per comparison takes seconds on 40,000 rows.
+const SORT_ORDER = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 // Sorts all the rows of a report (before paging) by the value of the chosen column; a column with no value function keeps the order.
 // Ties keep the order the rows came in.
 export function sortReportRows<T>(rows: readonly T[], sort: ReportSort, values: Record<string, (row: T) => string | number>): T[] {
@@ -73,7 +76,7 @@ export function sortReportRows<T>(rows: readonly T[], sort: ReportSort, values: 
     .sort((a, b) => {
       const c = typeof a.v === 'number' && typeof b.v === 'number'
         ? a.v - b.v
-        : String(a.v).localeCompare(String(b.v), undefined, { numeric: true, sensitivity: 'base' });
+        : SORT_ORDER.compare(String(a.v), String(b.v));
       return c * sign || a.i - b.i;
     })
     .map((x) => x.row);

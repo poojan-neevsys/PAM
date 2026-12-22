@@ -3,6 +3,11 @@
 // Assumption: the catalogue is reference data held in code; the nightly refresh (nightlyAlertRefresh.ts) keeps its own
 // demo rule codes and is not changed by this file.
 
+// "Open SF-425 Report" was raised by an earlier version of the nightly refresh. It is not an Appian alert (BR-ALR-00), so it is no
+// longer raised, and every read of GMPA_ALERT (alias a) leaves the stored rows out.
+export const RETIRED_ALERT_CODE = 'SF425_OPEN';
+export const SHOWN_ALERT = `a.ALERT_TYPE_CODE <> '${RETIRED_ALERT_CODE}'`;
+
 export interface CatalogueAlertType {
   // GMPA_INT_ALERT_TYPE_ID_*: the catalogue ID (1 to 28).
   id: number;

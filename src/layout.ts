@@ -544,11 +544,11 @@ thead th a{color:inherit}
    Older names (--bg, --muted, --title, --rule, --danger) are aliases that point at the one definition, so no value is copied. */
 :root{--brand:#264A64;--page-bg:#F0F0F0;--card-bg:#FFFFFF;--text:#222222;--muted:#6B6B6B;--text-muted:var(--muted);--text-faint:#9B9C9B;--link:#336A90;--border:#D4D4D4;--row-line:#E5E5E5;--button-grey:#DDDDDD;--danger-text:#E41D3D;--test-banner:#008000;--primary:#005FAA;--success:#82C272;--s1:8px;--s2:16px;--s3:24px;--s4:32px;--bg:var(--page-bg);--title:var(--text);--rule:var(--row-line);--danger:var(--danger-text)}
 *{box-sizing:border-box}
-/* AB#ST-025, AC2 (NFR-USE-03): open design choices follow the U.S. Web Design System (USWDS). Its base font stack
-   (Public Sans, then Helvetica Neue, Helvetica, Roboto, Arial) is used; no web font is loaded. Spacing uses the USWDS
+/* AB#ST-025, AC2 (NFR-USE-03): open design choices follow the U.S. Web Design System (USWDS). The font is Open Sans, as in
+   Appian, served by this app (staticFiles.ts); Arial shows only until it has loaded. Spacing uses the USWDS
    8px-based units (--s1 to --s4), buttons and inputs use the USWDS 4px corner radius, and focus uses the USWDS focus ring. */
 /* AB#PAM-12, AC1 (00-shared.md Font): body text is 11px, the same size as grid text. */
-body{margin:0;font-family:"Public Sans Web","Public Sans","Helvetica Neue",Helvetica,Roboto,Arial,sans-serif;font-size:11px;background:var(--page-bg);color:var(--text);line-height:1.5}
+body{margin:0;font-family:"Open Sans",Arial,sans-serif;font-size:11px;background:var(--page-bg);color:var(--text);line-height:1.5}
 a{color:var(--link)}
 /* AB#ST-025, AC2 (NFR-USE-03): visible focus ring on the common interactive controls (USWDS focus ring). */
 input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
@@ -561,8 +561,8 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 .topbar .brand{color:#fff;text-decoration:none;flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-start;line-height:1;margin-right:var(--s3);white-space:nowrap}
 .topbar .brand>span{display:block;white-space:nowrap}
 .topbar .brand .brand-top{font-size:9px;font-weight:600;letter-spacing:.4px;text-transform:uppercase}
-.topbar .brand .brand-main{font-family:"Arial Narrow","Roboto Condensed","Helvetica Neue",Arial,sans-serif;font-stretch:condensed;font-size:19px;font-weight:700;letter-spacing:-.3px;text-transform:uppercase;margin-top:1px}
-.topbar .brand .brand-amp{font-family:"Brush Script MT","Lucida Handwriting",cursive;font-style:italic;font-weight:400;font-size:22px;letter-spacing:0;text-transform:none}
+.topbar .brand .brand-main{font-stretch:condensed;font-size:19px;font-weight:700;letter-spacing:-.3px;text-transform:uppercase;margin-top:1px}
+.topbar .brand .brand-amp{font-family:"Open Sans",cursive;font-style:italic;font-weight:400;font-size:22px;letter-spacing:0;text-transform:none}
 .shell{display:flex;min-height:calc(100vh - 48px)}
 /* AB#ST-002, criterion 1 (00-shared.md Page shell): no left sidebar on any page; sub-pages use the tabs below. */
 /* AB#ST-001, criterion 4 (00-shared.md): content has 12px side margins; the page title sits 24px under the top bar. */

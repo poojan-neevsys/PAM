@@ -372,6 +372,11 @@ export class StoreCore {
       'CREATE INDEX IF NOT EXISTS idx_grant_record_status ON grant_record (status)',
       'CREATE INDEX IF NOT EXISTS idx_grant_assignment_name ON grant_assignment (name)',
       'CREATE INDEX IF NOT EXISTS idx_grant_assignment_role ON grant_assignment (role)',
+      // The grids read each grant's staff in name order, and each people filter reads the names of one role: both from the index alone.
+      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_grant_name ON grant_assignment (grant_id, name, role)',
+      'CREATE INDEX IF NOT EXISTS idx_grant_assignment_role_person ON grant_assignment (role, name, email)',
+      // The Recipients grid finds the grants of each recipient shown by its trimmed name and UEI.
+      'CREATE INDEX IF NOT EXISTS idx_grant_record_recipient_uei ON grant_record (TRIM(recipient), TRIM(uei))',
       'CREATE INDEX IF NOT EXISTS idx_grant_alert_type ON grant_alert (alert_type)',
       'CREATE INDEX IF NOT EXISTS idx_grant_alert_document ON grant_alert (document_number)',
       'CREATE INDEX IF NOT EXISTS idx_grant_ffr_report_document ON grant_ffr_report (document_number)',

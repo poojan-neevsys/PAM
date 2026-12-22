@@ -428,31 +428,50 @@ function formatLoginDuration(ms: number): string {
 export function userLoginGridRows(rows: readonly SignInEventRow[], activity: readonly LoginActivityRef[] = []): UserLoginGridRow[] {
   const norm = (e: string) => e.trim().toLowerCase();
   const time = (iso: string) => Date.parse(iso);
-  const signInTimes = new Map<string, number[]>();
-  const signOutTimes = new Map<string, number[]>();
-  for (const r of rows) {
-    const bucket = r.event === 'sign_in' ? signInTimes : r.event === 'sign_out' ? signOutTimes : undefined;
-    if (bucket === undefined) continue;
-    const key = norm(r.userEmail);
-    bucket.set(key, [...(bucket.get(key) ?? []), time(r.occurredAt)]);
-  }
-  const activityTimes = new Map<string, number[]>();
-  for (const a of activity) {
-    const key = norm(a.email);
-    activityTimes.set(key, [...(activityTimes.get(key) ?? []), time(a.at)]);
-  }
+  // The times of each user, in time order (a text that is not a time is left out), so each session is found by binary search.
+  const timesByUser = (list: readonly { email: string; at: string }[]): Map<string, number[]> => {
+    const byUser = new Map<string, number[]>();
+    for (const x of list) {
+      const ms = time(x.at);
+      if (Number.isNaN(ms)) continue;
+      const times = byUser.get(norm(x.email));
+      if (times === undefined) byUser.set(norm(x.email), [ms]);
+      else times.push(ms);
+    }
+    for (const times of byUser.values()) times.sort((a, b) => a - b);
+    return byUser;
+  };
+  const ofEvent = (event: string) => timesByUser(rows.filter((r) => r.event === event).map((r) => ({ email: r.userEmail, at: r.occurredAt })));
+  const signInTimes = ofEvent('sign_in');
+  const signOutTimes = ofEvent('sign_out');
+  const activityTimes = timesByUser(activity);
+  // The position of the first time at or after ms.
+  const firstFrom = (times: readonly number[], ms: number): number => {
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid] < ms) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
 
   return rows
     .filter((r) => r.event === 'sign_in')
     .map((r) => {
       const key = norm(r.userEmail);
-      const loginMs = time(r.occurredAt);
-      const sessionEnd = Math.min(...(signInTimes.get(key) ?? []).filter((t) => t > loginMs), Number.POSITIVE_INFINITY);
-      const logoutMs = Math.min(...(signOutTimes.get(key) ?? []).filter((t) => t >= loginMs && t < sessionEnd), Number.POSITIVE_INFINITY);
-      const hasLogout = Number.isFinite(logoutMs);
+      const loginTime = time(r.occurredAt);
+      const loginMs = Number.isNaN(loginTime) ? Number.POSITIVE_INFINITY : loginTime;
+      const signIns = signInTimes.get(key) ?? [];
+      const signOuts = signOutTimes.get(key) ?? [];
+      const actions = activityTimes.get(key) ?? [];
+      const sessionEnd = signIns[firstFrom(signIns, loginMs + 1)] ?? Number.POSITIVE_INFINITY;
+      const logoutMs = signOuts[firstFrom(signOuts, loginMs)] ?? Number.POSITIVE_INFINITY;
+      const hasLogout = logoutMs < sessionEnd;
       const windowEnd = hasLogout ? logoutMs : sessionEnd;
-      const actions = (activityTimes.get(key) ?? []).filter((t) => t >= loginMs && t <= windowEnd);
-      const lastMs = actions.length > 0 ? Math.max(...actions) : undefined;
+      const lastAction = actions[firstFrom(actions, windowEnd + 1) - 1];
+      const lastMs = lastAction !== undefined && lastAction >= loginMs ? lastAction : undefined;
       const iso = (ms: number) => new Date(ms).toISOString();
       return {
         username: r.userEmail,

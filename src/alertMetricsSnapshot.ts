@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import type * as AlertCatalogue from './alertCatalogue';
 import type * as PaymentRequestAlerts from './paymentRequestAlerts';
 
 // AB#ST-014 (FR-ALR-03, BR-MET-06): the alert metrics snapshot, stored after the nightly alert refresh for the trend tiles
@@ -12,6 +13,10 @@ import type * as PaymentRequestAlerts from './paymentRequestAlerts';
 // extension. The payment request rules are therefore required on first use (the same rule as nightlyAlertRefresh.ts).
 function paymentRequestAlertsModule(): typeof PaymentRequestAlerts {
   return require('./paymentRequestAlerts');
+}
+
+function alertCatalogueModule(): typeof AlertCatalogue {
+  return require('./alertCatalogue');
 }
 
 export const MPA_METRIC_STATUS = 'STATUS';
@@ -113,6 +118,7 @@ function metricStatusOf(reportStatus: string): string {
 // stamped with the capture time. Runs inside the caller's transaction (after the alerts were refreshed and the MPA schema exists).
 // A failure throws, so the caller's transaction rolls back and the nightly chain logs the failed run (AB#ST-038, criterion 3).
 export function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string, capturedAt: Date = new Date()): void {
+  const { RETIRED_ALERT_CODE, SHOWN_ALERT } = alertCatalogueModule();
   const capturedText = capturedAt.toISOString();
   // Criterion 1: daily counts per alert metric. Every alert type gets a row, zero when no alert is active.
   db.prepare('DELETE FROM GMPA_METRIC WHERE METRIC_DATE = ?').run(metricDate);
@@ -121,6 +127,7 @@ export function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string, 
       `SELECT t.CODE AS code, COUNT(a.ID) AS total
        FROM GMPA_ALERT_TYPE t
        LEFT JOIN GMPA_ALERT a ON a.ALERT_TYPE_CODE = t.CODE
+       WHERE t.CODE <> '${RETIRED_ALERT_CODE}'
        GROUP BY t.CODE
        ORDER BY t.CODE`
     )
@@ -138,14 +145,14 @@ export function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string, 
   );
   const applicationCounts = db
     .prepare(
-      `SELECT ALERT_TYPE_CODE AS code, COUNT(*) AS total FROM GMPA_ALERT WHERE SUBJECT_KIND = 'APPLICATION' GROUP BY ALERT_TYPE_CODE`
+      `SELECT a.ALERT_TYPE_CODE AS code, COUNT(*) AS total FROM GMPA_ALERT a WHERE a.SUBJECT_KIND = 'APPLICATION' AND ${SHOWN_ALERT} GROUP BY ALERT_TYPE_CODE`
     )
     .all() as unknown as AlertTypeCountRow[];
   for (const row of applicationCounts) insertLevelCount.run(metricDate, row.code, 'APPLICATION', Number(row.total));
   const grantCounts = db
     .prepare(
-      `SELECT ALERT_TYPE_CODE AS code, COUNT(*) AS total FROM GMPA_ALERT
-       WHERE GRANT_FAIN IS NOT NULL AND TRIM(GRANT_FAIN) <> '' GROUP BY ALERT_TYPE_CODE`
+      `SELECT a.ALERT_TYPE_CODE AS code, COUNT(*) AS total FROM GMPA_ALERT a
+       WHERE a.GRANT_FAIN IS NOT NULL AND TRIM(a.GRANT_FAIN) <> '' AND ${SHOWN_ALERT} GROUP BY ALERT_TYPE_CODE`
     )
     .all() as unknown as AlertTypeCountRow[];
   for (const row of grantCounts) insertLevelCount.run(metricDate, row.code, 'GRANT', Number(row.total));

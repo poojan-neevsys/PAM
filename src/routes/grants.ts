@@ -1,8 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CONTACTS_BY_GRANT_PATH, ContactsByGrant, gridCellText, matchesGrantKeyword, parseGrantDetailTab, queryFor } from '../ContactsByGrant';
-import { grantMetricTiles } from '../grantMetricTiles';
-import { countObligationBuckets, parseObligationKey } from '../grantObligationPeriod';
+import { GRANT_ALERT_TILES, grantMetricTiles } from '../grantMetricTiles';
+import { countObligationBuckets, obligationBucket, parseObligationKey } from '../grantObligationPeriod';
 import { GRANT_GRID_ID, GRANT_GRID_OPTIONAL_COLUMNS, GRID_PAGE_PATHS, gridIdForPath, parseGridColumnKeys } from '../gridColumns';
 import { dateOrText, readExportMaxRows } from '../xlsxExport';
 import type { XlsxCell } from '../xlsxExport';
@@ -23,7 +23,7 @@ import { htmlPage } from '../layout';
 import { Pager, defaultPageSize, gridPaging } from '../Pager';
 import { currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook } from './context';
-import { FINANCIAL_SUMMARY_GRID_ID, GRANT_VIEW_RENDERERS, RECORD_KINDS, assignmentsOfGrants, defaultSavedFilterLocation, grantAlertsByGrant, grantContactsViewFor, grantFilterOptions, grantFiltersFrom, grantRailData, gridColumnProps, obligationBucketLookup, paymentRequestAlertCardsFor, savedFiltersFor, savedFinancialFilterFor, grantFilterChoices } from './grantHelpers';
+import { FINANCIAL_SUMMARY_GRID_ID, GRANT_VIEW_RENDERERS, RECORD_KINDS, assignmentsOfGrants, defaultSavedFilterLocation, grantAlertsByGrant, grantContactsViewFor, grantFilterOptions, grantFiltersFrom, grantRailData, gridColumnProps, paymentRequestAlertCardsFor, savedFiltersFor, savedFinancialFilterFor, grantFilterChoices } from './grantHelpers';
 
 // AB#PAM-11, criteria 1-3 (N-03): the grant ids of a selection (from the query string or the form): whole numbers above zero,
 // each once, in the order given. Anything else is ignored.
@@ -54,20 +54,22 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
     const selected = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
     // AB#ST-009, criteria 1-4 (FR-GRT-02): the chart counts the not-closed grants; ?obligation= filters the grid to one bucket.
     const now = new Date();
-    const bucketOf = obligationBucketLookup(store, now);
+    const bucketOf = (g: GrantRow) => obligationBucket(g.currentBudgetStart, g.currentBudgetEnd, now);
     const obligation = parseObligationKey(url.searchParams.get('obligation'));
     // AB#PAM-10, round 4 (criterion 2): the Contacts By Grant page is its own grid, so it reads no Grants dashboard counts.
     const contactsOnly = url.pathname === CONTACTS_BY_GRANT_PATH;
-    const obligationCounts = contactsOnly ? undefined : countObligationBuckets(store.listGrants({}).map((g) => bucketOf(g.id)));
+    const openGrants = contactsOnly ? undefined : store.listGrants({});
+    const obligationCounts = openGrants && countObligationBuckets(openGrants.map(bucketOf));
     const grantRows = store
-      .listGrants(filters)
-      .filter((g) => matchesGrantKeyword(g, keyword) && (obligation === undefined || bucketOf(g.id) === obligation));
+      .listGrants(filters, openGrants)
+      .filter((g) => matchesGrantKeyword(g, keyword) && (obligation === undefined || bucketOf(g) === obligation));
     // AB#PAM-11, criteria 1-6 (N-02, AC2-AC6): the filter choices (reference lists and grantor staff), shown even with no grants.
     const grantChoices = grantFilterChoices(store, filters);
     // AB#ST-013, FR-GRID-03: the grants grid pages 20 rows at a time by default.
     const paging = gridPaging(url.searchParams, url.pathname, grantRows.length, defaultPageSize('other'));
     // AB#PAM-10, round 4 (performance): the role cells of the rows shown read their grants' assignments only.
-    const assignmentsOfShown = assignmentsOfGrants(store, grantRows.slice(paging.win.start, paging.win.end).map((g) => g.id));
+    const shownIds = grantRows.slice(paging.win.start, paging.win.end).map((g) => g.id);
+    const assignmentsOfShown = assignmentsOfGrants(store, shownIds);
     const page = renderToStaticMarkup(
       createElement(ContactsByGrant, {
         grants: grantRows,
@@ -97,9 +99,9 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         assignmentsByGrant: assignmentsOfShown,
         // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles count every not-closed grant (not the grid filters).
         // Not drawn on the Contacts By Grant page, so not read there.
-        metricTiles: contactsOnly ? undefined : grantMetricTiles(store.listGrants({}).map((g) => g.id), store.listActiveGrantAlerts()),
-        // AB#ST-010, AC1: the Alerts column of each grant.
-        alertsByGrant: grantAlertsByGrant(store),
+        metricTiles: openGrants && grantMetricTiles(openGrants.map((g) => g.id), store.listActiveGrantAlerts({ names: GRANT_ALERT_TILES.flatMap((t) => t.alerts) })),
+        // AB#ST-010, AC1: the Alerts column of each grant shown.
+        alertsByGrant: grantAlertsByGrant(store, { grantIds: shownIds }),
         renderers: GRANT_VIEW_RENDERERS,
         // AB#PAM-10, criteria 1-2 / criterion 7: the Contacts view (tabs, Add Recipient Contact) and the panel's keyword search.
         contactsView: url.pathname === CONTACTS_BY_GRANT_PATH,
@@ -159,13 +161,13 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         : undefined;
     // AB#ST-009, criterion 4: the export follows the grid's obligation filter (?obligation=), if any.
     const obligation = parseObligationKey(url.searchParams.get('obligation'));
-    const bucketOf = obligationBucketLookup(store, new Date());
+    const now = new Date();
     const rows = store
       .listGrants(filters)
       .filter((g) =>
         matchesGrantKeyword(g, keyword) &&
         (members === undefined || members.has(g.id)) &&
-        (obligation === undefined || bucketOf(g.id) === obligation));
+        (obligation === undefined || obligationBucket(g.currentBudgetStart, g.currentBudgetEnd, now) === obligation));
     // AB#ST-025, criterion 4 (pam.export.maxRows): a larger result is not exported; the user is asked to narrow the filters.
     const maxRows = readExportMaxRows();
     if (rows.length > maxRows) {
@@ -321,10 +323,11 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
     // AB#ST-028, criterion 1 (PERM-25): no row-level restriction by portfolio or by assignment. The Portfolio values come
     // from every not-closed grant, like the Grant Program and Program Office values below (not only the user's grants).
     const portfolioOf: Record<number, string> = store.grantPortfolios();
+    const openGrants = store.listGrants({});
     const values: string[] =
       kind === 'portfolios'
-        ? store.listGrants({}).map((g) => portfolioOf[g.id] ?? '')
-        : store.listGrants({}).map((g) => (kind === 'grant-programs' ? g.grantProgram : g.programOffice));
+        ? openGrants.map((g) => portfolioOf[g.id] ?? '')
+        : openGrants.map((g) => (kind === 'grant-programs' ? g.grantProgram : g.programOffice));
     // AB#ST-003, criterion 2 (FR-GEN-09): ?value= is the record of the clicked value; the value is shown even with no grants.
     const selectedValue = (url.searchParams.get('value') ?? '').slice(0, 200);
     // AB#ST-010, criteria 1-2 (FR-GEN-09): the record page of the clicked value, with a Summary card and a Related Grants grid.
@@ -333,17 +336,18 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
       const members = store.groupRecordGrants(recordKind, selectedValue);
       const memberIds = new Set(members.map((m) => m.id));
       // The Summary card reads every related grant; the Related Grants grid reads them after the Grants filters (FR-GRID).
-      const related = store.listGrants({}).filter((g) => memberIds.has(g.id));
+      const related = openGrants.filter((g) => memberIds.has(g.id));
       // AB#ST-012, FR-GRID-02: the Related Grants filters are multi-select (see grantFiltersFrom).
       const { filters, keyword } = grantFiltersFrom(url.searchParams);
       // AB#ST-011, criterion 2 (FR-GRID-01): the Related Grants keyword search.
-      const grants = store.listGrants(filters).filter((g) => memberIds.has(g.id) && matchesGrantKeyword(g, keyword));
+      const grants = store.listGrants(filters, openGrants).filter((g) => memberIds.has(g.id) && matchesGrantKeyword(g, keyword));
       // The selected grant (its assignments panel) must belong to this record.
       const gid = Number(url.searchParams.get('grant'));
       const selected = Number.isInteger(gid) && gid > 0 && memberIds.has(gid) ? store.getGrant(gid) : undefined;
       const kindLabel = kind === 'grant-programs' ? 'Grant Program' : kind === 'program-offices' ? 'Program Office' : 'Portfolio';
       // AB#ST-013, FR-GRID-03: the Related Grants grid pages 20 rows at a time by default.
       const paging = gridPaging(url.searchParams, url.pathname, grants.length, defaultPageSize('other'));
+      const shownIds = grants.slice(paging.win.start, paging.win.end).map((g) => g.id);
       const page = renderToStaticMarkup(
         createElement(GroupRecordPage, {
           kindLabel,
@@ -362,9 +366,9 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
           // AB#ST-015, FR-GRID-05: the Related Grants grid has its own column choice (grid id = its page).
           ...gridColumnProps(store, req, url, gridIdForPath(`/${kind}`)),
           // AB#ST-030, criterion 1: the email and phone of each staff name in the role cells.
-          assignmentsByGrant: store.listAssignmentsByGrant(),
-          // AB#ST-010, AC1: the Alerts column of each related grant.
-          alertsByGrant: grantAlertsByGrant(store),
+          assignmentsByGrant: assignmentsOfGrants(store, shownIds),
+          // AB#ST-010, AC1: the Alerts column of each related grant shown.
+          alertsByGrant: grantAlertsByGrant(store, { grantIds: shownIds }),
         })
       );
       // The page title is a fixed label (the value is shown escaped in the page body).

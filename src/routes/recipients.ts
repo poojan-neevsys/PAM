@@ -27,7 +27,7 @@ import { assignmentsOfGrants, grantFilterChoices, reportFilterLists } from './gr
 function recipientFilterOptions(store: ContactStore, filters: RecipientFilters): Record<string, string[]> {
   const choices = grantFilterChoices(store, { region: filters.region, programOffice: filters.programOffice }).options;
   return {
-    recipient: distinctSorted(store.listRecipients().map((r) => r.name)),
+    recipient: distinctSorted(store.listOpenRecipientNames()),
     portfolio: distinctSorted(store.listGrantPortfolios()),
     region: choices.region ?? [],
     grantProgram: choices.grantProgram ?? [],
