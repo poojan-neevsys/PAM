@@ -1,6 +1,7 @@
 import { FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect } from './gridControls';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { recipientDetailHref } from './RecordLinks';
+import { AlertBadges } from './PaymentRequestsQueue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from './recipientGrid';
@@ -161,15 +162,20 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
           <tbody>
             {shown.map((r, i) => (
               <tr key={`${i}-${r.uei}-${r.name}`}>
-                {/* AB#PAM-10, criterion 5: the link carries the row's UEI, so two recipients with one name open their own pages. */}
-                <th scope="row">{r.named ? <a href={recipientDetailHref(r.name, r.uei)}>{r.name}</a> : r.name}</th>
+                {/* AB#PAM-10, criterion 5: the link carries the row's UEI, so two recipients with one name open their own pages.
+                    AB#PAM-15, G-REC-18 (AC3): a nameless recipient's link text is "[No Recipient Name] for UEI {uei}"; it opens Recipient
+                    Detail by the UEI alone (no name to look up). */}
+                <th scope="row">
+                  {r.named ? <a href={recipientDetailHref(r.name, r.uei)}>{r.name}</a> : <a href={recipientDetailHref('', r.uei)}>{r.name}</a>}
+                </th>
                 <td>{orEmptyDash(r.recipientState)}</td>
                 <td>{orEmptyDash(r.businessType)}</td>
                 <td>{r.activeGrants}</td>
                 <td>{r.closedGrants}</td>
                 <td>{orEmptyDash(r.uei)}</td>
                 <td>{r.daysFromExpiration === null ? EMPTY_VALUE : r.daysFromExpiration}</td>
-                <td>{orEmptyDash(r.alert)}</td>
+                {/* AB#PAM-15, G-REC-16 (AC2): the alerts as colored badges, one per line, in BR-ALR-01 order (the shared AlertBadges). */}
+                <td><AlertBadges alerts={r.alerts} all /></td>
               </tr>
             ))}
           </tbody>

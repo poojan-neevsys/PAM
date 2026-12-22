@@ -1,4 +1,8 @@
 import type { RecipientGridGrant } from './contactStore';
+import { sortAlertsByDisplayOrder } from './PaymentRequestsQueue';
+
+// AB#PAM-15, G-REC-11 (AC1): the ALERT filter opens set to these alerts, on ACTIVE and ALL (08-09-recipients.md).
+export const RECIPIENT_GRID_DEFAULT_ALERTS: readonly string[] = ['UEI Expired', 'UEI Exp 30 Days', 'UEI Exp 60 Days', 'UEI Exp 120 Days'];
 
 // AB#ST-024, FR-REC-02: the tabs of the Recipients grid. Active: recipients with at least one grant that is not CLOSED; All: every recipient.
 export type RecipientGridTab = 'active' | 'all';
@@ -42,7 +46,9 @@ export interface RecipientGridRow {
   uei: string;
   // Days from today to the UEI expiration date (negative once it has passed); null when no date is recorded.
   daysFromExpiration: number | null;
-  // The active alerts of the recipient's grants, alphabetical, comma-separated; empty when none.
+  // The active alerts of the recipient's grants, in BR-ALR-01 display order (AB#PAM-15, G-REC-17); shown as tags.
+  alerts: string[];
+  // The same alerts as text, comma-separated (the export's Alert column); empty when none.
   alert: string;
 }
 
@@ -150,17 +156,22 @@ export function recipientGridRows(
 
   const kw = keyword.trim().toLowerCase();
   return [...groups.values()]
-    .map((group): RecipientGridRow => ({
-      name: recipientGridName(group.name, group.uei),
-      named: group.name !== '',
-      recipientState: group.recipientState,
-      businessType: group.businessType,
-      activeGrants: group.activeGrants,
-      closedGrants: group.closedGrants,
-      uei: group.uei,
-      daysFromExpiration: daysFromExpiration(group.expiration, today),
-      alert: [...group.alerts].sort((a, b) => a.localeCompare(b)).join(', '),
-    }))
+    .map((group): RecipientGridRow => {
+      // AB#PAM-15, G-REC-17 (BR-ALR-01): the alerts in display order, not alphabetical.
+      const alerts = sortAlertsByDisplayOrder([...group.alerts]);
+      return {
+        name: recipientGridName(group.name, group.uei),
+        named: group.name !== '',
+        recipientState: group.recipientState,
+        businessType: group.businessType,
+        activeGrants: group.activeGrants,
+        closedGrants: group.closedGrants,
+        uei: group.uei,
+        daysFromExpiration: daysFromExpiration(group.expiration, today),
+        alerts,
+        alert: alerts.join(', '),
+      };
+    })
     .filter((r) => tab === 'all' || r.activeGrants > 0)
     .filter((r) => {
       if (kw === '') return true;
