@@ -15,10 +15,10 @@ import type { UpstreamClient } from './upstreamWriteback';
 import { sendStaticFile } from './staticFiles';
 import { SESSION_IDLE_MS, setDataFreshnessSource, setNavContextSource } from './layout';
 import { dataFreshnessText, readDataLoadedAtSetting } from './dataFreshness';
-import { endSession, isAzureAuthOn, readSsoLoginUrl, readSupportMailbox, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError, touchSession } from './signIn';
+import { endSession, isAzureAuthOn, readSsoLoginUrl, readSupportMailbox, recordSignInEvent, ssoLoginUrlError, ssoRedirectLocation, supportMailboxError, touchSession } from './signIn';
 import { noAccessPage } from './signInPages';
 import { errorText, healthReport, logEvent, recordRepeatedError, withEmailFailureAlerts } from './opsMonitoring';
-import { allowedGroups, currentGroups, currentUser, hasActivePamAccount, hasValidCsrfToken, isSameSiteRequest, navContextFor, navContextStorage, recordSignInOutcome, requestAccess, resolveAccess, sessionKey } from './routes/access';
+import { allowedGroups, currentGroups, currentUser, hasActivePamAccount, hasValidCsrfToken, isSameSiteRequest, navContextFor, navContextStorage, recordSignInOutcome, requestAccess, resolveAccess, sessionKey, signInDetailsFor } from './routes/access';
 import { adminRoutes } from './routes/admin';
 import { authRoutes } from './routes/auth';
 import { contactRoutes } from './routes/contacts';
@@ -99,14 +99,19 @@ export function createServer(
         // request with a valid sign-in starts a new session. A page request goes to /sign-out (which records the sign-out); any
         // other request is refused. This check does not depend on the browser script.
         if (previous !== undefined && now - previous >= SESSION_IDLE_MS) {
+          // AB#PAM-15, criterion 2: the timed-out session is recorded as a sign-out with the logout reason SESSION_EXPIRATION.
+          recordSignInEvent(store.path, 'sign_out', 'success', user.email, new Date(now), {
+            ...signInDetailsFor(req),
+            logoutReason: 'SESSION_EXPIRATION',
+          });
           endSession(store.path, sessionKey(user.email));
-          if (req.method === 'GET' || req.method === 'HEAD') return send(302, '', { Location: '/sign-out' });
+          if (req.method === 'GET' || req.method === 'HEAD') return send(302, '', { Location: '/sign-out?expired=1' });
           return send(401, 'Your session has ended. Sign in again.');
         }
         // AB#FIX-08, criterion 3: an Azure user who reaches a protected page directly has signed in too, so the sign-in is recorded
         // here (once per session, see recordSignInOutcome).
         if (isAzureAuthOn()) {
-          recordSignInOutcome(store.path, user.email, hasActivePamAccount(req) ? 'success' : 'no_access', previous === undefined);
+          recordSignInOutcome(store.path, user.email, hasActivePamAccount(req) ? 'success' : 'no_access', previous === undefined, req);
         }
         // ST-001 AC2: a signed-in user without an active PAM account gets the "no access" page.
         if (!hasActivePamAccount(req)) return send(403, noAccessPage(readSupportMailbox()));

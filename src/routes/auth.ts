@@ -2,7 +2,7 @@ import { recordUserAccount } from '../userMetrics';
 import { htmlPage } from '../layout';
 import { endSession, isAzureAuthOn, readSsoLogoutUrl, readSupportMailbox, recordSignInEvent, safeReturnPath, startSession, touchSession } from '../signIn';
 import { noAccessPage, signInFailedPage } from '../signInPages';
-import { currentGroups, currentUser, hasActivePamAccount, recordSignInOutcome, sessionKey } from './access';
+import { currentGroups, currentUser, hasActivePamAccount, recordSignInOutcome, sessionKey, signInDetailsFor } from './access';
 import { NEXT, RouteContext } from './context';
 
 export async function authRoutes({ req, url, send, store }: RouteContext): Promise<unknown> {
@@ -17,7 +17,7 @@ export async function authRoutes({ req, url, send, store }: RouteContext): Promi
     // AC3: every failed SSO outcome is recorded before the failure page is shown: SSO returns with an error, or returns
     // without a trusted identity.
     if (url.searchParams.has('error') || !user) {
-      recordSignInEvent(store.path, 'sign_in', 'failed', user?.email ?? '');
+      recordSignInEvent(store.path, 'sign_in', 'failed', user?.email ?? '', new Date(), signInDetailsFor(req));
       return send(401, signInFailedPage(next));
     }
     // AC2: signed in without an active PAM account (missing or deactivated) shows the "no access" page.
@@ -27,10 +27,10 @@ export async function authRoutes({ req, url, send, store }: RouteContext): Promi
     // AB#ST-003, criteria 1-4: the sign-in creates the session row when it is missing (touchSession), then starts it afresh.
     const newSession = touchSession(store.path, sessionKey(user.email), user.email) === undefined;
     if (!active) {
-      recordSignInOutcome(store.path, user.email, 'no_access', newSession);
+      recordSignInOutcome(store.path, user.email, 'no_access', newSession, req);
       return send(403, noAccessPage(readSupportMailbox()));
     }
-    recordSignInOutcome(store.path, user.email, 'success', newSession);
+    recordSignInOutcome(store.path, user.email, 'success', newSession, req);
     // AB#ST-003, criterion 1: a new sign-in starts a new idle session.
     startSession(store.path, sessionKey(user.email), user.email);
     return send(303, '', { Location: next });
@@ -38,7 +38,9 @@ export async function authRoutes({ req, url, send, store }: RouteContext): Promi
 
   if (req.method === 'GET' && url.pathname === '/sign-out') {
     const user = currentUser(req);
-    recordSignInEvent(store.path, 'sign_out', 'success', user?.email ?? '');
+    // AB#PAM-15, criterion 2: an idle sign-out is sent here by the idle check in server.ts (expired=1), which has already recorded
+    // the sign-out with the reason SESSION_EXPIRATION; only a user's own sign-out is recorded here.
+    if (url.searchParams.get('expired') !== '1') recordSignInEvent(store.path, 'sign_out', 'success', user?.email ?? '');
     // AB#ST-003, criteria 1-4 / AB#FIX-08, criterion 3: sign-out ends the session row. The next request with a valid sign-in
     // starts a new session (and, with Azure sign-in, its sign-in is recorded again). /sign-out skips the idle check, so the
     // redirect from an idle sign-out cannot loop back here.

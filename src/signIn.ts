@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { createHash, randomUUID } from 'node:crypto';
 import { htmlPage } from './layout';
 
 // ST-001 (FR-GEN-01): sign-in is done by HHS single sign-on with the PIV card. The reverse proxy performs SSO and sets
@@ -148,7 +149,27 @@ export function supportMailboxError(mailbox: string): string | undefined {
 export type SignInEvent = 'sign_in' | 'sign_out';
 export type SignInResult = 'success' | 'failed' | 'no_access';
 
-export type SignInEventRow = { id: number; event: string; result: string; userEmail: string; occurredAt: string };
+export type SignInEventRow = {
+  id: number;
+  event: string;
+  result: string;
+  userEmail: string;
+  occurredAt: string;
+  sourceIp?: string | null;
+  location?: string | null;
+  browserInfo?: string | null;
+  userUuid?: string | null;
+  sessionUuid?: string | null;
+  logoutReason?: string | null;
+};
+
+// AB#PAM-15, criterion 1 and 2: the details captured with a sign-in or sign-out event. Source IP and Browser Info come from the
+// request; the Location of PAM is always "Portal".
+export interface SignInDetails {
+  sourceIp?: string;
+  browserInfo?: string;
+  logoutReason?: string;
+}
 
 // AC3 (FR-MGT-06): the rows of pam_login_event, newest first. This is the source the User Logins grid reads.
 export function readSignInEvents(dbPath: string): SignInEventRow[] {
@@ -156,7 +177,11 @@ export function readSignInEvents(dbPath: string): SignInEventRow[] {
   try {
     ensureLoginSchema(db);
     const rows = db
-      .prepare('SELECT id, event, result, user_email AS userEmail, occurred_at AS occurredAt FROM pam_login_event ORDER BY id DESC')
+      .prepare(
+        `SELECT id, event, result, user_email AS userEmail, occurred_at AS occurredAt, source_ip AS sourceIp, location,
+                browser_info AS browserInfo, user_uuid AS userUuid, session_uuid AS sessionUuid, logout_reason AS logoutReason
+         FROM pam_login_event ORDER BY id DESC`
+      )
       .all();
     return rows as unknown as SignInEventRow[];
   } finally {
@@ -164,7 +189,18 @@ export function readSignInEvents(dbPath: string): SignInEventRow[] {
   }
 }
 
+// AB#PAM-15, criterion 1: the columns added to pam_login_event for the User Logins captured fields.
+const LOGIN_EVENT_DETAIL_COLUMNS: Array<[string, string]> = [
+  ['source_ip', 'TEXT'],
+  ['location', 'TEXT'],
+  ['browser_info', 'TEXT'],
+  ['user_uuid', 'TEXT'],
+  ['session_uuid', 'TEXT'],
+  ['logout_reason', 'TEXT'],
+];
+
 // AB#ST-012: exported so the daily usage capture can create pam_login_event on first use.
+// AB#PAM-15, criterion 1: databases created before the captured fields get the new columns added (existing rows keep NULL).
 export function ensureLoginSchema(db: DatabaseSync): void {
   db.exec(`CREATE TABLE IF NOT EXISTS pam_login_event (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,6 +209,18 @@ export function ensureLoginSchema(db: DatabaseSync): void {
     user_email TEXT NOT NULL,
     occurred_at TEXT NOT NULL
   )`);
+  const existing = (db.prepare("SELECT name FROM pragma_table_info('pam_login_event')").all() as unknown as { name: string }[]).map(
+    (c) => c.name
+  );
+  for (const [name, type] of LOGIN_EVENT_DETAIL_COLUMNS) {
+    if (!existing.includes(name)) db.exec(`ALTER TABLE pam_login_event ADD COLUMN ${name} ${type}`);
+  }
+}
+
+// AB#PAM-15, criterion 1: the stable User UUID of a user, derived from the normalised email (the same user always gets the same UUID).
+export function userUuidFor(email: string): string {
+  const hex = createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
 // AB#ST-002, criterion 2 (FR-MGT-06): the labels of the User Logins grid, shared with the User Metrics grid.
@@ -181,21 +229,35 @@ export const RESULT_LABELS: Record<string, string> = { success: 'Success', faile
 
 // AB#ST-011, criterion 1 (NFR-AUD-03): a sign-in or sign-out is captured as one row of pam_login_event (the event, its result,
 // the user and the time in UTC). server.ts calls this from the sign-in and sign-out handlers.
+// AB#PAM-15, criterion 1: a sign-in also stores Source IP, Location "Portal", Browser Info, User UUID and a new Session UUID.
+// AB#PAM-15, criterion 2: a session that times out is recorded as a sign-out with the logout reason SESSION_EXPIRATION.
 export function recordSignInEvent(
   dbPath: string,
   event: SignInEvent,
   result: SignInResult,
   userEmail: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  details: SignInDetails = {}
 ): void {
   const db = new DatabaseSync(dbPath);
   try {
     ensureLoginSchema(db);
-    db.prepare('INSERT INTO pam_login_event (event, result, user_email, occurred_at) VALUES (?, ?, ?, ?)').run(
+    const email = userEmail.slice(0, 254);
+    const sessionUuid = event === 'sign_in' ? randomUUID() : null;
+    db.prepare(
+      `INSERT INTO pam_login_event (event, result, user_email, occurred_at, source_ip, location, browser_info, user_uuid, session_uuid, logout_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
       event,
       result,
-      userEmail.slice(0, 254),
-      now.toISOString()
+      email,
+      now.toISOString(),
+      (details.sourceIp ?? '').slice(0, 254) || null,
+      'Portal',
+      (details.browserInfo ?? '').slice(0, 254) || null,
+      email.trim() === '' ? null : userUuidFor(email),
+      sessionUuid,
+      details.logoutReason ?? null
     );
     // AB#PAM-11, criterion 1: a successful sign-in sets the user's last login time and adds one to the login count.
     if (event === 'sign_in' && result === 'success') recordUserLogin(db, userEmail, now);
