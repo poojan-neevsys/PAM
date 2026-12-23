@@ -106,6 +106,10 @@ export interface UserMetricsData {
   logins: SignInEventRow[];
   // AB#ST-006, criterion 1: every user activity event (email and time), used to correlate the User Logins grid's sessions.
   loginActivity?: LoginActivityRef[];
+  // Grouped queries (R-38): the last successful sign-in of each user (keyed by the lower-case email) and the User Logins Username
+  // choices. Optional so that a caller that builds the data by hand still works (the view then derives them from the logins).
+  lastLogins?: ReadonlyMap<string, string>;
+  loginUsernames?: string[];
 }
 
 // Newest user activity rows shown on the User Activity grid.
@@ -694,15 +698,50 @@ export function recordUserAccount(dbPath: string, email: string, groups: string[
   }
 }
 
+// AB#R-38, criterion 2: the indexes behind the User Metrics reads. Created with IF NOT EXISTS, so new and existing databases get them.
+// The sign-in indexes cover the grouped sign-in queries (last login, usernames, daily and monthly counts) and the per-user lookups.
+function ensureUserMetricsIndexes(db: DatabaseSync): void {
+  db.exec('CREATE INDEX IF NOT EXISTS pam_user_activity_user_time ON pam_user_activity (user_email, occurred_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS pam_login_event_event_result_time ON pam_login_event (event, result, occurred_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS pam_login_event_user_time ON pam_login_event (user_email, occurred_at)');
+}
+
 // AB#ST-002, criteria 1-2: every figure of the User Metrics page for the 6-month window ending now. Every value is a bound parameter.
-export function readUserMetrics(dbPath: string, now: Date = new Date()): UserMetricsData {
+// AB#R-38, criteria 1-2: the tab decides what is read. The sign-in log and the activity rows are read only on the tabs that show
+// them (User Logins reads the sign-in log and its activity; User Activity reads the activity rows). Each other figure comes from one
+// grouped query, so the page runs a fixed number of queries.
+export function readUserMetrics(dbPath: string, now: Date = new Date(), tab: UserMetricsTab = 'logins'): UserMetricsData {
   const range = alertMetricsModule().alertMetricRange(now);
   // Opening the sign-in log creates pam_login_event when it is missing; the logins are read through it.
-  const logins = signInModule().readSignInEvents(dbPath);
+  const logins = tab === 'logins' ? signInModule().readSignInEvents(dbPath) : [];
   const db = new DatabaseSync(dbPath);
   try {
+    signInModule().ensureLoginSchema(db);
     userActivityModule().ensureActivitySchema(db);
     ensureUserAccountSchema(db);
+    ensureUserMetricsIndexes(db);
+
+    // AB#R-38, criterion 2: the last successful sign-in of each user, one grouped query (same key as the User Accounts rows).
+    const lastLogins = new Map(
+      (
+        db
+          .prepare(
+            `SELECT LOWER(TRIM(user_email)) AS email, MAX(occurred_at) AS at
+             FROM pam_login_event WHERE event = 'sign_in' AND result = 'success'
+             GROUP BY LOWER(TRIM(user_email))`
+          )
+          .all() as unknown as { email: string; at: string }[]
+      ).map((r) => [String(r.email), String(r.at)] as const)
+    );
+
+    // AB#R-38, criterion 2: the User Logins Username choices, one grouped query (a sign-in user with a non-blank email).
+    const loginUsernames = (
+      db
+        .prepare(`SELECT user_email AS username FROM pam_login_event WHERE event = 'sign_in' AND user_email <> '' GROUP BY user_email`)
+        .all() as unknown as { username: string }[]
+    )
+      .map((r) => String(r.username))
+      .sort((a, b) => a.localeCompare(b));
 
     // BR-MET-02: Active counted per license group; Inactive is the rest of the group, so the total is every account.
     const bars = db
@@ -836,15 +875,21 @@ export function readUserMetrics(dbPath: string, now: Date = new Date()): UserMet
       row.recordVisits += d.recordVisits;
     }
 
-    // AB#ST-006, criterion 1: the activity times of each user (a fixed query with no user input).
-    const loginActivity = (
-      db.prepare('SELECT user_email AS email, occurred_at AS at FROM pam_user_activity').all() as unknown as {
-        email: string;
-        at: string;
-      }[]
-    ).map((a) => ({ email: String(a.email), at: String(a.at) }));
+    // AB#ST-006, criterion 1: the activity times of each user (a fixed query with no user input). AB#R-38, criterion 1: read only on
+    // the User Logins tab, which correlates each session with it; the other tabs do not need the whole activity table.
+    const loginActivity =
+      tab === 'logins'
+        ? (
+            db.prepare('SELECT user_email AS email, occurred_at AS at FROM pam_user_activity').all() as unknown as {
+              email: string;
+              at: string;
+            }[]
+          ).map((a) => ({ email: String(a.email), at: String(a.at) }))
+        : [];
 
-    return { range, accountBars, accounts, daily, monthly, activity, logins, loginActivity };
+    // AB#R-38, criterion 3: the grouped results are returned with the data, so every tab gets the same Last Login values and
+    // Username choices as before (the logins are not loaded off the User Logins tab).
+    return { range, accountBars, accounts, daily, monthly, activity, logins, loginActivity, lastLogins, loginUsernames };
   } finally {
     db.close();
   }

@@ -110,7 +110,14 @@ export async function managementRoutes({ req, url, send, store }: RouteContext):
       createElement(CombinedMetricsPage, {
         alerts: createElement(AlertMetricsPage, { ...alertMetricsProps(store, url), embedded: true }),
         users: showUsers
-          ? createElement(UserMetricsView, userMetricsProps(url, readUserMetrics(store.path, new Date()), url.pathname))
+          ? createElement(
+              UserMetricsView,
+              userMetricsProps(
+                url,
+                readUserMetrics(store.path, new Date(), parseUserMetricsTab(url.searchParams.get('tab'))),
+                url.pathname
+              )
+            )
           : undefined,
       })
     );
@@ -121,7 +128,8 @@ export async function managementRoutes({ req, url, send, store }: RouteContext):
   // The stacked bar per license group, the 6-month trend and the User Accounts, User Account metrics, User Activity and
   // User Logins tabs (?tab=).
   if (req.method === 'GET' && url.pathname === '/user-metrics') {
-    const data = readUserMetrics(store.path, new Date());
+    // AB#R-38, criterion 1: only the tab's own rows are read (the sign-in log is read for User Logins only).
+    const data = readUserMetrics(store.path, new Date(), parseUserMetricsTab(url.searchParams.get('tab')));
     const page = renderToStaticMarkup(
       createElement(UserMetricsPage, userMetricsProps(url, data, url.pathname))
     );
