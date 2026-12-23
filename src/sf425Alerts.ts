@@ -22,8 +22,8 @@ export const SF425_DEFAULT_ALERTS: readonly string[] = [
   'SF-425 Review 14+ Days',
 ];
 
-// AB#FIX-06, criterion 1 (FR-RPT-07): the Active tab (default) lists the reports not yet submitted on grants that are not CLOSED;
-// the All tab lists every SF-425 report with an SF-425 alert.
+// AB#FIX-06, criterion 1 (FR-RPT-07), AB#R-41: the Active tab (default) lists the reports with an SF-425 alert on grants that are not
+// CLOSED, submitted or not; the All tab lists every SF-425 report with an SF-425 alert.
 export type Sf425AlertsTab = 'active' | 'all';
 export function parseSf425AlertsTab(raw: string | null | undefined): Sf425AlertsTab {
   return raw === 'all' ? 'all' : 'active';
@@ -126,7 +126,8 @@ export function filterSf425AlertRows(rows: readonly Sf425AlertRow[], tab: Sf425A
   const pao = wanted(f.pao);
   return rows.filter(
     (r) =>
-      (tab === 'all' || (!r.submitted && !r.grantClosed)) &&
+      // AB#R-41, criterion 1 and 2: Active lists every report with an SF-425 alert on a grant that is not CLOSED, submitted or not.
+      (tab === 'all' || !r.grantClosed) &&
       (q === '' || norm(r.fain).includes(q) || norm(r.recipient).includes(q) || norm(r.documentNumber).includes(q)) &&
       withinAny(alert, r.alerts) &&
       within(portfolio, r.portfolio) &&
