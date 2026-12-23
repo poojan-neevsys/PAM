@@ -149,10 +149,11 @@ function PostAwardChart({
   id: string;
   title: string;
   lines: PostAwardLine[];
-  values: Record<string, number[]>;
+  values: Record<string, (number | null)[]>;
   months: string[];
 }) {
-  const all = lines.flatMap((l) => values[l.label] ?? []);
+  // AB#PAM-18, criterion 3: a null value is a month with no saved count, so it has no point (not drawn, not counted in the scale).
+  const all = lines.flatMap((l) => (values[l.label] ?? []).filter((v): v is number => v !== null));
   const yMax = Math.max(1, ...all);
   const innerW = CHART_W - PAD_L - PAD_R;
   const innerH = CHART_H - PAD_T - PAD_B;
@@ -181,21 +182,23 @@ function PostAwardChart({
         ))}
         {lines.map((line) => {
           const vals = values[line.label] ?? [];
+          // Only the months with a value have a point (AB#PAM-18, criterion 3).
+          const points = vals.flatMap((v, i) => (v === null ? [] : [{ i, v }]));
           return (
             <g key={line.label}>
-              {vals.length > 1 ? (
+              {points.length > 1 ? (
                 <polyline
                   fill="none"
                   stroke={line.color}
                   strokeWidth={2}
-                  points={vals.map((v, i) => `${xOf(i)},${yOf(v)}`).join(' ')}
+                  points={points.map((p) => `${xOf(p.i)},${yOf(p.v)}`).join(' ')}
                 />
               ) : null}
-              {vals.map((v, i) => (
-                <g key={`${line.label}-${i}`}>
-                  <Marker shape={line.shape} color={line.color} x={xOf(i)} y={yOf(v)} />
-                  <text x={xOf(i)} y={yOf(v) - 9} textAnchor="middle" fontSize={10}>
-                    {v.toLocaleString('en-US')}
+              {points.map((p) => (
+                <g key={`${line.label}-${p.i}`}>
+                  <Marker shape={line.shape} color={line.color} x={xOf(p.i)} y={yOf(p.v)} />
+                  <text x={xOf(p.i)} y={yOf(p.v) - 9} textAnchor="middle" fontSize={10}>
+                    {p.v.toLocaleString('en-US')}
                   </text>
                 </g>
               ))}
@@ -221,7 +224,15 @@ function PostAwardChart({
 }
 
 // AB#PAM-14, U-13.3 G-MGT-13 (AC4): one white card. Bold title (13px), grey subtitle, download icon at the top right.
-function PostAwardCard({ def, months, values }: { def: PostAwardCardDef; months: string[]; values: Record<string, number[]> }) {
+function PostAwardCard({
+  def,
+  months,
+  values,
+}: {
+  def: PostAwardCardDef;
+  months: string[];
+  values: Record<string, (number | null)[]>;
+}) {
   return (
     <section className="card" aria-labelledby={def.id} style={{ margin: 0, background: '#FFFFFF' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -265,7 +276,7 @@ export function DashboardMetricsPage({
   now,
 }: {
   metrics: DashboardMetrics;
-  postAwardValues?: Record<string, number[]>;
+  postAwardValues?: Record<string, (number | null)[]>;
   now?: Date;
 }) {
   const months = postAwardMonths(now);

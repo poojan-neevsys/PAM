@@ -55,21 +55,34 @@ function userMetricsProps(url: URL, data: ReturnType<typeof readUserMetrics>, pa
 
 // AB#PAM-14, U-13.3 AC5-AC7: the monthly value of each Post-Award card line over the 6-month window. The value is the average daily
 // count of the line's alert type in the month (the daily counts are the GMPA_METRIC snapshot, as on Alert Metrics), rounded to a whole
-// number. A day with no snapshot counts as 0. Assumption: "Avg" in the card titles means the monthly average of the daily counts.
-function postAwardValuesFor(dbPath: string, now: Date): Record<string, number[]> {
+// number. AB#PAM-18, criteria 2-3: the average divides only by the days of the month that have a saved count for the line (a day with a
+// stored row, 0 included); days with no saved count and future days are left out. A month with no saved count is null (no point).
+// Assumption: "Avg" in the card titles means the monthly average of the daily counts.
+function postAwardValuesFor(dbPath: string, now: Date): Record<string, (number | null)[]> {
   const range = alertMetricRange(now);
   const rows = readAlertMetricRows(dbPath, range);
   const names = [...new Set(POST_AWARD_CARDS.flatMap((c) => c.lines.map((l) => alertSubCategory(l.alert))))];
   const series = new Map(alertMetricSeries(rows, range.days, names).map((s) => [s.label, s.values] as const));
+  // The days with a saved count per Sub-Category, read from the same rows as the series (the Application copy is not counted again).
+  const savedDays = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (r.category === 'Grants - Application Alerts') continue;
+    const days = savedDays.get(r.subCategory) ?? new Set<string>();
+    days.add(r.date);
+    savedDays.set(r.subCategory, days);
+  }
   const monthKeys = [...new Set(range.days.map((d) => d.slice(0, 7)))];
-  const out: Record<string, number[]> = {};
+  const out: Record<string, (number | null)[]> = {};
   for (const card of POST_AWARD_CARDS) {
     for (const line of card.lines) {
-      const daily = series.get(alertSubCategory(line.alert)) ?? range.days.map(() => 0);
+      const name = alertSubCategory(line.alert);
+      const daily = series.get(name) ?? range.days.map(() => 0);
+      const saved = savedDays.get(name) ?? new Set<string>();
       out[line.label] = monthKeys.map((month) => {
-        const idx = range.days.flatMap((d, i) => (d.startsWith(month) ? [i] : []));
+        const idx = range.days.flatMap((d, i) => (d.startsWith(month) && saved.has(d) ? [i] : []));
+        if (idx.length === 0) return null;
         const sum = idx.reduce((s, i) => s + daily[i], 0);
-        return idx.length === 0 ? 0 : Math.round(sum / idx.length);
+        return Math.round(sum / idx.length);
       });
     }
   }
