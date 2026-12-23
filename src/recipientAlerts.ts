@@ -159,6 +159,19 @@ function newRecipientKeys(grants: readonly RecipientGridGrant[]): Set<string> {
   return new Set([...groups].filter(([, agg]) => agg.active > 0 && agg.allNew).map(([key]) => key));
 }
 
+// AB#R-46, criterion 2 (AC3): the UEI view counts only recipients with at least one Open, Pending or Reopened grant (stored values
+// as the grid reads them); a recipient with only closed grants, or only grants with no PMS status, is left out of the UEI tab.
+const isOpenStatus = (status: string): boolean => ['o', 'open', 'p', 'pending', 'r', 'reopened'].includes(status.trim().toLowerCase());
+
+// The keys (recipient name and UEI) of the recipients that have at least one open grant.
+function openRecipientKeys(grants: readonly RecipientGridGrant[]): Set<string> {
+  const keys = new Set<string>();
+  for (const g of grants) {
+    if (isOpenStatus(g.status)) keys.add(JSON.stringify([g.recipient.trim(), g.uei.trim()]));
+  }
+  return keys;
+}
+
 // AB#PAM-14, G-RPT-54 (AC5): the expiration date as shown on the screen, e.g. "2/25/2027 7:00 PM EST".
 function expirationLabel(day: string): string {
   const [y, m, d] = day.split('-').map((p) => Number(p));
@@ -211,7 +224,11 @@ export function ueiAlertView(
   trendDays: number
 ): UeiAlertView {
   const all = recipientGridRows(grants, NO_FILTERS, 'all', '', today);
-  const dated = all.filter(isDated);
+  // AB#R-46, criterion 2 (AC3): the UEI tiles, list and export use only the recipients with an open grant.
+  const openKeys = openRecipientKeys(grants);
+  const isOpenRecipient = (g: RecipientGridRow): boolean => openKeys.has(JSON.stringify([g.name.trim(), g.uei.trim()]));
+  const open = all.filter(isOpenRecipient);
+  const dated = open.filter(isDated);
 
   // The grid rows of both tabs follow every report filter except Alert; the Alert filter is applied per tab below.
   const gridFiltered = recipientGridRows(grants, { ...filters, alert: [] }, 'all', '', today);
@@ -221,7 +238,7 @@ export function ueiAlertView(
   const newKeys = newRecipientKeys(grants);
   const isNewRecipient = (g: RecipientGridRow): boolean => g.activeGrants > 0 && newKeys.has(JSON.stringify([g.name, g.uei]));
 
-  const rows = ueiRowsOf(gridFiltered, today).filter((r) => alertWanted(r.alert));
+  const rows = ueiRowsOf(gridFiltered.filter(isOpenRecipient), today).filter((r) => alertWanted(r.alert));
   const newRecipientRows = gridFiltered
     .filter(isNewRecipient)
     .map((g) => rowOf(g, today, NEW_RECIPIENT_ALERT))
@@ -234,7 +251,7 @@ export function ueiAlertView(
   const expiredThen = dated.filter((g) => g.daysFromExpiration + trendDays < 0).length;
 
   const activeUeis = dated.filter((g) => g.daysFromExpiration >= 0).length;
-  const alertTotal = ueiRowsOf(all, today).length;
+  const alertTotal = ueiRowsOf(open, today).length;
   const newRecipientTotal = all.filter(isNewRecipient).length;
   const tiles: UeiAlertTile[] = [
     { label: 'Total UEI Alerts', count: alertTotal, trend: '' },
