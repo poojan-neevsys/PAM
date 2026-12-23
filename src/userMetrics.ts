@@ -102,7 +102,9 @@ export interface UserMetricsData {
   accounts: UserAccountRow[];
   daily: DailyUsage[];
   monthly: MonthlyUsage[];
+  // AB#PAM-18, criterion 1-2: the rows of the current page only, and the total row count of the table.
   activity: UserActivityRow[];
+  activityTotal?: number;
   logins: SignInEventRow[];
   // AB#ST-006, criterion 1: every user activity event (email and time), used to correlate the User Logins grid's sessions.
   loginActivity?: LoginActivityRef[];
@@ -112,8 +114,24 @@ export interface UserMetricsData {
   loginUsernames?: string[];
 }
 
-// Newest user activity rows shown on the User Activity grid.
-const ACTIVITY_ROW_LIMIT = 500;
+// AB#PAM-18, criterion 1 and 2: the User Activity rows are paged in the database query (newest first); only the requested page is
+// loaded. The default is the grid's default page size (20).
+export interface UserActivityPageRequest {
+  page: number;
+  size: number;
+}
+const DEFAULT_ACTIVITY_PAGE: UserActivityPageRequest = { page: 1, size: 20 };
+
+// AB#PAM-18, criterion 4 (R-44): the activity names counted as page visits and as record visits. The imported names are the ones
+// stored in the activity table for older months; the PAM names are page_visit and record_visit (see userActivity.ts).
+const PAGE_VISIT_NAMES: readonly string[] = [
+  'page_visit',
+  'record_visit',
+  'View Site Record View',
+  'View Site Record List',
+  'View Site Interface',
+];
+const RECORD_VISIT_NAMES: readonly string[] = ['record_visit', 'View Record Dashboard'];
 
 // AB#ST-002, criterion 1: the license group of a user who has no trusted group membership.
 export const NO_LICENSE_GROUP = '(none)';
@@ -710,7 +728,12 @@ function ensureUserMetricsIndexes(db: DatabaseSync): void {
 // AB#R-38, criteria 1-2: the tab decides what is read. The sign-in log and the activity rows are read only on the tabs that show
 // them (User Logins reads the sign-in log and its activity; User Activity reads the activity rows). Each other figure comes from one
 // grouped query, so the page runs a fixed number of queries.
-export function readUserMetrics(dbPath: string, now: Date = new Date(), tab: UserMetricsTab = 'logins'): UserMetricsData {
+export function readUserMetrics(
+  dbPath: string,
+  now: Date = new Date(),
+  tab: UserMetricsTab = 'logins',
+  activityPage: UserActivityPageRequest = DEFAULT_ACTIVITY_PAGE
+): UserMetricsData {
   const range = alertMetricsModule().alertMetricRange(now);
   // Opening the sign-in log creates pam_login_event when it is missing; the logins are read through it.
   const logins = tab === 'logins' ? signInModule().readSignInEvents(dbPath) : [];
@@ -804,18 +827,26 @@ export function readUserMetrics(dbPath: string, now: Date = new Date(), tab: Use
 
     // AB#ST-002, criterion 2 (FR-MGT-05): every user activity event is an interaction; page and record visits are counted
     // from the page_visit and record_visit events written by the request gate.
+    // AB#PAM-18, criterion 4: the name lists are bound as parameters (the placeholders come before the range in the statement).
+    const pagePlaceholders = PAGE_VISIT_NAMES.map(() => '?').join(', ');
+    const recordPlaceholders = RECORD_VISIT_NAMES.map(() => '?').join(', ');
     const activityDays = new Map(
       (
         db
           .prepare(
             `SELECT substr(occurred_at, 1, 10) AS day, COUNT(*) AS n,
-                    SUM(CASE WHEN activity IN ('page_visit', 'record_visit') THEN 1 ELSE 0 END) AS pages,
-                    SUM(CASE WHEN activity = 'record_visit' THEN 1 ELSE 0 END) AS records
+                    SUM(CASE WHEN activity IN (${pagePlaceholders}) THEN 1 ELSE 0 END) AS pages,
+                    SUM(CASE WHEN activity IN (${recordPlaceholders}) THEN 1 ELSE 0 END) AS records
              FROM pam_user_activity
              WHERE substr(occurred_at, 1, 10) >= ? AND substr(occurred_at, 1, 10) <= ?
              GROUP BY day`
           )
-          .all(range.start, range.end) as unknown as { day: string; n: number; pages: number; records: number }[]
+          .all(...PAGE_VISIT_NAMES, ...RECORD_VISIT_NAMES, range.start, range.end) as unknown as {
+          day: string;
+          n: number;
+          pages: number;
+          records: number;
+        }[]
       ).map(
         (r) =>
           [String(r.day), { interactions: Number(r.n), pageVisits: Number(r.pages), recordVisits: Number(r.records) }] as const
@@ -824,22 +855,32 @@ export function readUserMetrics(dbPath: string, now: Date = new Date(), tab: Use
 
     // AB#ST-005, criterion 1: the Environment and Site URL Stub stored with each activity. Rows recorded before they were stored
     // (empty values) show the deployment's current values.
+    // AB#PAM-18, criteria 1-2: the total row count, and only the requested page of rows (LIMIT and OFFSET are bound parameters).
+    // AB#PAM-18, criterion 2: the rows are read only on the User Activity tab (the other tabs load no activity rows).
+    const activityTotal =
+      tab === 'activity'
+        ? Number((db.prepare('SELECT COUNT(*) AS n FROM pam_user_activity').get() as unknown as { n: number }).n)
+        : 0;
+    const activityPages = Math.max(1, Math.ceil(activityTotal / activityPage.size));
+    const activityCurrent = Math.min(Math.max(1, activityPage.page), activityPages);
     const context = userActivityModule().userActivityContext();
-    const activity = (
-      db
-        .prepare(
-          `SELECT occurred_at AS at, user_email AS email, activity, detail, environment, site_url_stub AS siteUrlStub
-           FROM pam_user_activity ORDER BY id DESC LIMIT ?`
-        )
-        .all(ACTIVITY_ROW_LIMIT) as unknown as {
-        at: string;
-        email: string;
-        activity: string;
-        detail: string;
-        environment: string;
-        siteUrlStub: string;
-      }[]
-    ).map((a) => ({
+    const activityRows =
+      tab === 'activity'
+        ? (db
+            .prepare(
+              `SELECT occurred_at AS at, user_email AS email, activity, detail, environment, site_url_stub AS siteUrlStub
+               FROM pam_user_activity ORDER BY id DESC LIMIT ? OFFSET ?`
+            )
+            .all(activityPage.size, (activityCurrent - 1) * activityPage.size) as unknown as {
+            at: string;
+            email: string;
+            activity: string;
+            detail: string;
+            environment: string;
+            siteUrlStub: string;
+          }[])
+        : [];
+    const activity = activityRows.map((a) => ({
       at: String(a.at),
       email: String(a.email),
       activity: String(a.activity),
@@ -889,7 +930,7 @@ export function readUserMetrics(dbPath: string, now: Date = new Date(), tab: Use
 
     // AB#R-38, criterion 3: the grouped results are returned with the data, so every tab gets the same Last Login values and
     // Username choices as before (the logins are not loaded off the User Logins tab).
-    return { range, accountBars, accounts, daily, monthly, activity, logins, loginActivity, lastLogins, loginUsernames };
+    return { range, accountBars, accounts, daily, monthly, activity, activityTotal, logins, loginActivity, lastLogins, loginUsernames };
   } finally {
     db.close();
   }

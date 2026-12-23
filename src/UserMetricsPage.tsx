@@ -3,6 +3,8 @@ import { TrendChartPeriod } from './MetricTrend';
 import { EMPTY_VALUE } from './emptyValue';
 import { formatDisplayDateTime } from './displayFormat';
 import { FilterDateRange, FilterIconButtons, GridFilterSelect } from './gridControls';
+import { Pager } from './Pager';
+import type { GridPaging } from './Pager';
 import { NO_REPORT_CONTROLS, ReportFilterForm, ReportSortTh, sortReportRows } from './ReportGridControls';
 import {
   NO_LICENSE_GROUP,
@@ -482,6 +484,7 @@ export function UserMetricsView({
   activityFilters = { from: '', to: '', username: '', type: '', recordTypeName: '', search: '', sortDir: 'desc' },
   loginFilters = { from: '', to: '', username: '', status: 'succeeded', search: '', sortKey: 'loginAt', sortDir: 'desc' },
   licenseCapacity,
+  activityPaging,
 }: {
   data: UserMetricsData;
   tab: UserMetricsTab;
@@ -490,6 +493,8 @@ export function UserMetricsView({
   metricFilters?: UserAccountMetricFilters;
   activityFilters?: UserActivityFilters;
   loginFilters?: UserLoginFilters;
+  // AB#PAM-18, criteria 1-2: the paging of the User Activity rows (the current page and the links to the others).
+  activityPaging?: GridPaging;
   // AB#PAM-14, U-13.4 G-MGT-18 (AC3): the total licences (M) of the licence-distribution subtitle. Not stored in the data; when the
   // caller does not supply it, M is the number of licences assigned (so nothing is shown as remaining).
   licenseCapacity?: number;
@@ -532,14 +537,17 @@ export function UserMetricsView({
   const loginLink = `${path}?${loginQuery.toString()}`;
   // AB#PAM-15, G-MGT-28 (AC1): Export downloads the shown User Logins rows as CSV (only on the User Logins tab).
   const loginsCsvHref = tab === 'logins' ? `data:text/csv;charset=utf-8,${encodeURIComponent(userLoginsCsv(shownLoginRows))}` : undefined;
-  // AB#PAM-14, U-13.4 G-MGT-18 (AC3): licences assigned per group (every account of the group, active or inactive, as the
-  // assigned licences) and the figures of the card subtitle: N assigned, M total, K remaining.
+  // AB#PAM-14, U-13.4 G-MGT-18 (AC3): licences assigned per group and the figures of the card subtitle: N assigned, M total,
+  // K remaining. AB#PAM-18, criterion 3 (R-44): assigned means active accounts only; the total is the pam.licenses.total setting;
+  // remaining is the total minus assigned, never below 0.
   const licenseBars = data.accountBars
     .filter((b) => b.licenseGroup !== NO_LICENSE_GROUP)
-    .map((b) => ({ licenseGroup: b.licenseGroup, count: b.total }));
-  const licensesAssigned = licenseBars.reduce((sum, b) => sum + b.count, 0);
-  const licensesTotal = Math.max(licenseCapacity ?? licensesAssigned, licensesAssigned);
-  const licensesRemaining = licensesTotal - licensesAssigned;
+    .map((b) => ({ licenseGroup: b.licenseGroup, count: b.active }));
+  const licensesAssigned = data.accountBars
+    .filter((b) => b.licenseGroup !== NO_LICENSE_GROUP)
+    .reduce((sum, b) => sum + b.active, 0);
+  const licensesTotal = licenseCapacity ?? licensesAssigned;
+  const licensesRemaining = Math.max(0, licensesTotal - licensesAssigned);
   // AB#PAM-14, U-14.1 G-MGT-26 (AC4): the User Accounts rows the filters keep; Export downloads those rows as CSV.
   const accountsCsvHref = `data:text/csv;charset=utf-8,${encodeURIComponent(
     userAccountsCsv(filterUserAccountRows(data.accounts, accountFilters), data.lastLogins ?? lastSuccessfulSignInByUser(data.logins))
@@ -882,6 +890,19 @@ export function UserMetricsView({
               </tbody>
             </table>
           </div>
+          {/* AB#PAM-18, criteria 1-2 (R-44): the pager shows the full row count and moves between the pages of the query. */}
+          {activityPaging ? (
+            <Pager
+              idPrefix="ua-activity"
+              label="User Activity pages"
+              total={data.activityTotal ?? data.activity.length}
+              win={activityPaging.win}
+              pageSize={activityPaging.pageSize}
+              formAction={activityPaging.formAction}
+              hrefFor={activityPaging.hrefFor}
+              keep={activityPaging.keep}
+            />
+          ) : null}
         </section>
       ) : null}
       {tab === 'logins' ? (
