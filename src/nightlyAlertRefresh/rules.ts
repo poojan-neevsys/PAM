@@ -4,7 +4,7 @@ import { CLOSEOUT_PAST_DUE_RULE_ALERT, CLOSEOUT_PERIOD_RULE_ALERT, CLOSEOUT_READ
 import { CarryoverBudgetRow, carryoverAvailableCandidates, missingRoleRule } from './grantRules';
 import { NewRecipientGrantRow, newRecipientCandidates, newRecipientGrantCandidates } from './newRecipients';
 import { selectSf425ReportRows, selectSf425ReviewRows, sf425Delinquent14Candidates, sf425DelinquentCandidates, sf425Review14Candidates, sf425ReviewCandidates } from './sf425';
-import { AlertRule, FainRow, RecipientRow, selectAll, zonedDate } from './shared';
+import { AlertCandidate, AlertRule, FainRow, RecipientRow, selectAll, zonedDate } from './shared';
 import { UEI_EXPIRED_ALERT, UEI_EXPIRING_30_ALERT, UEI_REGISTRATION_MISSING_ALERT, UeiGrantRow, ueiExp120Candidates, ueiExp30Candidates, ueiExp60Candidates, ueiGrantCandidates } from './uei';
 
 // AB#ST-012, criterion 1: the rules recalculated on every run (demo rules, see the note above).
@@ -398,26 +398,44 @@ export const ALERT_RULES: readonly AlertRule[] = [
     subjectKind: 'DOCUMENT',
     evaluate: (db, now = new Date()) => drawdownCandidates(db, now, FULL_DRAWDOWN_120_ALERT),
   },
-  // AB#P-06, criterion 6 (BR-ALR-21 to 23): closeout alerts on a grant (see closeoutCandidates).
+  // AB#P-06, criterion 6 (BR-ALR-21 to 23): closeout alerts on a grant (see closeoutCandidates), only for grants with no PMS status
+  // (see closeoutWithoutPmsStatus).
   {
     code: 'CLOSEOUT_READY',
     name: CLOSEOUT_READY_RULE_ALERT,
     subjectKind: 'GRANT',
-    evaluate: (db, now = new Date()) => closeoutCandidates(db, now, CLOSEOUT_READY_RULE_ALERT),
+    evaluate: (db, now = new Date()) => closeoutWithoutPmsStatus(db, now, CLOSEOUT_READY_RULE_ALERT),
   },
   {
     code: 'CLOSEOUT_PERIOD',
     name: CLOSEOUT_PERIOD_RULE_ALERT,
     subjectKind: 'GRANT',
-    evaluate: (db, now = new Date()) => closeoutCandidates(db, now, CLOSEOUT_PERIOD_RULE_ALERT),
+    evaluate: (db, now = new Date()) => closeoutWithoutPmsStatus(db, now, CLOSEOUT_PERIOD_RULE_ALERT),
   },
   {
     code: 'CLOSEOUT_PAST_DUE',
     name: CLOSEOUT_PAST_DUE_RULE_ALERT,
     subjectKind: 'GRANT',
-    evaluate: (db, now = new Date()) => closeoutCandidates(db, now, CLOSEOUT_PAST_DUE_RULE_ALERT),
+    evaluate: (db, now = new Date()) => closeoutWithoutPmsStatus(db, now, CLOSEOUT_PAST_DUE_RULE_ALERT),
   },
 ];
+
+// AB#R-47, criterion 1-2: the PMS statuses (code or name, as stored in grant_record.status) that block a closeout alert:
+// Open, Pending, Reopened and Closed. A grant with an empty or unknown status is the only kind that gets a closeout alert.
+const PMS_STATUSES_BLOCKING_CLOSEOUT = ['O', 'P', 'R', 'C', 'OPEN', 'PENDING', 'REOPENED', 'CLOSED'];
+
+// AB#R-47, criteria 1-3: the closeout candidates (see closeoutCandidates) of one closeout alert, limited to grants with no PMS status.
+// A grant that no longer qualifies gets no candidate, so the refresh clears its stored alert.
+function closeoutWithoutPmsStatus(db: DatabaseSync, now: Date, alert: string): AlertCandidate[] {
+  const blockedFains = new Set(
+    selectAll<FainRow>(
+      db,
+      `SELECT TRIM(fain) AS fain FROM grant_record
+       WHERE UPPER(TRIM(COALESCE(status, ''))) IN (${PMS_STATUSES_BLOCKING_CLOSEOUT.map((s) => `'${s}'`).join(', ')})`
+    ).map((r) => String(r.fain ?? '').trim())
+  );
+  return closeoutCandidates(db, now, alert).filter((c) => !blockedFains.has(c.subjectKey));
+}
 
 // AB#ST-036, BR-ALR-60: the grants with the fields the New Recipient rules read.
 function newRecipientGrantRows(db: DatabaseSync): NewRecipientGrantRow[] {
