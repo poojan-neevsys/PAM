@@ -1,5 +1,6 @@
 // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles of the Grants page.
 import { SF425_REPORT_TILES } from './alertCatalogue';
+import { ASSIGNMENT_ALERT_TYPES } from './assignmentAlerts';
 import { TREND_DAYS_DEFAULT } from './metricTrends';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -14,7 +15,8 @@ export interface GrantAlertRow {
 // AB#ST-008, criterion 1 (FR-GRT-01): the four alert tiles, in order. Each tile counts the grants with any alert of its family.
 // Assumption: the alert names are those used by the Home alert cards (Home.tsx METRIC_CARDS); the Assignments names are assumed.
 export const GRANT_ALERT_TILES: { key: string; label: string; alerts: readonly string[] }[] = [
-  { key: 'assignment', label: 'Grants with Assignment Alerts', alerts: ['No GMS', 'No GMO'] },
+  // AB#R-41, criterion 3: the same four assignment alerts as the Assignment Alerts report (ASSIGNMENT_ALERT_TYPES).
+  { key: 'assignment', label: 'Grants with Assignment Alerts', alerts: ASSIGNMENT_ALERT_TYPES },
   { key: 'drawdown', label: 'Grants with Drawdown Alerts', alerts: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days'] },
   { key: 'sf425', label: 'Grants with SF-425 Alerts', alerts: SF425_REPORT_TILES.map((t) => t.alert) },
   { key: 'uei', label: 'Grants with UEI Alerts', alerts: ['UEI Exp 120 Days', 'UEI Expired'] },
