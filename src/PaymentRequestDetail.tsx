@@ -441,7 +441,7 @@ export function formatEtDate(value: string): string {
 }
 
 // AB#PAM-12, U-07 criterion 4: the Sent date and time of the original email, with the Eastern zone name (EST or EDT for the date).
-// formatEtDateTime gives "... ET"; the zone name is taken from the same instant.
+// formatEtDateTime gives the time without a zone; the zone name is taken from the same instant.
 export function formatSentDateTime(value: string): string {
   const base = formatEtDateTime(value);
   if (base === '') return '';
@@ -449,7 +449,7 @@ export function formatSentDateTime(value: string): string {
   const zone = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'short' })
     .formatToParts(new Date(t))
     .find((p) => p.type === 'timeZoneName')?.value ?? 'ET';
-  return base.replace(/ ET$/, ` ${zone}`);
+  return `${base} ${zone}`;
 }
 
 // AB#PAM-10, criterion 4: the attachments kept with the request (file name, type and size). The content is not shown here.

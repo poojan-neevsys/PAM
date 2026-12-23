@@ -6,24 +6,25 @@ import { REPORT_MENU_ITEMS } from '../dist/layout.js';
 import { ReportsLandingPage } from '../dist/ReportsPage.js';
 import { CarryoverAlertsReport } from '../dist/CarryoverAlertsReport.js';
 import { formatUsd } from '../dist/financialSummary.js';
-import { sf425ReviewTrend, sf425TrendRange } from '../dist/sf425Alerts.js';
+import { SF425_ALERT_NAMES, sf425DelinquencyTrend, sf425TrendRange } from '../dist/sf425Alerts.js';
 
-test('SF-425 review trend covers 30 days and sums only review alerts by day', () => {
+test('SF-425 trend covers three months and counts only SF-425 alerts inside them', () => {
   const range = sf425TrendRange(new Date('2025-01-30T18:00:00Z'));
-  assert.equal(range.days.length, 30);
-  assert.equal(range.start, '2025-01-01');
+  assert.deepEqual(range.days.map((day) => day.slice(0, 7)), ['2024-11', '2024-12', '2025-01']);
+  assert.equal(range.start, '2024-11-01');
   assert.equal(range.end, '2025-01-30');
 
-  const series = sf425ReviewTrend([
+  const series = sf425DelinquencyTrend([
     { date: '2025-01-01', subCategory: 'SF-425 Review', count: 2 },
     { date: '2025-01-01', subCategory: 'SF-425 Review 14+ Days', count: 3 },
-    { date: '2025-01-02', subCategory: 'Other alert', count: 8 },
-    { date: '2024-12-31', subCategory: 'SF-425 Review', count: 9 },
+    { date: '2025-01-01', subCategory: 'Other alert', count: 8 },
+    { date: '2024-10-31', subCategory: 'SF-425 Review', count: 9 },
   ], range.days);
-  assert.equal(series.length, 1);
-  assert.equal(series[0].values.length, 30);
-  assert.equal(series[0].values[0], 5);
-  assert.equal(series[0].values[1], 0);
+  assert.deepEqual(series.map((s) => s.alert), [...SF425_ALERT_NAMES]);
+  const values = Object.fromEntries(series.map((s) => [s.alert, s.values]));
+  assert.deepEqual(values['SF-425 Review'], [0, 0, 2]);
+  assert.deepEqual(values['SF-425 Review 14+ Days'], [0, 0, 3]);
+  assert.equal(series.flatMap((s) => s.values).reduce((sum, n) => sum + n, 0), 5);
 });
 
 test('carryover report renders the remaining total across the supplied filtered rows', () => {

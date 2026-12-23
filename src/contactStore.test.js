@@ -20,10 +20,11 @@ function addGrant(store, { fain, recipient, status = 'ACTIVE', region = 'Region 
   return Number(result.lastInsertRowid);
 }
 
-function addAssignment(store, grantId, role, name) {
+// BR-ASG-01: an assignment is active when it has started; one with no dates is not.
+function addAssignment(store, grantId, role, name, startDate = '2020-01-01') {
   store.db
-    .prepare('INSERT INTO grant_assignment (grant_id, role, name) VALUES (?, ?, ?)')
-    .run(grantId, role, name);
+    .prepare('INSERT INTO grant_assignment (grant_id, role, name, start_date) VALUES (?, ?, ?, ?)')
+    .run(grantId, role, name, startDate);
 }
 
 test('listRecipients excludes recipients with only CLOSED grants and aggregates sorted unique role names', () => {
@@ -34,6 +35,7 @@ test('listRecipients excludes recipients with only CLOSED grants and aggregates 
     addAssignment(store, first, 'GMS', 'Zoe');
     addAssignment(store, first, 'GMS', 'Alice');
     addAssignment(store, first, 'GMS', 'Alice');
+    addAssignment(store, first, 'GMS', 'Undated', '');
 
     const rows = store.listRecipients();
     assert.deepEqual(rows.map((row) => ({ name: row.name, activeGrants: row.activeGrants })), [
@@ -58,6 +60,7 @@ test('listRecipientAssignments returns active grant assignments grouped by FAIN'
     const active = addGrant(store, { fain: 'FAIN-1', recipient: 'Alpha' });
     addGrant(store, { fain: 'FAIN-2', recipient: 'Alpha', status: 'CLOSED' });
     addAssignment(store, active, 'GMS', 'Alice');
+    addAssignment(store, active, 'GMS', 'Undated', '');
 
     const groups = store.listRecipientAssignments('Alpha');
     assert.deepEqual(

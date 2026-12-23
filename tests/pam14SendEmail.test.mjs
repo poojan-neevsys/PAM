@@ -36,8 +36,9 @@ test('Send Email renders the shared modal title and close control', () => {
 
 test('Cancel and modal close target the grant detail', () => {
   const html = render();
-  assert.ok(html.includes(grantDetailHref(17)));
-  assert.match(html, />Cancel</);
+  const links = [...html.matchAll(/<a\b([^>]*)>(?:<span[^>]*>)?([^<]*)(?:<\/span>)?<\/a>/g)].filter(([, , text]) => text === 'CANCEL' || text === '×');
+  assert.deepEqual(links.map(([, , text]) => text).sort(), ['CANCEL', '×']);
+  for (const [, attributes] of links) assert.ok(attributes.includes(`href="${grantDetailHref(17)}"`));
 });
 
 test('template selector starts with the italic placeholder, then Custom Blank and alert templates', () => {

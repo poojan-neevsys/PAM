@@ -112,7 +112,7 @@ test('AC7: completed and current tracker steps use their specified markers and s
   assert.match(html, /tracker-completed/);
   assert.match(html, /tracker-current/);
   assert.match(html, /stroke="#ffffff"/);
-  assert.match(PAM_CSS, /\.tracker-completed::before\{background:#005C0F\}/);
+  assert.match(PAM_CSS, /\.tracker-completed:not\(:last-child\)::before\{background:#005C0F\}/);
   assert.match(PAM_CSS, /\.tracker-completed \.tracker-label\{color:#005C0F\}/);
   assert.match(PAM_CSS, /\.tracker-current \.tracker-circle\{background:var\(--brand\)\}/);
   assert.match(PAM_CSS, /\.tracker-current \.tracker-label\{color:var\(--brand\);font-weight:700\}/);

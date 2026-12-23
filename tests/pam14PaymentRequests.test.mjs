@@ -19,8 +19,8 @@ function renderReport() {
     decisionBy: [], decisionOnFrom: '', decisionOnTo: '',
   };
   const options = {
-    portfolio: [], region: [], grantProgram: [], programOffice: [], recipient: [],
-    gsModule: [], status: [], gms: [], gmo: [], alert: [], decision: [], decisionBy: [],
+    portfolio: ['A'], region: ['A'], grantProgram: ['A'], programOffice: ['A'], recipient: ['A'],
+    gsModule: ['A'], status: ['A'], gms: ['A'], gmo: ['A'], alert: ['A'], decision: ['A'], decisionBy: ['A'],
   };
   const paging = gridPaging(new URLSearchParams(), '/reports/payment-request-alerts', 0, 20);
   return renderToStaticMarkup(createElement(PaymentRequestAlertsReport, {
@@ -40,9 +40,10 @@ function renderReport() {
 test('Payment Requests title and filters are rendered without a Status control', () => {
   const html = renderReport();
   assert.match(html, /<h1>Payment Requests<\/h1>/);
-  const names = [...html.matchAll(/<select\b[^>]*\bname="([^"]+)"/g)].map((match) => match[1]);
+  // Each filter is a checklist (the options hold one value each), so the filter names are those of its checkboxes.
+  const names = [...html.matchAll(/<input type="checkbox" name="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(names, ['portfolio', 'region', 'grantProgram', 'programOffice', 'recipient', 'gsModule', 'gms', 'gmo', 'alert']);
-  assert.doesNotMatch(html, /<select\b[^>]*\bname="status"/);
+  assert.doesNotMatch(html, /\bname="status"/);
 });
 
 test('default Payment Requests alerts include the four requested alert tags', () => {

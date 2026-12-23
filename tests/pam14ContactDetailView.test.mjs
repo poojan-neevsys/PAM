@@ -23,7 +23,7 @@ test('contact detail formats dates and displays role labels', () => {
   const html = markup();
   assert.match(html, /1\/2\/2024/);
   assert.match(html, /12\/31\/2024/);
-  assert.match(html, /1\/3\/2024\s+3:04\s+PM/);
+  assert.match(html, /1\/3\/2024\s+10:04\s+AM/); // 15:04 UTC in US Eastern time
   assert.match(html, /AO/);
   assert.match(html, /Grant PI\/PD/);
 });

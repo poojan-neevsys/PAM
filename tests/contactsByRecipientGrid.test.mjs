@@ -34,7 +34,8 @@ test('nameless recipient label is rendered as a link', () => {
 test('role cell lists every name on its own line without contact details or disclosure', () => {
   const firstRole = GRANT_ROLES[0];
   const html = renderRecipient({ people: { [firstRole]: ['Ada Example', 'Grace Hopper'] } });
-  const firstRow = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/)?.[0];
+  const body = html.match(/<tbody\b[^>]*>[\s\S]*?<\/tbody>/)?.[0] ?? '';
+  const firstRow = body.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/)?.[0];
   assert.ok(firstRow, 'Recipient row should exist');
   const cells = [...firstRow.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
   const roleCell = cells[1];

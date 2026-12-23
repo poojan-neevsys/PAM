@@ -82,7 +82,8 @@ test('confirmation view renders its title, explanation, provided number, and lin
   assert.match(html, /Example Recipient/);
   assert.match(html, /Owner\(s\)/);
   assert.match(html, /owner@example\.gov/);
-  assert.ok(html.indexOf('Back') < html.indexOf('Confirm'));
+  const buttons = [...html.matchAll(/<button\b[^>]*name="step"[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]);
+  assert.deepEqual(buttons, ['Back', 'Confirm']);
 });
 
 test('action-completed toast is exposed as a status message', () => {

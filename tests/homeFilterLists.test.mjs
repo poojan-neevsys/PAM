@@ -7,16 +7,16 @@ import { NOTE_TAGS, noteTagChoices } from '../dist/routes/grantHelpers.js';
 
 const emptyFilters = {
   q: '', portfolio: [], region: [], grantProgram: [], programOffice: [], recipient: [],
-  gmo: [], budgetEnd: [], projectEnd: [], noteTag: [], alert: [],
+  gmo: [], budgetEndFrom: '', budgetEndTo: '', projectEndFrom: '', projectEndTo: '', noteTag: [], alert: [],
 };
 
-function renderHome(filterLists = {}) {
+function renderHome(filterLists = {}, filters = emptyFilters) {
   return renderToStaticMarkup(createElement(HomePage, {
     assignedCount: 0,
     paymentRequests: [],
     allGrants: [],
     grants: [],
-    filters: emptyFilters,
+    filters,
     filterLists,
     showNav: false,
   }));
@@ -40,25 +40,27 @@ test('Home renders supplied full filter values when there are no assigned grants
     grantProgram: ['Full grant program'],
     programOffice: ['Full program office'],
     gmo: ['GMM'],
-    budgetEnd: ['2030-12-31'],
-    projectEnd: ['2031-12-31'],
     noteTag: ['Amendment'],
     alert: ['Full alert'],
-  });
+  }, { ...emptyFilters, budgetEndFrom: '2030-01-01', budgetEndTo: '2030-12-31', projectEndFrom: '2031-01-01', projectEndTo: '2031-12-31' });
   const expected = [
     ['portfolio', 'Full portfolio'],
     ['region', 'Region 10'],
     ['grantProgram', 'Full grant program'],
     ['programOffice', 'Full program office'],
     ['gmo', 'GMM'],
-    ['budgetEnd', '2030-12-31'],
-    ['projectEnd', '2031-12-31'],
     ['noteTag', 'Amendment'],
     ['alert', 'Full alert'],
   ];
   for (const [name, value] of expected) {
     const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    assert.match(html, new RegExp(`<input type="checkbox" name="${name}" value="${escaped}"`));
+    assert.match(html, new RegExp(`<input type="checkbox" name="${name}"[^>]* value="${escaped}"`));
+  }
+  // The two end date filters are From and To dates, not lists.
+  for (const [name, value] of [
+    ['budgetEndFrom', '2030-01-01'], ['budgetEndTo', '2030-12-31'], ['projectEndFrom', '2031-01-01'], ['projectEndTo', '2031-12-31'],
+  ]) {
+    assert.match(html, new RegExp(`<input(?=[^>]*type="hidden")(?=[^>]*name="${name}")(?=[^>]*value="${value}")[^>]*>`));
   }
 });
 

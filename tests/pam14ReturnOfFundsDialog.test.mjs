@@ -21,7 +21,7 @@ test('Return of Funds uses the shared dialog and renders both required paragraph
     requestRef: 'PA-12345678-12345678',
     view: 'confirm',
     requesterEmail: email,
-  }));
+  })).replaceAll('&#x27;', "'"); // the markup encodes the apostrophe
 
   assert.match(html, /role="dialog"/);
   assert.ok(html.includes(returnOfFundsConfirmText(email)));

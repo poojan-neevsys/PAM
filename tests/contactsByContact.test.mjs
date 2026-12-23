@@ -21,7 +21,7 @@ test('Contacts List is a left card with an approximately 73% basis', () => {
   const aside = tagWith(html, 'aside', 'aria-label', 'Contact Stats');
 
   assert.match(listCard, /class="card"/);
-  assert.match(listCard, /flex: 0 0 calc\(73% - 12px\)/);
+  assert.match(listCard, /flex:\s*0 0 calc\(73% - 12px\)/);
   assert.ok(html.indexOf(listCard) < html.indexOf(aside));
 });
 
@@ -31,7 +31,7 @@ test('Contact Stats and Source System Breakdown are stacked in that order', () =
   const statsHeading = html.indexOf('id="contact-stats-heading"');
   const breakdownHeading = html.indexOf('id="source-breakdown-heading"');
 
-  assert.match(aside, /flex-direction: column/);
+  assert.match(aside, /flex-direction:\s*column/);
   assert.ok(statsHeading >= 0);
   assert.ok(breakdownHeading > statsHeading);
 });
@@ -48,7 +48,7 @@ test('saved-filter chips link to their values while retaining the current scope'
   assert.match(html, /MY FILTERS/);
   const chipLinks = [...html.matchAll(/<a\b([^>]*)>(.*?)<\/a>/g)]
     .map(([, attributes, text]) => ({ attributes, text }))
-    .filter(({ attributes }) => /href="\/contacts-by-contact\?/.test(attributes));
+    .filter(({ attributes }) => /href="\/contacts-by-contact\?/.test(attributes) && !/aria-label="Refresh"/.test(attributes));
   assert.equal(chipLinks.length, 2);
   assert.deepEqual(chipLinks.map(({ text }) => text), ['Northern grants', 'Recipients']);
 

@@ -26,7 +26,10 @@ function row(overrides = {}) {
   };
 }
 
-const noFilters = { paaType: [], substatus: [], status: [], alert: [] };
+const noFilters = {
+  portfolio: [], region: [], grantProgram: [], programOffice: [], recipient: [], gsModule: [],
+  paaType: [], substatus: [], gms: [], gmo: [], po: [], pao: [], status: [], alert: [],
+};
 
 test('Active rows exclude completed amendments and All rows honor the status filter', () => {
   const rows = [
@@ -40,19 +43,19 @@ test('Active rows exclude completed amendments and All rows honor the status fil
 
 test('tiles and breakdowns count active amendments and their alerts/substatuses', () => {
   const rows = [
-    row({ alerts: ['Active 45+ Days'] }),
-    row({ applicationNumber: 'other', substatus: 'WORK IN PROGRESS (POST AWARD)', alerts: ['Past End Date'] }),
-    row({ applicationNumber: 'complete', completed: true, status: 'COMPLETE', alerts: ['Active 45+ Days'] }),
+    row({ alerts: ['PAA Active 45+ Days'] }),
+    row({ grantId: 2, applicationNumber: 'other', substatus: 'WORK IN PROGRESS (POST AWARD)', alerts: ['PAA Past End Date'] }),
+    row({ grantId: 3, applicationNumber: 'complete', completed: true, status: 'COMPLETE', alerts: ['PAA Active 45+ Days'] }),
   ];
 
-  assert.deepEqual(amendmentTiles(rows), [
-    { label: 'Total Active Amendments', count: 2 },
+  assert.deepEqual(amendmentTiles(rows, 8), [
+    { label: 'Total Active Amendments (PAA)', count: 2, share: '25% of all Active Grants' },
     { label: 'Completed in the Last 30 Days', count: 1 },
   ]);
   assert.deepEqual(paaAlertBreakdown(rows).map((item) => [item.label, item.value]), [
-    ['Active 45+ Days', 1],
-    ['Active 1+ Year', 0],
-    ['Past End Date', 1],
+    ['PAA Past End Date', 1],
+    ['PAA Active 45+ Days', 1],
+    ['PAA Active 1+ Year', 0],
   ]);
   assert.equal(paaSubstatusBreakdown(rows).find((item) => item.label === 'WORK IN PROGRESS (POST AWARD)').value, 1);
 });

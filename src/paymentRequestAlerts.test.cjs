@@ -16,7 +16,7 @@ test('shows the needs-routing banner for an undecided request', () => {
 
 test('shows the business-day count for a future weekday due date', () => {
   assert.deepEqual(statusBanners({ status: 'Open', decision: '', dueAt: '2025-03-14T20:00:00-04:00' }, now), [
-    { tone: 'blue', text: 'Approval due in 4 business days.' },
+    { tone: 'yellow', text: 'Approval due in 4 business days.' },
   ]);
 });
 

@@ -20,7 +20,7 @@ test('activity grid maps a record visit into the record columns', () => {
     {
       timestamp: '2026-12-15T10:30:00.000Z',
       username: 'admin@example.org',
-      type: 'Record visit',
+      type: 'View Site Record View',
       recordTypeName: 'Grant',
       recordTypeUrlStub: '/grants',
       identifier: '42',

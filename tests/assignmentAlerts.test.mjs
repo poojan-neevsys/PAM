@@ -19,6 +19,7 @@ const grant = (id, alerts, gms = []) => ({
 });
 
 const noFilters = () => ({
+  portfolio: [],
   region: [],
   grantProgram: [],
   programOffice: [],

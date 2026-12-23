@@ -41,7 +41,7 @@ test('By Recipient assignment name and email render as styled links', () => {
     assignmentsByFain: [{ fain: 'FAIN-1', assignments: [assignment] }],
   }));
 
-  const nameLink = anchorWithHref(html, '\\/contact-detail\\?name=Alice%20Example&email=alice%40example\\.com');
+  const nameLink = anchorWithHref(html, '\\/contact-detail\\?name=Alice%20Example&amp;email=alice%40example\\.com&amp;type=grantor');
   assert.ok(nameLink, 'assignment name should link to Contact Detail');
   assert.match(nameLink[0], /color:#336A90/);
 

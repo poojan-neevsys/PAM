@@ -9,7 +9,8 @@ test('filters rows by all selected values and searches both category fields', ()
     { date: '2026-01-01', category: 'Closeout', subCategory: 'Late review', count: 3 },
   ];
   const result = filterAlertMetricRows(rows, {
-    date: '2026-01-01',
+    dateFrom: '2026-01-01',
+    dateTo: '2026-01-01',
     category: 'Payments',
     subCategory: '',
     search: 'LATE',

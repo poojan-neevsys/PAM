@@ -10,8 +10,8 @@ const baseProps = {
   allGrants: [],
   grants: [],
   filters: {
-    q: '', portfolio: '', region: '', grantProgram: '', programOffice: '', recipient: '',
-    gmo: '', budgetEnd: '', projectEnd: '', noteTag: '', alert: '',
+    q: '', portfolio: [], region: [], grantProgram: [], programOffice: [], recipient: [],
+    gmo: [], budgetEndFrom: '', budgetEndTo: '', projectEndFrom: '', projectEndTo: '', noteTag: [], alert: [],
   },
   sort: 'fain',
   dir: 'asc',
@@ -28,8 +28,8 @@ test('Home displays activity as a link to its record with its timestamp', () => 
   ]);
 
   assert.match(html, /<h2 id="act-h">My PAM Activity<\/h2>/);
-  assert.match(html, /<a href="\/grants\/7">Sent Email: Quarterly update<\/a>/);
-  assert.match(html, /2026-12-15T12:00:00Z/);
+  // The time is shown in US Eastern time.
+  assert.match(html, /<a href="\/grants\/7">Sent Email: Quarterly update<\/a> <span>12\/15\/2026 7:00 AM( EST)?<\/span>/);
 });
 
 test('Home shows the empty-activity message when there are no rows', () => {

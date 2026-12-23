@@ -69,7 +69,11 @@ test('Grant Detail rail card is titled Alerts', () => {
     assignments: [],
     rail: {
       alerts: [], recipient: '', recipientState: '', ein: '', uei: '',
-      ueiRegistrationStatus: '', ueiExpirationDate: '', activity: [],
+      ueiRegistrationStatus: '', ueiExpirationDate: '',
+      activity: {
+        entries: [], total: 0, win: { page: 1, pages: 1, start: 0, end: 0 }, newestFirst: true, eventType: '', eventTypes: [],
+        sortKeep: [], filterKeep: [], formAction: '/grants/12', hrefFor: (page) => `/grants/12?page=${page}`,
+      },
     },
   }));
   assert.match(markup, /<h2[^>]*>Alerts<\/h2>/);

@@ -15,11 +15,11 @@ function storeWithRows(rows) {
 const rows = [
   {
     role: 'AO', phone: '555-0100', source: 'PAM', startDate: '2025-01-01', endDate: '',
-    fain: 'FAIN-1', pmsStatus: 'Open', recipient: 'Recipient One', programOffice: 'Office A',
+    fain: 'FAIN-1', pmsStatus: 'Open', recipient: 'Recipient One', programOffice: 'Office A', department: 'Research',
   },
   {
     role: 'PI/PD', phone: '555-0100', source: 'PMS', startDate: '2024-01-01', endDate: '2024-12-31',
-    fain: 'FAIN-2', pmsStatus: 'Closed', recipient: 'Recipient One', programOffice: 'Office B',
+    fain: 'FAIN-2', pmsStatus: 'Closed', recipient: 'Recipient One', programOffice: 'Office B', department: 'Finance',
   },
 ];
 
@@ -32,7 +32,7 @@ test('getContactDetail filters active assignments and retains all associations',
   const all = store.getContactDetail('Contact One', 'one@example.test', 'all', '2025-02-01');
   assert.deepEqual(all.assignments.map((a) => a.status), ['Active', 'Expired']);
   assert.deepEqual(all.recipients, ['Recipient One']);
-  assert.deepEqual(all.departments, ['Office A', 'Office B']);
+  assert.deepEqual(all.departments, ['Finance', 'Research']);
 });
 
 test('getContactDetail returns undefined when no recipient-role assignments exist', () => {

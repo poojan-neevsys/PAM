@@ -30,12 +30,14 @@ test('login filters default to succeeded and match all supplied values', () => {
 
   const defaults = userLoginFiltersFrom(new URLSearchParams());
   assert.equal(defaults.status, 'succeeded');
-  assert.equal(filterUserLoginRows(rows, { ...defaults, timestamp: '2026-12-14', username: 'admin@example.test' }).length, 1);
-  assert.equal(filterUserLoginRows(rows, { ...defaults, status: 'all' }).length, 4);
+  assert.equal(filterUserLoginRows(rows, { ...defaults, from: '2026-12-14', to: '2026-12-14', username: 'admin@example.test' }).length, 1);
+  assert.equal(filterUserLoginRows(rows, defaults).length, 3);
+  assert.equal(filterUserLoginRows(rows, { ...defaults, status: 'failed' }).length, 1);
 });
 
 test('unknown status defaults to succeeded and malformed timestamp is ignored', () => {
-  const filters = userLoginFiltersFrom(new URLSearchParams('loginStatus=unknown&loginTimestamp=not-a-date'));
+  const filters = userLoginFiltersFrom(new URLSearchParams('loginStatus=unknown&loginFrom=not-a-date&loginTo=2026-13'));
   assert.equal(filters.status, 'succeeded');
-  assert.equal(filters.timestamp, '');
+  assert.equal(filters.from, '');
+  assert.equal(filters.to, '');
 });

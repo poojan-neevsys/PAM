@@ -30,7 +30,7 @@ test('SF-425 and NCC share percentages are whole numbers', () => {
     [{ grantId: 1, alert: SF425_ALERT_NAMES[0] }],
   );
   assert.equal(sf.percent, 33);
-  assert.equal(nccAlertTiles([{ completed: false }, { completed: false }, { completed: true }]).at(0).percent, 67);
+  assert.equal(nccAlertTiles([{ grantId: 1, completed: false }, { grantId: 2, completed: false }, { grantId: 3, completed: true }], 3).at(0).share, '67% of all Active Grants');
 });
 
 test('alert chart renders a donut with leader labels and no visible bar or hover note', () => {

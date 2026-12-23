@@ -42,7 +42,7 @@ test('AC2: missing UEI expiration days render as the empty-value dash', () => {
   const markup = renderToStaticMarkup(React.createElement(RecipientAlertsReport, {
     view: 'uei', tiles: [], newTiles: [], trendDates: [], trend: [], rows: [row],
     filters: { portfolio: [], region: [], grantProgram: [], programOffice: [], recipientState: [], businessType: [], alert: [] },
-    options: {}, paging: { win: { start: 0, end: 1 }, page: 1, pageSize: 10 }, path: '/reports/recipient-alerts',
+    options: {}, paging: { win: { page: 1, pages: 1, start: 0, end: 1 }, pageSize: 10, formAction: '/reports/recipient-alerts', keep: [], hrefFor: () => '/reports/recipient-alerts' }, path: '/reports/recipient-alerts',
     viewHref: (view) => `/reports/recipient-alerts?view=${view}`,
   }));
   assert.match(markup, /Days from Expiration/);

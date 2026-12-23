@@ -47,7 +47,7 @@ test('AC2: Name links to Contact Detail and defaults to ascending', () => {
 
 test('AC3: Email is a dotted-underlined mail link', () => {
   const html = render();
-  assert.match(html, /href="mailto:alex@example\.gov"[^>]*style="text-decoration:underline dotted"/);
+  assert.match(html, /href="mailto:alex%40example\.gov"[^>]*style="text-decoration:underline dotted"/);
 });
 
 test('AC4: contact job title is uppercased from the stored job_title value', () => {
@@ -77,7 +77,10 @@ test('AC5, AC6, AC7: By Contact pager has the Appian range, disabled first contr
   const html = render({ result: { rows, stats, sourceBreakdown: [] }, paging });
   assert.match(html, /<strong>1 – 25<\/strong> of 19,172/);
   assert.match(html, /aria-disabled="true" style="color:#A6A6A6;cursor:default"/);
-  assert.doesNotMatch(html, /Rows per page|\bitems\b/);
+  // Only the shown text counts: the page's CSS also holds the word "items".
+  const text = html.replace(/<(style|script)\b[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, ' ');
+  assert.match(text, /of 19,172/);
+  assert.doesNotMatch(text, /Rows per page|\bitems\b/);
 });
 
 test('AC8: Contact Stats formats the two totals and retains the average tile below', () => {

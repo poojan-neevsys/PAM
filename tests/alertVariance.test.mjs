@@ -21,10 +21,10 @@ test('appianVariance explains a nonzero local count when Appian Test is zero', (
   assert.match(result.text, /Appian Test shows none/);
 });
 
-test('appianVariance reports unavailable counts for missing or invalid Appian values', () => {
+test('appianVariance shows no comparison for missing or invalid Appian values', () => {
   for (const appian of [undefined, -1, Number.NaN]) {
     const result = appianVariance(1, appian);
     assert.equal(result.withinTolerance, undefined);
-    assert.match(result.text, /No same-day Appian Test count is loaded/);
+    assert.equal(result.text, '');
   }
 });

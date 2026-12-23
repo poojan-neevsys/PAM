@@ -27,12 +27,14 @@ test('dashboard title and underline tabs are rendered', () => {
   assert.match(html, /border-bottom:3px solid #26448C/);
 });
 
-test('two white chart cards include requested text, download glyph, labels and legends', () => {
+test('four white chart cards include requested text, download glyph, labels and legends', () => {
   const values = Object.fromEntries(
     POST_AWARD_CARDS.flatMap((card) => card.lines.map((line) => [line.label, [1, 2, 3, 4, 5, 6]]))
   );
   const html = render(values);
-  assert.equal((html.match(/background:#FFFFFF/g) ?? []).length, 2);
+  assert.equal((html.match(/<section class="card"[^>]*background:#FFFFFF/g) ?? []).length, 4);
+  assert.match(html, /Avg # Active Grants with Carryover Alerts/);
+  assert.match(html, /Avg # Active Grants with Closeout Alerts/);
   assert.match(html, /Avg Avg # Active Grants with Grantor Assignment Alerts/);
   assert.match(html, /Resolve GMM Grants in GS vs\. MGM Grants in PAM/);
   assert.match(html, /No GMS Assigned/);

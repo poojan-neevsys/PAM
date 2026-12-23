@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { recipientGridRows } from '../src/recipientGrid.ts';
+import { recipientGridRows } from '../dist/recipientGrid.js';
 
 const grant = (id, uei, status = 'Open') => ({
   id,

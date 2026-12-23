@@ -48,7 +48,7 @@ test('financial summary tabs use uppercase labels and selected/unselected visual
 });
 
 test('financial summary indicates descending document number sort and requests that database order', () => {
-  const html = renderSummary();
+  const html = renderSummary([financialLine()]);
   assert.match(html, /<th[^>]*aria-sort="descending"/);
   assert.match(html, /Document Number\s*<span[^>]*aria-hidden="true">↓<\/span>/);
 
@@ -59,7 +59,8 @@ test('financial summary indicates descending document number sort and requests t
       return { all: () => [] };
     },
   };
-  GrantStore.prototype.listFinancialLines.call({ db, activeAlertRows: () => [] }, 1);
+  const store = Object.assign(Object.create(GrantStore.prototype), { db, activeAlertRows: () => [] });
+  store.listFinancialLines(1);
   assert.match(statements[0], /ORDER BY document_number DESC, id/);
 });
 

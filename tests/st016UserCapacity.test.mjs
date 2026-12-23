@@ -9,7 +9,7 @@ test('listGrants applies recipient and status filters in its database query', ()
     const first = Number(db.prepare('INSERT INTO grant_record (fain, status, recipient) VALUES (?, ?, ?)').run('F-1', 'O', 'Recipient A').lastInsertRowid);
     db.prepare('INSERT INTO grant_record (fain, status, recipient) VALUES (?, ?, ?)').run('F-2', 'O', 'Recipient B');
     db.prepare('INSERT INTO grant_record (fain, status, recipient) VALUES (?, ?, ?)').run('F-3', 'C', 'Recipient A');
-    db.prepare('INSERT INTO grant_assignment (grant_id, role, name) VALUES (?, ?, ?)').run(first, 'GMS', 'Alice');
+    db.prepare('INSERT INTO grant_assignment (grant_id, role, name, start_date) VALUES (?, ?, ?, ?)').run(first, 'GMS', 'Alice', '2020-01-01');
 
     const rows = store.listGrants({ recipient: ['Recipient A'], status: ['Open'] });
     assert.deepEqual(rows.map((row) => ({ fain: row.fain, status: row.status, gms: row.people.GMS })), [

@@ -53,7 +53,13 @@ test('grantor picker includes all supplied grantor staff and locks the selected 
   const html = render();
   assert.match(html, /Other Grantor/);
   assert.match(html, /Signed In User/);
-  assert.match(html, /value="user@example\.test"[^>]*checked=""[^>]*disabled=""/);
+  const boxes = html.match(/<input\b[^>]*data-row[^>]*>/g) ?? [];
+  const own = boxes.find((box) => box.includes('value="user@example.test"'));
+  const other = boxes.find((box) => box.includes('value="other@example.test"'));
+  assert.ok(own && other);
+  assert.match(own, /\bchecked=""/);
+  assert.match(own, /\bdisabled=""/);
+  assert.doesNotMatch(other, /\b(checked|disabled)=""/);
 });
 
 test('message toolbar has grouped controls, icons, and the info icon', () => {

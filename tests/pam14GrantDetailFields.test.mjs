@@ -21,6 +21,11 @@ const summary = {
   usaspendingUrl: 'https://www.usaspending.gov/award/1',
 };
 
+const noActivity = {
+  entries: [], total: 0, win: { page: 1, pages: 1, start: 0, end: 0 }, newestFirst: true, eventType: '', eventTypes: [],
+  sortKeep: [], filterKeep: [], formAction: '/grants/1', hrefFor: (page) => `/grants/1?page=${page}`,
+};
+
 test('Grant Detail puts the summary first in the main column', () => {
   const selected = { id: 1, fain: 'FAIN-1', grantProgram: 'Program', programOffice: 'Office' };
   const html = renderToStaticMarkup(createElement(ContactsByGrant, {
@@ -58,7 +63,7 @@ test('USA Spending Link has the required label, text, dotted underline, and new-
 
 test('grantor primary assignments render one bordered row per role with names', () => {
   const rail = {
-    alerts: [], recipient: '', recipientState: '', ein: '', uei: '', ueiRegistrationStatus: '', ueiExpirationDate: '', activity: [],
+    alerts: [], recipient: '', recipientState: '', ein: '', uei: '', ueiRegistrationStatus: '', ueiExpirationDate: '', activity: noActivity,
   };
   const html = renderToStaticMarkup(createElement(GrantDetailRightRail, {
     rail,
@@ -73,7 +78,7 @@ test('grantor primary assignments render one bordered row per role with names', 
 
 test('Recipient Details uses the requested labels and uppercase linked recipient name', () => {
   const rail = {
-    alerts: [], recipient: 'Example Recipient', recipientState: 'CA', ein: '12-3456789', uei: '', ueiRegistrationStatus: '', ueiExpirationDate: '', activity: [],
+    alerts: [], recipient: 'Example Recipient', recipientState: 'CA', ein: '12-3456789', uei: '', ueiRegistrationStatus: '', ueiExpirationDate: '', activity: noActivity,
   };
   const html = renderToStaticMarkup(createElement(GrantDetailRightRail, { rail, assignments: [] }));
   assert.ok(html.includes('Recipient</dt>'));

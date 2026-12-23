@@ -64,7 +64,7 @@ test('AC1, AC2, AC3, AC4: report renders both cards, sorted grid with ascending 
   const orderedLabels = ['PORTFOLIO', 'REGION', 'GRANT PROGRAM', 'PROGRAM OFFICE', 'RECIPIENT', 'GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO', 'ALERT'];
   let previous = -1;
   for (const label of orderedLabels) {
-    const position = markup.indexOf(label);
+    const position = markup.indexOf(`<span class="pam-filter-label">${label}</span>`);
     assert.ok(position > previous, `expected ${label} after the preceding filter`);
     previous = position;
   }

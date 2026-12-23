@@ -3,14 +3,16 @@ import test from 'node:test';
 import {
   buildDailyNotificationEmail,
   dayWindow,
-  groupRowsByOwner,
   nextBusinessDay,
+  notificationRecipients,
 } from '../dist/mpaDailyNotifications.js';
 
 const settings = {
   noReplyAddress: 'no-reply@example.com',
   baseUrl: 'https://pam.example.com',
   deadLetterMailbox: '',
+  testMode: false,
+  testRecipients: [],
 };
 
 function row(ref, assigned, overrides = {}) {
@@ -24,29 +26,24 @@ function row(ref, assigned, overrides = {}) {
     overdueNotifiedAt: null,
     grantProgram: 'Program A',
     recipient: 'Recipient A',
+    gmo: 'gmo@example.com',
     ...overrides,
   };
 }
 
-test('groups requests by assigned owner and gives each owner only their requests', () => {
-  const groups = groupRowsByOwner(
-    [
-      row('PR-1', 'alice@example.com, bob@example.com'),
-      row('PR-2', 'ALICE@example.com'),
-      row('PR-3', 'carol@example.com'),
-    ],
-    settings
-  );
+test('one email lists every request and goes once to each assigned owner', () => {
+  const rows = [
+    row('PR-1', 'alice@example.com, bob@example.com'),
+    row('PR-2', 'ALICE@example.com'),
+    row('PR-3', 'carol@example.com'),
+  ];
+  const to = notificationRecipients(rows, settings);
+  assert.deepEqual(to.map((address) => address.toLowerCase()).sort(), ['alice@example.com', 'bob@example.com', 'carol@example.com']);
 
-  assert.deepEqual(
-    groups.map((group) => ({ owner: group.owner, refs: group.rows.map((item) => item.ref) })),
-    [
-      { owner: 'alice@example.com', refs: ['PR-1', 'PR-2'] },
-      { owner: 'bob@example.com', refs: ['PR-1'] },
-      { owner: 'carol@example.com', refs: ['PR-3'] },
-    ]
-  );
-  assert.deepEqual(groupRowsByOwner([], settings), []);
+  const email = buildDailyNotificationEmail('overdue', rows, to, settings, 'Tomorrow');
+  assert.deepEqual(email.to, to);
+  for (const { ref } of rows) assert.ok(email.html.includes(`/payment-requests/${ref}"`), `missing request ${ref}`);
+  assert.deepEqual(notificationRecipients([], settings), []);
 });
 
 test('overdue email has the required subject, wording, columns, links, and sign-off', () => {
@@ -74,10 +71,10 @@ test('overdue email has the required subject, wording, columns, links, and sign-
     'Recipient Name',
     'Assigned GMO',
   ]) {
-    assert.ok(email.html.includes(`<th>${heading}</th>`), `missing column ${heading}`);
+    assert.match(email.html, new RegExp(`<th\\b[^>]*>${heading}</th>`), `missing column ${heading}`);
   }
   assert.ok(email.html.includes('href="https://pam.example.com/payment-requests/PR-1"'));
-  assert.ok(email.html.includes('href="mailto:owner@example.com"'));
+  assert.ok(email.html.includes('href="mailto:gmo@example.com"'));
   assert.ok(email.text.includes('Thank you,\nPAM Support Team'));
 });
 
