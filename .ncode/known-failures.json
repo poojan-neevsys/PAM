@@ -1,4 +1,5 @@
 [
+  "User Metrics cards show license, account-status, and monthly login metrics",
   "getContactDetail filters active assignments and retains all associations",
   "tests/ST010GridColumns.test.mjs",
   "tests/dashboardMetrics.test.mjs",

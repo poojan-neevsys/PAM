@@ -10,9 +10,18 @@ import { parseUserMetricsTab, readUserMetrics, userAccountFiltersFrom, userAccou
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from '../alertMetrics';
 import { ContactStore } from '../contactStore';
 import { USER_METRICS_GROUPS, htmlPage } from '../layout';
-import { defaultPageSize, gridPaging } from '../Pager';
+import { defaultPageSize, gridPaging, parsePage, parsePageSize } from '../Pager';
+import { readLicensesTotal } from '../settings';
 import { currentGroups } from './access';
 import { NEXT, RouteContext } from './context';
+
+// AB#PAM-18, criteria 1-2 (R-44): the User Activity page and rows per page of this request. Only this page of rows is read.
+function userActivityPageFrom(url: URL): { page: number; size: number } {
+  return {
+    page: parsePage(url.searchParams.get('page')),
+    size: parsePageSize(url.searchParams.get('size'), defaultPageSize('other')),
+  };
+}
 
 // AB#ST-001, FR-MGT-01 (criteria 1-3) and AB#ST-007 (FR-MGT-07): the Alert Metrics view for a request (its filters, paging and
 // 6-month series). Shared by /alert-metrics and the Alert part of /combined-metrics.
@@ -42,6 +51,10 @@ function userMetricsProps(url: URL, data: ReturnType<typeof readUserMetrics>, pa
     data,
     tab: parseUserMetricsTab(url.searchParams.get('tab')),
     path,
+    // AB#PAM-18, criteria 1-2: the paging of the User Activity rows (the total comes from the data; the page was read from the same request).
+    activityPaging: gridPaging(url.searchParams, path, data.activityTotal ?? data.activity.length, defaultPageSize('other')),
+    // AB#PAM-18, criterion 3 (R-44): the total licences from the pam.licenses.total setting.
+    licenseCapacity: readLicensesTotal(),
     // AB#ST-003, criteria 1-2: the User Accounts grid's Status filter (default Active) and Username search.
     accountFilters: userAccountFiltersFrom(url.searchParams),
     // AB#ST-004, criteria 1-2: the User Account metrics grid's Date, Category and Sub-Category filters.
@@ -127,7 +140,7 @@ export async function managementRoutes({ req, url, send, store }: RouteContext):
               UserMetricsView,
               userMetricsProps(
                 url,
-                readUserMetrics(store.path, new Date(), parseUserMetricsTab(url.searchParams.get('tab'))),
+                readUserMetrics(store.path, new Date(), parseUserMetricsTab(url.searchParams.get('tab')), userActivityPageFrom(url)),
                 url.pathname
               )
             )
@@ -142,7 +155,7 @@ export async function managementRoutes({ req, url, send, store }: RouteContext):
   // User Logins tabs (?tab=).
   if (req.method === 'GET' && url.pathname === '/user-metrics') {
     // AB#R-38, criterion 1: only the tab's own rows are read (the sign-in log is read for User Logins only).
-    const data = readUserMetrics(store.path, new Date(), parseUserMetricsTab(url.searchParams.get('tab')));
+    const data = readUserMetrics(store.path, new Date(), parseUserMetricsTab(url.searchParams.get('tab')), userActivityPageFrom(url));
     const page = renderToStaticMarkup(
       createElement(UserMetricsPage, userMetricsProps(url, data, url.pathname))
     );

@@ -223,6 +223,8 @@ export const SETTINGS: readonly SettingDef[] = [
   thresholdSetting('pam.writeback.retryLimit', 'Retries on upstream writeback failure', 'PAM_WRITEBACK_RETRY_LIMIT', 3),
   thresholdSetting('pam.accounts.warningDays', 'Inactivity warning after (days)', 'PAM_ACCOUNTS_WARNING_DAYS', 30),
   thresholdSetting('pam.accounts.disableDays', 'Account deactivation after (days)', 'PAM_ACCOUNTS_DISABLE_DAYS', 45),
+  // AB#PAM-18, criterion 3 (R-44): the total licences. Not in the data, so the setting holds it (default 160).
+  thresholdSetting('pam.licenses.total', 'Total licenses', 'PAM_LICENSES_TOTAL', 160),
   thresholdSetting('pam.metrics.trendDays', 'Metric trend comparison (days)', 'PAM_METRICS_TREND_DAYS', 30),
   thresholdSetting('pam.metrics.trendDays.uei', 'UEI metric trend comparison (days)', 'PAM_METRICS_TREND_DAYS_UEI', 80),
   thresholdSetting('pam.reports.trendMonths', 'Reports trend chart (months)', 'PAM_REPORTS_TREND_MONTHS', 3),
@@ -260,6 +262,11 @@ export const LEGACY_SETTING_KEYS: Readonly<Record<string, string>> = {
   'pam.email.testAdmins': 'pam.mpa.testRecipients',
   'pam.mode.test': 'pam.email.testMode',
 };
+
+// AB#PAM-18, criterion 3 (R-44): the total licences read by the User Metrics page (pam.licenses.total, default 160).
+export function readLicensesTotal(env: Env = process.env): number {
+  return Number(wholeNumberOf(env.PAM_LICENSES_TOTAL, 160));
+}
 
 const EMAIL_PATTERN = /^[^\s@<>"'`,;]+@[^\s@<>"'`,;]+\.[^\s@<>"'`,;]+$/;
 // AB#PAM-14, U-14.5 G-ADM-01: a domain name such as acf.hhs.gov (no @, no spaces).
