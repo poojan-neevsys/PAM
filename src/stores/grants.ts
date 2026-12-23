@@ -1,5 +1,5 @@
 import type { PmsFinancialLine } from '../financialSummary';
-import { CURRENT_ASSIGNMENT_SQL, GRANT_ROLES, GrantRole, expandRoles, grantRoleCode, parseRoles } from './assignmentModel';
+import { CURRENT_ASSIGNMENT_SQL, GRANT_ROLES, GrantRole, expandRoles, grantRoleCode, parseRoles, roleSpellings } from './assignmentModel';
 import { SHOWN_ALERT } from '../alertCatalogue';
 import { alertIsOnGrant } from './alerts';
 import { PROGRAM_OFFICE_OPTIONS } from '../gridControls';
@@ -505,7 +505,9 @@ export class GrantStore extends EmailStore {
     for (const [role, f] of roleFilters) {
       if (filterValues(f).length === 0) continue;
       // Stored roles are comma-separated; the role must be one whole value of the list (case-sensitive, as in expandRoles).
-      params.push(`,${role},`);
+      // AB#R-40, criterion 2 (AC2): the AO filter also matches "Grant ADO" (roleSpellings), the same people as the AO column.
+      const spellings = roleSpellings(role);
+      params.push(...spellings.map((s) => `,${s},`));
       let nameTest: string;
       if (Array.isArray(f)) {
         // AB#PAM-11, criterion 6 (AC6): a "Name (email)" value matches by its name.
@@ -518,7 +520,7 @@ export class GrantStore extends EmailStore {
         params.push(`%${term}%`);
       }
       clauses.push(
-        `EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND INSTR(',' || REPLACE(a.role, ' ', '') || ',', ?) > 0 AND ${nameTest} AND ${CURRENT_ASSIGNMENT_SQL})`
+        `EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND (${spellings.map(() => "INSTR(',' || REPLACE(a.role, ' ', '') || ',', ?) > 0").join(' OR ')}) AND ${nameTest} AND ${CURRENT_ASSIGNMENT_SQL})`
       );
     }
     return { where: clauses.length === 0 ? '1 = 1' : clauses.join(' AND '), params };
@@ -590,7 +592,8 @@ export class GrantStore extends EmailStore {
     for (const a of assignments) {
       let people = peopleByGrant.get(a.grantId);
       if (people === undefined) peopleByGrant.set(a.grantId, (people = noPeople()));
-      for (const code of codesOf.get(a.role) ?? []) people[code].push(a.name);
+      // AB#R-40, criterion 1: a person stored under both "AO" and "Grant ADO" (or several roles of one code) is listed once.
+      for (const code of codesOf.get(a.role) ?? []) if (!people[code].includes(a.name)) people[code].push(a.name);
     }
     const rows: GrantRow[] = grants.map((g) => {
       const people = peopleByGrant.get(g.id) ?? noPeople();
@@ -673,7 +676,9 @@ export class GrantStore extends EmailStore {
   // AB#PAM-11, criterion 6 (AC6, FR-FLT-04): the grantor staff who hold a role (GMS, GMO, PO, PAO, AO, PI/PD), one entry per name and
   // email, read in SQL (distinct) so the people filters do not depend on the grid rows. The role match is the one grantWhere uses.
   listGrantPeople(role: string): { name: string; email: string }[] {
-    const roles = this.assignmentRoles().filter((r) => `,${r.replace(/ /g, '')},`.includes(`,${role},`));
+    // AB#R-40, criterion 2: the AO choices also list the "Grant ADO" people (roleSpellings), as the AO column and filter do.
+    const spellings = new Set(roleSpellings(role));
+    const roles = this.assignmentRoles().filter((r) => parseRoles(r).some((x) => spellings.has(x.replace(/ /g, ''))));
     // The plain columns are read distinct (straight from the role index); the few names left are trimmed and joined in SQL.
     return (this.db
       .prepare(

@@ -1,3 +1,5 @@
+import { grantRoleCode } from './stores/assignmentModel';
+
 // AB#ST-015, FR-GRID-05: the grid whose columns a user picks; the key of its PAM_USER_GRID_PREFERENCE rows (Grants grid).
 export const GRANT_GRID_ID = 'grants';
 
@@ -49,8 +51,9 @@ const ROLE_SORT_RANK: ReadonlyMap<string, number> = new Map([
 ]);
 
 // AB#ST-017, BR-GEN-07 / AC4: the sort rank of a role (others rank 7).
+// AB#R-40, criterion 1: "Grant ADO" ranks with AO (grantRoleCode).
 export function roleSortOrder(role: string): number {
-  return ROLE_SORT_RANK.get(role) ?? 7;
+  return ROLE_SORT_RANK.get(grantRoleCode(role)) ?? 7;
 }
 
 // AB#ST-017, AC1/AC4: roles in role sort order; roles with the same rank keep their alphabetical order.
