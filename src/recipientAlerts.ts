@@ -136,10 +136,28 @@ const NO_FILTERS: RecipientGridFilters = {
 // A recipient group with a UEI and a recorded expiration date.
 const isDated = (g: RecipientGridRow): g is DatedGroup => g.uei !== '' && g.daysFromExpiration !== null;
 
-// AB#ST-030, AC1 (New Recipient tab): a New Recipient alert is a dated recipient group with exactly one active grant.
-// Assumption: the data holds no recipient start date, so a recipient new to PAM is taken as one with a single active grant.
-// Its alert is not limited to the UEI windows (see newRecipientRows).
-const isNewRecipient = (g: DatedGroup): boolean => g.activeGrants === 1;
+// AB#R-42, BR-ALR-60 (AC1-AC4): the New Recipient rule is the shared one (nightlyAlertRefresh/newRecipients.ts), stored by the nightly
+// refresh as the "New Recipient" alert on every grant of a qualifying recipient (closed grants included). A recipient group is new when
+// it has at least one active grant and every active grant carries that alert. The grid, the report, Recipient Detail and Grant Detail
+// all read the same stored alert, so they agree. Not limited to the UEI windows (see newRecipientRows).
+const isClosedStatus = (status: string): boolean => ['c', 'closed'].includes(status.trim().toLowerCase());
+
+// The keys (recipient name and UEI, as the Recipients grid groups them) of the recipients that are New Recipient, from every grant.
+function newRecipientKeys(grants: readonly RecipientGridGrant[]): Set<string> {
+  const groups = new Map<string, { active: number; allNew: boolean }>();
+  for (const g of grants) {
+    const name = g.recipient.trim();
+    if (name === '') continue;
+    const key = JSON.stringify([name, g.uei.trim()]);
+    const agg = groups.get(key) ?? { active: 0, allNew: true };
+    if (!isClosedStatus(g.status)) {
+      agg.active += 1;
+      if (!g.alerts.includes(NEW_RECIPIENT_ALERT)) agg.allNew = false;
+    }
+    groups.set(key, agg);
+  }
+  return new Set([...groups].filter(([, agg]) => agg.active > 0 && agg.allNew).map(([key]) => key));
+}
 
 // AB#PAM-14, G-RPT-54 (AC5): the expiration date as shown on the screen, e.g. "2/25/2027 7:00 PM EST".
 function expirationLabel(day: string): string {
@@ -199,10 +217,12 @@ export function ueiAlertView(
   const gridFiltered = recipientGridRows(grants, { ...filters, alert: [] }, 'all', '', today);
   const wanted = filters.alert.map((a) => a.trim().toLowerCase()).filter((a) => a !== '');
   const alertWanted = (alert: string) => wanted.length === 0 || wanted.includes(alert.trim().toLowerCase());
+  // AB#R-42, BR-ALR-60: the New Recipient keys are read from every grant, so a report filter cannot hide one of a recipient's grants.
+  const newKeys = newRecipientKeys(grants);
+  const isNewRecipient = (g: RecipientGridRow): boolean => g.activeGrants > 0 && newKeys.has(JSON.stringify([g.name, g.uei]));
 
   const rows = ueiRowsOf(gridFiltered, today).filter((r) => alertWanted(r.alert));
   const newRecipientRows = gridFiltered
-    .filter(isDated)
     .filter(isNewRecipient)
     .map((g) => rowOf(g, today, NEW_RECIPIENT_ALERT))
     .filter((r) => alertWanted(r.alert));
@@ -215,7 +235,7 @@ export function ueiAlertView(
 
   const activeUeis = dated.filter((g) => g.daysFromExpiration >= 0).length;
   const alertTotal = ueiRowsOf(all, today).length;
-  const newRecipientTotal = dated.filter(isNewRecipient).length;
+  const newRecipientTotal = all.filter(isNewRecipient).length;
   const tiles: UeiAlertTile[] = [
     { label: 'Total UEI Alerts', count: alertTotal, trend: '' },
     { label: 'Active UEIs', count: activeUeis, trend: '' },
