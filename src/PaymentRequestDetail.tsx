@@ -479,11 +479,47 @@ export function PaymentRequestAttachmentList({ attachments }: { attachments: rea
   );
 }
 
+// AB#PAM-18, Notes tab: one note of the request (author, time and text), as the notes list shows it.
+export interface PaymentRequestNote {
+  createdBy: string;
+  createdAt: string;
+  text: string;
+}
+
+// AB#PAM-18, Notes tab and Request Information: the notes icon with the centered empty text, shared by both cards.
+function NotesEmptyState() {
+  return (
+    <div style={{ textAlign: 'center' }}>
+      <svg aria-hidden="true" focusable="false" width="32" height="32" viewBox="0 0 16 16" data-icon="notes" style={{ display: 'block', margin: '8px auto' }}>
+        <rect x="2" y="1" width="12" height="14" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <line x1="5" y1="5" x2="11" y2="5" stroke="currentColor" strokeWidth="1.2" />
+        <line x1="5" y1="8" x2="11" y2="8" stroke="currentColor" strokeWidth="1.2" />
+        <line x1="5" y1="11" x2="9" y2="11" stroke="currentColor" strokeWidth="1.2" />
+      </svg>
+      <p>No notes to display</p>
+    </div>
+  );
+}
+
+// AB#PAM-18, Notes tab criterion 2: newest first (the order of the stored times; unreadable times sort last).
+export function notesNewestFirst(notes: readonly PaymentRequestNote[]): PaymentRequestNote[] {
+  const time = (n: PaymentRequestNote) => {
+    const t = Date.parse(n.createdAt);
+    return Number.isNaN(t) ? 0 : t;
+  };
+  return [...notes].sort((a, b) => time(b) - time(a));
+}
+
+// AB#PAM-18, History criterion 4: the first event of the request is shown as "Request Created".
+export function historyEventLabel(e: EventLogEntry, index: number): string {
+  return index === 0 && String(e.eventType).trim().toLowerCase() === 'request is added' ? 'Request Created' : e.eventType;
+}
+
 export function PaymentRequestDetail({
   row, grants, tab, emails, selectedEmail, events, status, requestedAmount, ownerEmails, originalEmail,
   requestReason = '', otherDetail = '', nowMs, returnOfFundsResponse = '',
   decisionUser = '', decisionAt = '', rejectionReason = '', cancellationReason = '', attachments = [],
-  financialLines = [],
+  financialLines = [], notes = [],
 }: {
   row: PaymentQueueRow;
   grants: PaymentRequestGrantLine[];
@@ -517,6 +553,8 @@ export function PaymentRequestDetail({
   attachments?: PaymentRequestAttachment[];
   // AB#PAM-14, G-PRD-17 (AC3-AC5): the PMS financial lines of the document numbers the request is routed to ([] when none).
   financialLines?: PmsFinancialLine[];
+  // AB#PAM-18, Notes tab: the notes of the request ([] when none); shown newest first.
+  notes?: PaymentRequestNote[];
 }) {
   const base = `/payment-requests/${row.id}`;
   // AB#ST-025, criterion 1-5 (FR-MPA-15): alerts of the request, shown in the banner and on its related grant.
@@ -668,7 +706,9 @@ export function PaymentRequestDetail({
       {/* AB#PAM-12, U-07 criterion 3: left column (Status Tracker, Request Summary, Original Email); Notes card on the right. */}
       <div className="pr-layout" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '12px' }}>
       <div className="pr-main" style={{ flex: '1 1 360px', minWidth: 0 }}>
-      {/* AB#PAM-14, G-PRD-12 (AC6-AC8): card titled Status Tracker; four circles on one line joined by a line. */}
+      {/* AB#PAM-14, G-PRD-12 (AC6-AC8): card titled Status Tracker; four circles on one line joined by a line.
+          AB#PAM-18, AC3: only on Request Information; Emails, Notes and History use the full width. */}
+      {tab === 'info' && (
       <nav className="card" aria-labelledby="pr-tracker-title" id="pr-tracker">
         <h2 id="pr-tracker-title">Status Tracker</h2>
         <ol className="tracker">
@@ -692,6 +732,7 @@ export function PaymentRequestDetail({
           ))}
         </ol>
       </nav>
+      )}
 
       {tab === 'info' && (
         <>
@@ -856,6 +897,29 @@ export function PaymentRequestDetail({
         </section>
       )}
 
+      {/* AB#PAM-18, Notes tab (criteria 1-2): one card, full width; newest first with author, date and text.
+          With no notes: the notes icon and "No notes to display". */}
+      {tab === 'notes' && (
+        <section className="card" aria-labelledby="pr-notes-tab">
+          <h2 id="pr-notes-tab">Notes</h2>
+          {notes.length === 0 ? (
+            <NotesEmptyState />
+          ) : (
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0 }} aria-label="Notes">
+              {notesNewestFirst(notes).map((n, i) => (
+                <li key={`${n.createdAt}-${i}`} style={{ borderBottom: '1px solid var(--border, #dfe1e2)', padding: '8px 0' }}>
+                  <p style={{ margin: '0 0 4px' }}>
+                    <strong>{shown(n.createdBy)}</strong>{' '}
+                    <span>{shown(formatEtDateTime(n.createdAt))}</span>
+                  </p>
+                  <div style={{ whiteSpace: 'pre-wrap' }}>{n.text}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {tab === 'history' && (
         <section aria-labelledby="pr-history">
           <h2 id="pr-history">History</h2>
@@ -880,7 +944,7 @@ export function PaymentRequestDetail({
                     <tr key={`${e.createdAt}-${i}`}>
                       <td>{formatEtDateTime(e.createdAt)}</td>
                       <td>{e.user}</td>
-                      <td>{e.eventType}</td>
+                      <td>{historyEventLabel(e, i)}</td>
                       <td>{e.field ?? ''}</td>
                       <td>{historyValue(e, e.oldValue)}</td>
                       <td>{historyValue(e, e.newValue)}</td>
@@ -896,6 +960,8 @@ export function PaymentRequestDetail({
       </div>
       {/* AB#PAM-12, U-07 criterion 3: right column. AB#PAM-15, G-PRD-19 (AC1-AC3): by routing state.
           Not routed: only the Notes card (empty state). Routed: Owner(s) card, then Grant Summary; no Notes card. */}
+      {/* AB#PAM-18, AC3: the right column is on Request Information only. */}
+      {tab === 'info' && (
       <aside aria-label={isRouted ? 'Owners and grant summary' : 'Notes'} className="pr-side" style={{ flex: '0 0 26%', minWidth: '280px' }}>
         {isRouted ? (
           <>
@@ -957,18 +1023,11 @@ export function PaymentRequestDetail({
           /* AB#PAM-15, G-PRD-19 (AC1): card "Notes" with a notes icon and the centered empty text. */
           <section className="card" aria-labelledby="pr-notes">
             <h2 id="pr-notes">Notes</h2>
-            <div style={{ textAlign: 'center' }}>
-              <svg aria-hidden="true" focusable="false" width="32" height="32" viewBox="0 0 16 16" data-icon="notes" style={{ display: 'block', margin: '8px auto' }}>
-                <rect x="2" y="1" width="12" height="14" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-                <line x1="5" y1="5" x2="11" y2="5" stroke="currentColor" strokeWidth="1.2" />
-                <line x1="5" y1="8" x2="11" y2="8" stroke="currentColor" strokeWidth="1.2" />
-                <line x1="5" y1="11" x2="9" y2="11" stroke="currentColor" strokeWidth="1.2" />
-              </svg>
-              <p>No notes to display</p>
-            </div>
+            <NotesEmptyState />
           </section>
         )}
       </aside>
+      )}
       </div>
     </main>
   );
