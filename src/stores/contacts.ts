@@ -1,4 +1,4 @@
-import { ASSIGNMENT_STATUS_COLORS, CURRENT_ASSIGNMENT_SQL, assignmentStatus, expandRoles, grantRoleCode, joinRoles, parseRoles, roleSortOrder } from './assignmentModel';
+import { ASSIGNMENT_STATUS_COLORS, CURRENT_ASSIGNMENT_SQL, assignmentStatus, easternToday, expandRoles, grantRoleCode, joinRoles, parseRoles, roleSortOrder } from './assignmentModel';
 import { AssignmentStore } from './assignments';
 import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, ContactRow, ContactType, EditContactInput, EditableContact, ExistingContact, RECIPIENT_CONTACT_ROLES, RecipientContactInput, contactTypeOfRole, formatPhone, isSystemIdName, splitName, validateRecipientContact } from './contactModel';
 import { FilterValue, RecipientContactSummary, filterMatches, filterValues, grantStatusValue } from './grantModel';
@@ -173,11 +173,13 @@ export class ContactDataStore extends AssignmentStore {
       return { ok: false, errors: { grants: 'Choose at least one grant of the organization.' } };
     }
     const now = new Date().toISOString();
+    // AB#R-39, criterion 1: the new assignment starts today (Eastern), so it shows on the grant's lists.
+    const startDate = easternToday();
     this.db.exec('BEGIN');
     try {
       const ins = this.db.prepare(
-        `INSERT INTO grant_assignment (grant_id, role, name, phone, email, source, updated_at, job_title, department, comment, portal_access)
-         VALUES (?, ?, ?, ?, ?, 'PAM', ?, ?, ?, ?, ?)`
+        `INSERT INTO grant_assignment (grant_id, role, name, phone, email, source, updated_at, job_title, department, comment, portal_access, start_date)
+         VALUES (?, ?, ?, ?, ?, 'PAM', ?, ?, ?, ?, ?, ?)`
       );
       // AC6: also keep the contact in the contact table so the Contacts page lists it.
       if (!this.hasPamContactRow(input.name.trim(), input.email.trim())) {
@@ -191,7 +193,7 @@ export class ContactDataStore extends AssignmentStore {
       const roleValue = joinRoles([...new Set(input.roles)]);
       for (const id of ids) {
         ins.run(id, roleValue, input.name.trim(), formatPhone(input.phone) ?? input.phone.trim(), input.email.trim(), now, input.jobTitle.trim(),
-          input.department.trim(), input.comment.trim(), input.portalAccess ? 1 : 0);
+          input.department.trim(), input.comment.trim(), input.portalAccess ? 1 : 0, startDate);
         // AB#ST-009, criterion 1: the added contact is a history event on the grant, with its user and the new values
         // (name, organization, roles, email, phone, job title, department, portal access, comment).
         const added = [
@@ -231,28 +233,34 @@ export class ContactDataStore extends AssignmentStore {
     const template = rows[0];
     const roleList = [...new Set(rows.flatMap((r) => parseRoles(r.role)))];
     const now = new Date().toISOString();
+    // AB#R-39, criterion 1: a contact linked to a grant starts today (Eastern).
+    const startDate = easternToday();
     this.db.exec('BEGIN');
     try {
-      const has = this.db.prepare('SELECT id, role FROM grant_assignment WHERE grant_id = ? AND name = ? AND email = ? ORDER BY id');
-      const upd = this.db.prepare('UPDATE grant_assignment SET role = ?, updated_at = ? WHERE id = ?');
+      const has = this.db.prepare('SELECT id, role, start_date AS startDate FROM grant_assignment WHERE grant_id = ? AND name = ? AND email = ? ORDER BY id');
+      const upd = this.db.prepare(
+        "UPDATE grant_assignment SET role = ?, updated_at = ?, start_date = CASE WHEN start_date IS NULL OR TRIM(start_date) = '' THEN ? ELSE start_date END WHERE id = ?"
+      );
       const del = this.db.prepare('DELETE FROM grant_assignment WHERE id = ?');
       const ins = this.db.prepare(
-        `INSERT INTO grant_assignment (grant_id, role, name, phone, email, source, updated_at, job_title, department, comment, portal_access)
-         VALUES (?, ?, ?, ?, ?, 'PAM', ?, ?, ?, ?, ?)`
+        `INSERT INTO grant_assignment (grant_id, role, name, phone, email, source, updated_at, job_title, department, comment, portal_access, start_date)
+         VALUES (?, ?, ?, ?, ?, 'PAM', ?, ?, ?, ?, ?, ?)`
       );
       for (const id of ids) {
-        const existing = has.all(id, name, email) as unknown as { id: number; role: string }[];
+        const existing = has.all(id, name, email) as unknown as { id: number; role: string; startDate: string | null }[];
         // AB#ST-009, criterion 1: the old and new roles of the contact on this grant (empty old value when none existed).
         let before = '';
         let after: string;
         if (existing.length === 0) {
           after = joinRoles(roleList);
-          ins.run(id, after, name, template.phone, email, now, template.jobTitle, template.department, template.comment, template.portal);
+          ins.run(id, after, name, template.phone, email, now, template.jobTitle, template.department, template.comment, template.portal, startDate);
         } else {
           // ST-025 criterion 2: merge into the existing comma-separated roles of the contact on this grant.
           before = joinRoles([...new Set(existing.flatMap((x) => parseRoles(x.role)))]);
           after = joinRoles([...new Set([...existing.flatMap((x) => parseRoles(x.role)), ...roleList])]);
-          if (after !== existing[0].role) upd.run(after, now, existing[0].id);
+          // AB#R-39, criterion 1-2: an undated assignment gets today (Eastern) as its start date, so it shows on the grant's lists.
+          const undated = existing[0].startDate === null || String(existing[0].startDate).trim() === '';
+          if (after !== existing[0].role || undated) upd.run(after, now, startDate, existing[0].id);
           for (const extra of existing.slice(1)) del.run(extra.id);
         }
         // AB#ST-009, criterion 1: the associated contact is a history event on the grant, with its user and the old and new values.
