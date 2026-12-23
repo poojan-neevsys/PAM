@@ -371,7 +371,7 @@ var SEL='table tbody tr[data-selectable-row]';
 function selectRow(tr){var was=tr.getAttribute('aria-selected')==='true';var rows=tr.parentNode.querySelectorAll('tr');
 for(var i=0;i<rows.length;i++)rows[i].removeAttribute('aria-selected');if(!was)tr.setAttribute('aria-selected','true');}
 document.addEventListener('click',function(e){var t=e.target;if(!t||!t.closest||e.defaultPrevented)return;
-if(t.closest('a,button,input,select,textarea,label,summary'))return;var tr=t.closest(SEL);if(!tr)return;
+if(t.closest('a,button,input,select,textarea,label,summary,[data-no-row-click]'))return;var tr=t.closest(SEL);if(!tr)return;
 if(tr.hasAttribute('data-open-panel')){var h=tr.getAttribute('data-open-href');if(h){window.location.href=h;return;}var a=tr.querySelector('td a');if(a){a.click();return;}}
 selectRow(tr);});
 document.addEventListener('keydown',function(e){if(e.key!=='Enter'&&e.key!==' ')return;var t=e.target;
@@ -380,7 +380,7 @@ if(t.hasAttribute('data-open-panel')){var h=t.getAttribute('data-open-href');if(
 selectRow(t);});
 document.addEventListener('change',function(e){var t=e.target;if(t&&t.form&&t.form.classList&&t.form.classList.contains('pager-size'))t.form.submit();
 // AB#PAM-14, U-04 G-PRQ-26 (AC4): keep the "N selected" count of a checkbox grid up to date.
-if(t&&t.matches&&t.matches('table tbody input[type=checkbox]')){var tb=t.closest('table');if(tb&&tb._gridSel){tb._gridSel.textContent=tb.querySelectorAll('tbody input[type=checkbox]:checked').length.toLocaleString('en-US')+' selected';}}});
+if(t&&t.matches&&t.matches('table input[type=checkbox]')){var tb=t.closest('table');if(tb&&tb._gridSel){tb._gridSel.textContent=tb.querySelectorAll('tbody input[type=checkbox]:checked').length.toLocaleString('en-US')+' selected';}}});
 function enhance(){
 var tables=document.querySelectorAll('table');
 for(var t=0;t<tables.length;t++){var table=tables[t];
@@ -419,7 +419,7 @@ if(!emptyGrid){var cs=document.createElement('strong');cs.textContent=total.toLo
 cp.appendChild(cs);cp.appendChild(document.createTextNode(' items'));}
 // AB#PAM-14, U-04 G-PRQ-26 (AC4): a grid with checkboxes shows "N selected" at the left of the same footer bar.
 // The grid is a checkbox grid by its structure (data-checkbox-grid or a checkbox in the header or body), so an empty grid counts too.
-if(table.hasAttribute('data-checkbox-grid')||table.querySelector('thead input[type=checkbox],tbody input[type=checkbox]')){var sel=document.createElement('span');sel.className='grid-selected';sel.textContent='0 selected';cp.insertBefore(sel,cp.firstChild);table._gridSel=sel;}
+if(table.hasAttribute('data-checkbox-grid')||table.querySelector('thead input[type=checkbox],tbody input[type=checkbox]')){var sel=document.createElement('span');sel.className='grid-selected';sel.textContent=table.querySelectorAll('tbody input[type=checkbox]:checked').length.toLocaleString('en-US')+' selected';cp.insertBefore(sel,cp.firstChild);table._gridSel=sel;}
 table.parentNode.insertBefore(cp,table.nextSibling);
 }}
 enhance();
@@ -666,6 +666,11 @@ input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible,sum
 thead th :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 main.recipients-page thead th :focus-visible{outline-color:var(--primary)}
 input[type=radio],input[type=checkbox]{padding:0;accent-color:var(--primary)}
+/* A radio sits right next to its label on one line, in every form; its focus ring is round. A row that is hidden stays hidden. */
+input[type=radio]{width:auto!important;min-width:0!important;flex:none;margin:0;border-radius:50%}
+input[type=radio]:focus{outline-width:2px;outline-offset:2px}
+label:has(>input[type=radio]){display:inline-flex;align-items:center;gap:6px}
+[hidden]{display:none!important}
 label{font-weight:600}
 form[aria-label=Filters]{display:flex;flex-flow:row wrap;align-items:flex-end;gap:var(--s2);margin-bottom:var(--s2)}
 form[aria-label=Filters] p{margin:0;display:flex;flex-direction:column;gap:var(--s1)}
@@ -674,6 +679,9 @@ form[aria-label=Filters] input,form[aria-label=Filters] select{min-width:140px}
 body.contacts-shell main.recipients-page form[aria-label=Filters]{flex-wrap:wrap}
 body.contacts-shell main.recipients-page form[aria-label=Filters] p{min-width:160px}
 form:not([aria-label=Filters]) p{display:flex;flex-direction:column;gap:var(--s1);margin:0 0 var(--s2)}
+form:not([aria-label=Filters]) p:has(>input[type=radio]){flex-direction:row;align-items:center;gap:6px;margin-bottom:var(--s1)}
+/* The label and its box are stacked by the row itself, so a line break between them would only add empty space. */
+form:not([aria-label=Filters]) p>br{display:none}
 form:not([aria-label=Filters]) p input,form:not([aria-label=Filters]) p select,form:not([aria-label=Filters]) p textarea{width:100%}
 button,.btn,aside[role=dialog]>a:last-child{display:inline-block;font:inherit;font-weight:600;padding:var(--s1) var(--s2);border-radius:4px;border:2px solid var(--primary);background:var(--primary);color:#fff;cursor:pointer;text-decoration:none}
 button:hover,.btn:hover{filter:brightness(1.1)}
@@ -824,7 +832,8 @@ body{background:var(--page-bg)}
 .modal-header{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s2);margin-bottom:var(--s2);padding-bottom:var(--s1);border-bottom:1px solid var(--row-line)}
 .modal-title{margin:0;font-size:18px;font-weight:700;color:var(--brand)}
 .modal-close{font-size:20px;line-height:1;color:var(--text);text-decoration:none;padding:0 4px}
-.modal-footer{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s1);margin-top:var(--s3);padding-top:var(--s2);border-top:1px solid var(--row-line)}
+.modal-footer{position:sticky;bottom:calc(-1 * var(--s3));background:var(--card-bg);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:var(--s1);margin-top:var(--s2);padding:var(--s2) 0;border-top:1px solid var(--row-line)}
 .modal-footer button[type=submit]{background:var(--brand);border-color:var(--brand);color:#fff;font-size:11px;font-weight:600;text-transform:uppercase}
+.modal-footer button.btn-outline[type=submit]{background:var(--card-bg);border-color:var(--border);color:var(--muted)}
 `;
 // AB#ST-005, criterion 2: the stylesheet names every token through the variables above; no page carries its own copy of a token value.

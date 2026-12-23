@@ -99,6 +99,10 @@ export function queryFor(filters: GrantFilters, id?: number, base: Record<string
   if (filters.projectEndFrom) p.set('projectEndFrom', filters.projectEndFrom);
   if (filters.projectEndTo) p.set('projectEndTo', filters.projectEndTo);
   if (keyword) p.set('q', keyword);
+  if (filters.sort) {
+    p.set('sort', filters.sort);
+    p.set('dir', filters.sortDir ?? 'asc');
+  }
   if (id !== undefined) p.set('grant', String(id));
   const s = p.toString();
   return s ? `?${s}` : '';

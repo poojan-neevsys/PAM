@@ -59,8 +59,8 @@ const RECIPIENTS_CARD_CSS = `.recipients-all{padding:0 10px 10px;}
 .recipients-all>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;padding:10px 0;border-bottom:1px solid #D4D4D4;}
 .recipients-all>summary::-webkit-details-marker{display:none;}
 .recipients-all>summary:focus-visible{outline:2px solid #264A64;outline-offset:2px;}
-.recipients-all-title{margin:0;font-size:18px;font-weight:700;color:#264A64;}
-.recipients-chevron{display:inline-block;color:#264A64;transition:transform .15s;}
+.recipients-all .recipients-all-title{margin:0;padding:0;border:0;font-size:18px;font-weight:700;color:#264A64;}
+.recipients-chevron{display:inline-block;font-size:18px;line-height:1;color:#264A64;transition:transform .15s;}
 .recipients-all:not([open])>summary .recipients-chevron{transform:rotate(-90deg);}
 .recipients-all .view-tabs a{text-transform:uppercase;}`;
 
@@ -116,7 +116,8 @@ export function RecipientGrid({ rows, tab, tabHref, filters, keyword, options, p
       {/* AB#ST-019, AC1 (FR-UI-07): the "All Recipients" card holds the ACTIVE and ALL tabs, the filters and the grid.
           AB#ST-019, AC2: a native details element, open by default, so the card collapses and expands again from the keyboard too. */}
       <details className="card recipients-all" open style={{ marginTop: 16 }}>
-        <style>{RECIPIENTS_CARD_CSS}</style>
+        {/* Set as raw text: React writes ">" in a style child as "&gt;", which breaks the rules and shows the browser's own arrow. */}
+        <style dangerouslySetInnerHTML={{ __html: RECIPIENTS_CARD_CSS }} />
         <summary>
           <span className="recipients-chevron" aria-hidden="true">&#x25BE;</span>
           <h2 className="recipients-all-title">All Recipients</h2>

@@ -5,7 +5,7 @@ import { dateOrText, readExportMaxRows } from '../xlsxExport';
 import type { XlsxCell } from '../xlsxExport';
 import { EMPTY_VALUE } from '../emptyValue';
 import { recordUserActivity } from '../userActivity';
-import { CONTACTS_BY_RECIPIENT_EXPORT_PATH, CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient, NAMELESS_RECIPIENT_KEY_PREFIX, matchesAssignmentKeyword, recipientMatchesKeyword, recipientSelectionKey, recipientUei } from '../ContactsByRecipient';
+import { CONTACTS_BY_RECIPIENT_EXPORT_PATH, CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient, NAMELESS_RECIPIENT_KEY_PREFIX, matchesAssignmentKeyword, recipientMatchesKeyword, sortRecipientRows, recipientSelectionKey, recipientUei } from '../ContactsByRecipient';
 import { RecipientGrid } from '../RecipientGridView';
 import { RECIPIENT_GRID_ALERTS } from '../alertCatalogue';
 import { RECIPIENT_GRID_DEFAULT_ALERTS, daysFromExpiration, parseRecipientGridTab, recipientGridName } from '../recipientGrid';
@@ -372,10 +372,11 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     // AB#PAM-10, criterion 9 (FR-GRID-01): the keyword search narrows the recipients (name, FAIN and contact names).
     const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
     // AB#PAM-10, criterion 11: a nameless recipient's label needs its UEI, read from one of its grants (the grant record holds it).
-    const recipients = withRecipientUei(
+    const sort = reportSortFrom(url.pathname + url.search, 'recipient', 'asc');
+    const recipients = sortRecipientRows(withRecipientUei(
       store,
       store.listRecipients(filters).filter((r) => recipientMatchesKeyword(r, keyword))
-    );
+    ), sort);
     // AB#ST-013, FR-GRID-03: the recipients grid pages 20 rows at a time by default.
     const paging = gridPaging(url.searchParams, url.pathname, recipients.length, defaultPageSize('other'));
     // AB#PAM-10, round 4 (criteria 5, 11): the open recipient is read by its row key (name, or UEI when nameless); a key that is
@@ -395,6 +396,7 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
         paging,
         path: CONTACTS_BY_RECIPIENT_PATH,
         keyword,
+        sort,
         // AB#PAM-10, criterion 7: the Assignments panel's keyword search (aq) is applied to the open recipient's assignments.
         assignmentKeyword: (url.searchParams.get('aq') ?? '').slice(0, 100),
       })

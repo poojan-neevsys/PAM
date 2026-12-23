@@ -109,7 +109,7 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
       })
     );
     // AB#PAM-11, criteria 1-2 (N-03, AC1): the ticks of the grid (kept in the browser while paging) and the "View N selected" count.
-    const selectionScript = isAssignmentEditEnabled() ? `<script>${GRANT_SELECTION_SCRIPT}</script>` : '';
+    const selectionScript = contactsOnly ? '' : `<script>${GRANT_SELECTION_SCRIPT}</script>`;
     // AB#PAM-12, AC1 (07-grants.md): the browser title of the Grants page is "Grants".
     return send(200, htmlPage(contactsOnly ? 'Contacts By Grant' : 'Grants', page, url.pathname, selectionScript));
   }
@@ -497,11 +497,15 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         const g = store.getGrant(id);
         return g !== undefined && g.gsModule === REASSIGNABLE_GS_MODULE ? [g] : [];
       });
-    const show = (grants: GrantRow[], errors: Record<string, string> = {}, saved = false, status = 200, values?: Record<string, BulkGrantorAssignmentValues>) =>
+    const show = (grants: GrantRow[], errors: Record<string, string> = {}, saved = false, status = 200, values?: Record<string, BulkGrantorAssignmentValues>, skipped = 0) =>
       send(status, htmlPage('Edit Grantor Assignment',
-        renderToStaticMarkup(createElement(BulkEditGrantorAssignment, { grants, errors, saved, values })),
+        renderToStaticMarkup(createElement(BulkEditGrantorAssignment, { grants, skipped, errors, saved, values })),
         '/grants', saved ? `<script>${CLEAR_GRANT_SELECTION_SCRIPT}</script>` : ''));
-    if (req.method === 'GET') return show(reassignable(selectedGrantIds(url.searchParams.getAll('grants'))));
+    if (req.method === 'GET') {
+      const ids = selectedGrantIds(url.searchParams.getAll('grants'));
+      const grants = reassignable(ids);
+      return show(grants, {}, false, 200, undefined, ids.length - grants.length);
+    }
     if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
     const body = await readBody(req, 100_000);
     const grants = reassignable(selectedGrantIds(body.getAll('grant')));

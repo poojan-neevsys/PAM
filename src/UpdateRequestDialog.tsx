@@ -1,3 +1,4 @@
+import { ModalFrame } from './ModalFrame';
 import {
   OTHER_DETAIL_MAX_LENGTH,
   OTHER_REQUEST_REASON,
@@ -34,8 +35,7 @@ export function UpdateRequestDialog({ requestRef, values, errors = {}, action: a
   const otherShown = values.requestReason === OTHER_REQUEST_REASON;
   return (
     <main>
-      <section role="dialog" aria-modal="true" aria-labelledby="ur-title">
-        <h1 id="ur-title">Update Request</h1>
+      <ModalFrame titleId="ur-title" title="Update Request" closeHref={base}>
         <form method="post" action={action}>
           {step !== undefined && <input type="hidden" name="step" value={step} />}
           <p>
@@ -104,15 +104,15 @@ export function UpdateRequestDialog({ requestRef, values, errors = {}, action: a
               </span>
             )}
           </p>
-          <p>
+          <footer className="modal-footer">
             {/* AB#ST-014, criterion 1: Cancel is presented as a button; it still returns to the request without saving. */}
             <a href={base} role="button">
               Cancel
-            </a>{' '}
+            </a>
             <button type="submit">{submitLabel}</button>
-          </p>
+          </footer>
         </form>
-      </section>
+      </ModalFrame>
     </main>
   );
 }

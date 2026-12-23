@@ -1,3 +1,4 @@
+import { ModalFrame } from './ModalFrame';
 // AB#ST-016, criteria 2-3 (FR-MPA-08, POP-01, BR-MPA-22): the Confirm Approval pop-up. Server-rendered: a dialog with a
 // form posting back to the Approve path with step=confirm. Cancel returns to the request without a decision; Confirm
 // records the approval.
@@ -35,22 +36,21 @@ export function ApproveConfirmDialog({ requestRef, requesterEmail, confirmToken 
   const base = `/payment-requests/${requestRef}`;
   return (
     <main>
-      <section role="dialog" aria-modal="true" aria-labelledby="ap-title">
-        <h1 id="ap-title">Confirm Approval</h1>
+      <ModalFrame titleId="ap-title" title="Confirm Approval" closeHref={base}>
         <p>{approveConfirmText(requesterEmail)}</p>
         <p>{APPROVE_CANNOT_BE_UNDONE_TEXT}</p>
         <form method="post" action={`${base}/approve`}>
           <input type="hidden" name="step" value="confirm" />
           <input type="hidden" name="confirmToken" value={confirmToken} />
           <DecisionNoteField />
-          <p>
+          <footer className="modal-footer">
             <a href={base} role="button" autoFocus>
               Cancel
-            </a>{' '}
+            </a>
             <button type="submit">Confirm</button>
-          </p>
+          </footer>
         </form>
-      </section>
+      </ModalFrame>
     </main>
   );
 }

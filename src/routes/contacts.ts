@@ -11,7 +11,7 @@ import type { AddRecipientContactProps, WizardOrigin, WizardState } from '../Add
 import { EditRecipientContact } from '../EditRecipientContact';
 import type { EditRecipientContactProps } from '../EditRecipientContact';
 import { ContactStore, validateContact, validateRecipientContact } from '../contactStore';
-import type { ContactFilters } from '../contactStore';
+import type { ByContactResult, ContactFilters } from '../contactStore';
 import { CONTACT_SORT_KEYS, DEFAULT_CONTACT_SORT } from '../stores/contacts';
 import type { ContactSort, ContactSortKey } from '../stores/contacts';
 import { isContactEditEnabled } from '../featureFlags';
@@ -19,7 +19,7 @@ import { htmlPage } from '../layout';
 import { LOAD_MORE_STEP, gridPaging, parseLoadMoreShown } from '../Pager';
 import { currentUser, navContextStorage } from './access';
 import { reportFilterLists } from './grantHelpers';
-import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook, textOrDash } from './context';
+import { NEXT, RouteContext, exportTooLargePage, multiParam, readBody, sendWorkbook, textOrDash } from './context';
 
 // Sort order from "order=<column>:<asc|desc>" (header buttons); anything else falls back to First Name A-Z.
 function parseOrder(p: URLSearchParams): { sort: 'firstName' | 'lastName' | 'email'; dir: 'asc' | 'desc' } {
@@ -56,7 +56,7 @@ function contactSortFrom(p: URLSearchParams): ContactSort {
 
 // The By Contact filters and scope of a request (the same rules as the grid).
 function contactFiltersFrom(p: URLSearchParams): { filters: ContactFilters; scope: 'active' | 'all' } {
-  const q = (k: string) => (p.get(k) ?? '').slice(0, 100);
+  const q = (k: string) => multiParam(p, k);
   return {
     filters: {
       portfolio: q('portfolio'),
@@ -74,12 +74,9 @@ function contactFiltersFrom(p: URLSearchParams): { filters: ContactFilters; scop
 
 // AB#PAM-15, criterion 1 (G-CON-32): the choices of the By Contact filter boxes. Portfolio, Region, Grant Program and Program Office
 // come from the reference lists; Recipient from the grant recipients; Contact Type is the two contact kinds; Source and Organization
-// are the distinct values stored on the contacts.
-function contactFilterOptions(store: ContactStore): Record<string, string[]> {
+// are the single values of the contacts listed.
+function contactFilterOptions(store: ContactStore, choices: ByContactResult['choices']): Record<string, string[]> {
   const lists = reportFilterLists(store);
-  const distinct = (values: string[]) =>
-    [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))].sort((a, b) => a.localeCompare(b));
-  const rows = store.listContacts(contactFiltersFrom(new URLSearchParams()).filters, 'all').rows;
   return {
     portfolio: lists.portfolio,
     region: lists.region,
@@ -87,8 +84,7 @@ function contactFilterOptions(store: ContactStore): Record<string, string[]> {
     programOffice: lists.programOffice,
     contactType: ['Grantor', 'Recipient'],
     recipient: store.listGrantRecipients(),
-    source: distinct(rows.map((r) => r.source ?? '')),
-    organization: distinct(rows.map((r) => r.organization ?? '')),
+    ...choices,
   };
 }
 
@@ -140,7 +136,7 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
     pagingQuery.delete('size');
     const paging = gridPaging(pagingQuery, url.pathname, result.rows.length, BY_CONTACT_PAGE_SIZE);
     const page = renderToStaticMarkup(
-      createElement(ContactsByContact, { result, filters, scope, paging, keyword, sort, options: contactFilterOptions(store) })
+      createElement(ContactsByContact, { result, filters, scope, paging, keyword, sort, options: contactFilterOptions(store, all.choices) })
     );
     return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
   }

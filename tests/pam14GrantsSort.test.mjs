@@ -5,22 +5,34 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { GrantsGrid, gridCellText } from '../dist/contactsByGrant/grid.js';
 import { GrantStore } from '../dist/stores/grants.js';
 
-function renderGrid(sort, sortHref = (key, dir) => `/grants?sort=${key}&dir=${dir}`) {
+function renderGrid(sort, sortBase = '/grants?region=Region+4&q=abc') {
   return renderToStaticMarkup(createElement(GrantsGrid, {
     caption: 'Grants',
     grants: [],
     rowHref: (id) => `/grants/${id}`,
     plainCells: true,
     sort,
-    sortHref,
+    sortBase,
   }));
 }
 
 test('the default FAIN header indicates ascending order', () => {
   const html = renderGrid({ key: 'fain', dir: 'asc' });
-  assert.match(html, /<a[^>]*>FAIN<\/a>/);
-  assert.match(html, /↑/);
-  assert.match(html, /aria-sort="ascending"/);
+  assert.match(html, /<th[^>]*aria-sort="ascending"[^>]*><a[^>]*>FAIN<span[^>]*>↑<\/span><\/a>/);
+  assert.equal((html.match(/↑|↓/g) ?? []).length, 1);
+});
+
+test('every Grants header except the checkbox sorts, and keeps the search and filters', () => {
+  const headers = [...renderGrid().matchAll(/<th\b[^>]*>(.*?)<\/th>/g)].map((m) => m[1]);
+  assert.match(headers[0], /id="select-all-grants"/);
+  assert.doesNotMatch(headers[0], /href=/);
+  const keys = headers.slice(1).map((h) => {
+    const url = new URL(h.match(/href="([^"]*)"/)[1].replaceAll('&amp;', '&'), 'http://localhost');
+    assert.equal(url.searchParams.get('region'), 'Region 4');
+    assert.equal(url.searchParams.get('q'), 'abc');
+    return url.searchParams.get('sort');
+  });
+  assert.deepEqual(keys, ['fain', 'alerts', 'recipient', 'grantProgram', 'programOffice', 'projectPeriod', 'status', 'GMS', 'GMO', 'PO', 'PAO']);
 });
 
 test('a new column sorts ascending and the active ascending column offers descending', () => {
@@ -28,8 +40,7 @@ test('a new column sorts ascending and the active ascending column offers descen
   assert.match(first, /href="[^"]*sort=recipient&amp;dir=asc"[^>]*>Recipient<\/a>/);
 
   const second = renderGrid({ key: 'recipient', dir: 'asc' });
-  assert.match(second, /href="[^"]*sort=recipient&amp;dir=desc"[^>]*>Recipient<\/a>/);
-  assert.match(second, /aria-sort="ascending"/);
+  assert.match(second, /aria-sort="ascending"[^>]*><a[^>]*href="[^"]*sort=recipient&amp;dir=desc"[^>]*>Recipient<span[^>]*>↑/);
 });
 
 test('grant rows use SQL ordering before applying the requested page', () => {
@@ -46,7 +57,8 @@ test('grant rows use SQL ordering before applying the requested page', () => {
   store.grantRows({ sort: 'recipient', sortDir: 'desc' }, undefined, { limit: 10, offset: 20 });
   const rowQuery = statements.find((sql) => sql.includes('SELECT g.id AS id'));
   assert.ok(rowQuery);
-  assert.match(rowQuery, /ORDER BY g\.recipient DESC, g\.fain DESC, g\.id DESC LIMIT \? OFFSET \?/);
+  // Blank recipients go last, also when the order is Z to A.
+  assert.match(rowQuery, /ORDER BY (LOWER\(.*g\.recipient.*\)) = '' ASC, \1 DESC, g\.fain DESC, g\.id DESC LIMIT \? OFFSET \?/);
 });
 
 test('project period displays both dates in M/D/YYYY format', () => {

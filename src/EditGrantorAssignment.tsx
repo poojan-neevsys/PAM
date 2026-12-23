@@ -3,7 +3,6 @@ import { GRANTOR_ASSIGNMENT_ROLES } from './stores/assignmentModel';
 
 // AB#PAM-11, criterion 2 (N-03, AC2): only grants of this GS module can be reassigned here; the others are managed elsewhere.
 export const REASSIGNABLE_GS_MODULE = 'MGM';
-export const GRANT_NOT_REASSIGNABLE_TEXT = 'Only MGM grants can be reassigned here.';
 
 export interface EditGrantorAssignmentProps {
   grant: GrantRow;
@@ -65,23 +64,22 @@ sync();
 
 // AB#PAM-11, criteria 1-2 (N-03, AC1-AC2): the ticked grants of the Grants grid. The ticks are kept in sessionStorage under this key,
 // so they survive paging (every page reloads). The "View N selected" link shows the count and opens the bulk edit with the ticked
-// grants. A disabled checkbox (a grant that is not MGM) cannot be ticked. Built with DOM calls only, no raw HTML.
+// grants; it shows only while a grant is ticked. Built with DOM calls only, no raw HTML.
 export const GRANT_SELECTION_STORAGE_KEY = 'pam.grantSelection';
 export const GRANT_SELECTION_SCRIPT = `(function(){
 var KEY='${GRANT_SELECTION_STORAGE_KEY}',all=document.getElementById('select-all-grants'),link=document.getElementById('view-selected-grants');
-if(!link)return;
 var boxes=document.querySelectorAll('input[data-grant-select]'),ids={},i,j;
 try{var saved=JSON.parse(sessionStorage.getItem(KEY)||'[]');for(i=0;i<saved.length;i++)ids[String(saved[i])]=true;}catch(e){}
 function picked(){var out=[],k;for(k in ids){if(ids.hasOwnProperty(k))out.push(k);}return out;}
-function sync(){var list=picked(),enabled=0,on=0,b;
+function sync(){var list=picked(),on=0,b;
 try{sessionStorage.setItem(KEY,JSON.stringify(list.map(Number)));}catch(e){}
-for(b=0;b<boxes.length;b++){if(!boxes[b].disabled){enabled++;if(boxes[b].checked)on++;}}
-link.textContent='View '+list.length+' selected';
-link.setAttribute('href',list.length?'/grants/edit-assignments?grants='+list.join(','):'/grants/edit-assignments');
-if(all){all.checked=enabled>0&&on===enabled;all.indeterminate=on>0&&on<enabled;}}
-for(j=0;j<boxes.length;j++){var box=boxes[j];if(box.disabled)continue;box.checked=!!ids[box.value];
+for(b=0;b<boxes.length;b++){if(boxes[b].checked)on++;}
+if(link){link.textContent='View '+list.length+' selected';link.parentNode.hidden=list.length===0;
+link.setAttribute('href','/grants/edit-assignments?grants='+list.join(','));}
+if(all){all.checked=on>0&&on===boxes.length;all.indeterminate=on>0&&on<boxes.length;}}
+for(j=0;j<boxes.length;j++){var box=boxes[j];box.checked=!!ids[box.value];
 box.addEventListener('change',(function(x){return function(){if(x.checked)ids[x.value]=true;else delete ids[x.value];sync();};})(box));}
-if(all)all.addEventListener('change',function(){for(var k=0;k<boxes.length;k++){var b=boxes[k];if(b.disabled)continue;b.checked=all.checked;if(all.checked)ids[b.value]=true;else delete ids[b.value];}sync();});
+if(all)all.addEventListener('change',function(){for(var k=0;k<boxes.length;k++){var b=boxes[k];b.checked=all.checked;if(all.checked)ids[b.value]=true;else delete ids[b.value];}sync();});
 sync();
 })();`;
 
@@ -196,6 +194,8 @@ export interface BulkGrantorAssignmentValues {
 
 export interface BulkEditGrantorAssignmentProps {
   grants: GrantRow[];
+  // How many of the ticked grants are left out because they are not MGM grants.
+  skipped?: number;
   errors?: Record<string, string>;
   saved?: boolean;
   values?: Record<string, BulkGrantorAssignmentValues>;
@@ -203,7 +203,7 @@ export interface BulkEditGrantorAssignmentProps {
 
 // AB#PAM-11, criteria 1-3 (N-03, AC3): one new grantor assignment with a start date for each ticked grant. Errors are keyed
 // "<grantId>.<field>" (role, name, phone, email, start); "form" holds a form-level message. The server validates again on save.
-export function BulkEditGrantorAssignment({ grants, errors = {}, saved = false, values = {} }: BulkEditGrantorAssignmentProps) {
+export function BulkEditGrantorAssignment({ grants, skipped = 0, errors = {}, saved = false, values = {} }: BulkEditGrantorAssignmentProps) {
   const hasFieldErrors = Object.keys(errors).some((k) => k !== 'form');
   return (
     <main>
@@ -211,6 +211,13 @@ export function BulkEditGrantorAssignment({ grants, errors = {}, saved = false, 
       {saved && <p role="status">Grantor assignment saved.</p>}
       {errors.form && <p role="alert">{errors.form}</p>}
       {hasFieldErrors && <p role="alert">Fix the highlighted fields and save again.</p>}
+      {skipped > 0 && (
+        <p role="status">
+          {skipped === 1
+            ? '1 selected grant is not an MGM grant and will be skipped.'
+            : `${skipped.toLocaleString('en-US')} selected grants are not MGM grants and will be skipped.`}
+        </p>
+      )}
       {grants.length === 0 && !saved && (
         <p>No MGM grants are selected. Tick MGM grants on the Grants page, then select View selected.</p>
       )}

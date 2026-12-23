@@ -39,6 +39,7 @@ const FILTER_BAR_CSS = `.pam-filter-box{display:flex;align-items:center;position
 .pam-filter-box .pam-filter-value{position:relative;flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:center;overflow:hidden;}
 .pam-filter-box select{width:100%;min-width:0;height:100%;border:0;background:transparent;font-family:inherit;font-size:11px;font-weight:700;text-transform:none;color:#222222;padding:0;appearance:none;-webkit-appearance:none;text-overflow:ellipsis;}
 .pam-filter-box[data-empty="true"] select{color:transparent;}
+.pam-filter-box select option{color:#222222;}
 .pam-filter-box[data-empty="true"] .pam-filter-text{display:none;}
 .pam-filter-box[data-empty="true"] .pam-filter-clear{display:none;}
 .pam-filter-box[data-empty="false"] .pam-filter-any{display:none;}
@@ -212,9 +213,27 @@ const FILTER_SEARCH_SCRIPT = `(function(){if(window.pamFilterSearch)return;windo
 // AB#PAM-14, criterion 9 (AC9) and G-PRQ-07 / G-GRT-12 / G-REC-10: picking or unpicking a value submits the filter form at once
 // (no Apply button). A single select (the "All" choice) applies at once too.
 // Installed once per page, like the scripts above.
-const FILTER_UPDATE_SCRIPT = `(function(){if(window.pamFilterUpdate)return;window.pamFilterUpdate=true;function sub(f){if(!f)return;if(f.requestSubmit)f.requestSubmit();else f.submit();}document.addEventListener('change',function(e){var t=e.target;if(!t||!t.closest)return;if(t.tagName==='SELECT'){var sb=t.closest('.pam-filter-box');if(sb&&sb.getAttribute('data-multiple')!=='true')sub(t.form);return;}if(t.type!=='checkbox')return;var d=t.closest('details.pam-filter-details');if(!d||!d.parentNode)return;var box=d.parentNode;var cbs=d.querySelectorAll('input[type=checkbox]');var names=[];for(var i=0;i<cbs.length;i++){if(cbs[i].checked)names.push(cbs[i].getAttribute('data-filter-label')||cbs[i].value);}box.setAttribute('data-empty',names.length?'false':'true');var txt=d.querySelector('.pam-filter-text');if(txt)txt.textContent=names.join(', ');sub(t.form);});})();`;
+const FILTER_UPDATE_SCRIPT = `(function(){if(window.pamFilterUpdate)return;window.pamFilterUpdate=true;function sub(f){if(!f)return;if(f.requestSubmit)f.requestSubmit();else f.submit();}document.addEventListener('change',function(e){var t=e.target;if(!t||!t.closest)return;if(t.tagName==='SELECT'){var sb=t.closest('.pam-filter-box');if(sb&&sb.getAttribute('data-multiple')!=='true')sub(t.form);return;}if(t.type==='radio'&&t.closest('[data-filter-radios]')){sub(t.form);return;}if(t.type!=='checkbox')return;var d=t.closest('details.pam-filter-details');if(!d||!d.parentNode)return;var box=d.parentNode;var cbs=d.querySelectorAll('input[type=checkbox]');var names=[];for(var i=0;i<cbs.length;i++){if(cbs[i].checked)names.push(cbs[i].getAttribute('data-filter-label')||cbs[i].value);}box.setAttribute('data-empty',names.length?'false':'true');var txt=d.querySelector('.pam-filter-text');if(txt)txt.textContent=names.join(', ');sub(t.form);});})();`;
 
 // AB#PAM-14, criterion 6 (AC6) / G-PRQ-09 and G-HOME-10: the magnifier icon (an SVG, not a text glyph).
+// Of a longer checklist only the checked options are drawn with the page (thousands of boxes per page take seconds to load). The
+// script draws them all the first time the list opens, from the values in the page (a text, or [value, label] when they differ).
+const LONG_LIST = 100;
+const FILTER_LAZY_SCRIPT = `(function(){if(window.pamFilterLazy)return;window.pamFilterLazy=true;document.addEventListener('toggle',function(e){if(!e.target.open)return;var data=e.target.querySelector('[data-filter-values]');if(!data)return;
+var list=data.parentNode,model=list.querySelector('template').content.firstElementChild,picked={};list.querySelectorAll('input:checked').forEach(function(c){picked[c.value]=true;});
+var all=document.createDocumentFragment();JSON.parse(data.textContent).forEach(function(x){var v=Array.isArray(x)?x[0]:x,l=Array.isArray(x)?x[1]:x,o=model.cloneNode(true),c=o.querySelector('input');c.value=v;c.setAttribute('data-filter-label',l);c.checked=picked[v]===true;o.lastElementChild.textContent=l;all.appendChild(o);});
+list.textContent='';list.appendChild(all);},true);})();`;
+
+function FilterOption({ name, option, checked }: { name: string; option: GridFilterOption; checked: boolean }) {
+  return (
+    <label className="pam-filter-option" data-filter-option>
+      <input type="checkbox" name={name} value={option.value} data-filter-label={option.label} defaultChecked={checked} />
+      <span className="pam-filter-check" aria-hidden="true">&#x2713;</span>
+      <span>{option.label}</span>
+    </label>
+  );
+}
+
 function MagnifierIcon({ size = 12 }: { size?: number }) {
   return (
     <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" style={{ flex: 'none' }}>
@@ -260,6 +279,7 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
     // checklist opens below it (with its search box only when the filter is flagged search). Checked boxes submit the same
     // name/value pairs a multi-select did.
     const chosen = props.selected;
+    const long = options.length > LONG_LIST;
     const chosenText = options.filter((o) => chosen.includes(o.value)).map((o) => o.label).join(', ');
     return (
       <div className="pam-filter-box" data-empty={empty ? 'true' : 'false'} data-multiple="true">
@@ -280,18 +300,25 @@ export function GridFilterSelect(props: GridFilterSelectProps) {
           <div className="pam-filter-panel">
             {props.search && <FilterSearchField filterId={id} label={label} />}
             <div className="pam-filter-list">
-              {options.map((o) => (
-                <label key={o.value} className="pam-filter-option" data-filter-option>
-                  <input type="checkbox" name={name} value={o.value} data-filter-label={o.label} defaultChecked={chosen.includes(o.value)} />
-                  <span className="pam-filter-check" aria-hidden="true">&#x2713;</span>
-                  <span>{o.label}</span>
-                </label>
-              ))}
+              {options
+                .filter((o) => !long || chosen.includes(o.value))
+                .map((o) => <FilterOption key={o.value} name={name} option={o} checked={chosen.includes(o.value)} />)}
+              {long && (
+                <>
+                  <template><FilterOption name={name} option={{ value: '', label: '' }} checked={false} /></template>
+                  <script
+                    type="application/json"
+                    data-filter-values
+                    dangerouslySetInnerHTML={{ __html: JSON.stringify(options.map((o) => (o.label === o.value ? o.value : [o.value, o.label]))).replace(/</g, '\\u003c') }}
+                  />
+                </>
+              )}
             </div>
           </div>
         </details>
         <script dangerouslySetInnerHTML={{ __html: FILTER_CLEAR_SCRIPT }} />
         {props.search && <script dangerouslySetInnerHTML={{ __html: FILTER_SEARCH_SCRIPT }} />}
+        {long && <script dangerouslySetInnerHTML={{ __html: FILTER_LAZY_SCRIPT }} />}
         <script dangerouslySetInnerHTML={{ __html: FILTER_UPDATE_SCRIPT }} />
       </div>
     );

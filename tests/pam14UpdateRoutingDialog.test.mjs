@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { runInNewContext } from 'node:vm';
+import { PAM_CSS } from '../dist/layout.js';
 import { ActionCompletedToast, UPDATE_ROUTING_SCRIPT, UpdateRoutingDialog } from '../dist/UpdateRoutingDialog.js';
 
 const values = {
@@ -60,6 +61,17 @@ test('choose view shows only the selected option fields, and the routing script 
   radios[1].change();
   assert.equal(fields[0].hidden, true);
   assert.equal(fields[1].hidden, false);
+  // The boxes of the hidden option are disabled, so they are not sent.
+  assert.equal(fields[0].disabled, true);
+  assert.equal(fields[1].disabled, false);
+});
+
+test('radios sit next to their label, hidden rows stay hidden, and small buttons are outlined', () => {
+  assert.match(PAM_CSS, /input\[type=radio\]\{width:auto!important;min-width:0!important;/);
+  assert.match(PAM_CSS, /\[hidden\]\{display:none!important\}/);
+  assert.match(PAM_CSS, /p>br\{display:none\}/);
+  assert.match(renderDialog('choose'), /value="add-owner" class="btn-outline"/);
+  assert.match(renderDialog('confirm'), /value="back" class="btn-outline"/);
 });
 
 test('confirmation view renders its title, explanation, provided number, and linked information', () => {

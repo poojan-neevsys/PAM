@@ -1,3 +1,4 @@
+import type { FilterValue } from './grantModel';
 import { AssignmentStatus, GRANTOR_ASSIGNMENT_ROLES, grantRoleCode } from './assignmentModel';
 
 export interface Contact {
@@ -131,15 +132,16 @@ export function contactTypeOfRole(role: string): ContactType {
   return GRANTOR_ASSIGNMENT_ROLES.includes(grantRoleCode(role)) ? 'Grantor' : 'Recipient';
 }
 
+// Each filter is a list of picked values (any of them matches) or one text (part of the value matches), see filterMatches.
 export interface ContactFilters {
-  portfolio?: string;
-  region?: string;
-  grantProgram?: string;
-  programOffice?: string;
-  contactType?: string;
-  recipient?: string;
-  organization?: string;
-  source?: string;
+  portfolio?: FilterValue;
+  region?: FilterValue;
+  grantProgram?: FilterValue;
+  programOffice?: FilterValue;
+  contactType?: FilterValue;
+  recipient?: FilterValue;
+  organization?: FilterValue;
+  source?: FilterValue;
 }
 
 export interface ContactRow {
@@ -170,6 +172,8 @@ export interface ByContactResult {
   rows: ContactRow[];
   stats: ContactStats;
   sourceBreakdown: { source: string; count: number }[];
+  // The choices of the Source and Organization filters.
+  choices?: { source: string[]; organization: string[] };
 }
 
 export interface ContactDetailAssignment {

@@ -17,11 +17,13 @@ export interface UpdateRoutingDialogProps {
 }
 
 // AB#PAM-14, G-PRD-25 (AC3): only the field(s) of the chosen routing option are shown. The script follows the radio
-// choice; the server renders the same state for the chosen option.
+// choice; the server renders the same state for the chosen option. A hidden group is also disabled, so its boxes are not sent.
 export const UPDATE_ROUTING_SCRIPT = `(function(){var rs=document.querySelectorAll('input[name=routingOption]');
 function sync(){var v='';Array.prototype.forEach.call(rs,function(r){if(r.checked)v=r.value;});
-document.querySelectorAll('[data-routing-option]').forEach(function(el){el.hidden=el.getAttribute('data-routing-option')!==v;});}
+document.querySelectorAll('[data-routing-option]').forEach(function(el){el.hidden=el.disabled=el.getAttribute('data-routing-option')!==v;});}
 Array.prototype.forEach.call(rs,function(r){r.addEventListener('change',sync);});sync();})();`;
+
+const FIELD_GROUP_STYLE = { border: 0, margin: 0, padding: 0, minWidth: 0 } as const;
 
 // AB#PAM-14, G-PRD-26 (AC4): the text of the Confirm Update Routing pop-up, as written in the story.
 export const UPDATE_ROUTING_CONFIRM_TEXT =
@@ -100,7 +102,7 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
             </section>
             <footer className="modal-footer">
               {/* AB#ST-015, criterion 5: Confirm is disabled when nothing matches. */}
-              <button type="submit" name="step" value="back">
+              <button type="submit" name="step" value="back" className="btn-outline">
                 Back
               </button>
               <button type="submit" name="step" value="confirm" disabled={match === null}>
@@ -159,7 +161,8 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
             </p>
           </fieldset>
           {/* AB#PAM-14, G-PRD-25 (AC3): the field of the Document Number option. */}
-          <p data-routing-option="documentNumber" hidden={!showDocumentNumber}>
+          <fieldset data-routing-option="documentNumber" hidden={!showDocumentNumber} style={FIELD_GROUP_STYLE}>
+          <p>
             <label htmlFor="urt-documentNumber">Document Number *</label>
             <br />
             <input
@@ -178,8 +181,10 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
               </span>
             )}
           </p>
+          </fieldset>
           {/* AB#PAM-14, G-PRD-25 (AC3): the two account fields of the Sub Account and Payee Account Numbers option. */}
-          <p data-routing-option="subaccount" hidden={!showAccountNumbers}>
+          <fieldset data-routing-option="subaccount" hidden={!showAccountNumbers} style={FIELD_GROUP_STYLE}>
+          <p>
             <label htmlFor="urt-subaccountNumber">Subaccount Number *</label>
             <br />
             <input
@@ -198,7 +203,7 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
               </span>
             )}
           </p>
-          <p data-routing-option="subaccount" hidden={!showAccountNumbers}>
+          <p>
             <label htmlFor="urt-payeeAccountNumber">Payee Account Number *</label>
             <br />
             <input
@@ -217,6 +222,7 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
               </span>
             )}
           </p>
+          </fieldset>
           {/* AB#ST-015, criterion 4 (VAL-10): the owner error is tied to the Owners fieldset and to each owner input. */}
           <fieldset aria-describedby={errors.owners ? 'urt-owners-error' : undefined}>
             <legend>Owners</legend>
@@ -237,13 +243,13 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
                   aria-invalid={errors.owners ? true : undefined}
                   aria-describedby={errors.owners ? 'urt-owners-error' : undefined}
                 />{' '}
-                <button type="submit" name="step" value={`remove:${i}`}>
+                <button type="submit" name="step" value={`remove:${i}`} className="btn-outline" style={{ alignSelf: 'flex-start' }}>
                   Remove<span className="visually-hidden"> owner email {i + 1}</span>
                 </button>
               </p>
             ))}
             <p>
-              <button type="submit" name="step" value="add-owner">
+              <button type="submit" name="step" value="add-owner" className="btn-outline" style={{ alignSelf: 'flex-start' }}>
                 Add Owner
               </button>
             </p>

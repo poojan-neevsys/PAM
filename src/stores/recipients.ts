@@ -29,7 +29,10 @@ const RECIPIENT_GRID_SORT_SQL: Record<string, string> = {
 function recipientGridOrderSql(sort?: RecipientGridSort): string {
   const key = sort !== undefined && Object.prototype.hasOwnProperty.call(RECIPIENT_GRID_SORT_SQL, sort.key) ? sort.key : 'recipient';
   const dir = sort?.dir === 'desc' ? 'DESC' : 'ASC';
-  return `ORDER BY ${RECIPIENT_GRID_SORT_SQL[key]} ${dir}, ${RECIPIENT_GRID_NAME_SQL} COLLATE NOCASE ASC, grp.uei COLLATE NOCASE ASC`;
+  const column = RECIPIENT_GRID_SORT_SQL[key];
+  // Blanks last both ways (a grant count is never blank).
+  const blanksLast = key === 'activeGrants' || key === 'closedGrants' ? '' : `COALESCE(${column}, '') = '' ASC, `;
+  return `ORDER BY ${blanksLast}${column} ${dir}, ${RECIPIENT_GRID_NAME_SQL} COLLATE NOCASE ASC, grp.uei COLLATE NOCASE ASC`;
 }
 
 // Recipients list, recipient grid and recipient metrics.
@@ -286,13 +289,24 @@ export class RecipientStore extends ContactDataStore {
         .all(...q.params, Math.trunc(page.limit), Math.max(0, Math.trunc(page.offset))) as unknown as {
         name: string; uei: string; recipientState: string; businessType: string; expiration: string; activeGrants: number; closedGrants: number;
       }[];
-      const idsStmt = this.db.prepare(
-        `SELECT g.id AS id FROM grant_record g WHERE ${q.scope.where} AND TRIM(g.recipient) = ? AND TRIM(g.uei) = ?`
-      );
+      if (rows.length === 0) return [];
+      // The grants of the page's recipients, then their alerts: one query each, not one per row.
+      const keyOf = (name: string, uei: string) => JSON.stringify([name, uei]);
+      const grantRows = this.db
+        .prepare(
+          `SELECT g.id AS id, TRIM(g.recipient) AS name, TRIM(g.uei) AS uei FROM grant_record g
+            WHERE ${q.scope.where} AND (TRIM(g.recipient), TRIM(g.uei)) IN (SELECT value ->> 0, value ->> 1 FROM json_each(?))`
+        )
+        .all(...q.scope.params, JSON.stringify(rows.map((r) => [r.name, r.uei]))) as unknown as { id: number; name: string; uei: string }[];
+      const rowOfGrant = new Map(grantRows.map((g) => [Number(g.id), keyOf(g.name, g.uei)]));
+      const alertsOf = new Map<string, Set<string>>();
+      for (const a of this.activeAlertRows([...rowOfGrant.keys()])) {
+        const key = rowOfGrant.get(a.grantId) ?? '';
+        alertsOf.set(key, (alertsOf.get(key) ?? new Set<string>()).add(a.alert));
+      }
       return rows.map((r): RecipientGridGroup => {
         const name = String(r.name ?? '');
         const uei = String(r.uei ?? '');
-        const ids = (idsStmt.all(...q.scope.params, name, uei) as unknown as { id: number }[]).map((x) => Number(x.id));
         return {
           name,
           uei,
@@ -302,7 +316,7 @@ export class RecipientStore extends ContactDataStore {
           activeGrants: Number(r.activeGrants),
           closedGrants: Number(r.closedGrants),
           // AB#R-26, criterion 2: only the recipient alerts of the grants are shown (a recipient with grant alerts only has none).
-          alerts: [...new Set(this.activeAlertRows(ids).map((a) => a.alert))].filter((a) => RECIPIENT_GRID_ALERTS.includes(a)),
+          alerts: [...(alertsOf.get(keyOf(name, uei)) ?? [])].filter((a) => RECIPIENT_GRID_ALERTS.includes(a)),
         };
       });
     });
@@ -347,13 +361,18 @@ export class RecipientStore extends ContactDataStore {
         ? (this.db
             .prepare(
               `SELECT urg AS urgency, COUNT(*) AS count FROM (
-                 SELECT MAX(CASE t.NAME WHEN 'UEI Exp 120 Days' THEN 1 WHEN 'UEI Exp 60 Days' THEN 2 WHEN 'UEI Exp 30 Days' THEN 3
-                                        WHEN 'UEI Expired' THEN 4 ELSE 0 END) AS urg
-                   FROM grant_record g
-                   JOIN GMPA_ALERT a ON a.GRANT_FAIN = g.fain
-                   JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
-                  WHERE ${where} AND t.NAME IN ('UEI Exp 120 Days', 'UEI Exp 60 Days', 'UEI Exp 30 Days', 'UEI Expired')
-                  GROUP BY TRIM(g.recipient), TRIM(g.uei))
+                 SELECT MAX(u.urg) AS urg
+                   FROM (SELECT a.GRANT_FAIN AS fain,
+                                MAX(CASE t.NAME WHEN 'UEI Exp 120 Days' THEN 1 WHEN 'UEI Exp 60 Days' THEN 2 WHEN 'UEI Exp 30 Days' THEN 3
+                                                WHEN 'UEI Expired' THEN 4 ELSE 0 END) AS urg
+                           FROM GMPA_ALERT_TYPE t
+                           CROSS JOIN GMPA_ALERT a ON t.CODE = a.ALERT_TYPE_CODE
+                          WHERE t.NAME IN ('UEI Exp 120 Days', 'UEI Exp 60 Days', 'UEI Exp 30 Days', 'UEI Expired')
+                          GROUP BY a.GRANT_FAIN) u
+                   -- CROSS JOIN and "+": the few UEI alerts are read first, not every grant in recipient order.
+                   CROSS JOIN grant_record g ON g.fain = u.fain
+                  WHERE ${where}
+                  GROUP BY +TRIM(g.recipient), +TRIM(g.uei))
                 WHERE urg > 0
                 GROUP BY urg`
             )

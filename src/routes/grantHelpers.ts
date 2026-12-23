@@ -5,6 +5,7 @@ import type { GrantContactsView, GrantViewRenderers } from '../ContactsByGrant';
 import { GrantMetricTiles } from '../GrantMetricTilesView';
 import { GRANT_GRID_ID, gridColumnKeysFor, pickerChecked } from '../gridColumns';
 import { ContactStore, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, filterValues } from '../contactStore';
+import { isGrantSortKey } from '../stores/grants';
 import { PAYMENT_REQUEST_ALERT_AREA, REFERENCE_LIST, readReferenceLists, readReferencePairs } from '../configTables';
 import type { Assignment, GrantActivityEntry, GrantFilters, GrantRow, GroupRecordKind } from '../contactStore';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail, GrantSummaryCard, RAIL_HISTORY_PAGE_SIZE } from '../GrantDetailRightRail';
@@ -46,9 +47,12 @@ export function grantFiltersFrom(p: URLSearchParams): { filters: GrantFilters; k
     : statusValues.length > 0 && validStatus.length === 0
       ? [...GRANT_STATUS_DEFAULTS]
       : validStatus;
+  const sort = p.get('sort') ?? '';
   return {
     keyword: (p.get('q') ?? '').slice(0, 100),
     filters: {
+      // The grid's sort (sort=<column>, dir=asc or desc), kept by every link of the grid (see queryFor).
+      ...(isGrantSortKey(sort) ? { sort, sortDir: p.get('dir') === 'desc' ? 'desc' as const : 'asc' as const } : {}),
       portfolio: multiParam(p, 'portfolio'),
       region: multiParam(p, 'region'),
       grantProgram: multiParam(p, 'grantProgram'),

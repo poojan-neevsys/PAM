@@ -9,6 +9,8 @@ import type { Assignment, RecipientFilters, RecipientRow } from './contactStore'
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager, pageParams } from './Pager';
 import type { GridPaging } from './Pager';
+import { ReportSortTh } from './ReportGridControls';
+import type { ReportSort } from './ReportGridControls';
 import { RecipientMetricsPanel } from './RecipientMetricsView';
 import type { RecipientMetricsData } from './recipientMetrics';
 
@@ -29,6 +31,8 @@ export interface ContactsByRecipientProps {
   paging?: GridPaging;
   // AB#FIX-05, criterion 3: the page the links of this view go to (the Contacts By Recipient page, or Recipient Detail's default).
   path?: string;
+  // The sort of the grid (a column key and direction), already applied to `recipients` by the server.
+  sort?: ReportSort;
   // AB#PAM-10, criterion 9: the keyword search of the grid (q), already applied to `recipients` by the server.
   keyword?: string;
   // AB#PAM-10, criterion 7: the keyword of the Assignments panel search (aq), already applied to `assignmentsByFain` by the server.
@@ -48,6 +52,19 @@ export function recipientMatchesKeyword(r: RecipientRow, keyword: string): boole
 // AB#PAM-10, criterion 11: the name shown for a recipient. A recipient with no name shows "[No Recipient Name] for UEI {UEI}".
 export function recipientDisplayName(r: { name: string; uei?: string }): string {
   return r.name.trim() === '' ? `[No Recipient Name] for UEI ${r.uei ?? ''}`.trimEnd() : r.name;
+}
+
+// Sorts every recipient by a column (Recipient, Active Grants or a role) before the grid pages them. Blanks go last both ways; ties
+// keep the order of the list. A role column sorts by the names its cell shows.
+export function sortRecipientRows<T extends RecipientRow & { uei?: string }>(rows: readonly T[], sort: ReportSort): T[] {
+  const role = GRANT_ROLES.find((r) => r === sort.key);
+  const textOf = (r: T) => (sort.key === 'activeGrants' ? String(r.activeGrants) : role ? r.people[role].join('\n') : recipientDisplayName(r)).trim();
+  const sign = sort.dir === 'desc' ? -1 : 1;
+  const order = new Intl.Collator(undefined, { sensitivity: 'base', numeric: sort.key === 'activeGrants' });
+  return rows
+    .map((r) => ({ r, v: textOf(r) }))
+    .sort((a, b) => (a.v === '' || b.v === '' ? Number(a.v === '') - Number(b.v === '') : sign * order.compare(a.v, b.v)))
+    .map((x) => x.r);
 }
 
 // AB#PAM-10, criterion 11: the UEI of a recipient row (empty when the row carries none).
@@ -136,11 +153,15 @@ export function ContactsByRecipient({
   path = '/recipients',
   keyword = '',
   assignmentKeyword = '',
+  sort = { key: 'recipient', dir: 'asc' },
 }: ContactsByRecipientProps) {
   // AB#ST-013, FR-GRID-03: one page of the recipients (all of them without paging); links keep the page.
   const shownRecipients = paging ? recipients.slice(paging.win.start, paging.win.end) : recipients;
   // AB#PAM-10, criterion 9: the keyword travels with every link of the grid (paging, panel, refresh).
-  const base: Record<string, string> = { ...pageParams(paging), ...(keyword === '' ? {} : { q: keyword }) };
+  const base: Record<string, string> = { ...pageParams(paging), ...(keyword === '' ? {} : { q: keyword }), sort: sort.key, dir: sort.dir };
+  // A header click keeps the filters, the search and the open rows, and goes back to page 1.
+  const { page: _page, ...firstPage } = base;
+  const sortBase = `${path}${queryFor(filters, expanded, selected, firstPage)}`;
   // AB#ST-003, criterion 1: grant ids of the selected recipient, so each FAIN in its Assignments panel opens Grant Detail.
   const grantIdByFain = new Map<string, number>();
   for (const g of recipients.find((r) => recipientSelectionKey(r) === selected)?.grants ?? []) grantIdByFain.set(g.fain, g.id);
@@ -184,6 +205,8 @@ export function ContactsByRecipient({
       <section className="card" style={{ padding: 0 }}>
       <h2 className="list-title">Contacts List by Recipients</h2>
       <form method="get" action={path} aria-label="Filters">
+        <input type="hidden" name="sort" value={sort.key} />
+        <input type="hidden" name="dir" value={sort.dir} />
         {/* AB#ST-006, criteria 1-3 (FR-UI-02, 00-shared.md Filter bar): the filter boxes, and at the end of the first row the
             Export, Saved filters and Refresh icon buttons. */}
         {isContactsPath ? (
@@ -222,16 +245,11 @@ export function ContactsByRecipient({
         <caption>Recipients with grants that are not closed</caption>
         <thead>
           <tr>
-            {/* AB#PAM-15, G-CON-20 (criterion 1): the default sort is Recipient ascending, shown by a thin up arrow at the right end. */}
-            <th scope="col">
-              <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Recipient</span>
-                <span aria-hidden="true" style={{ fontWeight: 300, marginLeft: '0.5em' }}>&#x2191;</span>
-              </span>
-            </th>
-            <th scope="col">Active Grants</th>
+            {/* AB#PAM-15, G-CON-20 (criterion 1): the default sort is Recipient ascending. Every column is a sort header. */}
+            <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+            <ReportSortTh label="Active Grants" sortKey="activeGrants" sort={sort} base={sortBase} />
             {GRANT_ROLES.map((r) => (
-              <th scope="col" key={r}>{r}</th>
+              <ReportSortTh key={r} label={r} sortKey={r} sort={sort} base={sortBase} />
             ))}
           </tr>
         </thead>

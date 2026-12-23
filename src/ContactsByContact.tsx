@@ -9,6 +9,7 @@ import { isContactEditEnabled } from './featureFlags';
 import { ReportSortTh } from './ReportGridControls';
 import type { ContactSort } from './stores/contacts';
 import { displayContactName } from './stores/contactModel';
+import { filterValues } from './stores/grantModel';
 
 export interface ContactsByContactProps {
   result?: ByContactResult;
@@ -51,14 +52,16 @@ export function contactMatchesKeyword(
   return [c.name, c.email, c.phone, c.jobTitle, c.organization, c.source].some((v) => (v ?? '').toLowerCase().includes(needle));
 }
 
-const TEXT_FILTERS: { name: keyof ContactFilters; label: string }[] = [
+// The filter boxes in page order.
+const CONTACT_FILTERS: { name: keyof ContactFilters; label: string; search?: boolean }[] = [
   { name: 'portfolio', label: 'Portfolio' },
   { name: 'region', label: 'Region' },
-  { name: 'grantProgram', label: 'Grant Program' },
-  { name: 'programOffice', label: 'Program Office' },
-  { name: 'recipient', label: 'Recipient' },
-  { name: 'organization', label: 'Organization' },
+  { name: 'grantProgram', label: 'Grant Program', search: true },
+  { name: 'programOffice', label: 'Program Office', search: true },
+  { name: 'contactType', label: 'Contact Type' },
+  { name: 'recipient', label: 'Recipient', search: true },
   { name: 'source', label: 'Source' },
+  { name: 'organization', label: 'Organization', search: true },
 ];
 
 // AB#PAM-14, U-09.6 G-CON-42 (AC9): the Source System Breakdown palette, in Appian order.
@@ -114,14 +117,14 @@ function Donut({ data }: { data: { source: string; count: number }[] }) {
   );
 }
 
+const addFilters = (p: URLSearchParams, f: ContactFilters): void => {
+  for (const { name } of CONTACT_FILTERS) for (const v of filterValues(f[name])) p.append(name, v);
+};
+
 // AB#PAM-15, criterion 3 (G-CON-31): the link that applies a saved filter (its values, with the current scope).
 const savedFilterChipHref = (f: ContactFilters, scope: 'active' | 'all'): string => {
   const p = new URLSearchParams({ scope });
-  for (const t of TEXT_FILTERS) {
-    const v = f[t.name] ?? '';
-    if (v !== '') p.set(t.name, v);
-  }
-  if (f.contactType) p.set('contactType', f.contactType);
+  addFilters(p, f);
   return `/contacts-by-contact?${p.toString()}`;
 };
 
@@ -144,24 +147,26 @@ export function ContactsByContact({
 }: ContactsByContactProps) {
   // AB#ST-013, FR-GRID-03: one page of the contact rows (all of them without paging).
   const rows = paging ? result.rows.slice(paging.win.start, paging.win.end) : result.rows;
-  // AB#PAM-15, criterion 1 (G-CON-32): the choices of a filter box; a value already picked is kept in the list.
-  const choicesFor = (name: keyof ContactFilters): GridFilterOption[] => {
-    const current = filters[name] ?? '';
-    const values = [...(options[name] ?? [])];
-    if (current !== '' && !values.includes(current)) values.push(current);
-    return values.map((v) => ({ value: v, label: v }));
-  };
-  // AB#PAM-15, criterion 1 (G-CON-32): one filter box of the shared filter bar (applies on pick).
-  const filterBox = (name: keyof ContactFilters, label: string) => (
-    <GridFilterSelect id={`filter-${name}`} name={name} label={label} options={choicesFor(name)} selected={filters[name] ?? ''} />
-  );
+  // AB#PAM-15, criterion 1 (G-CON-32): one checklist of the shared filter bar per filter (applies on pick, several values). A value
+  // already picked is kept in the list.
+  const filterBoxes = CONTACT_FILTERS.map(({ name, label, search }) => {
+    const selected = filterValues(filters[name]);
+    const values = [...new Set([...(options[name] ?? []), ...selected])];
+    return (
+      <GridFilterSelect
+        multiple
+        id={`filter-${name}`}
+        name={name}
+        label={label}
+        search={search}
+        selected={selected}
+        options={values.map((v) => ({ value: v, label: v }))}
+      />
+    );
+  });
   // AB#ST-025, criterion 1 (FR-EXP-01): the export downloads the contacts that match the scope and filters (every page).
   const exportParams = new URLSearchParams({ scope });
-  for (const f of TEXT_FILTERS) {
-    const v = filters[f.name] ?? '';
-    if (v !== '') exportParams.set(f.name, v);
-  }
-  if (filters.contactType) exportParams.set('contactType', filters.contactType);
+  addFilters(exportParams, filters);
   // The Refresh link keeps the keyword as well (the export does not take it).
   const refreshParams = new URLSearchParams(exportParams);
   if (keyword.trim() !== '') refreshParams.set('q', keyword);
@@ -171,7 +176,7 @@ export function ContactsByContact({
     <main>
       {/* AB#PAM-10, criterion 8: the page title on the left, the action buttons at the top right. */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.5rem' }}>
-        <h1 style={{ margin: 0 }}>Contacts - By Contact</h1>
+        <h1 style={{ margin: 0 }}>Contacts</h1>
         <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
           {/* AB#PAM-14, U-01 G-CON-06 (AC10): the outlined button with the tooltip; shown only when the contact-edit switch is on. */}
           {isContactEditEnabled() && (
@@ -192,7 +197,7 @@ export function ContactsByContact({
         <section className="card" aria-labelledby="contacts-list-heading" style={{ flex: '0 0 calc(73% - 12px)', minWidth: 0 }}>
           <h2 id="contacts-list-heading">Contacts List</h2>
           {/* AB#PAM-15, criterion 3 (G-CON-31): the MY FILTERS label, then one navy chip per saved filter, above the filters. */}
-          <div style={{ marginBottom: 8 }}>
+          {savedFilters.length > 0 && <div style={{ marginBottom: 8 }}>
             <div id="my-filters-label" style={{ fontSize: '11px', fontWeight: 700, marginBottom: 4 }}>MY FILTERS</div>
             <div role="group" aria-labelledby="my-filters-label" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {savedFilters.map((f) => (
@@ -205,7 +210,7 @@ export function ContactsByContact({
                 </a>
               ))}
             </div>
-          </div>
+          </div>}
           <form method="get" action="/contacts-by-contact" aria-label="Filters">
             {/* AB#PAM-15, criteria 1-3 (G-CON-32, AC1-AC3): the shared filter bar. Row 1: the keyword search (SEARCH), PORTFOLIO, REGION,
                 GRANT PROGRAM, then the Saved filters and Refresh icon buttons. Row 2: PROGRAM OFFICE, CONTACT TYPE, RECIPIENT, SOURCE.
@@ -215,14 +220,7 @@ export function ContactsByContact({
               columns={4}
               cells={[
                 <FilterSearchBox id="contacts-q" name="q" value={keyword} />,
-                filterBox('portfolio', 'Portfolio'),
-                filterBox('region', 'Region'),
-                filterBox('grantProgram', 'Grant Program'),
-                filterBox('programOffice', 'Program Office'),
-                filterBox('contactType', 'Contact Type'),
-                filterBox('recipient', 'Recipient'),
-                filterBox('source', 'Source'),
-                filterBox('organization', 'Organization'),
+                ...filterBoxes,
               ]}
               icons={(
                 <FilterIconButtons
@@ -235,15 +233,13 @@ export function ContactsByContact({
             {/* AB#PAM-16, criterion 4: a search or filter change keeps the current sort. */}
             <input type="hidden" name="sort" value={sort.key} />
             <input type="hidden" name="dir" value={sort.dir} />
-            <fieldset>
-              <legend>Show</legend>
-              <label>
-                <input type="radio" name="scope" value="active" defaultChecked={scope === 'active'} /> Active
-              </label>{' '}
-              <label>
-                <input type="radio" name="scope" value="all" defaultChecked={scope === 'all'} /> All
-              </label>
-            </fieldset>
+            <div role="radiogroup" aria-label="Show" data-filter-radios style={{ display: 'flex', flex: '0 0 100%', gap: 16, margin: '4px 0 8px' }}>
+              {([['active', 'Active'], ['all', 'All']] as const).map(([value, label]) => (
+                <label key={value}>
+                  <input type="radio" name="scope" value={value} defaultChecked={scope === value} /> {label}
+                </label>
+              ))}
+            </div>
           </form>
           {/* AB#PAM-14, U-09.6 G-CON-40 (AC7): data-no-count keeps the script from adding an "N items" line under the grid. */}
           <table style={{ width: '100%' }} data-no-count>

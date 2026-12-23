@@ -39,7 +39,7 @@ test('source breakdown counts each distinct non-empty source once per contact an
         all() {
           if (sql.includes('FROM grant_record')) return [];
           if (sql.includes('FROM contact ORDER BY id')) return contacts;
-          if (sql.includes('FROM grant_assignment WHERE')) return [];
+          if (sql.includes('FROM grant_assignment')) return [];
           throw new Error(`Unexpected query: ${sql}`);
         },
       };

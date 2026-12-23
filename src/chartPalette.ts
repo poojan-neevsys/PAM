@@ -3,7 +3,7 @@ export const CHART_PALETTE = ['#507847', '#82C272', '#00A88F', '#0087AC', '#005F
 
 // AB#ST-010, criterion 1 (00-shared.md, Charts): grey segments (Cancelled, NCC Past End Date) and the fixed line colours
 // of the UEI Alerts Trend chart. Matched on the item label.
-const GREY = '#9D9D9D';
+export const GREY = '#9D9D9D';
 // AB#PAM-14, G-RPT-55 (AC1): the UEI Alerts Trend line colours. The report's own alert names (UEI Exp 30/60/120 Days) take the
 // same colour as the Appian names.
 const FIXED_LINE_COLORS: Record<string, string> = {

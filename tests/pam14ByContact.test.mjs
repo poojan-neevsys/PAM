@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BY_CONTACT_PAGE_SIZE, ContactsByContact } from '../dist/ContactsByContact.js';
 import { gridPaging } from '../dist/Pager.js';
-import { ContactDataStore } from '../dist/stores/contacts.js';
+import { ContactStore } from '../dist/contactStore.js';
 
 const stats = {
   totalGrantorContacts: 1315,
@@ -41,7 +41,8 @@ test('AC1: By Contact toolbar omits Export', () => {
 
 test('AC2: Name links to Contact Detail and defaults to ascending', () => {
   const html = render();
-  assert.match(html, /<th[^>]*>Name\s*<span[^>]*>↑<\/span><\/th>/);
+  assert.match(html, /<th[^>]*aria-sort="ascending"[^>]*><a[^>]*>Name\s*<span[^>]*>↑<\/span><\/a><\/th>/);
+  assert.equal((html.match(/↑|↓/g) ?? []).length, 1);
   assert.match(html, /href="\/contact-detail\?name=Alex%20Contact&amp;email=alex%40example\.gov&amp;scope=active"[^>]*>Alex Contact<\/a>/);
 });
 
@@ -51,23 +52,16 @@ test('AC3: Email is a dotted-underlined mail link', () => {
 });
 
 test('AC4: contact job title is uppercased from the stored job_title value', () => {
-  const db = {
-    prepare() {
-      return {
-        all() {
-          return [{
-            name: 'Alex Contact', phone: '', email: 'alex@example.gov', role: 'AO', storedJobTitle: ' chief executive officer ',
-            source: 'PAM', endDate: '', startDate: '2020-01-01', recipient: 'Example Recipient', programOffice: 'Office',
-            portfolio: '', region: '', grantProgram: '', grantStatus: 'Active',
-          }];
-        },
-      };
-    },
-  };
-  const store = Object.create(ContactDataStore.prototype);
-  store.db = db;
-  const result = store.listContacts({}, 'all', '2024-01-01');
-  assert.equal(result.rows[0].jobTitle, 'CHIEF EXECUTIVE OFFICER');
+  const store = new ContactStore(':memory:');
+  try {
+    const grant = store.db.prepare("INSERT INTO grant_record (fain, status, recipient, program_office) VALUES ('F-1', 'O', 'Example Recipient', 'Office')").run();
+    store.db
+      .prepare("INSERT INTO grant_assignment (grant_id, role, name, phone, email, start_date, job_title, source) VALUES (?, 'AO', 'Alex Contact', '', 'alex@example.gov', '2020-01-01', ' chief executive officer ', 'PAM')")
+      .run(Number(grant.lastInsertRowid));
+    assert.equal(store.listContacts({}, 'all', '2024-01-01').rows[0].jobTitle, 'CHIEF EXECUTIVE OFFICER');
+  } finally {
+    store.db.close();
+  }
 });
 
 test('AC5, AC6, AC7: By Contact pager has the Appian range, disabled first controls, and no size or items count', () => {

@@ -2,6 +2,8 @@ import type { PmsFinancialLine } from '../financialSummary';
 import { CURRENT_ASSIGNMENT_SQL, GRANT_ROLES, GrantRole, expandRoles, grantRoleCode, parseRoles } from './assignmentModel';
 import { SHOWN_ALERT } from '../alertCatalogue';
 import { alertIsOnGrant } from './alerts';
+import { PROGRAM_OFFICE_OPTIONS } from '../gridControls';
+import { ALERT_DISPLAY_ORDER } from '../PaymentRequestsQueue';
 import { EmailStore } from './emails';
 import { grantRecordId } from './eventModel';
 import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_STORE_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, groupByGrant, normalizePage, peopleFilterName } from './grantModel';
@@ -9,16 +11,54 @@ import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_STORE_
 // AB#PAM-10, FR-RPT-01: the Type shown for a grant note on the Notes report (the keyword search matches it too).
 export const GRANT_NOTE_TYPE = 'Grant note';
 
+// A fixed text of this file as an SQL string.
+const sqlText = (s: string): string => `'${s.replace(/'/g, "''")}'`;
+
+// The text a column sorts by: upper and lower case and outer spaces make no difference.
+const sortText = (column: string): string => `LOWER(TRIM(COALESCE(${column}, '')))`;
+
+// Program Office sorts by the text the grid shows, "OHS - HEAD START". A grant with several offices (split by ";") sorts by its first.
+const FIRST_OFFICE = "TRIM(SUBSTR(g.program_office, 1, INSTR(g.program_office || ';', ';') - 1))";
+const OFFICE_LABEL = `CASE ${FIRST_OFFICE} ${PROGRAM_OFFICE_OPTIONS.map((o) => `WHEN ${sqlText(o.value)} THEN ${sqlText(o.label)}`).join(' ')} ELSE ${FIRST_OFFICE} END`;
+
+// Status sorts by the readable status the grid shows (see grantStatusValue).
+const STATUS_LABEL = `CASE ${Object.entries(GRANT_STATUS_STORED_VALUES)
+  .map(([label, stored]) => `WHEN LOWER(TRIM(g.status)) IN (${stored.map(sqlText).join(', ')}) THEN ${sqlText(label)}`).join(' ')} ELSE 'unknown' END`;
+
+// Alerts sorts by the first alert the cell shows (the display order of AlertBadges); the same alerts of a grant as activeAlertRows.
+const FIRST_ALERT = `COALESCE((SELECT x.name FROM (
+    SELECT t.NAME AS name, 1 AS part, a.ID AS id FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+     WHERE a.GRANT_FAIN = g.fain AND ${SHOWN_ALERT}
+       AND NOT (a.SUBJECT_KIND = 'DOCUMENT' AND SUBSTR(a.SUBJECT_KEY, 1, LENGTH(a.GRANT_FAIN) + 1) = a.GRANT_FAIN || ' ')
+    UNION ALL
+    SELECT t.NAME, 2, a.ID
+      FROM (SELECT document_number FROM grant_document_budget WHERE grant_id = g.id
+            UNION SELECT document_number FROM grant_ffr_report WHERE grant_id = g.id) d
+      CROSS JOIN GMPA_ALERT a ON a.SUBJECT_KEY = d.document_number JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+     WHERE a.SUBJECT_KIND IN ('SF425', 'DOCUMENT') AND ${alertIsOnGrant('g')} AND ${SHOWN_ALERT}
+    UNION ALL
+    SELECT t.NAME, 3, a.ID
+      FROM grant_document_budget d CROSS JOIN GMPA_ALERT a ON a.SUBJECT_KEY = g.fain || ' ' || TRIM(d.document_number)
+      JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+     WHERE d.grant_id = g.id AND a.SUBJECT_KIND = 'DOCUMENT' AND a.GRANT_FAIN = g.fain AND ${SHOWN_ALERT}
+  ) x ORDER BY CASE x.name ${ALERT_DISPLAY_ORDER.map((name, i) => `WHEN ${sqlText(name)} THEN ${i}`).join(' ')} ELSE ${ALERT_DISPLAY_ORDER.length} END, x.part, x.id LIMIT 1), '')`;
+
 // AB#PAM-14, U-08.3 (G-GRT-15, G-GRT-16, AC2-AC3, FR-GRID-04): the sortable grid columns and their SQL columns. The names come from
 // this fixed map, never from input. Project Period sorts by its end date, then its start date.
 const GRANT_SORT_COLUMNS: ReadonlyMap<string, string[]> = new Map([
   ['fain', ['g.fain']],
-  ['recipient', ['g.recipient']],
-  ['grantProgram', ['g.grant_program']],
-  ['programOffice', ['g.program_office']],
-  ['projectPeriod', ['g.project_period_end', 'g.project_period_start']],
-  ['status', ['g.status']],
+  ['alerts', [FIRST_ALERT]],
+  ['recipient', [sortText('g.recipient')]],
+  ['grantProgram', [sortText('g.grant_program')]],
+  ['programOffice', [sortText(OFFICE_LABEL), sortText('g.program_office')]],
+  ['projectPeriod', [sortText('g.project_period_end'), sortText('g.project_period_start')]],
+  ['status', [STATUS_LABEL]],
 ]);
+
+// The sort key of a link: a column above or a role column; anything else is no sort (the default, FAIN A to Z).
+export function isGrantSortKey(key: string): boolean {
+  return GRANT_SORT_COLUMNS.has(key) || (GRANT_ROLES as readonly string[]).includes(key);
+}
 
 
 // Grant grid, grant record, grid columns and grant financials.
@@ -489,10 +529,11 @@ export class GrantStore extends EmailStore {
   // (the alphabetically first name of the role, as the cell lists them); a grant with nobody in the role has no name, and
   // those grants go last in both directions (AC3). Role codes are bound as a JSON list of the stored roles that carry the code.
   protected grantOrder(filters: GrantFilters): { sql: string; params: unknown[] } {
-    const key = filters.sort !== undefined && (GRANT_SORT_COLUMNS.has(filters.sort) || (GRANT_ROLES as readonly string[]).includes(filters.sort))
+    // Without the alert tables no grant has an alert, so there is nothing to sort by.
+    const key = filters.sort !== undefined && isGrantSortKey(filters.sort) && (filters.sort !== 'alerts' || this.alertTablesExist())
       ? filters.sort
       : 'fain';
-    const dir = filters.sortDir === 'desc' ? 'DESC' : 'ASC';
+    const dir = key === filters.sort && filters.sortDir === 'desc' ? 'DESC' : 'ASC';
     const items: { sql: string; params: unknown[] }[] = [];
     if ((GRANT_ROLES as readonly string[]).includes(key)) {
       const roles = this.assignmentRoles().filter((r) => parseRoles(r).some((x) => grantRoleCode(x) === key));
@@ -500,7 +541,10 @@ export class GrantStore extends EmailStore {
       items.push({ sql: `${firstName} IS NULL ASC`, params: [JSON.stringify(roles)] });
       items.push({ sql: `${firstName} ${dir}`, params: [JSON.stringify(roles)] });
     } else {
-      for (const c of GRANT_SORT_COLUMNS.get(key) ?? ['g.fain']) items.push({ sql: `${c} ${dir}`, params: [] });
+      const columns = GRANT_SORT_COLUMNS.get(key) ?? ['g.fain'];
+      // Blank values go last in both directions (a FAIN is never blank).
+      if (key !== 'fain') items.push({ sql: `${columns[0]} = '' ASC`, params: [] });
+      for (const c of columns) items.push({ sql: `${c} ${dir}`, params: [] });
     }
     for (const c of ['g.fain', 'g.id']) items.push({ sql: `${c} ${dir}`, params: [] });
     const seen = new Set<string>();

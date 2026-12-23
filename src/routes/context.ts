@@ -47,7 +47,8 @@ export function readBody(req: http.IncomingMessage, limit = 10_000): Promise<URL
 export function multiParam(p: URLSearchParams, k: string): string[] {
   return p
     .getAll(k)
-    .map((v) => v.slice(0, 100))
+    // Longer than any stored name, so a picked value still equals it.
+    .map((v) => v.slice(0, 200))
     .filter((v) => v.trim() !== '')
     .slice(0, 100);
 }

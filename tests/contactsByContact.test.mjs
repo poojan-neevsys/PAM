@@ -48,7 +48,7 @@ test('saved-filter chips link to their values while retaining the current scope'
   assert.match(html, /MY FILTERS/);
   const chipLinks = [...html.matchAll(/<a\b([^>]*)>(.*?)<\/a>/g)]
     .map(([, attributes, text]) => ({ attributes, text }))
-    .filter(({ attributes }) => /href="\/contacts-by-contact\?/.test(attributes) && !/aria-label="Refresh"/.test(attributes));
+    .filter(({ attributes }) => /href="\/contacts-by-contact\?/.test(attributes) && !/aria-label="Refresh"|class="sort-button"/.test(attributes));
   assert.equal(chipLinks.length, 2);
   assert.deepEqual(chipLinks.map(({ text }) => text), ['Northern grants', 'Recipients']);
 

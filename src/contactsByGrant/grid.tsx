@@ -5,8 +5,8 @@ import { grantDetailHref, recipientDetailHref } from '../RecordLinks';
 import { EMPTY_VALUE } from '../emptyValue';
 import { NoItemsMessage } from '../Pager';
 import { GRANT_GRID_OPTIONAL_COLUMNS, defaultGridColumnKeys } from '../gridColumns';
-import { GridFilterSelect } from '../gridControls';
-import { GRANT_NOT_REASSIGNABLE_TEXT, REASSIGNABLE_GS_MODULE } from '../EditGrantorAssignment';
+import { GridFilterSelect, programOfficeLabel } from '../gridControls';
+import { ReportSortTh } from '../ReportGridControls';
 
 export interface GrantsGridProps {
   caption: string;
@@ -31,31 +31,15 @@ export interface GrantsGridProps {
   // AB#PAM-14, G-CON-14: Contacts By Grant has no checkbox column.
   selectable?: boolean;
   // AB#PAM-14, U-08.3 (G-GRT-15, G-GRT-16, AC1-AC2, FR-GRID-04): the sorted column and direction (FAIN ascending by default), and
-  // the link that sorts the grid by a column. Without sortHref the headers are plain text.
+  // the grid's URL, which every header link sorts (see ReportSortTh). Without sortBase the headers are plain text.
   sort?: GridSort;
-  sortHref?: (key: string, dir: SortDir) => string;
+  sortBase?: string;
 }
 
 export type SortDir = 'asc' | 'desc';
 export interface GridSort {
   key: string;
   dir: SortDir;
-}
-
-// AB#PAM-14, U-08.3 (G-GRT-16): the Grants columns that can be sorted (FAIN is always sortable when sortHref is given).
-const GRANTS_SORTABLE_KEYS: readonly string[] = ['recipient', 'grantProgram', 'programOffice', 'projectPeriod', 'status'];
-
-// AB#PAM-14, U-08.3 (G-GRT-15, G-GRT-16, AC1-AC2): a sortable header. A click sorts ascending; a click on the sorted column
-// (ascending) sorts descending. The sorted column shows a thin arrow (up when ascending, down when descending).
-function SortHeader({ label, sortKey, sort, sortHref }: { label: string; sortKey: string; sort: GridSort; sortHref: (key: string, dir: SortDir) => string }) {
-  const active = sort.key === sortKey;
-  const next: SortDir = active && sort.dir === 'asc' ? 'desc' : 'asc';
-  return (
-    <th scope="col" aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
-      <a href={sortHref(sortKey, next)}>{label}</a>
-      {active && <span aria-hidden="true">{sort.dir === 'asc' ? ' ↑' : ' ↓'}</span>}
-    </th>
-  );
 }
 
 // AB#ST-017, FR-GRID-07 criterion 3: a role cell lists this many names; a longer list shows "show more".
@@ -88,7 +72,8 @@ export function gridCellText(g: GrantRow, key: string, portfolios: Record<number
       case 'portfolio': return portfolios[g.id] ?? '';
       case 'recipient': return g.recipient;
       case 'grantProgram': return g.grantProgram;
-      case 'programOffice': return g.programOffice;
+      // "OHS - HEAD START"; a grant with several offices lists each one.
+      case 'programOffice': return g.programOffice.split(';').map((o) => programOfficeLabel(o.trim())).join('; ');
       // AB#PAM-14, U-08.3 (G-GRT-17, AC4): the project period as start-end, M/D/YYYY.
       case 'projectPeriod': {
         const start = usDate(g.projectPeriodStart ?? '');
@@ -127,7 +112,7 @@ const GRANTS_PAGE_COLUMN_KEYS: readonly string[] = [
 export function GrantsGrid({
   caption, grants, selectedId, rowHref, columns = defaultGridColumnKeys(), portfolios = {},
   alertsByGrant = new Map<number, string[]>(), renderAlerts, plainCells = false, selectable = true,
-  sort = { key: 'fain', dir: 'asc' }, sortHref,
+  sort = { key: 'fain', dir: 'asc' }, sortBase,
 }: GrantsGridProps) {
   // AB#ST-015, FR-GRID-05: the chosen columns, in grid order.
   // AB#PAM-12, AC3: the Grants page (plainCells) always shows its fixed columns in their order.
@@ -144,15 +129,10 @@ export function GrantsGrid({
       <thead>
         <tr>
           {/* AB#ST-018, AC1-AC2 (07-grants.md): the grid starts with a selection checkbox column, then FAIN. */}
-          {selectable && <th scope="col"><input type="checkbox" id="select-all-grants" aria-label="Select all grants" /></th>}
-          {sortHref ? (
-            <SortHeader label="FAIN" sortKey="fain" sort={sort} sortHref={sortHref} />
-          ) : (
-            <th scope="col">FAIN</th>
-          )}
-          {shown.map((c) => (
-            sortHref && GRANTS_SORTABLE_KEYS.includes(c.key) ? (
-              <SortHeader key={c.key} label={c.label} sortKey={c.key} sort={sort} sortHref={sortHref} />
+          {selectable && <th scope="col"><label><input type="checkbox" id="select-all-grants" aria-label="Select all grants" /></label></th>}
+          {[{ key: 'fain', label: 'FAIN' }, ...shown].map((c) => (
+            sortBase !== undefined ? (
+              <ReportSortTh key={c.key} label={c.label} sortKey={c.key} sort={sort} base={sortBase} />
             ) : (
               <th scope="col" key={c.key}>{c.label}</th>
             )
@@ -167,24 +147,10 @@ export function GrantsGrid({
             aria-selected={selectedId === g.id}
             {...(plainCells ? {} : { 'data-open-panel': 'true', 'data-open-href': rowHref(g.id) })}
           >
-            {/* AB#PAM-11, criterion 2 (N-03, AC2): only MGM grants can be ticked; the others show a disabled box with the reason. */}
-            {selectable && <td>
-              {g.gsModule === REASSIGNABLE_GS_MODULE ? (
-                <input type="checkbox" data-grant-select value={g.id} aria-label={`Select grant ${g.fain}`} />
-              ) : (
-                <>
-                  <input
-                    type="checkbox"
-                    data-grant-select
-                    value={g.id}
-                    aria-label={`Select grant ${g.fain}`}
-                    aria-describedby={`grant-select-why-${g.id}`}
-                    disabled
-                    title={GRANT_NOT_REASSIGNABLE_TEXT}
-                  />
-                  <span id={`grant-select-why-${g.id}`} className="visually-hidden">{GRANT_NOT_REASSIGNABLE_TEXT}</span>
-                </>
-              )}
+            {/* Every grant can be ticked; Edit Grantor Assignment skips the ones that are not MGM and says so. A click anywhere in the
+                cell never opens the row's panel (data-no-row-click, see the grid script in layout.ts). */}
+            {selectable && <td data-no-row-click>
+              <label><input type="checkbox" data-grant-select value={g.id} aria-label={`Select grant ${g.fain}`} /></label>
             </td>}
             {/* AB#ST-003, criterion 1: the FAIN opens Grant Detail. */}
             <th scope="row">

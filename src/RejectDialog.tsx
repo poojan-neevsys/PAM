@@ -1,3 +1,4 @@
+import { ModalFrame } from './ModalFrame';
 // AB#ST-018, criteria 2-3 (FR-MPA-09, VAL-04, POP-02, BR-MPA-23): the Reject pop-ups. Server-rendered. The reason pop-up
 // asks for the Reason for Rejection (VAL-04) and posts it with Next. The Confirm Rejection pop-up carries the checked
 // reason and a server-issued token; Cancel returns to the request without a decision, Confirm records the rejection.
@@ -19,8 +20,7 @@ export function RejectReasonDialog({ requestRef, reason, error }: RejectReasonDi
   const base = `/payment-requests/${requestRef}`;
   return (
     <main>
-      <section role="dialog" aria-modal="true" aria-labelledby="rj-title">
-        <h1 id="rj-title">Reject Payment Request</h1>
+      <ModalFrame titleId="rj-title" title="Reject Payment Request" closeHref={base}>
         <form method="post" action={`${base}/reject`}>
           <input type="hidden" name="step" value="reason" />
           <p>
@@ -43,14 +43,14 @@ export function RejectReasonDialog({ requestRef, reason, error }: RejectReasonDi
               </span>
             )}
           </p>
-          <p>
+          <footer className="modal-footer">
             <a href={base} role="button">
               Cancel
-            </a>{' '}
+            </a>
             <button type="submit">Next</button>
-          </p>
+          </footer>
         </form>
-      </section>
+      </ModalFrame>
     </main>
   );
 }
@@ -69,8 +69,7 @@ export function RejectConfirmDialog({ requestRef, requesterEmail, reason, confir
   const base = `/payment-requests/${requestRef}`;
   return (
     <main>
-      <section role="dialog" aria-modal="true" aria-labelledby="rc-title">
-        <h1 id="rc-title">Confirm Rejection</h1>
+      <ModalFrame titleId="rc-title" title="Confirm Rejection" closeHref={base}>
         <p>{rejectConfirmText(requesterEmail)}</p>
         <p>{APPROVE_CANNOT_BE_UNDONE_TEXT}</p>
         <form method="post" action={`${base}/reject`}>
@@ -78,14 +77,14 @@ export function RejectConfirmDialog({ requestRef, requesterEmail, reason, confir
           <input type="hidden" name="rejectionReason" value={reason} />
           <input type="hidden" name="confirmToken" value={confirmToken} />
           <DecisionNoteField />
-          <p>
+          <footer className="modal-footer">
             <a href={base} role="button" autoFocus>
               Cancel
-            </a>{' '}
+            </a>
             <button type="submit">Confirm</button>
-          </p>
+          </footer>
         </form>
-      </section>
+      </ModalFrame>
     </main>
   );
 }

@@ -1,9 +1,9 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { NoItemsMessage } from './Pager';
-import { RECIPIENT_METRICS_NOTE, UEI_STATUS_LEGEND_LABELS } from './recipientMetrics';
+import { CHART_PALETTE, GREY } from './chartPalette';
+import { BUSINESS_TYPE_NOT_RECORDED, RECIPIENT_METRICS_NOTE, UEI_STATUS_LEGEND_LABELS } from './recipientMetrics';
 import type { MetricCount, RecipientMetricsData, UeiExpirationStatus } from './recipientMetrics';
 
-const COLORS = ['#1f6feb', '#2da44e', '#d29922', '#cf222e', '#8250df', '#0969da', '#bf3989'];
 // AB#PAM-14, U-08.4 G-REC-04 (AC3, 08-09-recipients.md): the UEI donut colours by status (120 days dark green, 60 light green,
 // 30 teal, Expired blue).
 const UEI_COLORS: Record<UeiExpirationStatus, string> = {
@@ -46,20 +46,19 @@ function CountDonut({
   id: string;
   title: string;
   items: MetricCount[];
-  colorOf?: (label: string) => string | undefined;
+  colorOf: (label: string) => string;
   legendLabelOf?: (label: string) => string;
   linkOf?: (label: string) => DonutLink;
   uppercaseLegend?: boolean;
 }) {
   const total = items.reduce((sum, i) => sum + i.count, 0);
   const shownLabel = (label: string) => (legendLabelOf ? legendLabelOf(label) : label);
-  const colorAt = (item: MetricCount, index: number) => colorOf?.(item.label) ?? COLORS[index % COLORS.length];
   const segments: ReactNode[] = [];
   let offset = 0;
-  items.forEach((item, index) => {
+  items.forEach((item) => {
     if (item.count <= 0 || total <= 0) return;
-    const color = colorAt(item, index);
-    const tip = <title>{`${shownLabel(item.label)}: ${item.count}`}</title>;
+    const color = colorOf(item.label);
+    const tip = <title>{`${shownLabel(item.label)}: ${item.count.toLocaleString('en-US')}`}</title>;
     const full = item.count === total;
     const len = full ? DONUT_C : (item.count / total) * DONUT_C;
     // A value that is the whole total is drawn as a full ring (no dash pattern).
@@ -94,8 +93,8 @@ function CountDonut({
             {segments}
           </svg>
           <ul className="chart-legend" style={LEGEND_STYLE}>
-            {items.map((item, index) => {
-              const text = `${shownLabel(item.label)} (${item.count})`;
+            {items.map((item) => {
+              const text = `${shownLabel(item.label)} (${item.count.toLocaleString('en-US')})`;
               const link = linkOf?.(item.label);
               return (
                 <li
@@ -110,7 +109,7 @@ function CountDonut({
                 >
                   <span
                     aria-hidden="true"
-                    style={{ display: 'inline-block', flex: 'none', width: 10, height: 10, borderRadius: '50%', background: colorAt(item, index) }}
+                    style={{ display: 'inline-block', flex: 'none', width: 10, height: 10, borderRadius: '50%', background: colorOf(item.label) }}
                   />
                   {link ? (
                     <a
@@ -144,6 +143,10 @@ export function RecipientMetricsPanel({
   // AB#PAM-14, U-08.4 G-REC-06 (AC5): the link of a UEI donut segment and legend line (set by the Recipients grid).
   ueiLinkOf?: (status: UeiExpirationStatus) => DonutLink;
 }) {
+  // Each business type takes the next colour of the shared palette (seven colours, seven types); "Not recorded" is grey.
+  const types = metrics.businessTypes.map((t) => t.label).filter((label) => label !== BUSINESS_TYPE_NOT_RECORDED);
+  const typeColor = (label: string) =>
+    label === BUSINESS_TYPE_NOT_RECORDED ? GREY : CHART_PALETTE[types.indexOf(label) % CHART_PALETTE.length];
   return (
     <section aria-label="Recipient metrics">
       {/* AB#ST-023, ST-023-AC2 / MSG-04 and FR-GEN-06: the fine print and the hover note, shown once. */}
@@ -160,12 +163,12 @@ export function RecipientMetricsPanel({
           </li>
           <li style={TILE_STYLE}>
             <p style={TILE_LABEL_STYLE}>Average Grants per Recipient</p>
-            <p style={TILE_VALUE_STYLE}>{metrics.averageGrants}</p>
+            <p style={TILE_VALUE_STYLE}>{Math.round(metrics.averageGrants).toLocaleString('en-US')}</p>
           </li>
         </ul>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: 12, alignItems: 'start' }}>
-        <CountDonut id="recipient-business-type" title="Business Type Breakdown" items={metrics.businessTypes} />
+        <CountDonut id="recipient-business-type" title="Business Type Breakdown" items={metrics.businessTypes} colorOf={typeColor} />
         <CountDonut
           id="recipient-uei-status"
           title="UEI Expiration Status Breakdown"

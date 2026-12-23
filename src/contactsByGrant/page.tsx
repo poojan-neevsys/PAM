@@ -75,7 +75,11 @@ export function ContactsByGrant({
   const obligationBase: Record<string, string> = !detail && obligation ? { obligation } : {};
   const hiddenFields: Record<string, string> = detail
     ? { tab }
-    : { ...obligationBase, ...(selected ? { grant: String(selected.id) } : {}) };
+    : {
+      ...obligationBase,
+      ...(filters.sort ? { sort: filters.sort, dir: filters.sortDir ?? 'asc' } : {}),
+      ...(selected ? { grant: String(selected.id) } : {}),
+    };
   const shown = paging ? grants.slice(paging.win.start, paging.win.end) : grants;
   const rowHref = (id: number): string => (detail ? grantDetailHref(id) : `${gridPath}${queryFor(filters, id, { ...pagingBase, ...obligationBase }, keyword)}`);
   const saveBack = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase }, keyword)}`;
@@ -171,9 +175,10 @@ export function ContactsByGrant({
             />
             {saveOpen && <SaveFilterDialog returnTo={saveBack} notice={filterNotice} />}
             {filterNotice === 'saved' && <p role="status">Filter saved.</p>}
-            {/* AB#PAM-11, criterion 1 (N-03, AC1): the count of the ticked grants (kept while paging); opens the bulk Edit Grantor Assignment. */}
+            {/* AB#PAM-11, criterion 1 (N-03, AC1): the count of the ticked grants (kept while paging); opens the bulk Edit Grantor Assignment.
+                Hidden until the script finds a ticked grant. */}
             {isAssignmentEditEnabled() && !contactsView && (
-              <p>
+              <p hidden>
                 <a id="view-selected-grants" className="btn btn-secondary" href="/grants/edit-assignments">View 0 selected</a>
               </p>
             )}
@@ -191,6 +196,9 @@ export function ContactsByGrant({
               renderAlerts={renderers.alerts}
               // AB#PAM-12, AC4 (07-grants.md): on the Grants page only FAIN and the recipient name are links.
               plainCells={!contactsView}
+              sort={filters.sort ? { key: filters.sort, dir: filters.sortDir ?? 'asc' } : undefined}
+              // A header click keeps the search, filters and rows per page; the page is left out, so it goes back to page 1.
+              sortBase={`${gridPath}${queryFor(filters, gridGrantId, { ...(paging ? { size: String(paging.pageSize) } : {}), ...obligationBase }, keyword)}`}
             />
             {/* AB#ST-013, FR-GRID-03: paging controls and the count of the grants. */}
             {paging && <Pager idPrefix="grants" label="Grants pages" total={grants.length} {...paging} />}

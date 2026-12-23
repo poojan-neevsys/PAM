@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ContactsByRecipient } from '../dist/ContactsByRecipient.js';
+import { ContactsByRecipient, sortRecipientRows } from '../dist/ContactsByRecipient.js';
+import { PAM_CSS } from '../dist/layout.js';
 import { GRANT_ROLES } from '../dist/contactStore.js';
 
 function renderRecipient({ name = 'Named Recipient', uei = 'UEI-123', people = {} } = {}) {
@@ -20,7 +21,9 @@ test('Recipient header shows an up arrow aligned at the right end', () => {
   assert.ok(header, 'Recipient column header should exist');
   assert.match(header, /Recipient/);
   assert.match(header, /(?:↑|&#x2191;)/);
-  assert.match(header, /justify-content:\s*space-between/);
+  // The shared sort header: a link whose arrow the page style puts at the right end.
+  assert.match(header, /<a class="sort-button"[^>]*>Recipient<span class="sort-arrow"/);
+  assert.match(PAM_CSS, /a\.sort-button\{[^}]*justify-content:space-between/);
 });
 
 test('nameless recipient label is rendered as a link', () => {
@@ -44,4 +47,17 @@ test('role cell lists every name on its own line without contact details or disc
   assert.deepEqual(names, ['Ada Example', 'Grace Hopper']);
   assert.equal((roleCell.match(/display:\s*block/g) ?? []).length, 2);
   assert.doesNotMatch(roleCell, /show more|@|\(.*?,.*?\)/i);
+});
+
+test('every Contacts By Recipient column sorts the full list, blanks last both ways', () => {
+  const people = (GMS) => ({ GMS, GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] });
+  const rows = [
+    { name: 'B', activeGrants: 10, people: people([]), grants: [] },
+    { name: 'a', activeGrants: 9, people: people(['Zed']), grants: [] },
+    { name: 'C', activeGrants: 2, people: people(['Amy']), grants: [] },
+  ];
+  const names = (key, dir) => sortRecipientRows(rows, { key, dir }).map((r) => r.name).join('');
+  assert.equal(names('recipient', 'asc') + names('recipient', 'desc'), 'aBCCBa');
+  assert.equal(names('activeGrants', 'asc') + names('activeGrants', 'desc'), 'CaBBaC');
+  assert.equal(names('GMS', 'asc') + names('GMS', 'desc'), 'CaBaCB');
 });
