@@ -15,7 +15,8 @@ const ROLE_SORT_RANK: ReadonlyMap<string, number> = new Map([
 export const GRANTOR_ASSIGNMENT_ROLES: readonly string[] = ['GMS', 'GMO', 'PO', 'PAO'];
 
 export function roleSortOrder(role: string): number {
-  return ROLE_SORT_RANK.get(role) ?? 7;
+  // AB#R-40, criterion 1: "Grant ADO" ranks with AO (grantRoleCode).
+  return ROLE_SORT_RANK.get(grantRoleCode(role)) ?? 7;
 }
 
 // Dates are ISO strings (YYYY-MM-DD, optionally with a time part) or Date objects; compared by day.
@@ -119,7 +120,8 @@ export function expandRoles<T extends { role: string }>(rows: T[]): T[] {
 export function isPrimaryAssignment(a: { role?: string | readonly string[] | null; roles?: string | readonly string[] | null } | string | readonly string[] | null | undefined): boolean {
   const src = a !== null && typeof a === 'object' && !Array.isArray(a) ? ((a as { role?: unknown; roles?: unknown }).roles ?? (a as { role?: unknown }).role) : a;
   return parseRoles(src as string | readonly string[] | null | undefined).some(
-    (r) => (PRIMARY_ASSIGNMENT_ROLES as readonly string[]).includes(r) || PRIMARY_ROLE_CODES.includes(r)
+    // AB#R-40, criterion 2: "Grant ADO" counts as AO (grantRoleCode), so it is a main role too.
+    (r) => (PRIMARY_ASSIGNMENT_ROLES as readonly string[]).includes(r) || PRIMARY_ROLE_CODES.includes(grantRoleCode(r))
   );
 }
 
@@ -141,8 +143,22 @@ const LONG_ROLE_CODES: Record<string, string> = {
   'Grant PI/PD': 'PI/PD',
 };
 
+// AB#R-40, criterion 1 (BR-GEN-07): "Grant ADO" (and the stored "ADO") is the AO role. People already stored as "AO" keep it.
+const AO_ROLE_ALIASES: Record<string, string> = {
+  'Grant ADO': 'AO',
+  ADO: 'AO',
+};
+const ROLE_CODE_ALIASES: Record<string, string> = { ...LONG_ROLE_CODES, ...AO_ROLE_ALIASES };
+
 export function grantRoleCode(role: string): string {
-  return LONG_ROLE_CODES[role.trim()] ?? role;
+  return ROLE_CODE_ALIASES[role.trim()] ?? role;
+}
+
+// AB#R-40, criterion 1: every stored role spelling that counts toward a grant role code (the code itself and its long or alias names).
+// Spaces are removed, as the SQL role matches compare them (REPLACE(role, ' ', '')).
+export function roleSpellings(code: string): string[] {
+  const spellings = [code, ...Object.keys(ROLE_CODE_ALIASES).filter((k) => ROLE_CODE_ALIASES[k] === code)];
+  return [...new Set(spellings.map((s) => s.replace(/ /g, '')))];
 }
 
 export interface Assignment {

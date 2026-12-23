@@ -1,4 +1,4 @@
-import { ASSIGNMENT_STATUS_COLORS, CURRENT_ASSIGNMENT_SQL, assignmentStatus, easternToday, expandRoles, grantRoleCode, joinRoles, parseRoles, roleSortOrder } from './assignmentModel';
+import { ASSIGNMENT_STATUS_COLORS, CURRENT_ASSIGNMENT_SQL, assignmentStatus, easternToday, expandRoles, grantRoleCode, isPrimaryAssignment, joinRoles, parseRoles, roleSortOrder } from './assignmentModel';
 import { AssignmentStore } from './assignments';
 import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, ContactRow, ContactType, EditContactInput, EditableContact, ExistingContact, RECIPIENT_CONTACT_ROLES, RecipientContactInput, contactTypeOfRole, formatPhone, isSystemIdName, splitName, validateRecipientContact } from './contactModel';
 import { FilterValue, RecipientContactSummary, filterMatches, filterValues, grantStatusValue } from './grantModel';
@@ -672,7 +672,8 @@ export class ContactDataStore extends AssignmentStore {
       // Latest recorded update across the contact's assignments; empty when none is recorded.
       lastUpdated: recipientRows.map((r) => r.updatedAt ?? '').reduce((m, v) => (v > m ? v : m), ''),
       assignments,
-      grantAssociations: recipientRows.map((r) => ({
+      // AB#R-40, criterion 2 (AC4): main roles (GMS, GMO, PO, PAO, AO, Grant ADO, PI/PD) show only under Primary Assignments.
+      grantAssociations: recipientRows.filter((r) => !isPrimaryAssignment(r.role)).map((r) => ({
         fain: r.fain,
         role: r.role,
         projectPeriod: period(r),
