@@ -1,6 +1,1 @@
-[
-  "activity grid maps a record visit into the record columns",
-  "listGrants applies recipient and status filters in its database query",
-  "login filters default to succeeded and match all supplied values",
-  "unknown status defaults to succeeded and malformed timestamp is ignored"
-]
+[]

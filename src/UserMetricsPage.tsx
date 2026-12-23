@@ -517,7 +517,8 @@ export function UserMetricsView({
   const shownMetricRows = filterUserAccountMetricRows(metricRows, metricFilters);
   // AB#ST-006, criteria 1-2 (FR-MGT-06): the User Logins grid rows, the Username choices and the rows that match the filters.
   const loginRows = userLoginGridRows(data.logins, data.loginActivity ?? []);
-  const loginUsernames = userLoginUsernames(loginRows);
+  // AB#R-38, criterion 3: the Username choices come from the grouped query when the data carries them.
+  const loginUsernames = data.loginUsernames ?? userLoginUsernames(loginRows);
   // AB#PAM-15, G-MGT-28 (AC1) and G-MGT-29 (AC2): the shown rows are sorted by the chosen column (Log In Date & Time, newest first, by default).
   const loginSort = { key: loginFilters.sortKey, dir: loginFilters.sortDir };
   const shownLoginRows = sortReportRows(filterUserLoginRows(loginRows, loginFilters), loginSort, USER_LOGIN_SORT_VALUES);
@@ -541,7 +542,7 @@ export function UserMetricsView({
   const licensesRemaining = licensesTotal - licensesAssigned;
   // AB#PAM-14, U-14.1 G-MGT-26 (AC4): the User Accounts rows the filters keep; Export downloads those rows as CSV.
   const accountsCsvHref = `data:text/csv;charset=utf-8,${encodeURIComponent(
-    userAccountsCsv(filterUserAccountRows(data.accounts, accountFilters), lastSuccessfulSignInByUser(data.logins))
+    userAccountsCsv(filterUserAccountRows(data.accounts, accountFilters), data.lastLogins ?? lastSuccessfulSignInByUser(data.logins))
   )}`;
   return (
     <>
@@ -597,7 +598,8 @@ export function UserMetricsView({
               states are shown in the body. */}
           {(() => {
             const rows = filterUserAccountRows(data.accounts, accountFilters);
-            const lastLogins = lastSuccessfulSignInByUser(data.logins);
+            // AB#R-38, criterion 3: the Last Login values come from the grouped query when the data carries them.
+            const lastLogins = data.lastLogins ?? lastSuccessfulSignInByUser(data.logins);
             return (
               <div className="table-scroll">
                 <table>
