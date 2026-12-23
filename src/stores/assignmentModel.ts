@@ -49,6 +49,19 @@ export const CURRENT_ASSIGNMENT_SQL =
 // The owners a payment request falls back on: as above, but undated rows are kept, because some open requests have no other owner.
 export const OWNER_ASSIGNMENT_SQL = "(start_date = '' OR start_date <= date('now')) AND (end_date = '' OR end_date >= date('now'))";
 
+// AB#R-39, criterion 1: today's calendar date (yyyy-mm-dd) in US Eastern time, the date a new contact assignment starts on.
+const EASTERN_DAY_PARTS = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+export function easternToday(now: Date = new Date()): string {
+  const parts = EASTERN_DAY_PARTS.formatToParts(now);
+  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
 export type AssignmentStatus = 'Upcoming' | 'Expired' | 'Active';
 
 export const ASSIGNMENT_STATUS_COLORS: Record<AssignmentStatus, string> = {
