@@ -6,7 +6,7 @@ import { PROGRAM_OFFICE_OPTIONS } from '../gridControls';
 import { ALERT_DISPLAY_ORDER } from '../PaymentRequestsQueue';
 import { EmailStore } from './emails';
 import { grantRecordId } from './eventModel';
-import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_STORE_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, groupByGrant, normalizePage, peopleFilterName } from './grantModel';
+import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_DEFAULTS, GRANT_STATUS_STORE_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, groupByGrant, normalizePage, peopleFilterName } from './grantModel';
 
 // AB#PAM-10, FR-RPT-01: the Type shown for a grant note on the Notes report (the keyword search matches it too).
 export const GRANT_NOTE_TYPE = 'Grant note';
@@ -359,6 +359,12 @@ export class GrantStore extends EmailStore {
       }
       return this.grantRows(filters);
     });
+  }
+
+  // AB#R-46, criterion 1 (AC1): the ids of the grants the Total Active Grants tile counts: Open, Pending and Reopened only (the
+  // grid's default statuses), so grants with no PMS status (Unknown) and Closed grants are left out.
+  listActiveGrantIds(): number[] {
+    return this.listGrants({ status: [...GRANT_STATUS_DEFAULTS] }).map((g) => g.id);
   }
 
   // AB#ST-039, criterion 1 (TR-ARC-03): one page of the By Grant rows (SQL LIMIT and OFFSET, same order as listGrants), with the

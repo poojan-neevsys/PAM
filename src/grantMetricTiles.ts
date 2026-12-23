@@ -40,7 +40,8 @@ export interface GrantAlertTile {
 }
 
 export interface GrantMetricTileData {
-  // Total Active Grants: the grants of the Grants page (not closed), independent of the grid filters.
+  // Total Active Grants: the Open, Pending and Reopened grants (AB#R-46, criterion 1; the ids come from the store's listActiveGrantIds),
+  // independent of the grid filters.
   total: number;
   alerts: GrantAlertTile[];
 }
