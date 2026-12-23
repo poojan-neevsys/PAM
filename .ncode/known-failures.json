@@ -1,6 +1,7 @@
 [
   "getContactDetail filters active assignments and retains all associations",
   "tests/ST010GridColumns.test.mjs",
+  "tests/dashboardMetrics.test.mjs",
   "tests/gridColumns.test.mjs",
   "tests/st017RoleOrder.test.mjs"
 ]
