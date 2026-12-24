@@ -26,7 +26,51 @@ export interface DashboardMetrics {
 
 // AB#PAM-18, criterion 1: the active alerts are the stored rows the reports read: GMPA_ALERT joined to GMPA_ALERT_TYPE, with the
 // retired and hidden alert codes left out (SHOWN_ALERT). Every stored row is active (the nightly refresh deletes cleared alerts).
-const ACTIVE_ALERTS_FROM = `FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE WHERE ${SHOWN_ALERT}`;
+// AB#R-52, criteria 3-4 (BR-ALR-01): only the alert types of the display order are counted and listed (PAA Open and NCC Open are in it).
+// The catalogue names of the four drawdown alerts (BR-ALR-00) are the same alert types as their BR-ALR-01 names. Names are compared
+// ignoring case. Other stored types (e.g. "Closed Document Number") are left out of the list and of the total; their rows stay stored.
+const COUNTED_ALERT_NAMES: readonly string[] = [
+  'New Recipient',
+  'UEI Expired',
+  'UEI Exp 30 Days',
+  'UEI Exp 60 Days',
+  'UEI Exp 120 Days',
+  'UEI Registration Missing',
+  'PmtReq Needs Routing',
+  'PmtReq Overdue',
+  'PmtReq Due Soon',
+  'PmtReq Pending',
+  'SF-425 Review 14+ Days',
+  'SF-425 Review',
+  'SF-425 Delinquent 14+ Days',
+  'SF-425 Delinquent',
+  'NCC Open',
+  'NCC Past End Date',
+  'NCC 30 Days Until Close',
+  'NCC 90 Days Until Close',
+  'PAA Open',
+  'PAA Past End Date',
+  'PAA Active 1+ Year',
+  'PAA Active 45+ Days',
+  'Carryover Available',
+  'Closeout Past Due',
+  'Closeout Ready',
+  'Closeout Period',
+  'Full Drawdown 120 Days',
+  'Full Draw 120 Days',
+  'No Drawdown 180+ Days',
+  'No Draw 180+ Days',
+  'No Drawdown 120 Days',
+  'No Draw 120 Days',
+  'No Drawdown 90 Days',
+  'No Draw 90 Days',
+  'No GMS',
+  'No GMO',
+  'No PO',
+  'No PAO',
+];
+const COUNTED_ALERT_SQL = `LOWER(TRIM(t.NAME)) IN (${COUNTED_ALERT_NAMES.map((n) => `'${n.toLowerCase().replace(/'/g, "''")}'`).join(', ')})`;
+const ACTIVE_ALERTS_FROM = `FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE WHERE ${SHOWN_ALERT} AND ${COUNTED_ALERT_SQL}`;
 
 // Counts of the tiles. Each is a single COUNT(*) over one existing table. The alert count needs the alert tables, which the nightly
 // refresh creates; until then it is 0.
