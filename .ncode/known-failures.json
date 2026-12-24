@@ -1,5 +1,3 @@
 [
-  "User Metrics cards show license, account-status, and monthly login metrics",
-  "tests/gridColumns.test.mjs",
-  "tests/st017RoleOrder.test.mjs"
+  "UEI expiry boundaries classify expired, expiring, and unalerted dates"
 ]

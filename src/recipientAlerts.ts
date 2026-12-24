@@ -28,10 +28,11 @@ export const NEW_RECIPIENT_ALERT = 'New Recipient';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// AB#R-48, BR-ALR-50 to 53: the UEI windows, the same as the nightly refresh (nightlyAlertRefresh/uei.ts): Expired before today,
-// Exp 30 Days 0 to 30 days, Exp 60 Days 31 to 60 days, Exp 120 Days 61 to 120 days. Null when outside every window.
+// AB#R-48, BR-ALR-50 to 53: the UEI windows, the same as the nightly refresh (nightlyAlertRefresh/uei.ts): Expired 0 or fewer days,
+// Exp 30 Days 1 to 30 days, Exp 60 Days 31 to 60 days, Exp 120 Days 61 to 120 days. Null when outside every window.
+// AB#R-53, criterion 4 (AC4): a UEI expiring today (0 days) is Expired.
 export function ueiAlertFor(days: number): string | null {
-  if (days < 0) return UEI_ALERT_EXPIRED;
+  if (days <= 0) return UEI_ALERT_EXPIRED;
   if (days <= 30) return UEI_ALERT_EXPIRING_30;
   if (days <= 60) return UEI_ALERT_EXPIRING_60;
   if (days <= 120) return UEI_ALERT_EXPIRING_120;
@@ -159,11 +160,22 @@ function nonClosedRecipientKeys(grants: readonly RecipientGridGrant[]): Set<stri
   return keys;
 }
 
-// AB#PAM-14, G-RPT-54 (AC5), AB#R-48 (AC3): the expiration date as shown on the screen. The stored date is a UTC midnight, which
-// Eastern time shows as the day before at 7:00 PM EST, so the report shows the day before the stored date.
+// AB#PAM-14, G-RPT-54 (AC5), AB#R-48 (AC3); AB#R-53, criterion 3 (AC3): the expiration date as shown on the screen. The stored date is a
+// UTC midnight; Eastern time shows it as the day before at 7:00 PM EST, or 8:00 PM EDT in daylight saving time. The zone name is
+// taken from Eastern time on that instant, so both forms are shown as Appian shows them.
+const EASTERN_EXPIRATION_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+  timeZoneName: 'short',
+});
 function expirationLabel(storedDay: string): string {
-  const [y, m, d] = addDays(storedDay, -1).split('-').map((p) => Number(p));
-  return `${m}/${d}/${y} 7:00 PM EST`;
+  const parts = Object.fromEntries(EASTERN_EXPIRATION_FORMAT.formatToParts(new Date(`${storedDay}T00:00:00Z`)).map((p) => [p.type, p.value]));
+  return `${parts.month}/${parts.day}/${parts.year} ${parts.hour}:${parts.minute} ${parts.dayPeriod} ${parts.timeZoneName}`;
 }
 
 function rowOf(g: RecipientGridRow, today: string, alert: string): UeiAlertRow {
@@ -230,19 +242,21 @@ export function ueiAlertView(
     .map((g) => rowOf(g, today, NEW_RECIPIENT_ALERT))
     .filter((r) => alertWanted(r.alert));
 
-  // Windows of the tiles, the same as the alert windows (0 to 30, 31 to 60, 61 to 120 days).
+  // Windows of the tiles, the same as the alert windows (Expired 0 or fewer days, 1 to 30, 31 to 60, 61 to 120 days).
+  // AB#R-53, criterion 4 (AC4): an expiry today is Expired, so 30 Days starts at 1 day.
   const between = (lo: number, hi: number) => dated.filter((g) => g.daysFromExpiration >= lo && g.daysFromExpiration <= hi).length;
-  const expiredNow = dated.filter((g) => g.daysFromExpiration < 0).length;
-  // Expired trendDays ago: the expiration was before that day, i.e. its days from expiration plus trendDays is negative.
-  const expiredThen = dated.filter((g) => g.daysFromExpiration + trendDays < 0).length;
+  const expiredNow = dated.filter((g) => g.daysFromExpiration <= 0).length;
+  // Expired trendDays ago: the expiration was on or before that day, i.e. its days from expiration plus trendDays is 0 or fewer.
+  const expiredThen = dated.filter((g) => g.daysFromExpiration + trendDays <= 0).length;
 
-  const activeUeis = dated.filter((g) => g.daysFromExpiration >= 0).length;
+  // Active UEIs are the ones not Expired, i.e. more than 0 days left (AB#R-53, criterion 4).
+  const activeUeis = dated.filter((g) => g.daysFromExpiration > 0).length;
   const alertTotal = ueiRowsOf(open, today).length;
   const newRecipientTotal = all.filter(isNewRecipient).length;
   const tiles: UeiAlertTile[] = [
     { label: 'Total UEI Alerts', count: alertTotal, trend: '' },
     { label: 'Active UEIs', count: activeUeis, trend: '' },
-    { label: 'UEIs Expiring in 30 Days', count: between(0, 30), trend: '' },
+    { label: 'UEIs Expiring in 30 Days', count: between(1, 30), trend: '' },
     { label: 'UEIs Expiring in 60 Days', count: between(31, 60), trend: '' },
     { label: 'UEIs Expiring in 120 Days', count: between(61, 120), trend: '' },
     { label: 'UEIs Expired', count: expiredNow, trend: metricTrend(expiredNow, expiredThen, trendDays)?.text ?? '' },

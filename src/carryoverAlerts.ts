@@ -4,7 +4,6 @@
 import type { GrantRow } from './contactStore';
 import { filterFinancialLines, remainingAmount } from './financialSummary';
 import type { PmsFinancialLine } from './financialSummary';
-import { TREND_DAYS_DEFAULT } from './metricTrends';
 
 // AB#ST-003, criterion 2 (BR-ALR-20): the alert of the report. Assumption: the stored alert name is this text (the repository
 // has no list of alert names for it, as with the other alert tiles).
@@ -169,26 +168,18 @@ export function carryoverTotals(rows: readonly CarryoverAlertRow[]): CarryoverTo
   return { remaining, authorized, percent: authorized > 0 ? Math.round((remaining / authorized) * 100) : null };
 }
 
-// AB#ST-003, criterion 1 (FR-GEN-05): the tile count and the count that had the alert 30 days before (for the trend line).
+// AB#ST-003, criterion 1 (FR-GEN-05): the tile count and the count saved 30 days before (for the trend line).
+// AB#R-49, criterion 2 (AC2): earlier is null when no count was saved for that day, so the tile has no trend line.
 export interface CarryoverTile {
   today: number;
-  earlier: number;
+  earlier: number | null;
 }
 
-// Assumption (as in grantMetricTiles): only the active alerts and their start days are stored, so a grant counts as it was
-// 30 days ago when its Carryover Available alert had become active on or before that day.
-export function carryoverTile(
-  rows: readonly CarryoverAlertRow[],
-  alertRows: readonly { grantId: number; alert: string; since: string }[],
-  today: string
-): CarryoverTile {
-  const now = dayTime(today);
-  const cutoff = now === null ? '' : new Date(now - TREND_DAYS_DEFAULT * DAY_MS).toISOString().slice(0, 10);
-  const ids = new Set(rows.map((r) => r.grantId));
-  const earlier = new Set(
-    alertRows
-      .filter((r) => ids.has(r.grantId) && isCarryoverAlert(r.alert) && r.since.slice(0, 10) !== '' && cutoff !== '' && r.since.slice(0, 10) <= cutoff)
-      .map((r) => r.grantId)
-  );
-  return { today: rows.length, earlier: earlier.size };
+// AB#R-49, criterion 2 (AC2, BR-MET-01): the key of the Carryover count in the daily snapshot (GMPA_METRIC_LEVEL, GROUP_LEVEL TILE).
+export const CARRYOVER_TILE_KEY = 'carryover';
+
+// AB#R-49, criterion 2 (AC2, BR-MET-01): the trend compares with the count saved 30 days ago (saved, by tile key, savedTileCounts).
+// Assumption: a day with no saved count gives no trend (earlier null), not an estimate from the alert start dates.
+export function carryoverTile(rows: readonly CarryoverAlertRow[], saved: ReadonlyMap<string, number> = new Map()): CarryoverTile {
+  return { today: rows.length, earlier: saved.get(CARRYOVER_TILE_KEY) ?? null };
 }

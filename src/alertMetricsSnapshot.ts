@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import type * as AlertCatalogue from './alertCatalogue';
+import type * as CarryoverAlerts from './carryoverAlerts';
 import type * as GrantMetricTiles from './grantMetricTiles';
 import type * as PaymentRequestAlerts from './paymentRequestAlerts';
 import type * as Alerts from './stores/alerts';
@@ -127,6 +128,17 @@ function storeGrantTileCounts(db: DatabaseSync, metricDate: string): void {
                   ELSE LOWER(TRIM(COALESCE(status, ''))) IN ('open', 'pending', 'reopened') END`
   );
   for (const t of grantMetricTilesModule().GRANT_ALERT_TILES) count.run(metricDate, t.key, JSON.stringify(t.alerts), t.key === 'assignment' ? 1 : 0);
+  // AB#R-49, criterion 2 (AC2): the Carryover report tile is saved too, counted as its report counts it (grants not CLOSED with the
+  // Carryover Available alert on their FAIN), so the 30-day trend has a saved count.
+  const carryover = require('./carryoverAlerts') as typeof CarryoverAlerts;
+  db.prepare(
+    `INSERT INTO GMPA_METRIC_LEVEL (METRIC_DATE, ALERT_TYPE_CODE, GROUP_LEVEL, METRIC_COUNT)
+     SELECT ?, ?, '${TILE_LEVEL}', COUNT(DISTINCT g.id)
+       FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+       JOIN grant_record g ON g.fain = a.GRANT_FAIN
+      WHERE LOWER(TRIM(t.NAME)) = LOWER(?) AND ${SHOWN_ALERT}
+        AND UPPER(TRIM(COALESCE(g.status, ''))) NOT IN ('CLOSED', 'C')`
+  ).run(metricDate, carryover.CARRYOVER_TILE_KEY, carryover.CARRYOVER_ALERT);
 }
 
 interface AlertTypeCountRow {
