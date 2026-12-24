@@ -38,7 +38,7 @@ const STATE_NAME_BY_CODE: ReadonlyMap<string, string> = new Map(
     ['WV', 'West Virginia'], ['WY', 'Wyoming'],
   ]
 );
-const stateName = (code: string): string => {
+export const stateName = (code: string): string => {
   const key = code.trim().toUpperCase();
   return STATE_NAME_BY_CODE.get(key) ?? code;
 };

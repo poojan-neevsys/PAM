@@ -1,9 +1,11 @@
+import type { ReactNode } from 'react';
 import { MultiFilterSelect } from './ContactsByGrant';
+import { DETAIL_ACTIONS_STYLE, DETAIL_HEADER_STYLE } from './contactsByGrant/panels';
 import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
-import { ASSIGNMENT_ALERT_FILTERS } from './assignmentAlerts';
+import { ASSIGNMENT_ALERT_FILTERS, programOfficeText } from './assignmentAlerts';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab, AssignmentAlertTile } from './assignmentAlerts';
 import { AlertCharts } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
@@ -18,7 +20,9 @@ const ASSIGNMENT_SORT_VALUES: Record<string, (g: AssignmentAlertGrant) => string
   alerts: (g) => g.alerts.join(', '),
   recipient: (g) => String(g.recipient ?? ''),
   grantProgram: (g) => String(g.grantProgram ?? ''),
+  programOffice: (g) => programOfficeText(g.programOffice),
   gsModule: (g) => String(g.gsModule ?? ''),
+  recipientState: (g) => String(g.recipientState ?? ''),
   GMS: (g) => g.people.GMS.join(', '),
   GMO: (g) => g.people.GMO.join(', '),
   PO: (g) => g.people.PO.join(', '),
@@ -29,7 +33,28 @@ const ASSIGNMENT_SORT_VALUES: Record<string, (g: AssignmentAlertGrant) => string
 // count the same grants twice).
 const CHART_TILE_LABELS: readonly string[] = ['No GMO Assigned', 'No GMS Assigned', 'No PO', 'No PAO'];
 
-// AB#ST-001, FR-RPT-01: the two tabs, in order.
+// AB#R-58 (layout): the total tile (shown across the full card, with its percentage of the active grants).
+const TOTAL_TILE_LABEL = 'Total Assignment Alerts';
+
+// AB#R-58 (layout), criterion 1: the alert tiles in the order of the screen: the four per-type tiles, then the combined tile. The
+// label is the text the screen shows; the tile counts are the same as before.
+const TILE_ORDER: { label: string; display: string }[] = [
+  { label: 'No GMS Assigned', display: 'No GMS Assigned' },
+  { label: 'No GMO Assigned', display: 'No GMO Assigned' },
+  { label: 'No PO', display: 'No PO Assigned' },
+  { label: 'No PAO', display: 'No PAO Assigned' },
+  { label: 'No GMO and GMS Assigned', display: 'No GMO and GMS Assigned' },
+];
+
+// AB#R-58 (layout), criterion 2: the filter boxes by row. Row 1 holds the search box (first), then Portfolio, Region and Grant Program,
+// with the Export, Saved filters and Refresh icons at its end. Row 2: Program Office, Recipient, GMM/MGM, GMS. Row 3: GMO, PO, PAO, Alert.
+const FILTER_ROWS: (keyof AssignmentAlertFilters)[][] = [
+  ['portfolio', 'region', 'grantProgram'],
+  ['programOffice', 'recipient', 'gsModule', 'gms'],
+  ['gmo', 'po', 'pao', 'alert'],
+];
+
+// AB#FIX-07 / AB#R-58: the Assignment Alerts tabs, in order.
 const TABS: { tab: AssignmentAlertTab; label: string }[] = [
   { tab: 'active', label: 'Active' },
   { tab: 'all', label: 'All' },
@@ -60,10 +85,14 @@ export interface AssignmentAlertsReportProps {
   editAssignmentEnabled?: boolean;
   // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
   controls: ReportControls;
+  // AB#R-58 (layout): the number of active grants (not CLOSED), the base of the percentage under the total tile.
+  activeGrantCount?: number;
 }
 
 // AB#ST-001, FR-RPT-01 / FR-GRID / FR-FLT: the Assignment Alerts report. Read-only, apart from the Edit Assignment link.
-export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, editAssignmentEnabled = false, controls }: AssignmentAlertsReportProps) {
+// AB#R-58 (layout): the report is the "Assignments" page: the grid card (about three quarters of the width) and the
+// "Assignments Alerts" card with the totals and the donut.
+export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, options, paging, path, editAssignmentEnabled = false, controls, activeGrantCount = 0 }: AssignmentAlertsReportProps) {
   // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by FAIN, ascending, unless the link names another column.
   const sortBase = controls.returnTo || path;
   const sort = reportSortFrom(sortBase, 'fain', 'asc');
@@ -71,88 +100,126 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
   const chartItems: ChartItem[] = tiles
     .filter((t) => CHART_TILE_LABELS.includes(t.label))
     .map((t) => ({ label: t.label, value: t.count }));
+  const totalTile = tiles.find((t) => t.label === TOTAL_TILE_LABEL);
+  const totalCount = Number(totalTile?.count ?? 0);
+  const percent = activeGrantCount > 0 ? Math.round((totalCount * 100) / activeGrantCount) : 0;
+  // AB#R-58 (layout), criterion 2: one filter box per filter key, placed by FILTER_ROWS.
+  const filterBoxes: Record<string, ReactNode> = Object.fromEntries(
+    ASSIGNMENT_ALERT_FILTERS.map((f) => [
+      f.name,
+      <MultiFilterSelect
+        key={f.name}
+        name={f.name}
+        label={f.label}
+        selected={filters[f.name]}
+        options={options[f.name] ?? []}
+      />,
+    ]),
+  );
   return (
     <main>
-      <h1>Assignment Alerts</h1>
-      <ul className="report-tiles" aria-label="Assignment alert totals">
-        {tiles.map((t) => (
-          <li key={t.label}>
-            <span className="tile-label">{t.label}</span>{' '}
-            <strong className="tile-count">{Number(t.count).toLocaleString('en-US')}</strong>
-          </li>
-        ))}
-      </ul>
-      {/* AB#ST-025, AC1 (NFR-USE-03): donut chart of the alert types on the report, as on Home. */}
-      <AlertCharts items={chartItems} title="Assignment Alerts by Type" idPrefix="assignment-chart" />
-      <nav className="view-tabs" aria-label="Assignment Alerts tabs">
-        {TABS.map((t) => (
-          <a
-            key={t.tab}
-            href={tabHref(t.tab)}
-            className={t.tab === tab ? 'active' : undefined}
-            aria-current={t.tab === tab ? 'page' : undefined}
-          >
-            {t.label}
-          </a>
-        ))}
-      </nav>
-      {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
-      <ReportFilterForm
-        gridKey={REPORT_GRIDS.assignment.key}
-        gridName={REPORT_GRIDS.assignment.name}
-        path={path}
-        hidden={{ tab }}
-        clearHref={`${path}?tab=${tab}`}
-        controls={controls}
-      >
-        {ASSIGNMENT_ALERT_FILTERS.map((f) => (
-          <MultiFilterSelect
-            key={f.name}
-            name={f.name}
-            label={f.label}
-            selected={filters[f.name]}
-            options={options[f.name] ?? []}
+      {/* AB#R-58 (layout): the title on the left, Edit Grantor Assignment at the top right (same switch as on Grant Detail). */}
+      <div style={DETAIL_HEADER_STYLE}>
+        <h1 style={{ margin: 0 }}>Assignments</h1>
+        <div style={DETAIL_ACTIONS_STYLE}>
+          {editAssignmentEnabled && <a href="/grants">Edit Grantor Assignment</a>}
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-start' }}>
+        <section aria-labelledby="assignments-grid-heading" style={{ flex: '3 1 0', minWidth: 0 }}>
+          <h2 id="assignments-grid-heading">All Active Grants</h2>
+          {/* AB#ST-001, FR-RPT-01: the ACTIVE and ALL tabs stay above the filters. */}
+          <nav className="view-tabs" aria-label="Assignment Alerts tabs">
+            {TABS.map((t) => (
+              <a
+                key={t.tab}
+                href={tabHref(t.tab)}
+                className={t.tab === tab ? 'active' : undefined}
+                aria-current={t.tab === tab ? 'page' : undefined}
+              >
+                {t.label}
+              </a>
+            ))}
+          </nav>
+          {/* AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04: the shared grid controls (search, export, saved filters). */}
+          <ReportFilterForm
+            gridKey={REPORT_GRIDS.assignment.key}
+            gridName={REPORT_GRIDS.assignment.name}
+            path={path}
+            hidden={{ tab }}
+            clearHref={`${path}?tab=${tab}`}
+            controls={controls}
+            rows={FILTER_ROWS}
+            boxes={filterBoxes}
           />
-        ))}
-      </ReportFilterForm>
-      <table>
-        <caption>{tab === 'all' ? 'All grants with assignment alerts' : 'Active grants with assignment alerts'}</caption>
-        <thead>
-          <tr>
-            <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
-            <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
-            <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
-            <ReportSortTh label="Grant Program" sortKey="grantProgram" sort={sort} base={sortBase} />
-            <ReportSortTh label="GMM/MGM" sortKey="gsModule" sort={sort} base={sortBase} />
-            <ReportSortTh label="GMS" sortKey="GMS" sort={sort} base={sortBase} />
-            <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
-            <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
-            <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
-            <th scope="col">Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((g) => (
-            <tr key={g.id}>
-              <td><ValueLink href={grantDetailHref(g.id)} value={g.fain} /></td>
-              {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. */}
-              <td><AlertBadges alerts={g.alerts} all /></td>
-              <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
-              <td>{orEmptyDash(g.grantProgram)}</td>
-              <td>{orEmptyDash(g.gsModule)}</td>
-              <td>{orEmptyDash(g.people.GMS.join(', '))}</td>
-              <td>{orEmptyDash(g.people.GMO.join(', '))}</td>
-              <td>{orEmptyDash(g.people.PO.join(', '))}</td>
-              <td>{orEmptyDash(g.people.PAO.join(', '))}</td>
-              <td>{editAssignmentEnabled && canEditAssignment(g.gsModule) && <a href={editAssignmentHref(g.id)}>Edit Assignment<span className="visually-hidden"> for {g.fain}</span></a>}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
-      {shown.length === 0 && <NoItemsMessage />}
-      {/* AB#ST-013, FR-GRID-03: paging controls and the count of the rows. */}
-      <Pager idPrefix="assignment-alerts" label="Assignment Alerts pages" total={rows.length} {...paging} />
+          <div style={{ overflowX: 'auto' }}>
+          <table>
+            <caption>{tab === 'all' ? 'All grants with assignment alerts' : 'Active grants with assignment alerts'}</caption>
+            <thead>
+              <tr>
+                <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
+                <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
+                <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
+                <ReportSortTh label="Grant Program" sortKey="grantProgram" sort={sort} base={sortBase} />
+                <ReportSortTh label="Program Office" sortKey="programOffice" sort={sort} base={sortBase} />
+                <ReportSortTh label="GMM/MGM" sortKey="gsModule" sort={sort} base={sortBase} />
+                <ReportSortTh label="State/Territory" sortKey="recipientState" sort={sort} base={sortBase} />
+                <ReportSortTh label="GMS" sortKey="GMS" sort={sort} base={sortBase} />
+                <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
+                <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
+                <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((g) => (
+                <tr key={g.id}>
+                  <td><ValueLink href={grantDetailHref(g.id)} value={g.fain} /></td>
+                  {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. AB#R-58, criterion 3: only the four assignment alerts. */}
+                  <td><AlertBadges alerts={g.alerts} all /></td>
+                  <td><ValueLink href={recipientDetailHref(g.recipient)} value={g.recipient} /></td>
+                  <td>{orEmptyDash(g.grantProgram)}</td>
+                  <td>{orEmptyDash(programOfficeText(g.programOffice))}</td>
+                  <td>{orEmptyDash(g.gsModule)}</td>
+                  <td>{orEmptyDash(g.recipientState ?? '')}</td>
+                  <td>{orEmptyDash(g.people.GMS.join(', '))}</td>
+                  <td>{orEmptyDash(g.people.GMO.join(', '))}</td>
+                  <td>{orEmptyDash(g.people.PO.join(', '))}</td>
+                  <td>{orEmptyDash(g.people.PAO.join(', '))}</td>
+                  <td>{editAssignmentEnabled && canEditAssignment(g.gsModule) && <a href={editAssignmentHref(g.id)}>Edit Assignment<span className="visually-hidden"> for {g.fain}</span></a>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </div>
+          {/* MSG-07 / ST-009, criterion 1: a grid with no rows shows "No items available". */}
+          {shown.length === 0 && <NoItemsMessage />}
+          {/* AB#ST-013, FR-GRID-03: paging controls and the count of the rows. */}
+          <Pager idPrefix="assignment-alerts" label="Assignment Alerts pages" total={rows.length} {...paging} />
+        </section>
+        <section aria-labelledby="assignments-alerts-heading" style={{ flex: '1 1 14rem', minWidth: '14rem' }}>
+          <h2 id="assignments-alerts-heading">Assignments Alerts</h2>
+          {/* AB#R-58 (layout): the total across the full card, with its percentage of the active grants. */}
+          <p>
+            <span>Total Active Grants with Assignment Alerts</span>{' '}
+            <strong className="tile-count">{totalCount.toLocaleString('en-US')}</strong>
+          </p>
+          <p>{percent}% of Active Grants</p>
+          <ul className="report-tiles" aria-label="Assignment alert totals" style={{ listStyle: 'none', padding: 0, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem' }}>
+            {TILE_ORDER.map(({ label, display }) => {
+              const t = tiles.find((x) => x.label === label);
+              return (
+                <li key={label}>
+                  <span className="tile-label">{display}</span>{' '}
+                  <strong className="tile-count">{Number(t?.count ?? 0).toLocaleString('en-US')}</strong>
+                </li>
+              );
+            })}
+          </ul>
+          {/* AB#ST-025, AC1 (NFR-USE-03): donut chart of the alert types on the report, as on Home. */}
+          <AlertCharts items={chartItems} title="Assignment Alerts by Type" idPrefix="assignment-chart" />
+        </section>
+      </div>
     </main>
   );
 }
