@@ -21,6 +21,28 @@ const PRIMARY_ROLES = ['GMS', 'GMO', 'PO', 'PAO'] as const;
 // The role code of a stored role (a "... Assignment" role name is read as its code).
 const roleCode = (role: string): string => role.trim().replace(/ Assignment$/, '');
 
+// AB#R-51, criterion 5 (AC4): the full State/Territory name for a state code (names from docs/reference/lov/states.csv).
+// A code not in the list is shown as stored.
+const STATE_NAME_BY_CODE: ReadonlyMap<string, string> = new Map(
+  [
+    ['AK', 'Alaska'], ['AL', 'Alabama'], ['AR', 'Arkansas'], ['AS', 'American Samoa'], ['AZ', 'Arizona'], ['CA', 'California'],
+    ['CO', 'Colorado'], ['CT', 'Connecticut'], ['DC', 'District of Columbia'], ['DE', 'Delaware'], ['FL', 'Florida'],
+    ['FM', 'Federated States of Micronesia'], ['GA', 'Georgia'], ['GU', 'Guam'], ['HI', 'Hawaii'], ['IA', 'Iowa'], ['ID', 'Idaho'],
+    ['IL', 'Illinois'], ['IN', 'Indiana'], ['KS', 'Kansas'], ['KY', 'Kentucky'], ['LA', 'Louisiana'], ['MA', 'Massachusetts'],
+    ['MD', 'Maryland'], ['ME', 'Maine'], ['MH', 'Marshall Islands'], ['MI', 'Michigan'], ['MN', 'Minnesota'], ['MO', 'Missouri'],
+    ['MP', 'Northern Mariana Islands'], ['MS', 'Mississippi'], ['MT', 'Montana'], ['NC', 'North Carolina'], ['ND', 'North Dakota'],
+    ['NE', 'Nebraska'], ['NH', 'New Hampshire'], ['NJ', 'New Jersey'], ['NM', 'New Mexico'], ['NV', 'Nevada'], ['NY', 'New York'],
+    ['OH', 'Ohio'], ['OK', 'Oklahoma'], ['OR', 'Oregon'], ['PA', 'Pennsylvania'], ['PR', 'Puerto Rico'], ['PW', 'Palau'],
+    ['RI', 'Rhode Island'], ['SC', 'South Carolina'], ['SD', 'South Dakota'], ['TN', 'Tennessee'], ['TX', 'Texas'], ['UT', 'Utah'],
+    ['VA', 'Virginia'], ['VI', 'U.S. Virgin Islands'], ['VT', 'Vermont'], ['WA', 'Washington'], ['WI', 'Wisconsin'],
+    ['WV', 'West Virginia'], ['WY', 'Wyoming'],
+  ]
+);
+const stateName = (code: string): string => {
+  const key = code.trim().toUpperCase();
+  return STATE_NAME_BY_CODE.get(key) ?? code;
+};
+
 // AB#FIX-05, criterion 2 (FR-GDP-03): the Grant Summary card of the grant, as recorded (dates yyyy-mm-dd; empty when not recorded).
 export interface GrantSummaryData {
   // AB#PAM-10, criterion 2 (FR-GDP-03): the grant's FAIN (the first field of the card).
@@ -243,7 +265,7 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
           </dd>
           {/* AB#PAM-14, U-15.2 G-GDP-26 (AC8): the label is "State/Territory". */}
           <dt>State/Territory</dt>
-          <dd>{orEmptyDash(rail.recipientState)}</dd>
+          <dd>{rail.recipientState.trim() === '' ? EMPTY_VALUE : stateName(rail.recipientState)}</dd>
           <dt>EIN</dt>
           <dd>{orEmptyDash(rail.ein)}</dd>
         </dl>

@@ -33,13 +33,6 @@ const TREND_DOWNLOAD_STYLE = {
 } as const;
 // AB#PAM-14, G-RPT-56 (AC3): the legend below the chart.
 const LEGEND_STYLE = { listStyle: 'none', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.25rem 1rem', margin: '0.5rem 0 0', padding: 0, fontSize: 10 } as const;
-// AB#PAM-14, G-RPT-50 (AC1): page tabs, uppercase 10px bold #264A64; the active tab is a navy pill with white text.
-const TAB_LIST_STYLE = { display: 'flex', gap: '0.5rem', listStyle: 'none', padding: 0, margin: '0 0 0.75rem' } as const;
-const TAB_LINK_STYLE = {
-  display: 'inline-block', padding: '0.3rem 0.75rem', borderRadius: 999, fontSize: 10, fontWeight: 700, textTransform: 'uppercase',
-  color: '#264A64', textDecoration: 'none',
-} as const;
-const TAB_ACTIVE_STYLE = { ...TAB_LINK_STYLE, background: '#1B365D', color: '#fff' } as const;
 // AB#PAM-14, G-RPT-52 (AC3): row 1 holds the search, Portfolio, Region and Grant Program (the icons are the last column);
 // row 2 holds Program Office, State/Territory, Business Type and Alert.
 const FILTER_ROWS: string[][] = [
@@ -211,15 +204,10 @@ export function RecipientAlertsReport({
     <main>
       <h1>Recipient Alerts</h1>
       {/* AB#ST-010, FR-RPT-09: the two views of the page; the UEI view is the default. */}
-      <nav aria-label="Recipient Alerts views">
-        <ul style={TAB_LIST_STYLE}>
-          <li>
-            <a href={viewHref('uei')} aria-current={isNew ? undefined : 'page'} style={isNew ? TAB_LINK_STYLE : TAB_ACTIVE_STYLE}>UEI</a>
-          </li>
-          <li>
-            <a href={viewHref('new')} aria-current={isNew ? 'page' : undefined} style={isNew ? TAB_ACTIVE_STYLE : TAB_LINK_STYLE}>NEW RECIPIENT</a>
-          </li>
-        </ul>
+      {/* AB#PAM-14, G-RPT-50 (criterion 6): the shared rectangle tabs (.view-tabs), as on the other reports. */}
+      <nav aria-label="Recipient Alerts views" className="view-tabs">
+        <a href={viewHref('uei')} aria-current={isNew ? undefined : 'page'} className={isNew ? undefined : 'active'}>UEI</a>
+        <a href={viewHref('new')} aria-current={isNew ? 'page' : undefined} className={isNew ? 'active' : undefined}>NEW RECIPIENT</a>
       </nav>
       <div style={LAYOUT_STYLE}>
         <div style={MAIN_STYLE}>

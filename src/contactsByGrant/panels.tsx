@@ -145,14 +145,17 @@ export const DETAIL_HEADER_STYLE = { display: 'flex', flexWrap: 'wrap', alignIte
 
 export const DETAIL_ACTIONS_STYLE = { marginLeft: 'auto', textAlign: 'right' } as const;
 
-// The action links of the selected grant (Add Recipient Contact, Edit Grantor Assignment, Send Email), each only when its
+// The action links of the selected grant (Send Email, Add Recipient Contact, Edit Grantor Assignment), each only when its
 // feature is on or it applies to the grant.
 export function GrantActionLinks({ grant }: { grant: GrantRow }) {
   return (
     <>
+      {/* AB#R-51, criterion 2: SEND EMAIL comes first. AB#PAM-14, U-01 G-GDP-03 (AC9): a white button with a navy border; hover adds a light shadow. */}
+      <a href={`/send-email?grant=${grant.id}`} className="btn-outline btn-outline-brand">SEND EMAIL</a>{' '}
+      {/* AB#R-51, criterion 2: when the contact edit switch is on, ADD RECIPIENT CONTACT follows it, as an outlined button. */}
       {isContactEditEnabled() && (
         <>
-          <a href={`/recipient-contacts/new?grant=${grant.id}`}>Add Recipient Contact</a>{' '}
+          <a href={`/recipient-contacts/new?grant=${grant.id}`} className="btn-outline btn-outline-brand">ADD RECIPIENT CONTACT</a>{' '}
         </>
       )}
       {isAssignmentEditEnabled() && grant.gsModule === 'MGM' && (
@@ -160,8 +163,6 @@ export function GrantActionLinks({ grant }: { grant: GrantRow }) {
           <a href={`/grants/${grant.id}/edit-assignment`}>Edit Grantor Assignment</a>{' '}
         </>
       )}
-      {/* AB#PAM-14, U-01 G-GDP-03 (AC9): SEND EMAIL is a white button with a navy border; hover adds a light shadow. */}
-      <a href={`/send-email?grant=${grant.id}`} className="btn-outline btn-outline-brand">SEND EMAIL</a>{' '}
     </>
   );
 }
