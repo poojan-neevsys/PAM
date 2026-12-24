@@ -200,5 +200,6 @@ export interface ContactDetail {
   sources: string[];
   lastUpdated: string;
   assignments: ContactDetailAssignment[];
-  grantAssociations: { fain: string; role: string; projectPeriod: string; pmsStatus: string }[];
+  // AB#R-59, criterion 3: the source of each association (Grant Associations Source column).
+  grantAssociations: { fain: string; role: string; projectPeriod: string; pmsStatus: string; source: string }[];
 }
