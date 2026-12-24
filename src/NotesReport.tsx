@@ -1,4 +1,5 @@
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { htmlToPlainText } from './displayFormat';
 import { Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { FainLink } from './RecordLinks';
@@ -47,7 +48,8 @@ export function NoteCell({ note }: { note: NoteRow }) {
       <div className="note-tag">{orEmptyDash(note.tag)}</div>
       <div className="note-type">{orEmptyDash(note.type)}</div>
       <div className="note-date">{orEmptyDash(note.date)}</div>
-      <div className="note-text">{note.text}</div>
+      {/* AB#R-50, criterion 1 (AC1): the note as plain text with its line breaks; stored HTML is never drawn as HTML. */}
+      <div className="note-text" style={{ whiteSpace: 'pre-line' }}>{htmlToPlainText(note.text)}</div>
       {hasTask && <div className="note-task-due">{`Task Due: ${note.taskDue}`}</div>}
     </div>
   );

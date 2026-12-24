@@ -10,6 +10,32 @@ export class StoreCore {
   // Database file of this store; the payment request decision opens its own handle on it (ST-017).
   readonly path: string;
 
+  // AB#R-50, criterion 2: the person's name for each email (lower case key): the PAM user's first and last name, else the contact's
+  // name. An email with no match is left out, so the caller keeps showing the email.
+  displayNamesByEmail(emails: string[]): Map<string, string> {
+    const names = new Map<string, string>();
+    const keys = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter((e) => e !== ''))];
+    const hasUsers =
+      this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'PAM_APP_USER'").get() !== undefined;
+    for (const key of keys) {
+      if (hasUsers) {
+        const u = this.db
+          .prepare('SELECT first_name AS firstName, last_name AS lastName FROM PAM_APP_USER WHERE LOWER(TRIM(user_email)) = ?')
+          .get(key) as unknown as { firstName: string; lastName: string } | undefined;
+        const full = u ? `${String(u.firstName).trim()} ${String(u.lastName).trim()}`.replace(/\s+/g, ' ').trim() : '';
+        if (full !== '') {
+          names.set(key, full);
+          continue;
+        }
+      }
+      const c = this.db
+        .prepare("SELECT name FROM contact WHERE LOWER(TRIM(email)) = ? AND TRIM(name) <> '' ORDER BY id LIMIT 1")
+        .get(key) as unknown as { name: string } | undefined;
+      if (c) names.set(key, String(c.name).trim());
+    }
+    return names;
+  }
+
   constructor(path: string) {
     this.path = path;
     this.db = new DatabaseSync(path);

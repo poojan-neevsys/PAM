@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { EMPTY_VALUE } from './emptyValue';
 import { FINANCIAL_FILTERS, financialSummaryRows } from './financialSummary';
@@ -22,6 +23,11 @@ export const tabStyle = (selected: boolean): CSSProperties => ({
 // AB#PAM-11, criterion 4 (FR-GDP-06): a stored grant amount as US dollars; an en dash when not recorded.
 const amountText = (value: number | null): string =>
   value === null ? EMPTY_VALUE : value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+
+// BR-MPA-31 (AC3): one PMS status per grant, each on its own line, in grant order.
+// AB#R-50, criterion 7 (AC7): PMS status in capitals (OPEN, RE-OPENED), as Appian shows it.
+const pmsStatusCell = (statuses: string[]): ReactNode =>
+  statuses.map((s, si) => <div key={si}>{s.toUpperCase()}</div>);
 
 export interface FinancialSummaryProps {
   lines: PmsFinancialLine[];
@@ -48,18 +54,26 @@ export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveActio
     // AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a white card, collapsible with a chevron before the title.
     <details className="card card-collapsible" id="financial-summary" open>
       <summary><h2 id="financial-summary-title">Financial Summary</h2></summary>
-      {stored !== undefined && (
-        <dl id="financial-totals" aria-label="Grant totals">
-          <dt>Total Award Amount</dt>
-          <dd>{amountText(stored.totalAwardAmount)}</dd>
-          <dt>Total Obligated</dt>
-          <dd>{amountText(stored.totalObligated)}</dd>
-          <dt>Total Drawn Down</dt>
-          <dd>{amountText(stored.totalDrawnDown)}</dd>
-          <dt>Available Balance</dt>
-          <dd>{amountText(stored.availableBalance)}</dd>
-        </dl>
-      )}
+      {/* AB#R-50, criterion 4 (AC4): a total with no stored value is not shown (no value is calculated). */}
+      {stored !== undefined && (() => {
+        const totals: [string, number | null][] = [
+          ['Total Award Amount', stored.totalAwardAmount],
+          ['Total Obligated', stored.totalObligated],
+          ['Total Drawn Down', stored.totalDrawnDown],
+          ['Available Balance', stored.availableBalance],
+        ];
+        const shownTotals = totals.filter(([, value]) => value !== null);
+        return shownTotals.length === 0 ? null : (
+          <dl id="financial-totals" aria-label="Grant totals">
+            {shownTotals.map(([label, value]) => (
+              <Fragment key={label}>
+                <dt>{label}</dt>
+                <dd>{amountText(value)}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        );
+      })()}
       <nav aria-label="Financial Summary filter" style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
         {FINANCIAL_FILTERS.map((f) => (
           <a key={f} href={hrefFor(f)} aria-current={f === filter ? 'true' : undefined} style={tabStyle(f === filter)}>
@@ -126,12 +140,7 @@ export function FinancialSummary({ lines, filter, hrefFor, exportHref, saveActio
                   </td>
                   <td>{r.fy}</td>
                   <td>{r.can}</td>
-                  {/* BR-MPA-31 (AC3): one PMS status per grant, each on its own line, in grant order. */}
-                  <td>
-                    {r.pmsStatuses.map((s, si) => (
-                      <div key={si}>{s}</div>
-                    ))}
-                  </td>
+                  <td>{pmsStatusCell(r.pmsStatuses)}</td>
                   <td>{r.obligationPeriod}</td>
                   <td style={{ textAlign: 'right' }}>{r.authorized}</td>
                   <td style={{ textAlign: 'right' }}>{r.charged}</td>
