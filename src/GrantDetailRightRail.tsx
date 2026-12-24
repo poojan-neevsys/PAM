@@ -1,7 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import type { Assignment, GrantActivityEntry } from './contactStore';
 import { EVENT_TYPE_SENT_EMAIL, parseRoles } from './contactStore';
-import { formatStoredDate } from './dataFreshness';
 import { formatDisplayDate } from './displayFormat';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { AlertCards } from './PaymentRequestDetail';
@@ -259,7 +258,8 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
           <dt>Registration Status</dt>
           <dd>{orEmptyDash(rail.ueiRegistrationStatus)}</dd>
           <dt>Expiration Date</dt>
-          <dd>{formatStoredDate(rail.ueiExpirationDate) || EMPTY_VALUE}</dd>
+          {/* AB#R-48, AC3: the stored date is shown as written (2/26/2027 for 2027-02-26), the same as Recipient Detail. */}
+          <dd>{formatDisplayDate(rail.ueiExpirationDate.trim().slice(0, 10))}</dd>
         </dl>
       </section>
 

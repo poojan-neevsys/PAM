@@ -284,8 +284,7 @@ export const ALERT_RULES: readonly AlertRule[] = [
     code: 'UEI_EXP_120',
     name: 'UEI Exp 120 Days',
     subjectKind: 'GRANT',
-    // AB#P-06, BR-ALR-50 to 53: replaced by the UEI rules below; not calculated, so the run clears its stored alerts.
-    superseded: true,
+    // AB#ST-032, criterion 1 and story R-48: calculated on every run, so the stored alerts are kept (not superseded).
     evaluate: (db, now = new Date()) =>
       ueiExp120Candidates(
         selectAll<UeiGrantRow>(
@@ -303,8 +302,7 @@ export const ALERT_RULES: readonly AlertRule[] = [
     code: 'UEI_EXP_60',
     name: 'UEI Exp 60 Days',
     subjectKind: 'GRANT',
-    // AB#P-06, BR-ALR-50 to 53: replaced by the UEI rules below; not calculated, so the run clears its stored alerts.
-    superseded: true,
+    // AB#ST-033, criterion 1 and story R-48: calculated on every run, so the stored alerts are kept (not superseded).
     evaluate: (db, now = new Date()) =>
       ueiExp60Candidates(
         selectAll<UeiGrantRow>(
