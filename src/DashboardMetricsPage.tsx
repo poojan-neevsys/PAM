@@ -54,6 +54,8 @@ interface PostAwardLine {
   label: string;
   // The alert type (as in the alert catalogue) whose daily counts feed this line.
   alert: string;
+  // AB#R-52, criterion 1: other saved names of the same alert (matched ignoring case). The saved values of these names feed the line.
+  savedNames?: string[];
   shape: MarkerShape;
   color: string;
 }
@@ -82,10 +84,35 @@ export const POST_AWARD_CARDS: PostAwardCardDef[] = [
     subtitle: 'No drawdown & Full drawdrawn may need a nudge or checkpoint',
     lines: [
       // Assumption: "No Draw 180 Days" is the catalogue alert "No Draw 180+ Days".
-      { label: 'No Draw 90 Days', alert: 'No Draw 90 Days', shape: 'circle', color: '#B50909' },
-      { label: 'No Draw 120 Days', alert: 'No Draw 120 Days', shape: 'diamond', color: '#FFBE2E' },
-      { label: 'No Draw 180 Days', alert: 'No Draw 180+ Days', shape: 'square', color: '#00BDE3' },
-      { label: 'Full Draw 120 Days', alert: 'Full Draw 120 Days', shape: 'triangle', color: NAVY },
+      // AB#R-52, criterion 1: the saved names of the drawdown alerts (ignoring case).
+      {
+        label: 'No Draw 90 Days',
+        alert: 'No Draw 90 Days',
+        savedNames: ['No Drawdown 90 Days', 'No Drawdown in 90 Days'],
+        shape: 'circle',
+        color: '#B50909',
+      },
+      {
+        label: 'No Draw 120 Days',
+        alert: 'No Draw 120 Days',
+        savedNames: ['No Drawdown 120 Days', 'No Drawdown in 120 Days'],
+        shape: 'diamond',
+        color: '#FFBE2E',
+      },
+      {
+        label: 'No Draw 180 Days',
+        alert: 'No Draw 180+ Days',
+        savedNames: ['No Drawdown 180 Days', 'No Drawdown 180+ Days', 'No Drawdown in 180 Days'],
+        shape: 'square',
+        color: '#00BDE3',
+      },
+      {
+        label: 'Full Draw 120 Days',
+        alert: 'Full Draw 120 Days',
+        savedNames: ['Full Drawdown 120 Days', 'Full Drawdown in 120 Days'],
+        shape: 'triangle',
+        color: NAVY,
+      },
     ],
   },
   // AB#PAM-14, U-13.4 G-MGT-16 (AC1): one line, the Carryover Available alert.
@@ -133,9 +160,21 @@ function Marker({ shape, color, x, y }: { shape: MarkerShape; color: string; x: 
 const CHART_W = 480;
 const CHART_H = 220;
 const PAD_L = 36;
-const PAD_R = 16;
+// AB#R-52, criterion 2: the right padding leaves room for the last month label (centred on its point).
+const PAD_R = 32;
 const PAD_T = 20;
 const PAD_B = 28;
+
+interface LabelBox {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
+  return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+}
 
 // AB#PAM-14, U-13.3 G-MGT-13 (AC4): a line chart of monthly values with a data label on every point and the legend at the bottom.
 // The values are rendered as text (React escapes them).
@@ -155,11 +194,38 @@ function PostAwardChart({
   // AB#PAM-18, criterion 3: a null value is a month with no saved count, so it has no point (not drawn, not counted in the scale).
   const all = lines.flatMap((l) => (values[l.label] ?? []).filter((v): v is number => v !== null));
   const yMax = Math.max(1, ...all);
+  // AB#R-52, criterion 2: when every value is far above 0 (the lowest is at least half the highest), the axis starts just below the
+  // lowest value. Otherwise it starts at 0.
+  const lowest = all.length > 0 ? Math.min(...all) : 0;
+  const yMin =
+    lowest > 0 && lowest >= yMax / 2 ? Math.max(0, lowest - Math.max(1, Math.ceil((yMax - lowest) * 0.1))) : 0;
   const innerW = CHART_W - PAD_L - PAD_R;
   const innerH = CHART_H - PAD_T - PAD_B;
   const xOf = (i: number): number => (months.length <= 1 ? PAD_L + innerW / 2 : PAD_L + (i / (months.length - 1)) * innerW);
-  const yOf = (v: number): number => PAD_T + innerH - (v / yMax) * innerH;
-  const yTicks = [...new Set([0, Math.ceil(yMax / 2), yMax])];
+  const yOf = (v: number): number => PAD_T + innerH - ((v - yMin) / (yMax - yMin)) * innerH;
+  const yTicks = [...new Set([yMin, Math.ceil((yMin + yMax) / 2), yMax])];
+
+  // AB#R-52, criterion 2: each value label is placed above its point, or below it when that would overlap a label already placed;
+  // a label with no free place is left out (its point keeps its tooltip, criterion 3).
+  const placed: LabelBox[] = [];
+  const labelY = new Map<string, number>();
+  for (const line of lines) {
+    (values[line.label] ?? []).forEach((v, i) => {
+      if (v === null) return;
+      const text = v.toLocaleString('en-US');
+      const half = (text.length * 6 + 4) / 2;
+      const x = xOf(i);
+      const cy = yOf(v);
+      for (const ly of [cy - 9, cy + 17]) {
+        const box: LabelBox = { x0: x - half, x1: x + half, y0: ly - 8, y1: ly + 2 };
+        if (!placed.some((p) => boxesOverlap(p, box))) {
+          placed.push(box);
+          labelY.set(`${line.label}-${i}`, ly);
+          break;
+        }
+      }
+    });
+  }
   return (
     <>
       {all.length === 0 ? <p role="status">No monthly values have been recorded for these lines.</p> : null}
@@ -169,7 +235,7 @@ function PostAwardChart({
           <g key={`y-${t}`}>
             <line x1={PAD_L} x2={CHART_W - PAD_R} y1={yOf(t)} y2={yOf(t)} stroke={GRID_LINE} />
             <text x={PAD_L - 6} y={yOf(t)} textAnchor="end" dominantBaseline="middle" fontSize={10}>
-              {t}
+              {t.toLocaleString('en-US')}
             </text>
           </g>
         ))}
@@ -194,14 +260,20 @@ function PostAwardChart({
                   points={points.map((p) => `${xOf(p.i)},${yOf(p.v)}`).join(' ')}
                 />
               ) : null}
-              {points.map((p) => (
-                <g key={`${line.label}-${p.i}`}>
-                  <Marker shape={line.shape} color={line.color} x={xOf(p.i)} y={yOf(p.v)} />
-                  <text x={xOf(p.i)} y={yOf(p.v) - 9} textAnchor="middle" fontSize={10}>
-                    {p.v.toLocaleString('en-US')}
-                  </text>
-                </g>
-              ))}
+              {points.map((p) => {
+                const ly = labelY.get(`${line.label}-${p.i}`);
+                return (
+                  <g key={`${line.label}-${p.i}`}>
+                    <title>{`${line.label}, ${months[p.i] ?? ''}: ${p.v.toLocaleString('en-US')}`}</title>
+                    <Marker shape={line.shape} color={line.color} x={xOf(p.i)} y={yOf(p.v)} />
+                    {ly === undefined ? null : (
+                      <text x={xOf(p.i)} y={ly} textAnchor="middle" fontSize={10}>
+                        {p.v.toLocaleString('en-US')}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
             </g>
           );
         })}

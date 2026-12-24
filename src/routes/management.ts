@@ -5,7 +5,7 @@ import { UserMetricsPage, UserMetricsView } from '../UserMetricsPage';
 import { CombinedMetricsPage } from '../CombinedMetricsPage';
 import { DashboardMetricsPage, POST_AWARD_CARDS } from '../DashboardMetricsPage';
 import { readDashboardMetrics } from '../dashboardMetrics';
-import { alertSubCategory } from '../alertCatalogue';
+import { alertCategories, alertSubCategory } from '../alertCatalogue';
 import { parseUserMetricsTab, readUserMetrics, userAccountFiltersFrom, userAccountMetricFiltersFrom, userActivityFiltersFrom, userLoginFiltersFrom } from '../userMetrics';
 import { alertMetricFiltersFrom, alertMetricOptions, alertMetricRange, alertMetricSeries, alertMetricTypeNames, filterAlertMetricRows, readAlertMetricRows } from '../alertMetrics';
 import { ContactStore } from '../contactStore';
@@ -71,9 +71,25 @@ function userMetricsProps(url: URL, data: ReturnType<typeof readUserMetrics>, pa
 // number. AB#PAM-18, criteria 2-3: the average divides only by the days of the month that have a saved count for the line (a day with a
 // stored row, 0 included); days with no saved count and future days are left out. A month with no saved count is null (no point).
 // Assumption: "Avg" in the card titles means the monthly average of the daily counts.
+// AB#R-52, criterion 1: the saved name of each card line's alternative names (lower case) and the Sub-Category name of the line.
+const SAVED_NAME_TO_SUB_CATEGORY = new Map<string, string>(
+  POST_AWARD_CARDS.flatMap((c) =>
+    c.lines.flatMap((l) => (l.savedNames ?? []).map((n) => [n.toLowerCase(), alertSubCategory(l.alert)] as const))
+  )
+);
+
+// AB#R-52, criterion 1: a saved row whose name is one of a line's saved names (ignoring case) is counted on that line.
+function withLineSavedNames(rows: ReturnType<typeof readAlertMetricRows>): ReturnType<typeof readAlertMetricRows> {
+  return rows.map((r) => {
+    const sub = SAVED_NAME_TO_SUB_CATEGORY.get(r.subCategory.toLowerCase());
+    if (sub === undefined) return r;
+    return { ...r, subCategory: sub, category: alertCategories(sub)[0] };
+  });
+}
+
 function postAwardValuesFor(dbPath: string, now: Date): Record<string, (number | null)[]> {
   const range = alertMetricRange(now);
-  const rows = readAlertMetricRows(dbPath, range);
+  const rows = withLineSavedNames(readAlertMetricRows(dbPath, range));
   const names = [...new Set(POST_AWARD_CARDS.flatMap((c) => c.lines.map((l) => alertSubCategory(l.alert))))];
   const series = new Map(alertMetricSeries(rows, range.days, names).map((s) => [s.label, s.values] as const));
   // The days with a saved count per Sub-Category, read from the same rows as the series (the Application copy is not counted again).
