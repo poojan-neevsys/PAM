@@ -509,11 +509,8 @@ export const PAM_CSS = `
 .report-side{flex:26 1 0;min-width:0}
 /* AB#PAM-12, criterion 1 (AC1, 00-shared.md Two-column page): on a narrow window (900px or less) the columns wrap and the main card keeps a 280px minimum. */
 @media (max-width:900px){.report-cols{flex-wrap:wrap}.report-main{min-width:280px}}
-/* AB#ST-028, criterion 1 (FR-UI-14, 19-reports-notes.md): the Notes report card is centred with wide side margins (about 150px each
-   side at 1900px); the margins give way on narrow screens. */
-.notes-report{margin-left:auto;margin-right:auto;width:calc(100% - 300px);max-width:100%}
-@media (max-width:1366px){.notes-report{width:calc(100% - 96px)}}
-@media (max-width:900px){.notes-report{width:100%}}
+/* AB#R-60, criterion 1 (AC1): the Notes report is full width, as the other reports, on normal and smaller screens. */
+.notes-report{width:100%;max-width:100%}
 /* AB#ST-028, criterion 1 (19-reports-notes.md, Notes cell): tag 9px italic #336A90, "Grant note" bold, the text, and the red
    "Task Due" line in bold #E41D3D, indented. */
 .note-cell{font-size:11px}
