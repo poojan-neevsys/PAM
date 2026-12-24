@@ -217,6 +217,41 @@ const FEED_LIST_STYLE: CSSProperties = { listStyle: 'none', padding: 0, margin: 
 const FEED_CARD_STYLE: CSSProperties = { background: '#f2f2f2', borderRadius: '4px', padding: '0.5rem 0.75rem', marginBottom: '0.5rem' };
 const FEED_FORM_STYLE: CSSProperties = { display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.5rem' };
 const FEED_PAGER_STYLE: CSSProperties = { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.5rem' };
+const GEAR_CIRCLE_STYLE: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flex: '0 0 auto',
+  width: '1.75rem',
+  height: '1.75rem',
+  borderRadius: '50%',
+  border: '1px solid #7f7f7f',
+  lineHeight: 1,
+};
+
+// AB#PAM-14, U-15.5 G-GDP-28 (AC3) / AB#ST-022, criterion 2: one grey event card, shared by Recent Activity and the History tab.
+// The gear icon sits in a circle; the user (System when none) is bold, then the date and time, the change text and, for an email
+// event, the View Email link.
+export function ActivityEventCard({ entry: e }: { entry: GrantActivityEntry }) {
+  return (
+    <div style={FEED_CARD_STYLE}>
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <span aria-hidden="true" style={GEAR_CIRCLE_STYLE}>&#9881;</span>
+        <div>
+          <strong>{e.user.trim() === '' ? 'System' : e.user}</strong>
+          <div>{formatRailTime(e.createdAt)}</div>
+          {/* AB#PAM-14, U-15.5 G-GDP-29 (AC4): the change text on its own line. */}
+          <div>{activityDetail(e) || e.eventType}</div>
+          {e.eventTypeId === EVENT_TYPE_SENT_EMAIL && e.emailId > 0 && (
+            <div>
+              <a href={`/sent-emails/${e.emailId}`}>View Email</a>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // AB#ST-016, criteria 1-3 (FR-GDP-05): the Grant Detail right rail with its panels: Grant Alerts, Grantor Primary Assignments,
 // Recipient Details, Recipient UEI Status and Recent Activity. Each panel is a labelled section.
@@ -323,22 +358,8 @@ export function GrantDetailRightRail({ rail, assignments }: { rail: GrantRailDat
           <>
             <ul style={FEED_LIST_STYLE}>
               {rail.activity.entries.map((e, i) => (
-                <li key={`${e.createdAt}-${i}`} style={FEED_CARD_STYLE}>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    {/* AB#PAM-14, U-15.5 G-GDP-28 (AC3): the gear icon marks a system event card. */}
-                    <span aria-hidden="true">&#9881;</span>
-                    <div>
-                      <strong>{e.user.trim() === '' ? 'System' : e.user}</strong>
-                      <div>{formatRailTime(e.createdAt)}</div>
-                      {/* AB#PAM-14, U-15.5 G-GDP-29 (AC4): the change text on its own line. */}
-                      <div>{activityDetail(e) || e.eventType}</div>
-                      {e.eventTypeId === EVENT_TYPE_SENT_EMAIL && e.emailId > 0 && (
-                        <div>
-                          <a href={`/sent-emails/${e.emailId}`}>View Email</a>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                <li key={`${e.createdAt}-${i}`}>
+                  <ActivityEventCard entry={e} />
                 </li>
               ))}
             </ul>
