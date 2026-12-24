@@ -280,6 +280,14 @@ export class GrantStore extends EmailStore {
       .all(value) as unknown as { id: number; portfolio: string }[];
   }
 
+  // AB#R-49, criterion 3 (AC4): the ids of every grant that is not CLOSED (any status but CLOSED or C), as the Assignment Alerts report counts them.
+  listNotClosedGrantIds(): number[] {
+    const rows = this.db
+      .prepare("SELECT id FROM grant_record WHERE UPPER(TRIM(COALESCE(status, ''))) NOT IN ('CLOSED', 'C') ORDER BY id")
+      .all() as unknown as { id: number }[];
+    return rows.map((r) => Number(r.id));
+  }
+
   // AB#ST-007, criterion 2 (FR-GEN-07): the grant record's last change time (ISO); empty when not recorded.
   getGrantUpdatedAt(grantId: number): string {
     const row = this.db.prepare('SELECT updated_at AS d FROM grant_record WHERE id = ?').get(grantId) as unknown as { d: string } | undefined;

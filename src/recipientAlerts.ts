@@ -245,7 +245,7 @@ export function ueiAlertView(
     { label: 'UEIs Expiring in 30 Days', count: between(0, 30), trend: '' },
     { label: 'UEIs Expiring in 60 Days', count: between(31, 60), trend: '' },
     { label: 'UEIs Expiring in 120 Days', count: between(61, 120), trend: '' },
-    { label: 'UEIs Expired', count: expiredNow, trend: metricTrend(expiredNow, expiredThen, trendDays).text },
+    { label: 'UEIs Expired', count: expiredNow, trend: metricTrend(expiredNow, expiredThen, trendDays)?.text ?? '' },
   ];
 
   // AB#ST-010, criterion 2: the trend over three months, one line per alert.

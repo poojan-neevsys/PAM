@@ -148,7 +148,7 @@ export function CloseoutAlertsReport({ rows, tiles, filters, options, paging, pa
         >
           {/* AB#ST-025, criterion 1: exactly the three Closeout Alerts tiles, in spec order; a tile missing from `tiles` shows 0. */}
           {CLOSEOUT_TILES.map((spec) => {
-            const tile = tiles.find((t) => t.label === spec.label) ?? { label: spec.label, today: 0, earlier: 0 };
+            const tile = tiles.find((t) => t.label === spec.label) ?? { label: spec.label, today: 0, earlier: null };
             return (
               <li key={spec.label} style={{ flex: 'none' }}>
                 <span className="tile-label">{tile.label}</span>{' '}
