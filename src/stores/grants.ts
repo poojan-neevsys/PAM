@@ -804,8 +804,8 @@ export class GrantStore extends EmailStore {
     return Number(row?.n ?? 0);
   }
 
-  // AB#PAM-10, FR-RPT-01 / FR-EXP-01 (Notes report): one page of the notes that match the keyword, in FAIN order, recipient notes last (SQL
-  // LIMIT and OFFSET). Each note carries its grant's people by role code, read for the grants of the page only (roles expanded as in grantRows).
+  // AB#PAM-10, FR-RPT-01 / FR-EXP-01 (Notes report): one page of the notes that match the keyword, newest first (created_at descending),
+  // then by type and id (AB#R-60, criterion 2; the export reads the same list). Grant and recipient notes are mixed by date (SQL LIMIT and OFFSET). Each note carries its grant's people by role code, read for the grants of the page only (roles expanded as in grantRows).
   listGrantNoteRows(keyword: string, page: { limit: number; offset: number }): GrantNoteRow[] {
     const { where, params } = this.grantNoteWhere(keyword);
     const notes = this.db
@@ -813,7 +813,7 @@ export class GrantStore extends EmailStore {
         `SELECT n.grant_id AS grantId, n.fain, n.recipient, n.type, n.tag, n.note AS text,
                 n.created_by AS createdBy, n.created_at AS createdAt
            FROM ${REPORT_NOTES_SQL}
-          WHERE ${where} ORDER BY n.type, n.fain, n.recipient, n.id LIMIT ? OFFSET ?`
+          WHERE ${where} ORDER BY n.created_at DESC, n.type, n.id LIMIT ? OFFSET ?`
       )
       .all(...params, page.limit, page.offset) as unknown as Omit<GrantNoteRow, 'people'>[];
     const grantIds = [...new Set(notes.map((n) => Number(n.grantId)))];
