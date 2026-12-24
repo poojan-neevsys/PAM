@@ -85,7 +85,8 @@ export function ContactsByGrant({
   const saveBack = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase }, keyword)}`;
   const saveAsHref = `${basePath}${queryFor(filters, gridGrantId, { ...tabBase, ...pagingBase, saveFilter: '1' }, keyword)}`;
   // AB#R-56, criterion 1: the History tab shows no payment alert cards (only the title, buttons, tabs and the History card).
-  const paymentAlertsNode = detail && selected && tab !== 'history' && paymentRequestAlerts.length > 0 && renderers.paymentAlerts
+  // AB#R-57, criterion 1: the Contacts tab shows none either.
+  const paymentAlertsNode = detail && selected && tab !== 'history' && tab !== 'contacts' && paymentRequestAlerts.length > 0 && renderers.paymentAlerts
     ? renderers.paymentAlerts(paymentRequestAlerts)
     : null;
   return (
@@ -252,10 +253,14 @@ export function ContactsByGrant({
           </nav>
           {/* AB#ST-007, criterion 2 (decision: Last Updated is kept): the Last Updated date of the grant record, under the tabs. */}
           {/* AB#R-56, criterion 1: the History tab shows no Last Updated, Grant Summary or right-hand cards. */}
-          {tab !== 'history' && <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>}
+          {/* AB#R-57, criterion 1: the Contacts tab shows no Last Updated, Grant Summary or right-hand cards either. */}
+          {tab !== 'history' && tab !== 'contacts' && <p>Last Updated: {formatStoredDate(selectedUpdatedAt) || 'Not available'}</p>}
           {tab === 'history' ? (
             // AB#R-56, criterion 1: the History tab is one full-width card under the tabs.
             history !== undefined && renderers.history ? renderers.history(history) : null
+          ) : tab === 'contacts' ? (
+            // AB#R-57, criteria 1-4: the Contacts tab is full width: the three cards, then All Contacts (collapsed).
+            <GrantContactsSection assignments={assignments} view={grantContacts} pagePath={`/grants/${selected.id}`} />
           ) : (
           <div style={RAIL_LAYOUT_STYLE}>
             <div style={RAIL_MAIN_STYLE}>
@@ -305,8 +310,6 @@ export function ContactsByGrant({
                   />
                 </>
               )}
-              {/* AB#FIX-05, criterion 1 (FR-GDP-02): the Contacts tab (grantor and recipient contacts with their roles). */}
-              {tab === 'contacts' && <GrantContactsSection assignments={assignments} view={grantContacts} />}
             </div>
             {/* AB#ST-016, criteria 1-3 (FR-GDP-05): the right rail (alerts, grantor primary assignments, recipient, UEI, activity). */}
             {rail !== undefined && renderers.rail ? renderers.rail(rail, assignments) : null}

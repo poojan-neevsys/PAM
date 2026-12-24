@@ -66,10 +66,12 @@ export interface GrantAssociationContact {
 
 // AB#PAM-10, criterion 4 (FR-GDP-10): the data of the Contacts tab of Grant Detail: the primary assignment cards, the upcoming and
 // expired assignments (Status and Source), and the grant associations (the other contacts linked to the grant).
+// AB#R-57, criterion 3: the search keyword of each list of the Contacts tab (Upcoming and Expired, Grant Associations).
 export interface GrantContactsView {
   primary: Assignment[];
   upcomingExpired: GrantContactRow[];
   associations: GrantAssociationContact[];
+  search: { upcoming: string; associations: string };
 }
 
 export interface ContactsByGrantProps {

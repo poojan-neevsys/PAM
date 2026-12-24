@@ -310,7 +310,7 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         // AB#PAM-10, criterion 4 (FR-GDP-10): the Contacts tab (primary cards, upcoming and expired assignments, grant associations);
         // read only on that tab.
         grantContacts: parseGrantDetailTab(url.searchParams.get('tab')) === 'contacts'
-          ? grantContactsViewFor(store, selected)
+          ? grantContactsViewFor(store, selected, url.searchParams)
           : undefined,
         // AB#ST-022, criteria 1-3 (FR-GDP-11): the History tab's event log (all events of the grant, newest first) with its
         // Start Date, End Date and Event Type filters; read only on the History tab.
