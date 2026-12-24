@@ -67,6 +67,27 @@ function formatEtParts(d: Date, dateOnly: boolean): string {
   return `${date} ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`;
 }
 
+// AB#R-50, criterion 1 (AC1): a stored note (which may hold HTML such as "<p>follow up</p>") shown as plain text. Block ends and
+// <br> become line breaks; every other tag is removed; entities are decoded. The result is plain text (React escapes it on output),
+// so no stored markup is ever drawn as HTML. Empty when nothing is left.
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+export function htmlToPlainText(raw: string | null | undefined): string {
+  if (raw === null || raw === undefined) return '';
+  const withBreaks = String(raw)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])\s*>/gi, '\n');
+  const noTags = withBreaks.replace(/<[^>]*>/g, '');
+  const decoded = noTags.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, name: string) => {
+    if (name[0] === '#') {
+      const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    }
+    const mapped = NAMED_ENTITIES[name.toLowerCase()];
+    return mapped === undefined ? all : mapped;
+  });
+  return decoded.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 // AB#ST-027, criterion 3 (NFR-USE-05): US dollars with a $ sign, thousands separators and cents (e.g. $44,000.00).
 // A value that is missing or not a number shows an en dash.
 export function formatUsd(value: number | null | undefined): string {

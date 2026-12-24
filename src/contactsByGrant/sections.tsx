@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { FfrReportView, GrantNoteRecord } from '../contactStore';
 import { formatStoredDate } from '../dataFreshness';
 import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
+import { formatDisplayDate, htmlToPlainText } from '../displayFormat';
 import { NoItemsMessage, Pager } from '../Pager';
 import type { GridPaging } from '../Pager';
 import type { PostAwardAmendmentRow } from '../postAwardAmendments';
@@ -71,7 +72,8 @@ export function FfrReportsSection({
               <tr key={`${r.documentNumber}-${i}`}>
                 <td>{orEmptyDash(r.documentNumber)}</td>
                 <td>{renderAlerts ? renderAlerts(r.alerts) : (r.alerts.join(', ') || EMPTY_VALUE)}</td>
-                <td>{orEmptyDash(r.reportingPeriod)}</td>
+                {/* AB#R-50, criterion 3 (AC3): the reporting period as M/D/YYYY. */}
+                <td>{formatDisplayDate(r.reportingPeriod)}</td>
                 <td>{orEmptyDash(r.frequency)}</td>
                 <td>{dateCell(r.dueDate)}</td>
                 <td>{dateCell(r.submitDate)}</td>
@@ -113,7 +115,8 @@ export function PamNotesSection({ notes, total, paging }: { notes: GrantNoteReco
             {notes.map((n) => (
               <tr key={n.id}>
                 <td>{orEmptyDash(n.tag)}</td>
-                <td>{orEmptyDash(n.text)}</td>
+                {/* AB#R-50, criterion 1 (AC1): the note as plain text with its line breaks (no stored HTML). */}
+                <td style={{ whiteSpace: 'pre-line' }}>{htmlToPlainText(n.text) || EMPTY_VALUE}</td>
                 <td>{orEmptyDash(n.createdBy)}</td>
                 <td>{formatStoredDate(n.createdAt) || EMPTY_VALUE}</td>
               </tr>

@@ -266,6 +266,9 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
     const onInfoTab = parseGrantDetailTab(url.searchParams.get('tab')) === 'info';
     const notesTotal = onInfoTab ? store.countGrantNotes(selected.id) : 0;
     const notesPaging = gridPaging(url.searchParams, url.pathname, notesTotal, defaultPageSize('other'));
+    const noteRows = onInfoTab ? store.listGrantNotes(selected.id, notesPaging.pageSize, notesPaging.win.start) : undefined;
+    // AB#R-50, criterion 2: Created By shows the person's name when the email matches a PAM user or contact; otherwise the email.
+    const creatorNames = noteRows ? store.displayNamesByEmail(noteRows.map((n) => n.createdBy)) : new Map<string, string>();
     const page = renderToStaticMarkup(
       createElement(ContactsByGrant, {
         selected,
@@ -285,7 +288,7 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         rail: grantRailData(store, selected, url),
         // AB#PAM-10, criterion 1 (FR-GDP-02): the PAM notes of the grant (Grant Information only), newest first; one page is read
         // in SQL (LIMIT and OFFSET), with the total and the pager of the notes.
-        notes: onInfoTab ? store.listGrantNotes(selected.id, notesPaging.pageSize, notesPaging.win.start) : undefined,
+        notes: noteRows?.map((n) => ({ ...n, createdBy: creatorNames.get(n.createdBy.trim().toLowerCase()) ?? n.createdBy })),
         notesTotal,
         notesPaging: onInfoTab ? notesPaging : undefined,
         // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the grant; the "All" toggle (?ffr=all) adds the past ones.
