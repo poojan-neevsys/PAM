@@ -409,12 +409,27 @@ export function grantRailData(store: ContactStore, grant: GrantRow, url: URL): G
 // as the other grids); a page past the end is clamped to the last page, as gridPaging does.
 // AB#PAM-14, U-15.5 G-GDP-33 / AC9 (FR-GDP-10): the Grant Associations are the other contacts linked to the grant (Name, Phone,
 // Email, Role, Source), not the recipient's other grants.
-export function grantContactsViewFor(store: ContactStore, grant: GrantRow): GrantContactsView {
+// AB#R-57, criteria 3-4: each list has its own search keyword (?cu= for Upcoming and Expired, ?ca= for Grant Associations). A keyword
+// narrows only its own list; the lists sort by Name, A to Z.
+export function grantContactsViewFor(store: ContactStore, grant: GrantRow, params: URLSearchParams = new URLSearchParams()): GrantContactsView {
+  const search = {
+    upcoming: (params.get('cu') ?? '').trim().slice(0, 200),
+    associations: (params.get('ca') ?? '').trim().slice(0, 200),
+  };
+  const byName = <T extends { name: string }>(rows: T[]): T[] => [...rows].sort((a, b) => a.name.localeCompare(b.name));
   return {
     primary: store.listPrimaryAssignments(grant.id),
-    upcomingExpired: store.listUpcomingExpiredAssignments(grant.id),
-    associations: store.listGrantAssociationContacts(grant.id),
+    upcomingExpired: byName(store.listUpcomingExpiredAssignments(grant.id).filter((r) => containsKeyword(r, search.upcoming))),
+    associations: byName(store.listGrantAssociationContacts(grant.id).filter((r) => containsKeyword(r, search.associations))),
+    search,
   };
+}
+
+// AB#R-57, criterion 3: a row matches when the keyword is part of its name, phone, email, role, source or status (case-insensitive).
+function containsKeyword(row: { name: string; phone: string; email: string; role: string; source: string; status?: string }, keyword: string): boolean {
+  if (keyword === '') return true;
+  const k = keyword.toLowerCase();
+  return [row.name, row.phone, row.email, row.role, row.source, row.status ?? ''].some((v) => v.toLowerCase().includes(k));
 }
 
 // The pieces of the grant views that ContactsByGrant draws through render functions (see GrantViewRenderers): the alert
