@@ -7,6 +7,7 @@ import { orEmptyDash } from './emptyValue';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
 import { ValueLink, recipientDetailHref } from './RecordLinks';
+import { AlertBadges } from './PaymentRequestsQueue';
 import { NEW_RECIPIENT_ALERT, UEI_ALERT_TYPES, trendMonthLabel } from './recipientAlerts';
 import type { RecipientAlertsView, UeiAlertRow, UeiAlertTile, UeiTrendSeries } from './recipientAlerts';
 import type { RecipientGridFilters } from './recipientGrid';
@@ -255,7 +256,8 @@ export function RecipientAlertsReport({
                 {shown.map((r, i) => (
                   <tr key={`${r.recipient}-${r.uei}-${paging.win.start + i}`}>
                     <td>{r.named ? <ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /> : orEmptyDash(r.recipient)}</td>
-                    <td>{orEmptyDash(r.alert)}</td>
+                    {/* AB#R-48, criterion 6: the Alert column shows the shared colored alert tag (AlertBadges, as on the Recipients grid). */}
+                    <td><AlertBadges alerts={[r.alert]} all /></td>
                     <td>{String(r.activeGrants)}</td>
                     <td>{orEmptyDash(r.uei)}</td>
                     <td>{orEmptyDash(r.expirationDate)}</td>
