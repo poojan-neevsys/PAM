@@ -154,6 +154,15 @@ export class GrantStore extends EmailStore {
     };
   }
 
+  // AB#R-58 (Assignments report layout): the recipient state code of every grant, keyed by grant id, read in one query (as recorded;
+  // '' when not recorded). The report shows the full state name.
+  grantRecipientStates(): Map<number, string> {
+    const rows = this.db
+      .prepare('SELECT id, recipient_state AS recipientState FROM grant_record')
+      .all() as unknown as { id: number; recipientState: string | null }[];
+    return new Map(rows.map((r) => [Number(r.id), String(r.recipientState ?? '').trim()]));
+  }
+
   // AB#ST-061, criterion 1 (UPV2_GRANT.USASPENDING_URL): the grant's stored USASpending address, '' when none is recorded.
   // Read only when the grant record carries the column (the column is synced from UPV2_GRANT); otherwise nothing is shown.
   getGrantUsaspendingUrl(grantId: number): string {

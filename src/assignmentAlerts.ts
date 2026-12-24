@@ -1,4 +1,5 @@
 import type { GrantRow } from './contactStore';
+import { PROGRAM_OFFICE_OPTIONS } from './gridControls';
 
 // AB#ST-001, FR-RPT-01 (criterion 1): the assignment alert types of the Assignment Alerts report. The stored alert names are
 // assumed (the same names as the Assignments card on Home, see METRIC_CARDS in Home.tsx; the repository has no list of them).
@@ -44,10 +45,28 @@ export const ASSIGNMENT_ALERT_FILTERS: { name: keyof AssignmentAlertFilters; lab
 
 // A grant of the report: its grid fields and its active alerts.
 // AB#PAM-14, U-11.1 (AC1): portfolio is the grant's Portfolio (blank when not given).
-export type AssignmentAlertGrant = GrantRow & { alerts: string[]; portfolio?: string };
+// AB#R-58 (layout): recipientState is the full State/Territory name ('' when not recorded).
+export type AssignmentAlertGrant = GrantRow & { alerts: string[]; portfolio?: string; recipientState?: string };
 
 const norm = (v: string): string => v.trim().toLowerCase();
 const wanted = (values: readonly string[]): string[] => values.map(norm).filter((v) => v !== '');
+
+// AB#R-58 (layout), AC3: the Alerts column shows only the four assignment alerts of a grant, in the grant's own order.
+export function assignmentAlertsOf(alerts: readonly string[]): string[] {
+  const types = ASSIGNMENT_ALERT_TYPES.map(norm);
+  return alerts.filter((a) => types.includes(norm(a)));
+}
+
+// AB#R-58 (layout): the Program Office as the grid shows it, code and name ("OHS - HEAD START"). A grant with several offices
+// (split by ";") lists each one. A code not in the list is shown as stored.
+export function programOfficeText(value: string | null | undefined): string {
+  return (value ?? '')
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+    .map((code) => PROGRAM_OFFICE_OPTIONS.find((o) => o.value === code)?.label ?? code)
+    .join(', ');
+}
 
 // AB#ST-001, FR-RPT-01: the tiles, in order. A grant counts in a tile when its active alerts match the tile's test.
 export const ASSIGNMENT_ALERT_TILES: { label: string; matches: (alerts: readonly string[]) => boolean }[] = [

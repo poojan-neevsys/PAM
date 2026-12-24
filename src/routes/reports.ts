@@ -5,7 +5,8 @@ import { NotesReport } from '../NotesReport';
 import type { NoteRow } from '../NotesReport';
 import { readAlertMetricRows } from '../alertMetrics';
 import { AssignmentAlertsReport } from '../AssignmentAlertsReport';
-import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, parseAssignmentAlertTab } from '../assignmentAlerts';
+import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, assignmentAlertsOf, parseAssignmentAlertTab, programOfficeText } from '../assignmentAlerts';
+import { stateName } from '../GrantDetailRightRail';
 import type { AssignmentAlertFilters, AssignmentAlertGrant, AssignmentAlertTab } from '../assignmentAlerts';
 import { CarryoverAlertsReport } from '../CarryoverAlertsReport';
 import { CARRYOVER_ALERT, carryoverAlertRows, carryoverFiltersFrom, carryoverTile, carryoverTotals, filterCarryoverRows } from '../carryoverAlerts';
@@ -199,10 +200,12 @@ function sendReportExport<T>(
 }
 
 // AB#PAM-10, FR-EXP-01: the columns of each report, as the screen shows them. The same cells are the text the keyword search matches.
-const ASSIGNMENT_HEADERS = ['FAIN', 'Alerts', 'Recipient', 'Grant Program', 'GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO'];
+// AB#R-58 (layout), criterion 2: the columns in the order of the screen (the Action column is not exported).
+const ASSIGNMENT_HEADERS = ['FAIN', 'Alerts', 'Recipient', 'Grant Program', 'Program Office', 'GMM/MGM', 'State/Territory', 'GMS', 'GMO', 'PO', 'PAO'];
 function assignmentCells(g: AssignmentAlertGrant): XlsxCell[] {
   return [
-    textOrDash(g.fain), textOrDash(g.alerts.join(', ')), textOrDash(g.recipient), textOrDash(g.grantProgram ?? undefined), textOrDash(g.gsModule ?? undefined),
+    textOrDash(g.fain), textOrDash(g.alerts.join(', ')), textOrDash(g.recipient), textOrDash(g.grantProgram ?? undefined),
+    textOrDash(programOfficeText(g.programOffice)), textOrDash(g.gsModule ?? undefined), textOrDash(g.recipientState),
     textOrDash(g.people.GMS.join(', ')), textOrDash(g.people.GMO.join(', ')), textOrDash(g.people.PO.join(', ')), textOrDash(g.people.PAO.join(', ')),
   ];
 }
@@ -385,10 +388,17 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const tab: AssignmentAlertTab = parseAssignmentAlertTab(url.searchParams.get('tab'));
     const alertsByGrant = grantAlertsByGrant(store);
     const portfolios = store.grantPortfolios();
+    const recipientStates = store.grantRecipientStates();
     // An explicit empty status (status: []) keeps every status, closed grants included (the All tab).
+    // AB#R-58 (layout), AC3: the Alerts column holds only the four assignment alerts; the tile counts are unchanged (they test those four).
     const scope: AssignmentAlertGrant[] = store
       .listGrants(tab === 'all' ? { status: [] } : {})
-      .map((g) => ({ ...g, alerts: alertsByGrant.get(g.id) ?? [], portfolio: portfolios[g.id] ?? '' }));
+      .map((g) => ({
+        ...g,
+        alerts: assignmentAlertsOf(alertsByGrant.get(g.id) ?? []),
+        portfolio: portfolios[g.id] ?? '',
+        recipientState: stateName(recipientStates.get(g.id) ?? ''),
+      }));
     const filters = assignmentAlertFiltersFrom(url.searchParams);
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
@@ -418,9 +428,11 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         // AB#FIX-07, criterion 1: the Edit Assignment action is shown only while pam.feature.assignmentEdit is on.
         editAssignmentEnabled: isAssignmentEditEnabled(),
         controls: reportControls(store, user, REPORT_GRIDS.assignment, url),
+        // AB#R-58 (layout): the base of the "% of Active Grants" line (grants not CLOSED, the default grid statuses).
+        activeGrantCount: store.listGrants({}).length,
       })
     );
-    return send(200, htmlPage('Assignment Alerts', page, '/reports/assignment-alerts'));
+    return send(200, htmlPage('Assignments', page, '/reports/assignment-alerts'));
   }
 
   // AB#ST-003, criteria 1-2 (FR-RPT-02, BR-ALR-20): the Carryover Alerts report, read-only, ALL_USERS (see ALL_USERS_PAGES).
