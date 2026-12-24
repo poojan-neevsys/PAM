@@ -5,7 +5,7 @@ import { readExportMaxRows } from '../xlsxExport';
 import type { XlsxCell } from '../xlsxExport';
 import { recordUserActivity } from '../userActivity';
 import { BY_CONTACT_PAGE_SIZE, ContactsByContact, contactMatchesKeyword } from '../ContactsByContact';
-import { ContactDetail } from '../ContactDetail';
+import { ContactDetail, arrangeContactDetail } from '../ContactDetail';
 import { AddRecipientContact, POP_11_MESSAGE } from '../AddRecipientContact';
 import type { AddRecipientContactProps, WizardOrigin, WizardState } from '../AddRecipientContact';
 import { EditRecipientContact } from '../EditRecipientContact';
@@ -155,25 +155,29 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
       grantor ? 'Grantor' : 'Recipient'
     );
     if (!detail) return send(404, 'Not found');
+    // AB#R-59, criteria 3, 5-6: the lists are sorted by Role and narrowed by the search text before the Load More steps are cut.
+    const q = (url.searchParams.get('q') ?? '').slice(0, 100);
+    const arranged = arrangeContactDetail(detail, q);
     // AB#ST-013, AC4: each Load More list starts with one step of rows; Load More asks for more (up to 500).
     const assignmentLimit = parseLoadMoreShown(url.searchParams.get('assignLimit'), LOAD_MORE_STEP);
     const associationLimit = parseLoadMoreShown(url.searchParams.get('assocLimit'), LOAD_MORE_STEP);
     // AB#ST-014, criterion 2: the page gets only the rows of the requested steps (the rest is counted, not rendered);
     // the full counts keep Load More correct.
     const shownDetail = {
-      ...detail,
-      assignments: detail.assignments.slice(0, assignmentLimit),
-      grantAssociations: detail.grantAssociations.slice(0, associationLimit),
+      ...arranged,
+      assignments: arranged.assignments.slice(0, assignmentLimit),
+      grantAssociations: arranged.grantAssociations.slice(0, associationLimit),
     };
     const page = renderToStaticMarkup(
       createElement(ContactDetail, {
         detail: shownDetail,
         scope,
         grantor,
+        q,
         assignmentLimit,
         associationLimit,
-        assignmentTotal: detail.assignments.length,
-        associationTotal: detail.grantAssociations.length,
+        assignmentTotal: arranged.assignments.length,
+        associationTotal: arranged.grantAssociations.length,
       })
     );
     return send(200, htmlPage('Contact Detail', page, '/contacts-by-contact'));

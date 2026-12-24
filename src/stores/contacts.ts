@@ -678,6 +678,8 @@ export class ContactDataStore extends AssignmentStore {
         role: r.role,
         projectPeriod: period(r),
         pmsStatus: r.pmsStatus,
+        // AB#R-59, criterion 3: the association's source, as on the assignments.
+        source: r.source,
       })),
     };
   }
