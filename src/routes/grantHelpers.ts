@@ -10,7 +10,7 @@ import { PAYMENT_REQUEST_ALERT_AREA, REFERENCE_LIST, readReferenceLists, readRef
 import type { Assignment, GrantActivityEntry, GrantFilters, GrantRow, GroupRecordKind } from '../contactStore';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail, GrantSummaryCard, RAIL_HISTORY_PAGE_SIZE } from '../GrantDetailRightRail';
 import type { GrantRailData, RailActivityView } from '../GrantDetailRightRail';
-import { GrantHistorySection } from '../GrantHistory';
+import { GrantHistoryCard } from '../GrantHistory';
 import { parseFinancialFilter } from '../financialSummary';
 import type { FinancialFilter } from '../financialSummary';
 import { FinancialSummary } from '../FinancialSummaryView';
@@ -426,7 +426,8 @@ export const GRANT_VIEW_RENDERERS: GrantViewRenderers = {
   rail: (rail, assignments) => createElement(GrantDetailRightRail, { rail, assignments }),
   // AB#PAM-14, U-15.2 G-GDP-07 (AC1): the Grant Summary card of the main column.
   summary: (summary) => createElement(GrantSummaryCard, { summary }),
-  history: (view) => createElement(GrantHistorySection, { view }),
+  // AB#R-56, criteria 1-4: the History tab is the full-width History card (events as grey cards, 5 a page).
+  history: (view) => createElement(GrantHistoryCard, { view }),
   // AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary of Grant Information.
   financialSummary: (props) => createElement(FinancialSummary, props),
   // AB#ST-009, criteria 1-4 (FR-GRT-02): the obligation period chart of the Grants page.

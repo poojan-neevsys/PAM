@@ -2,8 +2,9 @@ import type { GrantActivityEntry } from './contactStore';
 import { EVENT_TYPE_SENT_EMAIL } from './contactStore';
 import { formatStoredDate, storedDateKey } from './dataFreshness';
 import { EMPTY_VALUE } from './emptyValue';
-import { activityDetail } from './GrantDetailRightRail';
-import { NoItemsMessage } from './Pager';
+import { ActivityEventCard, activityDetail } from './GrantDetailRightRail';
+import { NoItemsMessage, pageRangeLabel, pageWindow, parsePage } from './Pager';
+import type { PageWindow } from './Pager';
 import { recipientDetailHref } from './RecordLinks';
 
 // AB#ST-022, criteria 2-3 (FR-GDP-11, FR-HIS-01): the History tab of Grant Detail. It shows the event log of the grant with
@@ -38,9 +39,16 @@ export interface HistoryTabView {
   error?: GrantHistoryError;
 }
 
-// The History tab of a grant.
+// AB#R-56, criterion 2 / criterion 3: events per page of the History card of a grant.
+export const GRANT_HISTORY_PAGE_SIZE = 5;
+
+// The History tab of a grant: the page of events shown (already ordered and filtered), the order (New To Old by default) and the
+// count of events after the filters, with the page's window.
 export interface GrantHistoryView extends HistoryTabView {
   grantId: number;
+  newestFirst: boolean;
+  total: number;
+  win: PageWindow;
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -109,11 +117,141 @@ function historyTabView(
 }
 
 // AB#ST-022, criteria 1-3: the History tab of a grant from its whole event log.
+// AB#R-56, criteria 2-3: the History tab of a grant. The order is New To Old unless feedOrder=oldest; the page is page= (5 events a
+// page). The order and the filters are kept by the pager and the forms.
 export function grantHistoryView(grantId: number, p: URLSearchParams, all: GrantActivityEntry[]): GrantHistoryView {
+  const base = historyTabView(`/grants/${grantId}`, { tab: 'history' }, 'Event log of this grant', p, all);
+  const newestFirst = p.get('feedOrder') !== 'oldest';
+  const ordered = newestFirst ? base.entries : [...base.entries].reverse();
+  const win = pageWindow(ordered.length, parsePage(p.get('page')), GRANT_HISTORY_PAGE_SIZE);
   return {
+    ...base,
     grantId,
-    ...historyTabView(`/grants/${grantId}`, { tab: 'history' }, 'Event log of this grant', p, all),
+    entries: ordered.slice(win.start, win.end),
+    newestFirst,
+    total: ordered.length,
+    win,
   };
+}
+
+// AB#R-56, criteria 1-4: the query of this History tab: the tab and the filters (and the order, when Old To New), plus the extra
+// fields given (the page). The page is left out unless given, so a form that changes the filters starts at page 1.
+function historyParams(view: GrantHistoryView, extra: Record<string, string> = {}): URLSearchParams {
+  const p = new URLSearchParams(view.hidden);
+  if (view.filter.startDate !== '') p.set('start', view.filter.startDate);
+  if (view.filter.endDate !== '') p.set('end', view.filter.endDate);
+  if (view.filter.eventType !== '') p.set('eventType', view.filter.eventType);
+  if (!view.newestFirst) p.set('feedOrder', 'oldest');
+  for (const [k, v] of Object.entries(extra)) p.set(k, v);
+  return p;
+}
+
+// AB#R-56, criteria 1-4 (Appian History): the full-width History card of a grant. Two outlined buttons: New To Old (switches to Old
+// To New) and Filters (a small panel with Start Date, End Date, Event Type and Clear Filters). Events are grey cards (the shared event
+// card), five a page, with "1 - 5 of 14" and the previous and next arrows.
+export function GrantHistoryCard({ view }: { view: GrantHistoryView }) {
+  const { filter, error } = view;
+  const typeChoices = filter.eventType !== '' && !view.eventTypes.includes(filter.eventType)
+    ? [...view.eventTypes, filter.eventType]
+    : view.eventTypes;
+  const errorId = 'history-error';
+  const fieldError = (field: GrantHistoryError['field']) => (error?.field === field ? errorId : undefined);
+  const orderParams = historyParams(view);
+  orderParams.delete('feedOrder');
+  const clearParams = new URLSearchParams(view.hidden);
+  if (!view.newestFirst) clearParams.set('feedOrder', 'oldest');
+  const filtersOpen = error !== undefined || filter.startDate !== '' || filter.endDate !== '' || filter.eventType !== '';
+  return (
+    // AB#R-56, criterion 1: the card is full width under the tabs (no right-hand cards on this tab).
+    <section aria-labelledby="history-title" id="grant-history" className="card" style={{ width: '100%' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <h2 id="history-title" style={{ margin: 0 }}>History</h2>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          {/* AB#R-56, criterion 3: New To Old switches to Old To New (the order is kept by the pager and the filters). */}
+          <form method="get" action={view.action}>
+            {[...orderParams.entries()].map(([name, value]) => (
+              <input key={name} type="hidden" name={name} value={value} />
+            ))}
+            <input type="hidden" name="feedOrder" value={view.newestFirst ? 'oldest' : 'newest'} />
+            <button type="submit" className="btn-outline">{view.newestFirst ? 'New To Old' : 'Old To New'}</button>
+          </form>
+          <details className="history-filters" open={filtersOpen}>
+            <summary className="btn-outline" style={{ display: 'inline-block', cursor: 'pointer', listStyle: 'none' }}>Filters</summary>
+            <form method="get" action={view.action} aria-label="History filters" style={{ marginTop: '0.5rem', minWidth: '16rem' }}>
+              {[...orderParams.entries()].map(([name, value]) => (
+                <input key={name} type="hidden" name={name} value={value} />
+              ))}
+              {!view.newestFirst && <input type="hidden" name="feedOrder" value="oldest" />}
+              <p>
+                <label htmlFor="history-start">Start Date</label>{' '}
+                <input
+                  id="history-start"
+                  name="start"
+                  type="date"
+                  defaultValue={filter.startDate}
+                  autoFocus={error?.field === 'startDate'}
+                  aria-invalid={error?.field === 'startDate' ? 'true' : undefined}
+                  aria-describedby={fieldError('startDate')}
+                />
+              </p>
+              <p>
+                <label htmlFor="history-end">End Date</label>{' '}
+                <input
+                  id="history-end"
+                  name="end"
+                  type="date"
+                  defaultValue={filter.endDate}
+                  autoFocus={error?.field === 'endDate'}
+                  aria-invalid={error?.field === 'endDate' ? 'true' : undefined}
+                  aria-describedby={fieldError('endDate')}
+                />
+              </p>
+              <p>
+                <label htmlFor="history-event-type">Event Type</label>{' '}
+                <select id="history-event-type" name="eventType" defaultValue={filter.eventType}>
+                  <option value="">All event types</option>
+                  {typeChoices.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </p>
+              <p>
+                <button type="submit" className="btn-outline">Apply filters</button>{' '}
+                <a id="history-clear" href={`${view.action}?${clearParams.toString()}`}>Clear Filters</a>
+              </p>
+              {error !== undefined && <p id={errorId} role="alert">{error.message}</p>}
+            </form>
+          </details>
+        </div>
+      </div>
+      {view.total === 0 ? (
+        <NoItemsMessage />
+      ) : (
+        <>
+          <ul style={{ listStyle: 'none', padding: 0, margin: '0.75rem 0 0' }}>
+            {view.entries.map((e, i) => (
+              <li key={`${e.createdAt}-${i}`}>
+                <ActivityEventCard entry={e} />
+              </li>
+            ))}
+          </ul>
+          <nav aria-label="History pages" style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.5rem' }}>
+            {view.win.page > 1 ? (
+              <a href={`${view.action}?${historyParams(view, { page: String(view.win.page - 1) }).toString()}`} aria-label="Previous page">&#8249;</a>
+            ) : (
+              <span aria-hidden="true" style={{ color: '#A6A6A6' }}>&#8249;</span>
+            )}
+            <span>{pageRangeLabel(view.total, view.win)}</span>
+            {view.win.page < view.win.pages ? (
+              <a href={`${view.action}?${historyParams(view, { page: String(view.win.page + 1) }).toString()}`} aria-label="Next page">&#8250;</a>
+            ) : (
+              <span aria-hidden="true" style={{ color: '#A6A6A6' }}>&#8250;</span>
+            )}
+          </nav>
+        </>
+      )}
+    </section>
+  );
 }
 
 // AB#ST-027, criteria 1-2 (FR-REC-05): the History tab of a recipient from its event log (Recipient Detail, ?tab=history).
