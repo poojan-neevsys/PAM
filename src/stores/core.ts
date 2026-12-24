@@ -140,6 +140,13 @@ export class StoreCore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS grant_note (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, note TEXT NOT NULL, tag TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
     );
+    // The notes of a recipient (by UEI) and of a payment request (PAM_WF_PAYMENT_REQUEST.ID): the same columns as the data load.
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS recipient_note (id INTEGER PRIMARY KEY AUTOINCREMENT, uei TEXT NOT NULL, note TEXT NOT NULL, tag TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
+    );
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS payment_request_note (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, note TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
+    );
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS payment_request (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, request_number TEXT NOT NULL, alert TEXT NOT NULL DEFAULT '', received_date TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL DEFAULT '')"
     );

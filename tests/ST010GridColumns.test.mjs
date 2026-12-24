@@ -5,7 +5,7 @@ import {
   defaultGridColumnKeys,
   gridColumnKeysFor,
   parseGridColumnKeys,
-} from '../src/gridColumns.ts';
+} from '../dist/gridColumns.js';
 
 test('Grants grid defaults contain the requested default columns in order', () => {
   assert.deepEqual(defaultGridColumnKeys(), [

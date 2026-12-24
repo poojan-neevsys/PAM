@@ -40,19 +40,14 @@ test('closeoutAlertRows includes grants with closeout alerts and excludes other 
   assert.equal(rows[0].daysUntilEnd, 30);
 });
 
-test('closeoutTiles counts each alert type and its alerts active at the trend cutoff', () => {
+test('closeoutTiles counts each alert type and compares with the counts saved 30 days ago', () => {
   const alerts = [CLOSEOUT_READY_ALERT, CLOSEOUT_PERIOD_ALERT, PAST_DUE_CLOSEOUT_ALERT];
   const rows = alerts.map((alert, index) => ({ grantId: index + 1, alerts: [alert] }));
   const tiles = closeoutTiles(
     rows,
-    [
-      { grantId: 1, alert: CLOSEOUT_READY_ALERT, since: '2026-10-01' },
-      { grantId: 2, alert: CLOSEOUT_PERIOD_ALERT, since: '2026-11-20' },
-      { grantId: 3, alert: PAST_DUE_CLOSEOUT_ALERT, since: '2026-10-01' },
-    ],
-    '2026-12-01',
+    new Map([[CLOSEOUT_READY_ALERT, 100], [CLOSEOUT_PERIOD_ALERT, 0]]),
   );
 
   assert.deepEqual(tiles.map(({ label }) => label), CLOSEOUT_TILES.map(({ label }) => label));
-  assert.deepEqual(tiles.map(({ today, earlier }) => [today, earlier]), [[1, 1], [1, 0], [1, 1]]);
+  assert.deepEqual(tiles.map(({ today, earlier }) => [today, earlier]), [[1, 100], [1, 0], [1, null]]);
 });

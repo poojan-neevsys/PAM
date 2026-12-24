@@ -10,6 +10,20 @@ import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_DEFAUL
 
 // AB#PAM-10, FR-RPT-01: the Type shown for a grant note on the Notes report (the keyword search matches it too).
 export const GRANT_NOTE_TYPE = 'Grant note';
+export const RECIPIENT_NOTE_TYPE = 'Recipient note';
+
+// The Notes report reads grant and recipient notes as one list. A recipient note has no grant (id 0, no FAIN, no staff); its recipient
+// is the name of a grant with the same UEI, else the UEI itself.
+const REPORT_NOTES_SQL = `(
+  SELECT n.id, n.grant_id, g.fain, g.recipient, n.tag, n.note, n.created_by, n.created_at, '${GRANT_NOTE_TYPE}' AS type
+    FROM grant_note n JOIN grant_record g ON g.id = n.grant_id
+  UNION ALL
+  SELECT r.id, 0, '', COALESCE(u.recipient, r.uei), r.tag, r.note, r.created_by, r.created_at, '${RECIPIENT_NOTE_TYPE}'
+    FROM recipient_note r LEFT JOIN (
+      SELECT TRIM(uei) AS uei, MIN(recipient) AS recipient FROM grant_record
+       WHERE TRIM(uei) IN (SELECT TRIM(uei) FROM recipient_note) AND TRIM(recipient) <> '' GROUP BY TRIM(uei)
+    ) u ON u.uei = TRIM(r.uei)
+) n`;
 
 // A fixed text of this file as an SQL string.
 const sqlText = (s: string): string => `'${s.replace(/'/g, "''")}'`;
@@ -749,44 +763,48 @@ export class GrantStore extends EmailStore {
 
   // AB#PAM-10, FR-GRID-01 / FR-RPT-01 (Notes report): the keyword condition on the grant notes, in SQL. A note matches when one of
   // its shown values contains the keyword (case-insensitive): the FAIN, recipient, tag, text, author, day, or a name of the grant's
-  // assignments. The keyword is bound as a parameter ('!' is the LIKE escape character). An empty keyword matches every note.
+  // assignments. The author matches by email or by the name shown for it. The keyword is bound as a parameter ('!' is the LIKE escape character). An empty keyword matches every note.
   protected grantNoteWhere(keyword: string): { where: string; params: unknown[] } {
     const term = keyword.trim().toLowerCase();
     if (term === '') return { where: '1 = 1', params: [] };
     const like = `%${term.replace(/[!%_]/g, (m) => `!${m}`)}%`;
-    // AB#PAM-10, FR-GRID-01 (AC1): the Notes grid shows the type (GRANT_NOTE_TYPE) and the day as M/D/YYYY, so the keyword matches both.
+    // The report shows the author's name for an email it knows, so the emails whose name matches are searched too.
+    const emails = (this.db.prepare('SELECT created_by AS e FROM grant_note UNION SELECT created_by FROM recipient_note').all() as unknown as { e: string }[]).map((r) => r.e);
+    const authors = [...this.displayNamesByEmail(emails)].filter(([, name]) => name.toLowerCase().includes(term)).map(([email]) => email);
+    // AB#PAM-10, FR-GRID-01 (AC1): the Notes grid shows the type (grant or recipient note) and the day as M/D/YYYY, so the keyword matches both.
     // The day expression mirrors noteRowFrom in routes/reports.ts (blank when created_at does not start with a yyyy-mm-dd day).
     const day = `(CASE WHEN TRIM(n.created_at) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
         THEN CAST(SUBSTR(TRIM(n.created_at), 6, 2) AS INTEGER) || '/' || CAST(SUBSTR(TRIM(n.created_at), 9, 2) AS INTEGER) || '/' || SUBSTR(TRIM(n.created_at), 1, 4)
         ELSE '' END)`;
     return {
-      where: `(LOWER(g.fain) LIKE ? ESCAPE '!' OR LOWER(g.recipient) LIKE ? ESCAPE '!' OR LOWER(n.tag) LIKE ? ESCAPE '!'
+      where: `(LOWER(n.fain) LIKE ? ESCAPE '!' OR LOWER(n.recipient) LIKE ? ESCAPE '!' OR LOWER(n.tag) LIKE ? ESCAPE '!'
         OR LOWER(n.note) LIKE ? ESCAPE '!' OR LOWER(n.created_by) LIKE ? ESCAPE '!' OR LOWER(n.created_at) LIKE ? ESCAPE '!'
-        OR LOWER(?) LIKE ? ESCAPE '!' OR LOWER(${day}) LIKE ? ESCAPE '!'
-        OR EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = g.id AND LOWER(a.name) LIKE ? ESCAPE '!' AND ${CURRENT_ASSIGNMENT_SQL}))`,
-      params: [like, like, like, like, like, like, GRANT_NOTE_TYPE, like, like, like],
+        OR LOWER(n.type) LIKE ? ESCAPE '!' OR LOWER(${day}) LIKE ? ESCAPE '!'
+        OR LOWER(TRIM(n.created_by)) IN (SELECT value FROM json_each(?))
+        OR EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = n.grant_id AND LOWER(a.name) LIKE ? ESCAPE '!' AND ${CURRENT_ASSIGNMENT_SQL}))`,
+      params: [like, like, like, like, like, like, like, like, JSON.stringify(authors), like],
     };
   }
 
-  // AB#PAM-10, FR-GRID-03 / FR-FLT-01 (Notes report): the number of grant notes that match the keyword (one count query in SQL).
+  // AB#PAM-10, FR-GRID-03 / FR-FLT-01 (Notes report): the number of grant and recipient notes that match the keyword (one count query in SQL).
   countGrantNoteRows(keyword: string): number {
     const { where, params } = this.grantNoteWhere(keyword);
     const row = this.db
-      .prepare(`SELECT COUNT(*) AS n FROM grant_note n JOIN grant_record g ON g.id = n.grant_id WHERE ${where}`)
+      .prepare(`SELECT COUNT(*) AS n FROM ${REPORT_NOTES_SQL} WHERE ${where}`)
       .get(...params) as unknown as { n: number } | undefined;
     return Number(row?.n ?? 0);
   }
 
-  // AB#PAM-10, FR-RPT-01 / FR-EXP-01 (Notes report): one page of the grant notes that match the keyword, in FAIN order (SQL LIMIT and
-  // OFFSET). Each note carries its grant's people by role code, read for the grants of the page only (roles expanded as in grantRows).
+  // AB#PAM-10, FR-RPT-01 / FR-EXP-01 (Notes report): one page of the notes that match the keyword, in FAIN order, recipient notes last (SQL
+  // LIMIT and OFFSET). Each note carries its grant's people by role code, read for the grants of the page only (roles expanded as in grantRows).
   listGrantNoteRows(keyword: string, page: { limit: number; offset: number }): GrantNoteRow[] {
     const { where, params } = this.grantNoteWhere(keyword);
     const notes = this.db
       .prepare(
-        `SELECT n.grant_id AS grantId, g.fain AS fain, g.recipient AS recipient, n.tag AS tag, n.note AS text,
+        `SELECT n.grant_id AS grantId, n.fain, n.recipient, n.type, n.tag, n.note AS text,
                 n.created_by AS createdBy, n.created_at AS createdAt
-           FROM grant_note n JOIN grant_record g ON g.id = n.grant_id
-          WHERE ${where} ORDER BY g.fain, n.id LIMIT ? OFFSET ?`
+           FROM ${REPORT_NOTES_SQL}
+          WHERE ${where} ORDER BY n.type, n.fain, n.recipient, n.id LIMIT ? OFFSET ?`
       )
       .all(...params, page.limit, page.offset) as unknown as Omit<GrantNoteRow, 'people'>[];
     const grantIds = [...new Set(notes.map((n) => Number(n.grantId)))];
@@ -817,11 +835,14 @@ export class GrantStore extends EmailStore {
   }
 }
 
-// AB#PAM-10, FR-RPT-01 (Notes report): one grant note with its grant's FAIN, recipient and people (the Notes grid's columns).
+// AB#PAM-10, FR-RPT-01 (Notes report): one note with its FAIN, recipient and people (the Notes grid's columns). A recipient note
+// has grant id 0, no FAIN and no people.
 export interface GrantNoteRow {
   grantId: number;
   fain: string;
   recipient: string;
+  // 'Grant note' or 'Recipient note'.
+  type: string;
   tag: string;
   text: string;
   createdBy: string;

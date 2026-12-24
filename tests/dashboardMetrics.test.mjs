@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { readDashboardMetrics } from '../src/dashboardMetrics.ts';
-import { allowedGroups } from '../src/routes/access.ts';
-import { setNavContextSource, topNav } from '../src/layout.ts';
+import { readDashboardMetrics } from '../dist/dashboardMetrics.js';
+import { allowedGroups } from '../dist/routes/access.js';
+import { setNavContextSource, topNav } from '../dist/layout.js';
 
 test('Dashboard Metrics aggregates PAM totals and sorted grouped counts', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pam-dashboard-metrics-'));
@@ -18,12 +18,14 @@ test('Dashboard Metrics aggregates PAM totals and sorted grouped counts', async 
       CREATE TABLE contact (id INTEGER);
       CREATE TABLE grant_assignment (id INTEGER);
       CREATE TABLE grant_ffr_report (id INTEGER);
-      CREATE TABLE grant_alert (active INTEGER, alert_type TEXT);
+      CREATE TABLE GMPA_ALERT_TYPE (CODE TEXT, NAME TEXT);
+      CREATE TABLE GMPA_ALERT (ID INTEGER PRIMARY KEY, ALERT_TYPE_CODE TEXT, SUBJECT_KIND TEXT, SUBJECT_KEY TEXT, GRANT_FAIN TEXT);
       INSERT INTO grant_record VALUES ('Office B'), ('Office A'), ('Office B'), (''), (NULL);
       INSERT INTO contact VALUES (1), (2);
       INSERT INTO grant_assignment VALUES (1), (2), (3);
       INSERT INTO grant_ffr_report VALUES (1);
-      INSERT INTO grant_alert VALUES (1, 'Type B'), (1, 'Type A'), (1, 'Type B'), (0, 'Inactive');
+      INSERT INTO GMPA_ALERT_TYPE VALUES ('NO_GMS', 'No GMS'), ('UEI_EXPIRING_30', 'UEI Exp 30 Days'), ('DOCUMENT_CLOSED', 'Closed Document Number');
+      INSERT INTO GMPA_ALERT (ALERT_TYPE_CODE) VALUES ('NO_GMS'), ('UEI_EXPIRING_30'), ('NO_GMS'), ('DOCUMENT_CLOSED');
     `);
   } finally {
     db.close();
@@ -44,8 +46,8 @@ test('Dashboard Metrics aggregates PAM totals and sorted grouped counts', async 
       { label: 'Office A', count: 1 },
     ]);
     assert.deepEqual(metrics.alertsByType, [
-      { label: 'Type B', count: 2 },
-      { label: 'Type A', count: 1 },
+      { label: 'No GMS', count: 2 },
+      { label: 'UEI Exp 30 Days', count: 1 },
     ]);
   } finally {
     await rm(dir, { recursive: true, force: true });

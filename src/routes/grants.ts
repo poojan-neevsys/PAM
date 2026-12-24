@@ -103,7 +103,7 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         metricTiles: openGrants && grantMetricTiles(
           store.listActiveGrantIds(),
           store.listActiveGrantAlerts({ names: GRANT_ALERT_TILES.flatMap((t) => t.alerts) }),
-          new Date(),
+          store.savedTileCounts(),
           store.listNotClosedGrantIds()
         ),
         // AB#ST-010, AC1: the Alerts column of each grant shown.

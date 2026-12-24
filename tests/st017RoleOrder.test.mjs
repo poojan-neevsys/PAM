@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GRANT_GRID_OPTIONAL_COLUMNS, roleSortOrder, sortRoles } from '../src/gridColumns.ts';
+import { GRANT_GRID_OPTIONAL_COLUMNS, roleSortOrder, sortRoles } from '../dist/gridColumns.js';
 
 test('sortRoles follows the specified grantor and recipient role order', () => {
   assert.deepEqual(

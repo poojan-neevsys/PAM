@@ -341,7 +341,7 @@ export const ALERT_RULES: readonly AlertRule[] = [
     subjectKind: 'GRANT',
     evaluate: (db, now = new Date()) => ueiGrantCandidates(db, now, UEI_EXPIRED_ALERT),
   },
-  // AB#P-06, criteria 1-2: UEI Expiring in 30 Days on every active grant whose UEI expires today or within the next 30 days.
+  // AB#P-06, criteria 1-2: UEI Exp 30 Days on every active grant whose UEI expires today or within the next 30 days.
   {
     code: 'UEI_EXPIRING_30',
     name: UEI_EXPIRING_30_ALERT,

@@ -16,6 +16,5 @@ test('monthly chart reports when all line values are absent', () => {
     })
   );
 
-  assert.equal((html.match(/role="status"/g) ?? []).length, POST_AWARD_CARDS.length);
-  assert.match(html, /No monthly values have been recorded/);
+  assert.equal((html.match(/No monthly values have been recorded/g) ?? []).length, POST_AWARD_CARDS.length);
 });

@@ -36,7 +36,7 @@ test('User Activity pager shows the full total and exposes the last page while r
     activity: 'page_visit',
     detail: '/grants',
   }));
-  const paging = gridPaging(new URLSearchParams({ page: '4501', size: '20' }), '/user-metrics', 90001, 20);
+  const paging = gridPaging(new URLSearchParams({ page: '1', size: '20' }), '/user-metrics', 90001, 20);
   const html = renderView(emptyData({ activity: rows, activityTotal: 90001 }), { activityPaging: paging });
   assert.match(html, /90[, ]?001/);
   assert.match(html, /page=4501/);

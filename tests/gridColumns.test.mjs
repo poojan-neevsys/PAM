@@ -5,7 +5,7 @@ import {
   gridColumnKeysFor,
   parseGridColumnKeys,
   pickerChecked,
-} from '../src/gridColumns.ts';
+} from '../dist/gridColumns.js';
 
 // AB#ST-010, AC1 (FR-GRT-03): default columns are Alerts, Recipient, Grant Program, Program Office, Project Period, Status,
 // GMS, GMO, PO and PAO; the other grant fields and the AO and PI/PD role columns are optional.

@@ -1,4 +1,6 @@
 import { SHOWN_ALERT } from '../alertCatalogue';
+import { TILE_LEVEL, zonedDate } from '../alertMetricsSnapshot';
+import { TREND_DAYS_DEFAULT } from '../metricTrends';
 import { StoreCore } from './core';
 import { PMT_REQ_TAGS, paymentRequestAlertTags } from './paymentModel';
 
@@ -61,6 +63,21 @@ export class AlertStore extends StoreCore {
       else if (r.since !== '' && (prev.since === '' || r.since < prev.since)) prev.since = r.since;
     }
     return [...byKey.values()];
+  }
+
+  // AB#R-49, criterion 2 (BR-MET-01): the counts the daily snapshot saved exactly 30 days ago (Eastern days): by alert name, and by tile
+  // key for the Grants page tiles. Empty when nothing was saved for that day.
+  savedTileCounts(now: Date = new Date()): Map<string, number> {
+    if (!this.hasTable('GMPA_METRIC') || !this.hasTable('GMPA_METRIC_LEVEL') || !this.hasTable('GMPA_ALERT_TYPE')) return new Map();
+    const today = zonedDate(now);
+    const rows = this.db
+      .prepare(
+        `SELECT t.NAME AS key, m.METRIC_COUNT AS n FROM GMPA_METRIC m JOIN GMPA_ALERT_TYPE t ON t.CODE = m.ALERT_TYPE_CODE
+          WHERE m.METRIC_DATE = date(?, ?)
+         UNION ALL SELECT ALERT_TYPE_CODE, METRIC_COUNT FROM GMPA_METRIC_LEVEL WHERE METRIC_DATE = date(?, ?) AND GROUP_LEVEL = ?`
+      )
+      .all(today, `-${TREND_DAYS_DEFAULT} days`, today, `-${TREND_DAYS_DEFAULT} days`, TILE_LEVEL) as unknown as { key: string; n: number }[];
+    return new Map(rows.map((r) => [r.key, Number(r.n)]));
   }
 
   // AB#FIX-02, criterion 1 (FR-ALR-01, TR-DAT-08): the active alerts, read from GMPA_ALERT joined to GMPA_ALERT_TYPE (the rows the

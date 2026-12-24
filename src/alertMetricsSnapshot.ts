@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import type * as AlertCatalogue from './alertCatalogue';
+import type * as GrantMetricTiles from './grantMetricTiles';
 import type * as PaymentRequestAlerts from './paymentRequestAlerts';
+import type * as Alerts from './stores/alerts';
 
 // AB#ST-014 (FR-ALR-03, BR-MET-06): the alert metrics snapshot, stored after the nightly alert refresh for the trend tiles
 // and the 3- and 6-month charts. Called by refreshNightlyAlerts inside its transaction, so the counts match the stored alerts.
@@ -13,6 +15,10 @@ import type * as PaymentRequestAlerts from './paymentRequestAlerts';
 // extension. The payment request rules are therefore required on first use (the same rule as nightlyAlertRefresh.ts).
 function paymentRequestAlertsModule(): typeof PaymentRequestAlerts {
   return require('./paymentRequestAlerts');
+}
+
+function grantMetricTilesModule(): typeof GrantMetricTiles {
+  return require('./grantMetricTiles');
 }
 
 function alertCatalogueModule(): typeof AlertCatalogue {
@@ -94,6 +100,35 @@ CREATE TABLE IF NOT EXISTS GMPA_MPA_DECISION (
   }
 }
 
+// AB#R-49, criterion 2 (BR-MET-01): the counts of the Grants page alert tiles, saved each day (GROUP_LEVEL 'TILE', code = tile key), so
+// the 30-day trend compares with a saved count. Counted as the page counts them: a grant holds the alerts of its FAIN and of its
+// document numbers; the Assignment tile counts every grant that is not CLOSED, the others Open, Pending and Reopened grants.
+export const TILE_LEVEL = 'TILE';
+function storeGrantTileCounts(db: DatabaseSync, metricDate: string): void {
+  const { SHOWN_ALERT } = alertCatalogueModule();
+  const { alertIsOnGrant } = require('./stores/alerts') as typeof Alerts;
+  const tables = db
+    .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('grant_record', 'grant_document_budget', 'grant_ffr_report')")
+    .get() as unknown as { n: number };
+  if (Number(tables.n) < 3) return; // a database without the grant tables has no grant tiles
+  const count = db.prepare(
+    `INSERT INTO GMPA_METRIC_LEVEL (METRIC_DATE, ALERT_TYPE_CODE, GROUP_LEVEL, METRIC_COUNT)
+     SELECT ?, ?, '${TILE_LEVEL}', COUNT(DISTINCT id) FROM (
+       SELECT g.id, g.status, t.NAME AS name FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         JOIN grant_record g ON g.fain = a.GRANT_FAIN WHERE ${SHOWN_ALERT}
+       UNION ALL
+       SELECT g.id, g.status, t.NAME FROM GMPA_ALERT a JOIN GMPA_ALERT_TYPE t ON t.CODE = a.ALERT_TYPE_CODE
+         JOIN (SELECT grant_id, document_number FROM grant_document_budget UNION SELECT grant_id, document_number FROM grant_ffr_report) d
+           ON d.document_number = a.SUBJECT_KEY
+         JOIN grant_record g ON g.id = d.grant_id AND ${alertIsOnGrant('g')}
+        WHERE a.SUBJECT_KIND IN ('SF425', 'DOCUMENT') AND ${SHOWN_ALERT}
+     ) WHERE name IN (SELECT value FROM json_each(?))
+         AND CASE WHEN ? THEN UPPER(TRIM(COALESCE(status, ''))) NOT IN ('CLOSED', 'C')
+                  ELSE LOWER(TRIM(COALESCE(status, ''))) IN ('open', 'pending', 'reopened') END`
+  );
+  for (const t of grantMetricTilesModule().GRANT_ALERT_TILES) count.run(metricDate, t.key, JSON.stringify(t.alerts), t.key === 'assignment' ? 1 : 0);
+}
+
 interface AlertTypeCountRow {
   code: string;
   total: number;
@@ -156,6 +191,8 @@ export function storeAlertMetricsSnapshot(db: DatabaseSync, metricDate: string, 
     )
     .all() as unknown as AlertTypeCountRow[];
   for (const row of grantCounts) insertLevelCount.run(metricDate, row.code, 'GRANT', Number(row.total));
+
+  storeGrantTileCounts(db, metricDate);
 
   // Criterion 2 (BR-MET-06): MPA status counts, total active and decisions, using the Payment Request Alerts report rules
   // (the shown status and the decided state, calculated at the capture time).

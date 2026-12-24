@@ -39,6 +39,15 @@ export class EventStore extends GrantStore {
     }));
   }
 
+  // The notes of a payment request (payment_request_note), by its numeric ID, newest first.
+  listPaymentRequestNotes(requestId: number): { createdBy: string; createdAt: string; text: string }[] {
+    return this.db
+      .prepare(
+        'SELECT created_by AS createdBy, created_at AS createdAt, note AS text FROM payment_request_note WHERE request_id = ? ORDER BY created_at DESC, id DESC'
+      )
+      .all(requestId) as unknown as { createdBy: string; createdAt: string; text: string }[];
+  }
+
   // AB#PAM-10, round 3 (correctness): the number of PAM notes of a grant, so the notes pager can show the total.
   countGrantNotes(grantId: number): number {
     const row = this.db

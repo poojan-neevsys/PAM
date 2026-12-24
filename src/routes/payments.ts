@@ -164,6 +164,10 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
           .map((l) => [`${l.documentNumber}|${l.fy}|${l.can}`, l] as const)
       ).values(),
     ];
+    // The notes of the request, with the author's name when the email is a PAM user or contact.
+    const noteRows = store.listPaymentRequestNotes(row.id);
+    const authorNames = store.displayNamesByEmail(noteRows.map((n) => n.createdBy));
+    const notes = noteRows.map((n) => ({ ...n, createdBy: authorNames.get(n.createdBy.trim().toLowerCase()) ?? n.createdBy }));
     const page = renderToStaticMarkup(
       createElement(PaymentRequestDetail, {
         row,
@@ -190,6 +194,7 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
         // AB#PAM-10, criterion 4: the attachments kept with the request (shown on the detail page and the Emails tab).
         attachments: readPaymentRequestAttachments(store.path, row.requestNumber),
         financialLines,
+        notes,
       })
     );
     // ST-011 AC2: every action ends on this page, so it also tells open queues to refresh.

@@ -29,15 +29,15 @@ import { RecipientAlertsReport } from '../RecipientAlertsReport';
 import { UEI_ALERT_TYPES, parseRecipientAlertsView, ueiAlertView } from '../recipientAlerts';
 import type { RecipientAlertsView, UeiAlertRow } from '../recipientAlerts';
 import { trendDaysFor } from '../metricTrends';
-import { formatDisplayPeriod } from '../displayFormat';
+import { formatDisplayPeriod, htmlToPlainText } from '../displayFormat';
 import { PaymentRequestAlertsReport } from '../PaymentRequestAlertsReportView';
 import { PR_ALERT_DECISIONS, PR_DEFAULT_ALERTS, dateFilterValue, filterPaymentRequestAlertRows, parsePaymentRequestAlertsTab, paymentRequestAlertRows, paymentRequestAlertTabRows, paymentRequestAlertTiles, paymentRequestDecisionBreakdown, paymentRequestStatusBreakdown } from '../paymentRequestAlertsReport';
 import type { PaymentRequestAlertFilters, PaymentRequestAlertRow, PaymentRequestAlertsTab } from '../paymentRequestAlertsReport';
 import { formatEtDateTime } from '../PaymentRequestsQueue';
 import type { ChartItem } from '../AlertCharts';
 import type { ContactStore, RecipientGridGrant } from '../contactStore';
-import { GRANT_NOTE_TYPE } from '../stores/grants';
 import type { GrantNoteRow } from '../stores/grants';
+import { easternToday } from '../stores/sf425';
 import { isAssignmentEditEnabled } from '../featureFlags';
 import { REPORT_MENU_ITEMS, htmlPage } from '../layout';
 import { defaultPageSize, gridPaging } from '../Pager';
@@ -280,7 +280,8 @@ function paymentCells(r: PaymentRequestAlertRow, archive: boolean): XlsxCell[] {
 
 const NOTES_HEADERS = ['FAIN', 'Recipient', 'Notes', 'Note Created By', 'Note Created On', 'Task Status', 'GMS', 'GMO', 'PO', 'PAO'];
 function noteCells(r: NoteRow): XlsxCell[] {
-  const note = [r.tag, r.type, r.date, r.text, r.taskDue === null || r.taskDue.trim() === '' ? '' : `Task Due: ${r.taskDue}`]
+  // The note text is plain text in the export too, never the stored HTML.
+  const note = [r.tag, r.type, r.date, htmlToPlainText(r.text), r.taskDue === null || r.taskDue.trim() === '' ? '' : `Task Due: ${r.taskDue}`]
     .filter((v) => v.trim() !== '')
     .join(' ');
   return [
@@ -289,7 +290,11 @@ function noteCells(r: NoteRow): XlsxCell[] {
   ];
 }
 
-// AB#PAM-10, FR-RPT-01: a grant note as the Notes grid shows it. The day is M/D/YYYY; a note has no task, so the task columns are empty.
+// AB#PAM-10, FR-RPT-01: a note as the Notes grid shows it, with the author's name when the email is known. The day is M/D/YYYY; a note has no task, so the task columns are empty.
+function noteRowsFrom(notes: GrantNoteRow[], store: ContactStore): NoteRow[] {
+  const names = store.displayNamesByEmail(notes.map((n) => n.createdBy));
+  return notes.map((n) => noteRowFrom({ ...n, createdBy: names.get(n.createdBy.trim().toLowerCase()) ?? n.createdBy }));
+}
 function noteRowFrom(n: GrantNoteRow): NoteRow {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(n.createdAt.trim());
   const day = m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : '';
@@ -297,7 +302,7 @@ function noteRowFrom(n: GrantNoteRow): NoteRow {
     fain: n.fain,
     recipient: n.recipient,
     tag: n.tag,
-    type: GRANT_NOTE_TYPE,
+    type: n.type,
     date: day,
     text: n.text,
     taskDue: null,
@@ -477,7 +482,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const page = renderToStaticMarkup(
       createElement(CloseoutAlertsReport, {
         rows,
-        tiles: closeoutTiles(allRows, store.listActiveGrantAlerts({ names }), today),
+        tiles: closeoutTiles(allRows, store.savedTileCounts()),
         filters,
         options: closeoutOptions(allRows, reportFilterLists(store)),
         paging,
@@ -827,7 +832,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const user = currentUser(req);
     const defaultHref = reportDefaultHref(store, user, REPORT_GRIDS.uei, url);
     if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
-    const today = new Date().toISOString().slice(0, 10);
+    const today = easternToday();
     const grants = store.listRecipientGridGrants();
     const filters = recipientGridFiltersFrom(url.searchParams);
     const view = ueiAlertView(grants, filters, today, trendDaysFor('uei'));
@@ -965,7 +970,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
   }
 
   // AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report, read-only, ALL_USERS (see ALL_USERS_PAGES).
-  // The rows are the grant notes (grant_note) that match the keyword. The keyword is matched, and the rows paged, in SQL; the export
+  // The rows are the grant and recipient notes that match the keyword. The keyword is matched, and the rows paged, in SQL; the export
   // reads the same matching notes (up to the export limit + 1, so an oversized result is refused).
   // AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04 (AC1, AC2, AC3): the keyword, the export and the saved filters of the Notes grid.
   if (req.method === 'GET' && url.pathname === '/reports/notes') {
@@ -974,12 +979,12 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
     const keyword = reportKeywordFrom(url.searchParams);
     if (url.searchParams.get('export') === '1') {
-      const exported = store.listGrantNoteRows(keyword, { limit: readExportMaxRows() + 1, offset: 0 }).map(noteRowFrom);
+      const exported = noteRowsFrom(store.listGrantNoteRows(keyword, { limit: readExportMaxRows() + 1, offset: 0 }), store);
       return sendReportExport(ctx, REPORT_GRIDS.notes, NOTES_HEADERS, exported, noteCells);
     }
     const total = store.countGrantNoteRows(keyword);
     const paging = gridPaging(url.searchParams, url.pathname, total, defaultPageSize('other'));
-    const rows = store.listGrantNoteRows(keyword, { limit: paging.pageSize, offset: paging.win.start }).map(noteRowFrom);
+    const rows = noteRowsFrom(store.listGrantNoteRows(keyword, { limit: paging.pageSize, offset: paging.win.start }), store);
     const page = renderToStaticMarkup(
       createElement(NotesReport, {
         rows,

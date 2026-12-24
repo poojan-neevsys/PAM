@@ -241,7 +241,7 @@ export const REPORT_MENU_ITEMS: { label: string; href?: string; description?: st
   { label: 'Drawdown Alerts', href: '/reports/drawdown-alerts', description: 'Document numbers with a no drawdown or full drawdown alert.' },
   { label: 'NCC Alerts', href: '/reports/ncc-alerts', description: 'Non-competing continuations with an alert, by substatus and status.' },
   // AB#ST-028, criterion 1 (FR-UI-14): the Notes report (19-reports-notes.md).
-  { label: 'Notes', href: '/reports/notes', description: 'Grant notes, searched by keyword.' },
+  { label: 'Notes', href: '/reports/notes', description: 'Grant and recipient notes, searched by keyword.' },
   { label: 'Payment Request Alerts', href: '/reports/payment-request-alerts', description: 'Payment requests with an alert, by status and decision.' },
   { label: 'Recipient Alerts', href: '/reports/recipient-alerts', description: 'Recipients with a UEI alert or a new recipient alert.' },
   { label: 'SF-425 Alerts', href: '/reports/sf425-alerts', description: 'SF-425 reports with an SF-425 alert, with the alert tiles and review trend.' },

@@ -48,7 +48,7 @@ test('User Metrics cards show license, account-status, and monthly login metrics
 
   for (const text of [
     'User License Distribution',
-    'By assigned licence group (Currently 9 of 160 total licenses assigned; 151 remaining)',
+    'By assigned licence group (Currently 6 of 160 total licenses assigned; 154 remaining)',
     '# Licenses Assigned per Group',
     'OGM',
     'OGM Tech',

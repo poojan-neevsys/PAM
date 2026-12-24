@@ -23,11 +23,12 @@ const rows = [
   },
 ];
 
-test('getContactDetail filters active assignments and retains all associations', () => {
+test('getContactDetail filters active assignments and lists main roles only as assignments', () => {
   const store = storeWithRows(rows);
   const active = store.getContactDetail('Contact One', 'one@example.test', 'active', '2025-02-01');
   assert.deepEqual(active.assignments.map((a) => a.fain), ['FAIN-1']);
-  assert.deepEqual(active.grantAssociations.map((a) => a.fain), ['FAIN-1', 'FAIN-2']);
+  // AB#R-40, AC4: main roles (AO and PI/PD here) are not repeated under the grant associations.
+  assert.deepEqual(active.grantAssociations, []);
 
   const all = store.getContactDetail('Contact One', 'one@example.test', 'all', '2025-02-01');
   assert.deepEqual(all.assignments.map((a) => a.status), ['Active', 'Expired']);

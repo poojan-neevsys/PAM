@@ -1,9 +1,6 @@
 // AB#ST-004, FR-RPT-03 (BR-ALR-21 to 23): the Closeout Alerts report. The rows are the grants with a closeout alert.
 import type { GrantRow } from './contactStore';
 import { daysUntil } from './carryoverAlerts';
-import { TREND_DAYS_DEFAULT } from './metricTrends';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // AB#ST-004, criterion 2 (BR-ALR-21 to 23): the stored alert names of the report. Assumption: the repository names only
 // "Closeout Ready" (the Home card); the other two names, and the order of the three rules, are assumed.
@@ -167,29 +164,19 @@ export function closeoutEligibility(facts: CloseoutGrantFacts, today: string): C
   return { eligible, daysSinceEnd: until === null ? null : 0 - until };
 }
 
-// AB#ST-004, criterion 1 (FR-GEN-05): the tile count and the count that had the alert 30 days before (for the trend line).
-// AB#R-49, criterion 2 (AC2): earlier is null when the count of 30 days ago is not known (no saved count for that day).
+// AB#ST-004, criterion 1 (FR-GEN-05): the tile count and the count saved 30 days before (for the trend line).
+// AB#R-49, criterion 2 (AC2): earlier is null when no count was saved for that day.
 export interface CloseoutTile {
   label: string;
   today: number;
   earlier: number | null;
 }
 
-// Assumption (as in carryoverAlerts): only the active alerts and their start days are stored, so a grant counts as it was
-// 30 days ago when its alert had become active on or before that day.
-export function closeoutTiles(
-  rows: readonly CloseoutAlertRow[],
-  alertRows: readonly { grantId: number; alert: string; since: string }[],
-  today: string
-): CloseoutTile[] {
-  const nowMs = Date.parse(`${today.slice(0, 10)}T00:00:00Z`);
-  const cutoff = Number.isNaN(nowMs) ? '' : new Date(nowMs - TREND_DAYS_DEFAULT * DAY_MS).toISOString().slice(0, 10);
-  return CLOSEOUT_TILES.map((t) => {
-    const now = new Set(rows.filter((r) => r.alerts.some((a) => same(a, t.alert))).map((r) => r.grantId));
-    const counted = alertRows.filter((r) => now.has(r.grantId) && same(r.alert, t.alert));
-    // AB#R-49, criterion 2 (AC2): without a start day for a counted alert, or a valid date, the count of 30 days ago is unknown.
-    const unknown = cutoff === '' || counted.some((r) => r.since.slice(0, 10) === '');
-    const earlier = new Set(counted.filter((r) => r.since.slice(0, 10) <= cutoff).map((r) => r.grantId));
-    return { label: t.label, today: now.size, earlier: unknown ? null : earlier.size };
-  });
+// AB#R-49, criterion 2 (AC2, BR-MET-01): the trend compares with the count saved 30 days ago, by alert name (savedTileCounts).
+export function closeoutTiles(rows: readonly CloseoutAlertRow[], saved: ReadonlyMap<string, number> = new Map()): CloseoutTile[] {
+  return CLOSEOUT_TILES.map((t) => ({
+    label: t.label,
+    today: new Set(rows.filter((r) => r.alerts.some((a) => same(a, t.alert))).map((r) => r.grantId)).size,
+    earlier: saved.get(t.alert) ?? null,
+  }));
 }

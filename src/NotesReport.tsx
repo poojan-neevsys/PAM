@@ -12,7 +12,7 @@ export interface NoteRow {
   fain: string;
   recipient: string;
   tag: string; // note tag, for example "Carryover" or "New Grant - Establishment"
-  type: string; // note type, shown bold as "Grant note" in the spec
+  type: string; // note type, shown bold: "Grant note" or "Recipient note"
   date: string; // note date, M/D/YYYY
   text: string;
   taskDue: string | null; // "M/D/YYYY" when the note has a task due date, otherwise null
@@ -39,7 +39,7 @@ const GRID_HEADERS = [
   'FAIN', 'Recipient', 'Notes', 'Note Created By', 'Note Created On', 'Task Status', 'GMS', 'GMO', 'PO', 'PAO',
 ] as const;
 
-// AB#ST-028, criterion 1 (spec 19-reports-notes.md, Notes cell): top to bottom, the tag (9px italic), "Grant note" (bold),
+// AB#ST-028, criterion 1 (spec 19-reports-notes.md, Notes cell): top to bottom, the tag (9px italic), the type (bold),
 // the note date, a blank line, the note text, and the red "Task Due" line when the note has a task due date.
 export function NoteCell({ note }: { note: NoteRow }) {
   const hasTask = note.taskDue !== null && note.taskDue.trim() !== '';
@@ -87,7 +87,7 @@ export function NotesReport({ rows, total, paging, controls }: NotesReportProps)
               {rows.map((r, i) => (
                 <tr key={i}>
                   {/* AB#ST-003, criterion 1: a FAIN opens Grant Detail. */}
-                  <td><FainLink fain={r.fain} /></td>
+                  <td>{r.fain.trim() === '' ? EMPTY_VALUE : <FainLink fain={r.fain} />}</td>
                   <td>{orEmptyDash(r.recipient)}</td>
                   <td><NoteCell note={r} /></td>
                   <td>{orEmptyDash(r.createdBy)}</td>

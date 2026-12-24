@@ -9,6 +9,7 @@ import { CONTACTS_BY_RECIPIENT_EXPORT_PATH, CONTACTS_BY_RECIPIENT_PATH, Contacts
 import { RecipientGrid } from '../RecipientGridView';
 import { RECIPIENT_GRID_ALERTS } from '../alertCatalogue';
 import { RECIPIENT_GRID_DEFAULT_ALERTS, daysFromExpiration, parseRecipientGridTab, recipientGridName } from '../recipientGrid';
+import { easternToday } from '../stores/sf425';
 import { sortAlertsByDisplayOrder } from '../PaymentRequestsQueue';
 import { reportSortFrom } from '../ReportGridControls';
 import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from '../recipientGrid';
@@ -153,7 +154,7 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     const tab = parseRecipientGridTab(url.searchParams.get('tab'));
     const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
     const filters = recipientGridFiltersFrom(url.searchParams);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = easternToday();
     // AB#PAM-10, round 4 (NFR-PRF): the row count is read in SQL first; the rows are read only when the export is within the limit.
     const maxRows = readExportMaxRows();
     const total = store.countRecipientGridGroups(filters, tab, keyword);
@@ -188,7 +189,7 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     const filters = recipientGridFiltersFrom(url.searchParams);
     const tab = parseRecipientGridTab(url.searchParams.get('tab'));
     const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = easternToday();
     // AB#PAM-10, round 4 (NFR-PRF): the filters, search, tab, sort and paging run in SQL; only the rows of the page are read.
     const total = store.countRecipientGridGroups(filters, tab, keyword);
     // AB#ST-013, FR-GRID-03: the grid pages 20 rows at a time by default; the tab links keep the filters and the search.
@@ -313,7 +314,7 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
         { name, uei, active: 'info' },
         createElement(RecipientInformation, {
           summary,
-          today: new Date().toISOString().slice(0, 10),
+          today: easternToday(),
           grants: related.rows,
           total: related.total,
           paging,
