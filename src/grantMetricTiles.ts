@@ -35,8 +35,8 @@ export interface GrantAlertTile {
   label: string;
   // Grants with an alert of the family now.
   today: number;
-  // Grants with an alert of the family that had already become active 30 days ago (FR-GEN-05 trend).
-  earlier: number;
+  // Grants with an alert of the family that had already become active 30 days ago (FR-GEN-05 trend); null when unknown (AB#R-49, AC2).
+  earlier: number | null;
 }
 
 export interface GrantMetricTileData {
@@ -49,16 +49,26 @@ export interface GrantMetricTileData {
 // AB#ST-008, criterion 2 (FR-GEN-05): the 30-day trend of an alert tile. Assumption: only the active alerts and their start days
 // are stored, so an alert counts as it was 30 days ago when it had become active on or before that day (alerts already cleared
 // before now are not recoverable); an alert with no known start day counts only now.
-export function grantMetricTiles(grantIds: readonly number[], alertRows: readonly GrantAlertRow[], now: Date = new Date()): GrantMetricTileData {
+// AB#R-49, criterion 3 (AC4): the Assignment tile counts every not-CLOSED grant (notClosedGrantIds), the same grants as the
+// Assignment Alerts report's total; the other tiles and Total Active Grants use grantIds. notClosedGrantIds defaults to grantIds.
+// AB#R-49, criterion 2 (AC2): an alert with no known start day makes the count of 30 days ago unknown (earlier null, no trend line).
+export function grantMetricTiles(
+  grantIds: readonly number[],
+  alertRows: readonly GrantAlertRow[],
+  now: Date = new Date(),
+  notClosedGrantIds: readonly number[] = grantIds
+): GrantMetricTileData {
   const ids = new Set(grantIds);
+  const notClosed = new Set(notClosedGrantIds);
   const cutoffMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - TREND_DAYS_DEFAULT * DAY_MS;
   const cutoff = new Date(cutoffMs).toISOString().slice(0, 10);
-  const rows = alertRows.filter((r) => ids.has(r.grantId));
   const alerts = GRANT_ALERT_TILES.map((t): GrantAlertTile => {
-    const mine = rows.filter((r) => t.alerts.includes(r.alert));
+    const scope = t.key === 'assignment' ? notClosed : ids;
+    const mine = alertRows.filter((r) => scope.has(r.grantId) && t.alerts.includes(r.alert));
     const today = new Set(mine.map((r) => r.grantId)).size;
-    const earlier = new Set(mine.filter((r) => r.since !== '' && r.since <= cutoff).map((r) => r.grantId)).size;
-    return { key: t.key, label: t.label, today, earlier };
+    const unknown = mine.some((r) => r.since === '');
+    const earlier = new Set(mine.filter((r) => r.since <= cutoff).map((r) => r.grantId)).size;
+    return { key: t.key, label: t.label, today, earlier: unknown ? null : earlier };
   });
   return { total: ids.size, alerts };
 }

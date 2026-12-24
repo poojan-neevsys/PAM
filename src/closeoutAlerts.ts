@@ -168,10 +168,11 @@ export function closeoutEligibility(facts: CloseoutGrantFacts, today: string): C
 }
 
 // AB#ST-004, criterion 1 (FR-GEN-05): the tile count and the count that had the alert 30 days before (for the trend line).
+// AB#R-49, criterion 2 (AC2): earlier is null when the count of 30 days ago is not known (no saved count for that day).
 export interface CloseoutTile {
   label: string;
   today: number;
-  earlier: number;
+  earlier: number | null;
 }
 
 // Assumption (as in carryoverAlerts): only the active alerts and their start days are stored, so a grant counts as it was
@@ -185,11 +186,10 @@ export function closeoutTiles(
   const cutoff = Number.isNaN(nowMs) ? '' : new Date(nowMs - TREND_DAYS_DEFAULT * DAY_MS).toISOString().slice(0, 10);
   return CLOSEOUT_TILES.map((t) => {
     const now = new Set(rows.filter((r) => r.alerts.some((a) => same(a, t.alert))).map((r) => r.grantId));
-    const earlier = new Set(
-      alertRows
-        .filter((r) => now.has(r.grantId) && same(r.alert, t.alert) && r.since.slice(0, 10) !== '' && cutoff !== '' && r.since.slice(0, 10) <= cutoff)
-        .map((r) => r.grantId)
-    );
-    return { label: t.label, today: now.size, earlier: earlier.size };
+    const counted = alertRows.filter((r) => now.has(r.grantId) && same(r.alert, t.alert));
+    // AB#R-49, criterion 2 (AC2): without a start day for a counted alert, or a valid date, the count of 30 days ago is unknown.
+    const unknown = cutoff === '' || counted.some((r) => r.since.slice(0, 10) === '');
+    const earlier = new Set(counted.filter((r) => r.since.slice(0, 10) <= cutoff).map((r) => r.grantId));
+    return { label: t.label, today: now.size, earlier: unknown ? null : earlier.size };
   });
 }

@@ -99,7 +99,13 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         assignmentsByGrant: assignmentsOfShown,
         // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles count the Open, Pending and Reopened grants (not the grid filters),
         // AB#R-46, criterion 1. Not drawn on the Contacts By Grant page, so not read there.
-        metricTiles: openGrants && grantMetricTiles(store.listActiveGrantIds(),store.listActiveGrantAlerts({ names: GRANT_ALERT_TILES.flatMap((t) => t.alerts) })),
+        // AB#R-49, criterion 3 (AC4): the assignment tile counts every not-CLOSED grant (listNotClosedGrantIds).
+        metricTiles: openGrants && grantMetricTiles(
+          store.listActiveGrantIds(),
+          store.listActiveGrantAlerts({ names: GRANT_ALERT_TILES.flatMap((t) => t.alerts) }),
+          new Date(),
+          store.listNotClosedGrantIds()
+        ),
         // AB#ST-010, AC1: the Alerts column of each grant shown.
         alertsByGrant: grantAlertsByGrant(store, { grantIds: shownIds }),
         renderers: GRANT_VIEW_RENDERERS,

@@ -61,7 +61,9 @@ export interface MetricTrend {
 
 // BR-MET-01: trend % = (today − earlier) ÷ earlier × 100, whole number. When the earlier count is 0 the
 // percentage is not defined, so only the count change is shown (ST-005 AC3).
-export function metricTrend(today: number, earlier: number, days: number): MetricTrend {
+// AB#R-49, criterion 2 (AC2): when no count was saved for the day N days ago (earlier is null), there is no trend at all (null).
+export function metricTrend(today: number, earlier: number | null, days: number): MetricTrend | null {
+  if (earlier === null) return null;
   const change = today - earlier;
   const arrow: MetricTrend['arrow'] = change < 0 ? '↓' : change > 0 ? '↑' : '';
   const changeText = Math.abs(change).toLocaleString('en-US');
