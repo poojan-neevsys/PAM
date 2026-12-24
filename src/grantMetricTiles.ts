@@ -16,7 +16,8 @@ export const GRANT_ALERT_TILES: { key: string; label: string; alerts: readonly s
   { key: 'assignment', label: 'Grants with Assignment Alerts', alerts: ASSIGNMENT_ALERT_TYPES },
   { key: 'drawdown', label: 'Grants with Drawdown Alerts', alerts: ['No Drawdown 90 Days', 'No Drawdown 120 Days', 'No Drawdown 180+ Days'] },
   { key: 'sf425', label: 'Grants with SF-425 Alerts', alerts: SF425_REPORT_TILES.map((t) => t.alert) },
-  { key: 'uei', label: 'Grants with UEI Alerts', alerts: ['UEI Exp 120 Days', 'UEI Expired'] },
+  // AB#R-53, criterion 1 (AC1): the four UEI alerts, each grant counted once.
+  { key: 'uei', label: 'Grants with UEI Alerts', alerts: ['UEI Expired', 'UEI Exp 30 Days', 'UEI Exp 60 Days', 'UEI Exp 120 Days'] },
 ];
 
 // AB#ST-037, criterion 1 (BR-MET-03): the Drawdown and SF-425 counts exist at document-number and grant level; each tile says which.

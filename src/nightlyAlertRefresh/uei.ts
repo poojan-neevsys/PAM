@@ -81,7 +81,7 @@ export function ueiExpiredCandidates(rows: readonly UeiGrantRow[], today: string
 }
 
 // AB#P-06, FR-ALR-01, BR-ALR-50 to 53 (criteria 1-4): the UEI alert names. The UEI report (recipientAlerts.ts) uses the same
-// boundaries: expired before today, and 0 to 30 days from today.
+// boundaries: Expired is 0 or fewer days from today (expiry today included), and UEI Exp 30 Days is 1 to 30 days from today.
 export const UEI_EXPIRED_ALERT = 'UEI Expired';
 
 export const UEI_EXPIRING_30_ALERT = 'UEI Exp 30 Days';
@@ -89,12 +89,12 @@ export const UEI_EXPIRING_30_ALERT = 'UEI Exp 30 Days';
 export const UEI_REGISTRATION_MISSING_ALERT = 'UEI Registration Missing';
 
 // AB#P-06, criteria 1, 2 and 4: the UEI alert from the UEI's expiry date (a valid yyyy-mm-dd day), on today's day (yyyy-mm-dd).
-// undefined expiry = no registration record, so UEI Registration Missing. The expiry day itself is not expired (days = 0 is
-// UEI Exp 30 Days). Returns null when the UEI is not alerted (more than 30 days away).
+// undefined expiry = no registration record, so UEI Registration Missing. The expiry day itself is expired (0 days). Returns null when the UEI is not alerted (more than 30 days away).
 export function ueiAlertForExpiry(expiry: string | undefined, todayDay: string): string | null {
   if (expiry === undefined) return UEI_REGISTRATION_MISSING_ALERT;
   const days = wholeDaysBetween(todayDay, expiry);
-  if (days < 0) return UEI_EXPIRED_ALERT;
+  // AB#R-53, criterion 4 (AC4): an expiry today (0 days) is Expired; 30 Days is 1 to 30 days.
+  if (days <= 0) return UEI_EXPIRED_ALERT;
   if (days <= 30) return UEI_EXPIRING_30_ALERT;
   return null;
 }

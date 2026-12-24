@@ -452,7 +452,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         rows,
         choiceRows: allRows,
         filters,
-        tile: carryoverTile(allRows, carryoverAlerts, today),
+        // AB#R-49, criterion 2 (AC2): the trend uses the count saved 30 days ago (none saved = no trend line).
+        tile: carryoverTile(allRows, store.savedTileCounts()),
         // AB#PAM-12, criterion 2 (AC2): the Total Remaining Amount tile is over the rows of the current filters.
         totals: carryoverTotals(rows),
         paging,
