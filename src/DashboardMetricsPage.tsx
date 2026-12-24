@@ -56,6 +56,8 @@ interface PostAwardLine {
   alert: string;
   // AB#R-52, criterion 1: other saved names of the same alert (matched ignoring case). The saved values of these names feed the line.
   savedNames?: string[];
+  // AB#R-54, criterion 1: a line listed in the legend but not drawn (no points, no labels, not on the axis scale). Default: drawn.
+  drawn?: boolean;
   shape: MarkerShape;
   color: string;
 }
@@ -85,10 +87,13 @@ export const POST_AWARD_CARDS: PostAwardCardDef[] = [
     lines: [
       // Assumption: "No Draw 180 Days" is the catalogue alert "No Draw 180+ Days".
       // AB#R-52, criterion 1: the saved names of the drawdown alerts (ignoring case).
+      // AB#R-54, criteria 1-2: as in Appian, the three No Draw lines are listed in the legend but not drawn; only Full Draw 120 Days
+      // is plotted, and the axis is set from its values.
       {
         label: 'No Draw 90 Days',
         alert: 'No Draw 90 Days',
         savedNames: ['No Drawdown 90 Days', 'No Drawdown in 90 Days'],
+        drawn: false,
         shape: 'circle',
         color: '#B50909',
       },
@@ -96,6 +101,7 @@ export const POST_AWARD_CARDS: PostAwardCardDef[] = [
         label: 'No Draw 120 Days',
         alert: 'No Draw 120 Days',
         savedNames: ['No Drawdown 120 Days', 'No Drawdown in 120 Days'],
+        drawn: false,
         shape: 'diamond',
         color: '#FFBE2E',
       },
@@ -103,6 +109,7 @@ export const POST_AWARD_CARDS: PostAwardCardDef[] = [
         label: 'No Draw 180 Days',
         alert: 'No Draw 180+ Days',
         savedNames: ['No Drawdown 180 Days', 'No Drawdown 180+ Days', 'No Drawdown in 180 Days'],
+        drawn: false,
         shape: 'square',
         color: '#00BDE3',
       },
@@ -192,7 +199,9 @@ function PostAwardChart({
   months: string[];
 }) {
   // AB#PAM-18, criterion 3: a null value is a month with no saved count, so it has no point (not drawn, not counted in the scale).
-  const all = lines.flatMap((l) => (values[l.label] ?? []).filter((v): v is number => v !== null));
+  // AB#R-54, criteria 1-2: only the drawn lines feed the scale, the points and the value labels.
+  const drawnLines = lines.filter((l) => l.drawn !== false);
+  const all = drawnLines.flatMap((l) => (values[l.label] ?? []).filter((v): v is number => v !== null));
   const yMax = Math.max(1, ...all);
   // AB#R-52, criterion 2: when every value is far above 0 (the lowest is at least half the highest), the axis starts just below the
   // lowest value. Otherwise it starts at 0.
@@ -209,7 +218,7 @@ function PostAwardChart({
   // a label with no free place is left out (its point keeps its tooltip, criterion 3).
   const placed: LabelBox[] = [];
   const labelY = new Map<string, number>();
-  for (const line of lines) {
+  for (const line of drawnLines) {
     (values[line.label] ?? []).forEach((v, i) => {
       if (v === null) return;
       const text = v.toLocaleString('en-US');
@@ -234,8 +243,9 @@ function PostAwardChart({
         {yTicks.map((t) => (
           <g key={`y-${t}`}>
             <line x1={PAD_L} x2={CHART_W - PAD_R} y1={yOf(t)} y2={yOf(t)} stroke={GRID_LINE} />
+            {/* AB#R-54, criterion 3: axis numbers have no thousands separators (as in Appian); point labels keep them. */}
             <text x={PAD_L - 6} y={yOf(t)} textAnchor="end" dominantBaseline="middle" fontSize={10}>
-              {t.toLocaleString('en-US')}
+              {String(t)}
             </text>
           </g>
         ))}
@@ -246,7 +256,7 @@ function PostAwardChart({
             {m}
           </text>
         ))}
-        {lines.map((line) => {
+        {drawnLines.map((line) => {
           const vals = values[line.label] ?? [];
           // Only the months with a value have a point (AB#PAM-18, criterion 3).
           const points = vals.flatMap((v, i) => (v === null ? [] : [{ i, v }]));
