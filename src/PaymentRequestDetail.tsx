@@ -93,39 +93,67 @@ const STATUS_BANNER_KIND: Record<StatusBannerTone, BannerKind> = {
   red: 'error',
 };
 
-// AB#PAM-14, U-15.4 G-GDP-24 (AC9): every alert row has the same treatment (BR-ALR-03 error): light red background #FFF5F5,
-// red left border and a red filled circle icon (#DE0037) with a white "!".
-const ALERT_ROW_COLOR = '#DE0037';
-const ALERT_ROW_STYLE: CSSProperties = {
-  background: '#FFF5F5',
-  borderLeft: `4px solid ${ALERT_ROW_COLOR}`,
+// AB#PAM-14, U-15.4 G-GDP-24 (AC9); AB#R-51, criterion 4 (BR-ALR-03): each alert card takes the background, icon and icon colour of
+// its BR-ALR-03 group. Info (blue) is the default; the card has a left border in the icon colour.
+interface AlertCardTone {
+  background: string;
+  color: string;
+  icon: 'info' | 'triangle' | 'exclamation';
+}
+const ALERT_TONE_INFO: AlertCardTone = { background: '#EAF6F8', color: '#336A90', icon: 'info' };
+const ALERT_TONE_WARNING: AlertCardTone = { background: '#FFFBF4', color: '#FFA800', icon: 'triangle' };
+const ALERT_TONE_ERROR: AlertCardTone = { background: '#FFF5F5', color: '#DE0037', icon: 'exclamation' };
+const ALERT_TONE_ERROR_TRIANGLE: AlertCardTone = { background: '#FFF5F5', color: '#DE0037', icon: 'triangle' };
+const ALERT_TONE_SUCCESS: AlertCardTone = { background: '#ECF3EC', color: '#005C0F', icon: 'info' };
+const ALERT_TONE_NEUTRAL: AlertCardTone = { background: '#E9E9E9', color: '#555555', icon: 'info' };
+const toneEntries = (names: string[], tone: AlertCardTone): [string, AlertCardTone][] => names.map((n) => [n, tone]);
+// The BR-ALR-03 groups by alert name. An alert not listed here takes the info tone (the BR-ALR-03 default).
+const ALERT_TONE_BY_NAME: ReadonlyMap<string, AlertCardTone> = new Map<string, AlertCardTone>([
+  ...toneEntries(['SF-425 Delinquent', 'SF-425 Review', 'UEI Exp 30 Days', 'No Draw 180+ Days', 'PmtReq Pending', 'PmtReq Due Soon'], ALERT_TONE_WARNING),
+  // AB#R-51, criterion 4 (BR-ALR-03): UEI Exp 60 Days is the info (blue) tone.
+  ...toneEntries(['UEI Exp 60 Days'], ALERT_TONE_INFO),
+  ...toneEntries(['SF-425 Delinquent 14+ Days', 'SF-425 Review 14+ Days', 'UEI Expired', 'PmtReq Overdue'], ALERT_TONE_ERROR),
+  ...toneEntries(['Closeout Past Due'], ALERT_TONE_ERROR_TRIANGLE),
+  ...toneEntries(['Closeout Ready'], ALERT_TONE_SUCCESS),
+  ...toneEntries(['Closeout Period', 'UEI Exp 120 Days', 'No Draw 90 Days'], ALERT_TONE_NEUTRAL),
+]);
+const alertTone = (name: string): AlertCardTone => ALERT_TONE_BY_NAME.get(name) ?? ALERT_TONE_INFO;
+const alertCardStyle = (tone: AlertCardTone): CSSProperties => ({
+  background: tone.background,
+  borderLeft: `4px solid ${tone.color}`,
   padding: '0.5rem 0.75rem',
   marginBottom: '0.5rem',
   display: 'flex',
   alignItems: 'center',
   gap: '0.5rem',
-};
+});
 
-// AB#ST-004, criterion 3: the full alert names used on detail-page cards (grids use the short names).
-// Assumption: only the two examples in the story are given; the other names follow the same pattern.
-const ALERT_FULL_NAME: ReadonlyMap<string, string> = new Map([
-  ['PmtReq Needs Routing', 'Payment Request Needs Routing'],
-  ['PmtReq Overdue', 'Payment Request Overdue'],
-  ['PmtReq Due Soon', 'Payment Request Due Soon'],
-  ['PmtReq Pending', 'Payment Request Pending'],
-  ['UEI Exp 30 Days', 'UEI Expiring in 30 Days'],
-  ['UEI Exp 60 Days', 'UEI Expiring in 60 Days'],
-  ['UEI Exp 120 Days', 'UEI Expiring in 120 Days'],
-]);
-const alertFullName = (alert: string): string => ALERT_FULL_NAME.get(alert) ?? alert;
-
-// AB#PAM-14, U-15.4 G-GDP-24 (AC9): the icon is a red filled circle with a white "!".
-function AlertIcon() {
+// AB#R-51, criterion 4 (BR-ALR-03): the alert card icon follows the card's tone: a triangle with "!" (warning), a circle with "!"
+// (error) or a circle with "i" (info, success, neutral). Alert cards show the short alert name (for example "UEI Exp 30 Days").
+function AlertIcon({ tone }: { tone: AlertCardTone }) {
+  if (tone.icon === 'triangle') {
+    return (
+      <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" data-icon="exclamation-triangle" style={{ flexShrink: 0 }}>
+        <path d="M8 1 L15.5 14.5 H0.5 Z" fill={tone.color} />
+        <rect x="7" y="5.5" width="2" height="5" rx="1" fill="#ffffff" />
+        <circle cx="8" cy="12.2" r="1" fill="#ffffff" />
+      </svg>
+    );
+  }
+  if (tone.icon === 'exclamation') {
+    return (
+      <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" data-icon="exclamation-circle" style={{ flexShrink: 0 }}>
+        <circle cx="8" cy="8" r="8" fill={tone.color} />
+        <rect x="7" y="3.5" width="2" height="6" rx="1" fill="#ffffff" />
+        <circle cx="8" cy="11.9" r="1.1" fill="#ffffff" />
+      </svg>
+    );
+  }
   return (
-    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" data-icon="exclamation-circle" style={{ flexShrink: 0 }}>
-      <circle cx="8" cy="8" r="8" fill={ALERT_ROW_COLOR} />
-      <rect x="7" y="3.5" width="2" height="6" rx="1" fill="#ffffff" />
-      <circle cx="8" cy="11.9" r="1.1" fill="#ffffff" />
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" data-icon="info" style={{ flexShrink: 0 }}>
+      <circle cx="8" cy="8" r="8" fill={tone.color} />
+      <rect x="7" y="7" width="2" height="5" rx="1" fill="#ffffff" />
+      <circle cx="8" cy="4.6" r="1.1" fill="#ffffff" />
     </svg>
   );
 }
@@ -134,12 +162,15 @@ function AlertIcon() {
 export function AlertCards({ alerts }: { alerts: readonly string[] }) {
   return (
     <>
-      {sortAlertsByDisplayOrder(alerts).map((a, i) => (
-        <div key={`${i}-${a}`} className="alert-card" style={ALERT_ROW_STYLE}>
-          <AlertIcon />
-          <span>{alertFullName(a)}</span>
-        </div>
-      ))}
+      {sortAlertsByDisplayOrder(alerts).map((a, i) => {
+        const tone = alertTone(a);
+        return (
+          <div key={`${i}-${a}`} className="alert-card" style={alertCardStyle(tone)}>
+            <AlertIcon tone={tone} />
+            <span>{a}</span>
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -157,11 +188,19 @@ export interface PaymentRequestAlertCardItem {
 // and a link to the Payment Requests Queue.
 export const PAYMENT_REQUEST_ALERT_CARD_LIMIT = 3;
 
+// The card name of each stored payment request tag (the spelled-out names the Grant Detail cards use).
+const PAYMENT_REQUEST_CARD_NAMES: Readonly<Record<string, string>> = {
+  'PmtReq Pending': 'Payment Request Pending',
+  'PmtReq Due Soon': 'Payment Request Due Soon',
+  'PmtReq Overdue': 'Payment Request Overdue',
+};
+
 export function PaymentRequestAlertCards({ items }: { items: readonly PaymentRequestAlertCardItem[] }) {
   if (items.length > PAYMENT_REQUEST_ALERT_CARD_LIMIT) {
+    // Assumption: the count card takes the warning tone (the story gives no tone for a mixed count).
     return (
-      <div className="alert-card" style={ALERT_ROW_STYLE}>
-        <AlertIcon />
+      <div className="alert-card" style={alertCardStyle(ALERT_TONE_WARNING)}>
+        <AlertIcon tone={ALERT_TONE_WARNING} />
         <span>
           {items.length} Payment Request alerts <a href="/payment-requests">View Payment Requests</a>
         </span>
@@ -170,14 +209,17 @@ export function PaymentRequestAlertCards({ items }: { items: readonly PaymentReq
   }
   return (
     <>
-      {items.map((item) => (
-        <div key={`${item.requestId}-${item.alert}`} className="alert-card" style={ALERT_ROW_STYLE}>
-          <AlertIcon />
-          <span>
-            {alertFullName(item.alert)} Request ID: <a href={item.href}>{item.requestId}</a>
-          </span>
-        </div>
-      ))}
+      {items.map((item) => {
+        const tone = alertTone(item.alert);
+        return (
+          <div key={`${item.requestId}-${item.alert}`} className="alert-card" style={alertCardStyle(tone)}>
+            <AlertIcon tone={tone} />
+            <span>
+              {PAYMENT_REQUEST_CARD_NAMES[item.alert] ?? item.alert} Request ID: <a href={item.href}>{item.requestId}</a>
+            </span>
+          </div>
+        );
+      })}
     </>
   );
 }

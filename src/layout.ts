@@ -720,7 +720,7 @@ main.recipients-page .list-title{font-size:18px;font-weight:600;color:var(--bran
 /* AB#PAM-14, U-01 G-CON-03 (AC3): the record tab row has the same full-width 1px grey rule under it. */
 .record-tabs{border-bottom:1px solid var(--row-line);padding-bottom:var(--s1)}
 .record-tabs ul{margin:0}
-.record-tabs a{position:relative;display:inline-block;padding:6px 16px;border:1px solid transparent;border-radius:999px;font-size:11px;font-weight:600;text-transform:none;color:var(--text);text-decoration:none}
+.record-tabs a{position:relative;display:inline-block;padding:6px 16px;border:1px solid transparent;border-radius:4px;font-size:11px;font-weight:600;text-transform:none;color:var(--text);text-decoration:none}
 .record-tabs a:hover{background:#F5F5F5;border-color:var(--border)}
 .record-tabs a[aria-current=page]{background:var(--brand);border-color:var(--brand);color:#fff}
 .record-tabs a[aria-current=page]:hover{background:var(--brand)}
