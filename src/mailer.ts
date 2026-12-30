@@ -1,4 +1,5 @@
 import net from 'node:net';
+import tls from 'node:tls';
 import type { EmailType } from './featureFlags';
 import { emailTestRecipientsRaw, isEmailTestModeOn } from './featureFlags';
 
@@ -44,6 +45,8 @@ const clean = (v: string) => v.replace(/[\r\n]+/g, ' ').trim();
 // AB#ST-058, criterion 2: a configuration problem is reported as a send failure and is retried like any other failure.
 class MailConfigError extends Error {}
 const configError = (message: string) => new MailConfigError(message);
+// AB#R-70: PAM_SMTP_HOST is empty. Fails at once and is not retried.
+class MailNotSetUpError extends MailConfigError {}
 
 // AB#ST-058, criterion 1: the PAM mailbox is the shared PAM mailbox (PAM_EMAIL_BCC). The message is sent from it, for both
 // the MAIL FROM envelope and the From header; the sender address supplied by the caller is not used. AB#FIX-03, criterion 3:
@@ -69,11 +72,36 @@ const escapeHtml = (s: string): string =>
 const SEND_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 2000;
 
+// AB#R-70: PAM_SMTP_SECURITY. Empty or "none" = plain connection (as before); "starttls" = plain, then STARTTLS upgrade
+// (usual port 587); "tls" = encrypted from the start (usual port 465). Any other value is refused.
+const smtpSecurityMode = (): 'none' | 'starttls' | 'tls' | undefined => {
+  const value = clean(process.env.PAM_SMTP_SECURITY ?? '').toLowerCase();
+  if (value === '' || value === 'none') return 'none';
+  if (value === 'starttls' || value === 'tls') return value;
+  return undefined;
+};
+
+// AB#R-70: reads complete SMTP replies (the last line is "NNN text") and passes each one, with its full text, on.
+const readReplies = (s: net.Socket, onReply: (code: number, text: string) => void): void => {
+  let buf = '';
+  s.on('data', (chunk: Buffer) => {
+    buf += chunk.toString('utf8');
+    // Wait for a complete final reply line ("NNN text").
+    const lines = buf.split('\r\n');
+    if (lines.length < 2) return;
+    const last = lines[lines.length - 2];
+    if (!/^\d{3} /.test(last)) return;
+    const text = buf;
+    buf = '';
+    onReply(Number(last.slice(0, 3)), text);
+  });
+};
+
 // AB#ST-058, criterion 1: a single SMTP conversation. Callers use smtpMailer, which logs and retries.
 const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
   new Promise<void>((resolve, reject) => {
     const host = process.env.PAM_SMTP_HOST;
-    if (!host) return reject(configError('mail relay not configured'));
+    if (!host) return reject(new MailNotSetUpError('Email is not set up'));
     // ST-029 AC1 (BR-EML-04): the PAM shared mailbox is always BCC'd (envelope only, no Bcc header).
     // Refuse to send when it is not configured, so no email goes out without the BCC.
     const shared = pamMailboxAddress();
@@ -103,8 +131,13 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
       .filter((a, i, all) => a !== '' && all.findIndex((b) => b.toLowerCase() === a.toLowerCase()) === i);
     if (testMode && testList.length === 0) return reject(configError('test mode is on but no test address is configured'));
     const port = Number(process.env.PAM_SMTP_PORT ?? 25);
-    const sock = net.connect({ host, port });
-    sock.setTimeout(15_000, () => sock.destroy(new Error('timeout')));
+    const security = smtpSecurityMode();
+    if (security === undefined) return reject(configError('mail security setting is not valid'));
+    // AB#R-70, criterion 3 (tls): encrypted from the start. The server certificate is always checked (rejectUnauthorized).
+    const sock: net.Socket =
+      security === 'tls'
+        ? tls.connect({ host, port, servername: host, rejectUnauthorized: true })
+        : net.connect({ host, port });
     // AB#ST-008, criterion 1: in test mode the recipients are the test list only.
     const toList = testMode ? testList : mail.to;
     const ccList = testMode ? [] : mail.cc;
@@ -189,25 +222,61 @@ const smtpSendOnce = (mail: OutgoingEmail): Promise<void> =>
       `${data}\r\n.`,
       'QUIT',
     ];
+    // AB#R-70, criteria 1-2: with starttls, the greeting and EHLO come first, then STARTTLS. The session (EHLO, AUTH, MAIL,
+    // RCPT, DATA, QUIT) runs only after the TLS upgrade, so the sign-in is never sent on a plain connection in that mode.
+    let stage: 'greeting' | 'ehlo' | 'starttls' | 'upgrading' | 'session' = security === 'starttls' ? 'greeting' : 'session';
     let i = -1;
-    let buf = '';
-    sock.on('data', (chunk) => {
-      buf += chunk.toString('utf8');
-      // Wait for a complete final reply line ("NNN text").
-      const lines = buf.split('\r\n');
-      if (lines.length < 2) return;
-      const last = lines[lines.length - 2];
-      if (!/^\d{3} /.test(last)) return;
-      buf = '';
-      const code = Number(last.slice(0, 3));
-      if (code >= 400) return sock.destroy(new Error('smtp error'));
+    const attach = (s: net.Socket): void => {
+      s.setTimeout(15_000, () => s.destroy(new Error('timeout')));
+      s.on('error', reject);
+      s.on('close', () => reject(new Error('connection closed')));
+    };
+    const handle = (s: net.Socket, code: number, text: string): void => {
+      if (code >= 400) {
+        s.destroy(new Error('smtp error'));
+        return;
+      }
+      if (stage === 'greeting') {
+        stage = 'ehlo';
+        s.write('EHLO pam\r\n');
+        return;
+      }
+      if (stage === 'ehlo') {
+        // AB#R-70, criterion 2: the server must offer STARTTLS; otherwise nothing more is sent.
+        if (!/^250[ -]STARTTLS(\s|$)/im.test(text)) {
+          s.destroy(new Error('server does not offer STARTTLS'));
+          return;
+        }
+        stage = 'starttls';
+        s.write('STARTTLS\r\n');
+        return;
+      }
+      if (stage === 'starttls') {
+        // AB#R-70, criterion 1: the 220 reply to STARTTLS starts the TLS handshake on the same socket. The server
+        // certificate is checked (rejectUnauthorized); a failed check is an error and nothing is sent.
+        stage = 'upgrading';
+        s.removeAllListeners('data');
+        const secure = tls.connect({ socket: s, servername: host, rejectUnauthorized: true });
+        attach(secure);
+        readReplies(secure, (c, t) => handle(secure, c, t));
+        secure.once('secureConnect', () => {
+          stage = 'session';
+          i = 0;
+          secure.write(`${steps[0]}\r\n`);
+        });
+        return;
+      }
+      if (stage === 'upgrading') return;
       i += 1;
-      if (i >= steps.length) return sock.end();
-      sock.write(`${steps[i]}\r\n`);
+      if (i >= steps.length) {
+        s.end();
+        return;
+      }
+      s.write(`${steps[i]}\r\n`);
       if (steps[i] === 'QUIT') resolve();
-    });
-    sock.on('error', reject);
-    sock.on('close', () => reject(new Error('connection closed')));
+    };
+    attach(sock);
+    readReplies(sock, (code, text) => handle(sock, code, text));
   });
 
 // AB#ST-058, criterion 1: the message is logged before each send attempt (recipients counted, no addresses or content).
@@ -232,6 +301,8 @@ export const smtpMailer: Mailer = async (mail) => {
       return;
     } catch (error) {
       lastError = error;
+      // AB#R-70: an empty PAM_SMTP_HOST fails at once; it is not retried.
+      if (error instanceof MailNotSetUpError) throw error;
       console.warn(`[email] Send attempt ${attempt} failed: ${error instanceof Error ? error.message : 'unknown error'}.`);
       if (attempt < SEND_ATTEMPTS) await pause(RETRY_DELAY_MS);
     }
