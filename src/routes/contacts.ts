@@ -95,6 +95,72 @@ function contactFilterOptions(store: ContactStore, choices: ByContactResult['cho
   };
 }
 
+// AB#R-85, criteria 2 and 5: the Delete Contact and Restore pop-ups. Navy title with an x at the top right, CANCEL outlined on the
+// left, the main button navy on the right.
+const POPUP_NAVY = '#264A64';
+const POPUP_OUTLINE_STYLE = {
+  background: '#FFFFFF', border: `1px solid ${POPUP_NAVY}`, color: POPUP_NAVY, padding: '6px 16px', fontFamily: 'inherit',
+  fontWeight: 700, cursor: 'pointer', textDecoration: 'none',
+};
+const POPUP_MAIN_STYLE = {
+  background: POPUP_NAVY, border: `1px solid ${POPUP_NAVY}`, color: '#FFFFFF', padding: '6px 16px', fontFamily: 'inherit',
+  fontWeight: 700, cursor: 'pointer',
+};
+
+function contactPopup(opts: {
+  title: string; message: string; action: string; fields: Record<string, string>; mainLabel: string; cancelHref: string;
+}) {
+  return createElement(
+    'section',
+    { className: 'card', 'aria-labelledby': 'contact-popup-title' },
+    createElement(
+      'div',
+      { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' } },
+      createElement('h1', { id: 'contact-popup-title', style: { color: POPUP_NAVY, margin: 0 } }, opts.title),
+      createElement('a', { href: opts.cancelHref, 'aria-label': 'Close', style: { color: POPUP_NAVY, fontWeight: 700, textDecoration: 'none' } }, 'x')
+    ),
+    createElement('p', null, opts.message),
+    createElement(
+      'div',
+      { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 } },
+      createElement('a', { href: opts.cancelHref, style: POPUP_OUTLINE_STYLE }, 'CANCEL'),
+      createElement(
+        'form',
+        { method: 'post', action: opts.action },
+        ...Object.entries(opts.fields).map(([k, v]) => createElement('input', { key: k, type: 'hidden', name: k, value: v })),
+        createElement('button', { type: 'submit', style: POPUP_MAIN_STYLE }, opts.mainLabel)
+      )
+    )
+  );
+}
+
+// AB#R-85, criterion 6: the Add Contact form found an inactive contact with this email; it offers RESTORE.
+function restoreOfferPopup(name: string, email: string) {
+  return contactPopup({
+    title: 'Restore Contact',
+    message: `${name} (${email}) was deleted. Restore this contact instead of adding a new one? Its old grant links are not restored.`,
+    action: '/recipient-contacts/restore',
+    fields: { name, email },
+    mainLabel: 'RESTORE',
+    cancelHref: '/contacts-by-contact',
+  });
+}
+
+// AB#R-85, criterion 1: a POST must come from this site (same check as the Edit save).
+function isSameSitePost(req: RouteContext['req']): boolean {
+  const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+  if (!src) return req.headers['sec-fetch-site'] === 'same-origin';
+  try {
+    return new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+function contactDetailLocation(name: string, email: string, scope: 'active' | 'all'): string {
+  return `/contact-detail?${new URLSearchParams({ name, email, scope }).toString()}`;
+}
+
 export async function contactRoutes({ req, res, url, send, store, upstream }: RouteContext): Promise<unknown> {
   // AB#PAM-10, criterion 1: the leftover first/last/email Contacts page is gone; the Contacts menu opens Contacts By Grant.
   if (req.method === 'GET' && url.pathname === '/') {
@@ -185,6 +251,8 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
         associationLimit,
         assignmentTotal: arranged.assignments.length,
         associationTotal: arranged.grantAssociations.length,
+        // AB#R-85, criterion 5: an inactive contact shows RESTORE instead of DELETE.
+        inactive: store.isInactiveContact(name, email),
       })
     );
     return send(200, htmlPage('Contact Detail', page, '/contacts-by-contact'));
@@ -296,6 +364,9 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
       const errors: Record<string, string> = { ...validateRecipientContact(input()) };
       if (state.roles.length === 0) errors.roles = 'A value is required';
       if (Object.keys(errors).length > 0) return popup(errors, 400);
+      // AB#R-85, criterion 6: an inactive contact with this email is offered for restore instead of a new add.
+      const deleted = store.findInactiveContactByEmail(state.email);
+      if (deleted) return send(409, htmlPage('Restore Contact', renderToStaticMarkup(restoreOfferPopup(deleted.name, deleted.email)), '/'));
       // AB#R-84, criterion 3: SAVE works without a grant; any grants picked are associated.
       const r = store.addRecipientContact(input(), state.grants, currentUser(req)?.name ?? '');
       if (!r.ok) return popup(r.errors, 400);
@@ -349,6 +420,9 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
         if (r === 'notPam') return wrap({ step: 1, state, notice: POP_11_MESSAGE });
         if (r === 'invalid') return wrap({ step: 4, state, grantChoices: choicesFor(), errors: { grants: 'Choose at least one valid grant.' } }, 400);
       } else {
+        // AB#R-85, criterion 6: an inactive contact with this email is offered for restore instead of a new add.
+        const deleted = store.findInactiveContactByEmail(state.email);
+        if (deleted) return send(409, htmlPage('Restore Contact', renderToStaticMarkup(restoreOfferPopup(deleted.name, deleted.email)), '/'));
         // AB#ST-009, criterion 1: the history row records the signed-in user.
         const r = store.addRecipientContact(input(), state.grants, currentUser(req)?.name ?? '');
         if (!r.ok) {
@@ -452,6 +526,52 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
     }
     const saved = store.getEditableContact(input.name.trim() || name, email) ?? current;
     return page({ contact: current.pamCreated ? saved : (store.getEditableContact(name, email) ?? current), saved: true });
+  }
+
+  // AB#R-85, criteria 1-3 (AC1-AC2): DELETE opens the Delete Contact pop-up (GET); its DELETE posts here. Refused while contact
+  // edit is off. Only a PAM contact can be deleted; the record is kept.
+  if (url.pathname === '/recipient-contacts/delete' && (req.method === 'GET' || req.method === 'POST')) {
+    if (!isContactEditEnabled()) return send(404, 'Not found');
+    if (req.method === 'GET') {
+      const name = (url.searchParams.get('name') ?? '').slice(0, 200);
+      const email = (url.searchParams.get('email') ?? '').slice(0, 254);
+      const detail = store.getContactDetail(name, email, 'all');
+      if (!detail) return send(404, 'Not found');
+      // AB#R-85, criterion 2: the grant count in the message is the distinct grants of the contact.
+      const grantCount = new Set([...detail.assignments.map((a) => a.fain), ...detail.grantAssociations.map((g) => g.fain)]).size;
+      const page = renderToStaticMarkup(contactPopup({
+        title: 'Delete Contact',
+        message: `Delete ${detail.name}? This contact is linked to ${grantCount} ${grantCount === 1 ? 'grant' : 'grants'}. The record is kept and can be restored.`,
+        action: '/recipient-contacts/delete',
+        fields: { name, email },
+        mainLabel: 'DELETE',
+        cancelHref: contactDetailLocation(name, email, 'active'),
+      }));
+      return send(200, htmlPage('Delete Contact', page, '/contacts-by-contact'));
+    }
+    if (!isSameSitePost(req)) return send(403, 'Forbidden');
+    const body = await readBody(req);
+    const name = (body.get('name') ?? '').slice(0, 200);
+    const email = (body.get('email') ?? '').slice(0, 254);
+    // AB#R-85, criterion 1 (AC1): the server refuses a contact that is not from PAM.
+    const r = store.deleteRecipientContact(name, email, currentUser(req)?.name ?? '');
+    if (r === 'notFound') return send(404, 'Not found');
+    if (r === 'notPam') return send(403, 'Forbidden');
+    return send(303, '', { Location: contactDetailLocation(name, email, 'all') });
+  }
+
+  // AB#R-85, criteria 5-6 (AC3-AC4): RESTORE makes the contact active again; its old grant links are not brought back.
+  if (url.pathname === '/recipient-contacts/restore' && req.method === 'POST') {
+    if (!isContactEditEnabled()) return send(404, 'Not found');
+    if (!isSameSitePost(req)) return send(403, 'Forbidden');
+    const body = await readBody(req);
+    const name = (body.get('name') ?? '').slice(0, 200);
+    const email = (body.get('email') ?? '').slice(0, 254);
+    const r = store.restoreRecipientContact(name, email, currentUser(req)?.name ?? '');
+    if (r === 'notFound') return send(404, 'Not found');
+    // AB#R-85, criterion 1: only a PAM contact can be restored (the same source rule as delete).
+    if (r === 'notPam') return send(403, 'Forbidden');
+    return send(303, '', { Location: contactDetailLocation(name, email, 'active') });
   }
 
   const match = /^\/contacts(?:\/(\d+))?$/.exec(url.pathname);

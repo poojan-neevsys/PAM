@@ -59,9 +59,12 @@ export class ContactDataStore extends AssignmentStore {
     const groups = new Map<string, {
       name: string; email: string; phone: string; jobTitle: string; source: string; recipientSide: boolean; roles: Set<string>; grants: Set<number>;
     }>();
+    // AB#R-85, criterion 4: an inactive (deleted) contact is not in the active lists.
+    const inactiveKeys = this.inactiveContactKeys();
     for (const r of expandRoles(rows)) {
       const role = grantRoleCode(r.role);
       if (role === '') continue;
+      if (inactiveKeys.has(`${r.name}\u0000${r.email}`)) continue;
       const recipientSide = contactTypeOfRole(role) === 'Recipient';
       const key = `${recipientSide ? 'R' : 'G'}\u0000${r.name}\u0000${r.email}`;
       let group = groups.get(key);
@@ -133,6 +136,10 @@ export class ContactDataStore extends AssignmentStore {
     // legacy assignments default to source 'PAM' and are not trusted.
     for (const c of merged.values()) {
       if (c.source === 'PAM' && !this.hasPamContactRow(c.name, c.email)) c.source = 'Unknown';
+    }
+    // AB#R-85, criterion 4: an inactive (deleted) contact is not offered by the Add Contact search.
+    for (const [k, c] of [...merged.entries()]) {
+      if (this.isInactiveContact(c.name, c.email)) merged.delete(k);
     }
     return [...merged.values()]
       .sort((a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email))
@@ -424,6 +431,92 @@ export class ContactDataStore extends AssignmentStore {
       throw e;
     }
     return { ok: true };
+  }
+
+  // AB#R-85, criterion 4: keys (name and email) of the inactive contacts.
+  protected inactiveContactKeys(): Set<string> {
+    const rows = this.db
+      .prepare('SELECT name, email FROM contact WHERE is_active = 0')
+      .all() as unknown as { name: string; email: string }[];
+    return new Set(rows.map((r) => `${r.name}\u0000${r.email}`));
+  }
+
+  // AB#R-85, criterion 1: the Source of the contact record ('PAM' when stored empty, as in searchContacts); undefined when there is no record.
+  protected contactRecordSource(name: string, email: string): string | undefined {
+    const row = this.db
+      .prepare('SELECT source FROM contact WHERE name = ? AND email = ? ORDER BY id LIMIT 1')
+      .get(name, email) as unknown as { source: string | null } | undefined;
+    if (!row) return undefined;
+    const source = (row.source ?? '').trim();
+    return source === '' ? 'PAM' : source;
+  }
+
+  // AB#R-85, criterion 4: true when the contact record is inactive (deleted).
+  isInactiveContact(name: string, email: string): boolean {
+    return !!this.db.prepare('SELECT 1 AS x FROM contact WHERE name = ? AND email = ? AND is_active = 0').get(name, email);
+  }
+
+  // AB#R-85, criterion 6: the inactive contact with this email, if any (the Add Contact form offers to restore it).
+  findInactiveContactByEmail(email: string): { name: string; email: string } | undefined {
+    const v = email.trim();
+    if (v === '') return undefined;
+    return this.db
+      .prepare('SELECT name, email FROM contact WHERE email = ? AND is_active = 0 ORDER BY id LIMIT 1')
+      .get(v) as unknown as { name: string; email: string } | undefined;
+  }
+
+  // AB#R-85, criteria 1-3: deletes a PAM contact. The record is kept and marked inactive; its grant links end today; each
+  // grant and the contact get a history event with the user and time. Only PAM-created contacts can be deleted.
+  deleteRecipientContact(name: string, email: string, actor: string = '', today: string = easternToday()): 'ok' | 'notFound' | 'notPam' | 'inactive' {
+    // AB#R-85, criterion 1: the contact record's own Source must be PAM; any other source (or a name with no record) is refused.
+    const source = this.contactRecordSource(name, email);
+    if (source === undefined) {
+      const known = this.db.prepare('SELECT 1 AS x FROM grant_assignment WHERE name = ? AND email = ? LIMIT 1').get(name, email);
+      return known ? 'notPam' : 'notFound';
+    }
+    if (source !== 'PAM') return 'notPam';
+    if (this.isInactiveContact(name, email)) return 'inactive';
+    const now = new Date().toISOString();
+    const grants = this.db
+      .prepare('SELECT DISTINCT grant_id AS g FROM grant_assignment WHERE name = ? AND email = ?')
+      .all(name, email) as unknown as { g: number }[];
+    const text = `Contact deleted (Source = PAM): ${name}; grant links ended ${today}`;
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('UPDATE contact SET is_active = 0 WHERE name = ? AND email = ?').run(name, email);
+      this.db
+        .prepare(
+          `UPDATE grant_assignment SET end_date = CASE WHEN end_date = '' OR end_date > ? THEN ? ELSE end_date END, updated_at = ?
+            WHERE name = ? AND email = ?`
+        )
+        .run(today, today, now, name, email);
+      for (const { g } of grants) this.writeGrantHistory(g, text, now, actor, 'Contact', 'Active', 'Inactive');
+      this.writeContactHistory(name, email, text, now, actor, 'Contact', 'Active', 'Inactive');
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return 'ok';
+  }
+
+  // AB#R-85, criterion 5: restores an inactive contact to active. Its old grant links are not brought back.
+  restoreRecipientContact(name: string, email: string, actor: string = ''): 'ok' | 'notFound' | 'notPam' | 'active' {
+    const source = this.contactRecordSource(name, email);
+    if (source === undefined) return 'notFound';
+    if (source !== 'PAM') return 'notPam';
+    if (!this.isInactiveContact(name, email)) return 'active';
+    const now = new Date().toISOString();
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('UPDATE contact SET is_active = 1 WHERE name = ? AND email = ?').run(name, email);
+      this.writeContactHistory(name, email, `Contact restored: ${name}`, now, actor, 'Contact', 'Inactive', 'Active');
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return 'ok';
   }
 
   // ST-008 AC1: makes each grant's PAM assignments of the contact match the chosen roles.
