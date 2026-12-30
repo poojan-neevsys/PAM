@@ -6,6 +6,10 @@ import { GrantMetricTiles } from '../GrantMetricTilesView';
 import { GRANT_GRID_ID, gridColumnKeysFor, pickerChecked } from '../gridColumns';
 import { ContactStore, GRANT_STATUS_DEFAULTS, GRANT_STATUS_OPTIONS, filterValues } from '../contactStore';
 import { isGrantSortKey } from '../stores/grants';
+import type { GrantFilterRow } from '../stores/grants';
+import type { GrantRole } from '../stores/assignmentModel';
+import { linkedFilterOptions } from '../linkedFilters';
+import type { LinkedPick, LinkedRowValue } from '../linkedFilters';
 import { PAYMENT_REQUEST_ALERT_AREA, REFERENCE_LIST, readReferenceLists, readReferencePairs } from '../configTables';
 import type { Assignment, GrantActivityEntry, GrantFilters, GrantRow, GroupRecordKind } from '../contactStore';
 import { GRANT_ACTIVITY_LIMIT, GrantDetailRightRail, GrantSummaryCard, RAIL_HISTORY_PAGE_SIZE } from '../GrantDetailRightRail';
@@ -204,28 +208,85 @@ function filterLists(store: ContactStore) {
   };
 }
 
+// AB#R-92, criteria 1-4 (N-02, AC1-AC4): the filters that list values and are limited by the other picked filters: every list
+// filter of the Grants and Home pages (Task Status has no grant data, so it does not limit the others).
+export const LINKED_FILTER_KEYS = [
+  'region', 'programOffice', 'grantProgram', 'portfolio', 'gsModule', 'alert', 'status', 'recipient', 'noteTag',
+  'gms', 'gmo', 'po', 'pao', 'ao', 'pipd',
+] as const;
+export type LinkedFilterKey = (typeof LINKED_FILTER_KEYS)[number];
+
+// AB#R-92, criteria 1-4 (AC1-AC4): the choices of every list filter, limited by the picked values of the other filters through the
+// shared helper (linkedFilterOptions). The grants are read once (store.listGrantFilterRows), and only the columns the filters need.
+// A filter's own picks do not limit its own list, and a picked value stays in its list. With nothing picked the base lists come back.
+// Status: the page's default statuses are not a pick; without a picked status, only the grants of the default statuses are read
+// (as the grid shows them). A status picked by the user limits the others like any other filter.
+// scope: the grants read (undefined: every grant; Home passes the user's assigned grants).
+export function linkedFilterChoices(
+  store: ContactStore,
+  base: Record<string, string[]>,
+  filters: GrantFilters = {},
+  scope?: number[],
+  // AB#R-92, criterion 1 (AC1): extra alert values per grant id (e.g. the payment request alert tags Home's alert filter also matches).
+  extraAlerts?: Map<number, string[]>,
+): Record<LinkedFilterKey, string[]> {
+  const statusValues = filterValues(filters.status);
+  const statusIsDefault =
+    statusValues.length === GRANT_STATUS_DEFAULTS.length && GRANT_STATUS_DEFAULTS.every((s) => statusValues.includes(s));
+  const statusPicked = statusValues.length > 0 && !statusIsDefault;
+  // The default statuses (or none sent: the page default) limit the grants read; an explicit empty selection applies no restriction.
+  const defaultStatuses = filters.status === undefined || statusIsDefault;
+  const defaultLower = GRANT_STATUS_DEFAULTS.map((s) => s.toLowerCase());
+  const rows = store
+    .listGrantFilterRows(scope)
+    .filter((r) => !defaultStatuses || defaultLower.includes(r.status.toLowerCase()));
+  const alertsByGrant = grantAlertsByGrant(store, scope === undefined ? undefined : { grantIds: scope });
+  // AB#R-92, criterion 3 (AC3): the Recipient choices come from the same grant rows (no second read of the grants).
+  const recipientBase = base.recipient ?? [
+    ...new Set(rows.flatMap((r) => ([] as string[]).concat(r.recipient)).filter((v) => v !== '')),
+  ].sort((a, b) => a.localeCompare(b));
+  const picked = {} as Record<LinkedFilterKey, LinkedPick>;
+  for (const key of LINKED_FILTER_KEYS) {
+    picked[key] = key === 'status' ? (statusPicked ? statusValues : []) : filterValues(filters[key]);
+  }
+  const readValue = (row: GrantFilterRow, key: LinkedFilterKey): LinkedRowValue => {
+    if (key in PEOPLE_FILTER_ROLES) return row.people[PEOPLE_FILTER_ROLES[key] as GrantRole];
+    switch (key) {
+      case 'region': return row.region;
+      case 'programOffice': return row.programOffice;
+      case 'grantProgram': return row.grantProgram;
+      case 'portfolio': return row.portfolio;
+      case 'gsModule': return row.gsModule;
+      case 'status': return row.status;
+      case 'recipient': return row.recipient;
+      case 'noteTag': return row.noteTags;
+      case 'alert': return [...(alertsByGrant.get(row.id) ?? []), ...(extraAlerts?.get(row.id) ?? [])];
+      default: return '';
+    }
+  };
+  return linkedFilterOptions(rows, picked, readValue, undefined, {
+    ...base,
+    recipient: recipientBase,
+  } as Partial<Record<LinkedFilterKey, string[]>>);
+}
+
 // The choices and labels of the Grants filter form (see grantFilterOptions and peopleChoices).
 export function grantFilterChoices(
   store: ContactStore,
   filters: GrantFilters = {}
 ): { options: Record<string, string[]>; labels: Record<string, Record<string, string>> } {
   const lists = filterLists(store);
-  const linked = linkedGrantOptions(
-    lists,
-    store.listGrantFilterLinks(),
-    { region: filterValues(filters.region), programOffice: filterValues(filters.programOffice) },
-    readReferencePairs(store.path, REFERENCE_LIST.grantProgramOffice)
-  );
   const people = peopleChoices(store);
+  // AB#PAM-11, criterion 2 (AC2): the Grants Status choices come from the reference list too (grant-status).
+  const base: Record<string, string[]> = {
+    ...lists,
+    noteTag: NOTE_TAGS,
+    ...people.options,
+  };
   return {
     options: {
-      // AB#PAM-11, criterion 2 (AC2): the Grants Status choices come from the reference list too (grant-status).
-      ...lists,
-      ...linked,
-      recipient: store.listGrantRecipients(),
-      noteTag: NOTE_TAGS,
+      ...linkedFilterChoices(store, base, filters),
       taskStatus: TASK_STATUSES,
-      ...people.options,
     },
     // AB#PAM-11, criterion 7 (AC7): the stored status value "Reopened" is shown as "Re-opened" (the value sent is unchanged).
     labels: { ...people.labels, status: { Reopened: 'Re-opened' } },

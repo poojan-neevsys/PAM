@@ -11,7 +11,7 @@ import { LOAD_MORE_STEP, clampLoadMoreShown, parseLoadMoreShown } from '../Pager
 import { paymentRequestAlertList } from '../paymentRequestAlerts';
 import { currentGroups, currentUser } from './access';
 import { NEXT, RouteContext, exportTooLargePage, readBody, sendWorkbook } from './context';
-import { isoDateParam, noteTagChoices, reportFilterLists } from './grantHelpers';
+import { isoDateParam, linkedFilterChoices, noteTagChoices, reportFilterLists } from './grantHelpers';
 
 export async function homeRoutes({ req, res, url, send, store }: RouteContext): Promise<unknown> {
   // Home page (AB#ST-028, NFR-USE-06: report wording): grants are limited to those assigned to the signed-in user; payment requests to those whose owner
@@ -106,13 +106,27 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
     const prPageLimit = clampLoadMoreShown(parseLoadMoreShown(url.searchParams.get('prLimit'), 3), paymentRequests.length);
     // AB#PAM-15, G-HOME-20 / G-HOME-27 (AC2, AC3): the full value lists of the filters (the reference lists and the note tags),
     // so every list shows its values even when the user has no grants.
+    // AB#R-92, criteria 1-4 (AC1-AC4): each list is limited by the values picked in the other filters, read once for the user's
+    // assigned grants (linkedFilterChoices). Nothing picked gives the full lists. Home's GMM/MGM filter is the grant's gsModule.
+    // The status is not a Home filter, so no status restricts the grants read (an empty selection).
     const lists = reportFilterLists(store);
+    const linked = linkedFilterChoices(
+      store,
+      { ...lists, noteTag: noteTagChoices(store.listNoteTags()) },
+      {
+        portfolio: filters.portfolio, region: filters.region, grantProgram: filters.grantProgram, programOffice: filters.programOffice,
+        recipient: filters.recipient, gsModule: filters.gmo, noteTag: filters.noteTag, alert: filters.alert, status: [],
+      },
+      all.map((g) => g.id),
+      // AB#R-92, criterion 1 (AC1): the Alert choices include the payment request alert tags, as the alert filter above does.
+      new Map(all.map((g) => [g.id, [...(prTagsByFain.get(g.fain) ?? [])]] as [number, string[]])),
+    );
     const page = renderToStaticMarkup(
       createElement(HomePage, {
         assignedCount: all.length,
         filterLists: {
-          portfolio: lists.portfolio, region: lists.region, gmo: lists.gsModule, grantProgram: lists.grantProgram,
-          programOffice: lists.programOffice, alert: lists.alert, noteTag: noteTagChoices(store.listNoteTags()),
+          portfolio: linked.portfolio, region: linked.region, gmo: linked.gsModule, grantProgram: linked.grantProgram,
+          programOffice: linked.programOffice, alert: linked.alert, noteTag: linked.noteTag,
         },
         showPaymentRequests: inPaymentGroup,
         paymentRequests,
