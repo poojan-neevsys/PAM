@@ -22,6 +22,8 @@ export interface ContactDetailProps {
   // AB#ST-014, criterion 2: when the server passes only the rows of the requested steps, these are the full counts.
   assignmentTotal?: number;
   associationTotal?: number;
+  // AB#R-85, criteria 1 and 5: the contact is inactive (deleted, kept in the database).
+  inactive?: boolean;
 }
 
 // AB#R-59, criteria 3 and 5-6: the rows sorted by Role (the Appian label) and narrowed by the search text. Used by the route before
@@ -53,10 +55,12 @@ const EDIT_BUTTON_STYLE = {
 // ST-005 AC1-AC3: recipient Contact Detail. ST-006 AC1: grantor variant.
 export function ContactDetail({
   detail, scope = 'active', grantor = false, q = '', assignmentLimit = LOAD_MORE_STEP, associationLimit = LOAD_MORE_STEP,
-  assignmentTotal, associationTotal,
+  assignmentTotal, associationTotal, inactive = false,
 }: ContactDetailProps) {
   // AB#ST-008, criterion 1: empty values on the detail card show an en dash.
   const dash = (v: string) => orEmptyDash(v);
+  // AB#R-85, criterion 1: DELETE shows only when the Source is PAM (the server checks it again).
+  const pamSourced = detail.sources.length > 0 && detail.sources.every((s) => s === 'PAM');
   const assignTotal = assignmentTotal ?? detail.assignments.length;
   const assocTotal = associationTotal ?? detail.grantAssociations.length;
   // AB#ST-013, AC4: each list shows its requested rows (stopping at the total); Load More asks for the next step.
@@ -121,6 +125,22 @@ export function ContactDetail({
             <input type="hidden" name="name" value={detail.name} />
             <input type="hidden" name="email" value={detail.email} />
             <button type="submit" style={EDIT_BUTTON_STYLE}>Edit</button>
+          </form>
+        )}
+        {/* AB#R-85, criteria 1 and 5: DELETE (furthest right) only for a PAM contact; RESTORE for an inactive one. Same edit switch. */}
+        {!grantor && isContactEditEnabled() && inactive && (
+          <form method="post" action="/recipient-contacts/restore">
+            <input type="hidden" name="name" value={detail.name} />
+            <input type="hidden" name="email" value={detail.email} />
+            <button type="submit" style={EDIT_BUTTON_STYLE}>Restore</button>
+          </form>
+        )}
+        {!grantor && isContactEditEnabled() && !inactive && pamSourced && (
+          <form method="get" action="/recipient-contacts/delete">
+            <input type="hidden" name="name" value={detail.name} />
+            <input type="hidden" name="email" value={detail.email} />
+            {/* AB#R-85, criterion 2: DELETE opens the "Delete Contact" pop-up (a dialog, reached through the confirm route). */}
+            <button type="submit" style={EDIT_BUTTON_STYLE} aria-haspopup="dialog">Delete</button>
           </form>
         )}
       </div>
