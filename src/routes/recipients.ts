@@ -5,7 +5,7 @@ import { dateOrText, readExportMaxRows } from '../xlsxExport';
 import type { XlsxCell } from '../xlsxExport';
 import { EMPTY_VALUE } from '../emptyValue';
 import { recordUserActivity } from '../userActivity';
-import { CONTACTS_BY_RECIPIENT_EXPORT_PATH, CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient, NAMELESS_RECIPIENT_KEY_PREFIX, matchesAssignmentKeyword, recipientMatchesKeyword, sortRecipientRows, recipientSelectionKey, recipientUei } from '../ContactsByRecipient';
+import { CONTACTS_BY_RECIPIENT_EXPORT_PATH, CONTACTS_BY_RECIPIENT_LIST_EXPORT_PATH, CONTACTS_BY_RECIPIENT_PATH, ContactsByRecipient, NAMELESS_RECIPIENT_KEY_PREFIX, matchesAssignmentKeyword, recipientDisplayName, recipientMatchesKeyword, sortRecipientRows, recipientSelectionKey, recipientUei } from '../ContactsByRecipient';
 import { RecipientGrid } from '../RecipientGridView';
 import { RECIPIENT_GRID_ALERTS } from '../alertCatalogue';
 import { RECIPIENT_GRID_DEFAULT_ALERTS, daysFromExpiration, parseRecipientGridTab, recipientGridName } from '../recipientGrid';
@@ -14,7 +14,7 @@ import { sortAlertsByDisplayOrder } from '../PaymentRequestsQueue';
 import { reportSortFrom } from '../ReportGridControls';
 import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from '../recipientGrid';
 import { recipientMetricsFromAggregates } from '../recipientMetrics';
-import { ContactStore, GRANT_STATUS_OPTIONS } from '../contactStore';
+import { ContactStore, GRANT_ROLES, GRANT_STATUS_OPTIONS } from '../contactStore';
 import type { Assignment, GrantFilters, RecipientFilters, RecipientGridGroup, RecipientRow } from '../contactStore';
 import { RecipientHistoryPage, recipientHistoryView } from '../GrantHistory';
 import { RECIPIENT_RECENT_ACTIVITY_LIMIT, RecipientContactsSection, RecipientDetailFrame, RecipientInformation } from '../RecipientDetail';
@@ -330,6 +330,33 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
       )
     );
     return send(200, contactsShell('Recipient Detail', page));
+  }
+
+  // AB#PAM-24, R-76 criteria 1-2: the Contacts By Recipient list exported to .xlsx. The file holds every recipient that matches the
+  // search and the filters (not only the page shown), in the grid's sort order.
+  if (req.method === 'GET' && url.pathname === CONTACTS_BY_RECIPIENT_LIST_EXPORT_PATH) {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    const filters = recipientFiltersFrom(url.searchParams);
+    const keyword = (url.searchParams.get('q') ?? '').slice(0, 100);
+    const sort = reportSortFrom(url.pathname + url.search, 'recipient', 'asc');
+    const recipients = sortRecipientRows(withRecipientUei(
+      store,
+      store.listRecipients(filters).filter((r) => recipientMatchesKeyword(r, keyword))
+    ), sort);
+    const maxRows = readExportMaxRows();
+    if (recipients.length > maxRows) return send(422, exportTooLargePage(maxRows, CONTACTS_BY_RECIPIENT_PATH));
+    recordUserActivity(store.path, 'export', `Contacts By Recipient: ${recipients.length} rows (Excel)`, user.email);
+    const table: XlsxCell[][] = [
+      ['Recipient', 'Active Grants', ...GRANT_ROLES],
+      ...recipients.map((r): XlsxCell[] => [
+        textOrDash(recipientDisplayName({ name: r.name, uei: recipientUei(r) })),
+        r.activeGrants,
+        ...GRANT_ROLES.map((role) => textOrDash(r.people[role].join('; '))),
+      ]),
+    ];
+    sendWorkbook(res, 'Contacts By Recipient', table);
+    return;
   }
 
   // AB#FIX-05, criterion 3 (FR-CON-02): Contacts By Recipient (read-only). The recipients with their active grants and contacts by
