@@ -481,6 +481,35 @@ function FinancialField({ label, values }: { label: string; values: string[] }) 
   );
 }
 
+// AB#R-71, criterion 4 (AC4): the Emails tab tag of a sent email. Sent is green, Waiting yellow and Failed red (the colours of
+// the banner cards). Received emails have no status and show the dash.
+const EMAIL_STATUS_TAG: Record<'Sent' | 'Waiting' | 'Failed', { kind: BannerKind; label: string }> = {
+  Sent: { kind: 'success', label: 'Sent' },
+  Waiting: { kind: 'warning', label: 'Waiting' },
+  Failed: { kind: 'error', label: 'Failed' },
+};
+function EmailStatusTag({ status }: { status: PaymentRequestEmail['status'] }) {
+  if (!status) return <>{EMPTY_VALUE}</>;
+  const tag = EMAIL_STATUS_TAG[status];
+  return (
+    <span
+      className={`email-status-tag email-status-${status.toLowerCase()}`}
+      style={{
+        display: 'inline-block',
+        padding: '0 8px',
+        borderRadius: '4px',
+        borderLeft: `4px solid ${BANNER_KINDS[tag.kind].bar}`,
+        background: BANNER_KINDS[tag.kind].background,
+        color: 'var(--text)',
+        fontWeight: 'bold',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {tag.label}
+    </span>
+  );
+}
+
 // AB#PAM-14, G-PRD-18 (AC6): the sender as plain text, "Name <address>" (the address alone when there is no name).
 const fromText = (e: PaymentRequestEmail): string =>
   e.senderName === '' ? e.senderEmail : `${e.senderName} <${e.senderEmail}>`;
@@ -962,6 +991,7 @@ export function PaymentRequestDetail({
                   <tr>
                     <th scope="col">Date and Time</th>
                     <th scope="col">Direction</th>
+                    <th scope="col">Status</th>
                     <th scope="col">Subject</th>
                     <th scope="col">From</th>
                     <th scope="col">To</th>
@@ -973,6 +1003,7 @@ export function PaymentRequestDetail({
                     <tr key={e.key}>
                       <td>{formatEtDateTime(e.sentAt)}</td>
                       <td>{e.direction}</td>
+                      <td><EmailStatusTag status={e.status} /></td>
                       <td>{e.subject}</td>
                       <td><FromLink e={e} /></td>
                       <td><EmailLinks value={e.toAddresses} /></td>

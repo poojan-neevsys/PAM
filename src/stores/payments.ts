@@ -409,8 +409,41 @@ export class PaymentStore extends RecipientStore {
                 cc_addresses AS ccAddresses, subject, body, template_type AS templateType, sent_at AS sentAt
          FROM pam_email_sent WHERE payment_request_ref = ? ORDER BY id`
       )
-      .all(requestRef) as unknown as (Omit<PaymentRequestEmail, 'key' | 'direction'> & { id: number })[];
-    return rows.map(({ id, ...r }): PaymentRequestEmail => ({ ...r, key: `sent-${id}`, direction: 'Sent' }));
+      .all(requestRef) as unknown as (Omit<PaymentRequestEmail, 'key' | 'direction' | 'status'> & { id: number })[];
+    const sent = rows.map(({ id, ...r }): PaymentRequestEmail => ({ ...r, key: `sent-${id}`, direction: 'Sent', status: 'Sent' }));
+    return [...sent, ...this.listPaymentRequestWaitingEmails(requestRef)];
+  }
+
+  // AB#R-71, criterion 4: outgoing emails of a payment request that are still in the outbox: Waiting (pending, sent again by
+  // the scheduler) or Failed (marked after 24 hours). Sent entries are listed from pam_email_sent, so they are not repeated.
+  listPaymentRequestWaitingEmails(requestRef: string): PaymentRequestEmail[] {
+    if (!this.hasTable('pam_email_outbox')) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT id, payload, state FROM pam_email_outbox
+         WHERE state IN ('pending', 'failed')
+           AND (json_extract(payload, '$.ref') = ? OR json_extract(payload, '$.paymentRequestRef') = ?)
+         ORDER BY id`
+      )
+      .all(requestRef, requestRef) as unknown as { id: number; payload: string; state: string }[];
+    return rows.map(({ id, payload, state }): PaymentRequestEmail => {
+      const p = JSON.parse(payload) as Record<string, unknown>;
+      // Routing entries keep their addresses as lists; decision entries keep them as "; " separated text.
+      const addresses = (v: unknown): string => (Array.isArray(v) ? v.map(String).join('; ') : String(v ?? ''));
+      return {
+        key: `outbox-${id}`,
+        direction: 'Sent',
+        senderName: String(p.senderName ?? ''),
+        senderEmail: String(p.senderEmail ?? ''),
+        toAddresses: addresses(p.to),
+        ccAddresses: addresses(p.cc),
+        subject: String(p.subject ?? ''),
+        body: String(p.body ?? ''),
+        templateType: String(p.templateType ?? ''),
+        sentAt: String(p.sentAt ?? ''),
+        status: state === 'failed' ? 'Failed' : 'Waiting',
+      };
+    });
   }
 
   // ST-012 AC4: logs an email PAM sent for a payment request (routing assignment or dead-letter email).

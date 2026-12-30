@@ -2,6 +2,7 @@ import type { Mailer, OutgoingEmail } from '../mailer';
 import { ContactStore } from '../contactStore';
 import type { PaymentRequestEmailLog } from '../contactStore';
 import { sendRoutingEmails } from '../mpaRouting';
+import { claimOutboxEntry, releaseOutboxClaim } from '../mpaDecision/outbox';
 
 // The log of one routing email: full text, HTML part and attachments (AB#ST-010, criterion 1, NFR-AUD-02).
 function routingEmailLog(e: OutgoingEmail, testMode: boolean): PaymentRequestEmailLog {
@@ -32,8 +33,8 @@ function withContactStore<T>(dbPath: string, action: (store: ContactStore) => T)
 
 // ST-012 (Emails tab, AC4), AB#ST-009 criterion 1, AB#ST-010 criterion 1 (NFR-AUD-02): sends the routing emails of a
 // payment request and logs each one against the request (log row, attachments, "Sent Email" history event, with the acting
-// user, "System" for intake). The audit entry is written to the outbox before each send. A failed send removes its entry,
-// because nothing was sent. After a successful send the entry is completed; if completing fails it stays in the outbox
+// user, "System" for intake). The audit entry is written to the outbox before each send. A failed send keeps its entry as
+// waiting (AB#R-71), so the scheduler sends it again; nothing is logged until it is sent. After a successful send the entry is completed; if completing fails it stays in the outbox
 // as sent, and ContactStore completes it the next time it opens the database. So a sent email always gets its record.
 export async function sendAuditedRoutingEmails(
   dbPath: string,
@@ -51,17 +52,17 @@ export async function sendAuditedRoutingEmails(
         store.beginPaymentRequestEmailAudit(requestId, routingEmailLog(email, testMode), actor)
       );
       auditIds.set(email, auditId);
+      // AB#R-71, criterion 2 (never send one email twice): the entry is claimed before the send. When another run (the page
+      // or the scheduler) holds it, this send is not made and the entry stays for that run.
+      if (!claimOutboxEntry(dbPath, auditId, new Date())) throw new Error('Email is already being sent.');
       try {
         await mailer(email);
-      } catch (err) {
-        try {
-          withContactStore(dbPath, (store) => store.abandonEmailAudit(auditId));
-        } catch {
-          // The entry stays pending and is never completed, so no record is written for an email that was not sent.
-        }
-        throw err;
+        withContactStore(dbPath, (store) => store.markEmailSent(auditId));
+      } finally {
+        // AB#R-71, criterion 1: a failed send is kept as waiting in the outbox (not removed), so the next scheduled run
+        // sends it again. Nothing is logged for it until it is sent. The claim is released after the sent mark.
+        releaseOutboxClaim(dbPath, auditId);
       }
-      withContactStore(dbPath, (store) => store.markEmailSent(auditId));
     },
     (email) => {
       const auditId = auditIds.get(email);

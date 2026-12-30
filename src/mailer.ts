@@ -29,6 +29,9 @@ export interface OutgoingEmail {
   // AB#PAM-12, criterion 3: raw test recipient list (same format as PAM_MPA_TEST_RECIPIENTS) used in test mode for this email.
   // When it is not set, the email type's test list applies.
   testRecipients?: string;
+  // AB#R-71, criterion 1: when true, the send is tried once only (the page does not wait for retries). A failed email stays
+  // waiting in the outbox and the scheduler sends it again.
+  singleAttempt?: boolean;
 }
 
 const b64 = (s: string) => (Buffer.from(s, 'utf8').toString('base64').match(/.{1,76}/g) ?? ['']).join('\r\n');
