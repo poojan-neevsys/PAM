@@ -83,6 +83,8 @@ export function recipientSelectionKey(r: { name: string; uei?: string }): string
 export const CONTACTS_BY_RECIPIENT_PATH = '/contacts-by-recipient';
 // AB#PAM-10, criterion 7: the Excel export of the open recipient's Assignments panel (the rows the panel shows).
 export const CONTACTS_BY_RECIPIENT_EXPORT_PATH = '/contacts-by-recipient/export';
+// AB#PAM-24, R-76 criterion 2: the Excel export of the recipients list (the rows that match the search and filters).
+export const CONTACTS_BY_RECIPIENT_LIST_EXPORT_PATH = '/contacts-by-recipient/list-export';
 
 // AB#ST-006, criteria 1-3 (00-shared.md, Filter bar): the filter rows wrap; the icon buttons sit at the end of the first row.
 const FILTER_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } as const;
@@ -193,8 +195,16 @@ export function ContactsByRecipient({
     />
   ));
   // The icon buttons at the end of the filter bar; Refresh reloads the grid with its current filters and keyword.
+  // AB#PAM-24, R-76 criterion 1 and 2: the Export icon downloads the rows that match the search and filters (list export, not the panel).
+  const listExportBase: Record<string, string> = { ...(keyword === '' ? {} : { q: keyword }), sort: sort.key, dir: sort.dir };
   const recipientIcons = (
-    <FilterIconButtons idPrefix="recipients" refreshHref={`${path}${queryFor(filters, expanded, selected, base)}`} />
+    <FilterIconButtons
+      idPrefix="recipients"
+      exportHref={`${CONTACTS_BY_RECIPIENT_LIST_EXPORT_PATH}${queryFor(filters, [], undefined, listExportBase)}`}
+      exportLabel="Export recipients"
+      savedFiltersHref="/saved-filters"
+      refreshHref={`${path}${queryFor(filters, expanded, selected, base)}`}
+    />
   );
 
   // The list of recipients: metric tiles, filters, grid and paging.

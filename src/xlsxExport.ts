@@ -5,8 +5,9 @@ import { maskPaymentRequestIdsInText } from './paymentRequestMask';
 // a zip container (deflated entries) around the SpreadsheetML parts. Text is written as inline strings, so no cell is
 // ever read as a formula; a date is written as a date serial with a date format (criterion 2).
 
-// AB#ST-025, criterion 4 (pam.export.maxRows): the default limit of rows per export file.
-export const EXPORT_MAX_ROWS_DEFAULT = 10_000;
+// AB#ST-025, criterion 4 (pam.export.maxRows): the default limit of rows per export file. AB#PAM-24, R-76 criterion 2: 50,000, so the
+// Assignment report can be downloaded. A value an admin has saved (PAM_EXPORT_MAX_ROWS) still takes precedence.
+export const EXPORT_MAX_ROWS_DEFAULT = 50_000;
 
 // Settings come from configuration, never from code: pam.export.maxRows -> PAM_EXPORT_MAX_ROWS. A value that is not a
 // positive whole number falls back to the default.
