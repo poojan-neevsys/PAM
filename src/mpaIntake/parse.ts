@@ -52,31 +52,46 @@ export function matchGrantFound(_email: MpaInboundEmail): boolean {
 // AB#ST-002, criteria 1-4 (FR-MPA-01, BR-MPA-61, BR-MPA-62): the request details read from a PMS email. The
 // subject and plain-text body are joined with " | " and searched in this order: discretionary document number,
 // then (only if none) non-discretionary document number, subaccount, payee account, requested amount and reason.
-// Patterns are the Appian constants of BR-MPA-62, used as-is.
-const DISCRETIONARY_DOCUMENT_NUMBER_PATTERN = /(?<![@%])\b\d{2}([A-Z]{2,3})(?:\d{4,10})(?:C3|C5|C6)?/;
+// Patterns are the Appian constants of BR-MPA-62. AB#R-63, criterion 4 (AC4): a number followed by a word character,
+// "@" or "%" is part of an email address or a longer token and is rejected, so the strict patterns do not match it.
+const DISCRETIONARY_DOCUMENT_NUMBER_PATTERN = /(?<![@%])\b\d{2}([A-Z]{2,3})(?:\d{4,10})(?:C3|C5|C6)?(?![\w@%])/;
 
-const NON_DISCRETIONARY_DOCUMENT_NUMBER_PATTERN = /\s\b\d{2,4}[A-Z]{2,4}([A-Z0-9]{4})/;
+const NON_DISCRETIONARY_DOCUMENT_NUMBER_PATTERN = /\s\b\d{2,4}[A-Z]{2,4}([A-Z0-9]{4})(?![\w@%])/;
 
 const SUBACCOUNT_PATTERN =
   /(?<![\w@.%])[A-Z]{4}\d{2}(?![\w@%])|(?<![\w@.%])\d{2,4}[A-Z]{2,4}([A-Z0-9]{4})(?![\w@%])|(?<![\w@.%])[A-Z]{3}\d{3}(?![\w@%])/;
 
 const PAYEE_ACCOUNT_PATTERN = /(?<![\w@.%\/])(?=.*\d)(?=.*[a-zA-Z])[a-zA-Z\d]{4,5}[G|P|B|V|D|A|F][1-9]?(?![\w@%>])/;
 
+// AB#R-63, document number fallback: used only when the strict patterns above find nothing. They also allow the
+// number to start the text, or to follow "(" or "[", and they accept lowercase. Email addresses are still excluded:
+// a number preceded by "@", "%", "." or a word character, or followed by a word character, "@" or "%", is ignored.
+// The capital-letter pass runs before the any-case pass, so a number in capitals is used before a lowercase one.
+const DISCRETIONARY_RELAXED_PATTERN = /(?<![@%.\w])\d{2}[A-Z]{2,3}\d{4,10}(?:C3|C5|C6)?(?![\w@%])/;
+const NON_DISCRETIONARY_RELAXED_PATTERN = /(?<![@%.\w])\d{2,4}[A-Z]{2,4}[A-Z0-9]{4}(?![\w@%])/;
+
 const AMOUNT_PATTERN = /\$[0-9.,]*/;
 
-// BR-MPA-30 request reasons, in list order. BLOCKED (AB#ST-002, criterion 3): the BR-MPA-30 values are not in this
-// repository or in the story, so they are not invented here. Until they are supplied, no reason is found by default.
-// processMpaIntakeMessage reads the ordered list from configuration (readMpaRequestReasons); callers may pass a list
-// to parseMpaEmailDetails.
-export const MPA_REQUEST_REASONS: readonly string[] = [];
+// AB#R-63, criterion 1 (BR-MPA-30): the default request reasons, in list order. Used when PAM_MPA_REQUEST_REASONS is
+// not set or has no reasons. A configured list replaces this default.
+export const MPA_REQUEST_REASONS: readonly string[] = [
+  'Closed Grant Refund',
+  'Expired Payment',
+  'Journal Voucher',
+  'Reasonableness Check',
+  'Restricted Grant',
+  'Return of Funds',
+  'Other',
+];
 
-// AB#ST-002, criterion 3: the BR-MPA-30 list is supplied by configuration (PAM_MPA_REQUEST_REASONS, reasons separated
-// by ";", in list order). Unset means no list is supplied, so no reason is found. The list text is not invented here.
+// AB#ST-002, criterion 3 / AB#R-63, criterion 1: the BR-MPA-30 list is read from configuration (PAM_MPA_REQUEST_REASONS,
+// reasons separated by ";", in list order). When it is unset or empty, the default list MPA_REQUEST_REASONS is used.
 export function readMpaRequestReasons(env: Record<string, string | undefined> = process.env): readonly string[] {
-  return (env.PAM_MPA_REQUEST_REASONS ?? '')
+  const configured = (env.PAM_MPA_REQUEST_REASONS ?? '')
     .split(';')
     .map((r) => r.trim())
     .filter((r) => r !== '');
+  return configured.length > 0 ? configured : MPA_REQUEST_REASONS;
 }
 
 export interface ParsedMpaEmailDetails {
@@ -119,8 +134,16 @@ export function parseMpaEmailDetails(
   const text = `${subject} | ${body}`;
   const first = (pattern: RegExp): string => (text.match(pattern)?.[0] ?? '').trim();
   // Criterion 4: the non-discretionary document number is used only when there is no discretionary one.
-  const documentNumber =
-    first(DISCRETIONARY_DOCUMENT_NUMBER_PATTERN) || first(NON_DISCRETIONARY_DOCUMENT_NUMBER_PATTERN);
+  // AB#R-63, criterion 2: the relaxed passes run only when the strict search finds nothing. The number is saved in capitals.
+  const anyCaseRelaxed = (pattern: RegExp): RegExp => new RegExp(pattern.source, 'i');
+  const documentNumber = (
+    first(DISCRETIONARY_DOCUMENT_NUMBER_PATTERN) ||
+    first(NON_DISCRETIONARY_DOCUMENT_NUMBER_PATTERN) ||
+    first(DISCRETIONARY_RELAXED_PATTERN) ||
+    first(NON_DISCRETIONARY_RELAXED_PATTERN) ||
+    first(anyCaseRelaxed(DISCRETIONARY_RELAXED_PATTERN)) ||
+    first(anyCaseRelaxed(NON_DISCRETIONARY_RELAXED_PATTERN))
+  ).toUpperCase();
   // Criterion 2: the first "$" amount is the requested amount.
   const requestedAmount = first(AMOUNT_PATTERN);
   // Criterion 3: the first reason from the list, in list order, that is found in the text.
