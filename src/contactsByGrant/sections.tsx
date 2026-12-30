@@ -8,6 +8,8 @@ import type { GridPaging } from '../Pager';
 import type { PostAwardAmendmentRow } from '../postAwardAmendments';
 import type { NccRow } from '../ncc';
 import { tabStyle } from '../FinancialSummaryView';
+import { ModalFrame } from '../ModalFrame';
+import { PAM_NOTE_TAG_MAX, PAM_NOTE_TEXT_MAX } from '../AddPamNoteDialog';
 
 // AB#PAM-14, U-15.4 G-GDP-17 (AC2): the column headers of the Financial Report grid, in the Appian order (Report Status is right-aligned).
 const FFR_HEADERS = [
@@ -93,16 +95,43 @@ export function FfrReportsSection({
 // AB#PAM-10, criterion 1 (FR-GDP-02): the PAM Notes of the grant, a collapsible card (open by default) with a table of the
 // notes, newest first. Dates show as yyyy-mm-dd text; an empty value shows an en dash.
 // AB#PAM-10, round 3 (correctness): `notes` is the page shown; the pager (with the total of all notes) reaches the others.
-export function PamNotesSection({ notes, total, paging }: { notes: GrantNoteRecord[]; total?: number; paging?: GridPaging }) {
+// AB#PAM-24, R-83 criterion 1: the GRANT tab (default) shows this grant's notes; the RECIPIENT tab (?notes=recipient) shows the
+// notes of the grant's recipient (matched by UEI). Notes are not copied: `recipientNotes` is read from the recipient's own notes.
+export function PamNotesSection({
+  grantId,
+  notes,
+  total,
+  paging,
+  showRecipient,
+  recipientNotes,
+}: {
+  grantId?: number;
+  notes: GrantNoteRecord[];
+  total?: number;
+  paging?: GridPaging;
+  showRecipient?: boolean;
+  recipientNotes?: GrantNoteRecord[];
+}) {
+  const openHref = grantId === undefined ? undefined : `/grants/${grantId}?tab=info`;
+  const recipientHref = openHref === undefined ? undefined : `${openHref}&notes=recipient`;
+  const shown = showRecipient ? (recipientNotes ?? []) : notes;
+  const caption = showRecipient ? 'PAM notes of the recipient' : 'PAM notes of the grant';
   return (
     // AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a white card, collapsible with a chevron before the title.
     <details id="pam-notes" className="card card-collapsible" open>
       <summary><h2 id="pam-notes-title">PAM Notes</h2></summary>
-      {notes.length === 0 ? (
+      {/* AB#PAM-24, R-83 criterion 1: the GRANT / RECIPIENT tabs, styled like the Financial Report tabs. */}
+      {openHref !== undefined && (
+        <nav aria-label="PAM Notes filter" style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+          <a href={openHref} aria-current={showRecipient ? undefined : 'true'} style={tabStyle(!showRecipient)}>GRANT</a>
+          <a href={recipientHref} aria-current={showRecipient ? 'true' : undefined} style={tabStyle(!!showRecipient)}>RECIPIENT</a>
+        </nav>
+      )}
+      {shown.length === 0 ? (
         <NoItemsMessage />
       ) : (
         <table>
-          <caption>PAM notes of the grant</caption>
+          <caption>{caption}</caption>
           <thead>
             <tr>
               <th scope="col">Tag</th>
@@ -112,7 +141,7 @@ export function PamNotesSection({ notes, total, paging }: { notes: GrantNoteReco
             </tr>
           </thead>
           <tbody>
-            {notes.map((n) => (
+            {shown.map((n) => (
               <tr key={n.id}>
                 <td>{orEmptyDash(n.tag)}</td>
                 {/* AB#R-50, criterion 1 (AC1): the note as plain text with its line breaks (no stored HTML). */}
@@ -124,7 +153,7 @@ export function PamNotesSection({ notes, total, paging }: { notes: GrantNoteReco
           </tbody>
         </table>
       )}
-      {paging !== undefined && total !== undefined && total > 0 && (
+      {!showRecipient && paging !== undefined && total !== undefined && total > 0 && (
         <Pager idPrefix="pam-notes" label="PAM notes pages" total={total} {...paging} />
       )}
     </details>
@@ -188,6 +217,90 @@ export function PostAwardAmendmentsSection({
         </table>
       )}
     </details>
+  );
+}
+
+// AB#PAM-24, R-83 criteria 2 and 4: the Add PAM Note to Selected Grants pop-up (the note pop-up of Home: note and Note Tag). It
+// lists the chosen FAINs, each with an × that takes it off (the server re-draws the pop-up without it). SAVE adds the note to
+// every grant listed and returns to the Grants page as it was (returnTo keeps the search, filters and page). Server-rendered.
+export function AddGrantNotesDialog({
+  grants,
+  note,
+  tag,
+  returnTo,
+  error,
+}: {
+  grants: { id: number; fain: string }[];
+  note: string;
+  tag: string;
+  returnTo: string;
+  error?: string;
+}) {
+  return (
+    <ModalFrame titleId="gn-title" title="Add PAM Note to Selected Grants" closeHref={returnTo}>
+      <form id="gn-form" method="post" action="/grants/note">
+        <input type="hidden" name="returnTo" value={returnTo} />
+        <p>
+          <label htmlFor="gn-tag">Note Tag</label>
+          <br />
+          <input id="gn-tag" name="tag" maxLength={PAM_NOTE_TAG_MAX} defaultValue={tag} />
+        </p>
+        <p>
+          <label htmlFor="gn-note">Note</label>
+          <br />
+          <textarea
+            id="gn-note"
+            name="note"
+            rows={4}
+            cols={50}
+            maxLength={PAM_NOTE_TEXT_MAX}
+            required
+            defaultValue={note}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? 'gn-error' : undefined}
+            autoFocus
+          />
+        </p>
+        {error && (
+          <p id="gn-error" role="alert">
+            {error}
+          </p>
+        )}
+        {/* The SAVE button comes first in the form, so pressing Enter in a field saves (not a ×). */}
+        <footer className="modal-footer">
+          <a href={returnTo} role="button">
+            Cancel
+          </a>
+          <button id="gn-save" type="submit" formAction="/grants/note">
+            SAVE
+          </button>
+        </footer>
+        <p>Selected grants ({grants.length})</p>
+        {grants.length === 0 ? (
+          <p>No grants selected.</p>
+        ) : (
+          <ul>
+            {grants.map((g) => (
+              <li key={g.id}>
+                {g.fain}{' '}
+                <input type="hidden" name="sel" value={String(g.id)} />
+                <button
+                  type="submit"
+                  name="remove"
+                  value={String(g.id)}
+                  formAction="/grants/note-selection"
+                  formNoValidate
+                  aria-label={`Remove FAIN ${g.fain} from the note`}
+                  title="Remove"
+                >
+                  <span aria-hidden="true">×</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </form>
+    </ModalFrame>
   );
 }
 

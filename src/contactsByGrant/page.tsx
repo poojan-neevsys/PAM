@@ -60,6 +60,8 @@ export function ContactsByGrant({
   notes = [],
   notesTotal,
   notesPaging,
+  notesShowRecipient = false,
+  recipientNotes = [],
   renderers = {},
   contactsView = false,
   assignmentKeyword = '',
@@ -269,7 +271,14 @@ export function ContactsByGrant({
               {tab === 'info' && (
                 <>
                   {/* AB#PAM-10, criterion 1 (FR-GDP-02): PAM Notes, a collapsible card of the grant's notes (grant_note). */}
-                  <PamNotesSection notes={notes} total={notesTotal} paging={notesPaging} />
+                  <PamNotesSection
+                    grantId={selected.id}
+                    notes={notes}
+                    total={notesTotal}
+                    paging={notesPaging}
+                    showRecipient={notesShowRecipient}
+                    recipientNotes={recipientNotes}
+                  />
                   {/* AB#ST-017, criteria 1-7 (FR-GDP-06): the Financial Summary, its Active / All toggle, export and saved filter. */}
                   {renderers.financialSummary
                     ? renderers.financialSummary({

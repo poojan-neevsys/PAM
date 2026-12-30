@@ -159,7 +159,13 @@ export class EventStore extends GrantStore {
   // Home dashboard: adds a PAM note to each selected grant that is assigned to the user; returns the count noted.
   addPamNote(userEmail: string, grantIds: number[], note: string, tag: string): number {
     const allowed = new Set(this.listAssignedGrants(userEmail).map((g) => g.id));
-    const ids = [...new Set(grantIds)].filter((id) => allowed.has(id));
+    return this.addPamNoteToGrants(userEmail, grantIds.filter((id) => allowed.has(id)), note, tag);
+  }
+
+  // AB#PAM-24, R-83 criterion 3 (AC3): adds one PAM note to each given grant, with no assignment filter (the Grants page lists
+  // every grant). Only ids the caller has already limited to the grants listed are passed in. Returns the count noted.
+  addPamNoteToGrants(userEmail: string, grantIds: number[], note: string, tag: string): number {
+    const ids = [...new Set(grantIds)];
     if (ids.length === 0) return 0;
     const now = new Date().toISOString();
     this.db.exec('BEGIN');
