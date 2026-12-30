@@ -11,11 +11,11 @@ import {
 } from './paymentRequestAlerts';
 import type { StatusBannerTone } from './paymentRequestAlerts';
 import { EmailLink, EmailLinks } from './EmailLink';
-import { ValueLink, grantDetailHref, grantProgramHref } from './RecordLinks';
+import { grantDetailHref, grantProgramHref, recipientDetailHref } from './RecordLinks';
 import type { PaymentRequestAttachment } from './mpaIntake';
 import { htmlToPlainText } from './displayFormat';
 import { EMPTY_VALUE } from './emptyValue';
-import { financialSummaryRows } from './financialSummary';
+import { financialSummaryRows, formatUsd, remainingAmount } from './financialSummary';
 import type { PmsFinancialLine } from './financialSummary';
 
 // AB#PAM-14, G-PRD-08, G-PRD-09 (AC3, AC4; BR-ALR-03): detail-page banner cards. Warning, error and success each have a
@@ -314,32 +314,33 @@ function TrackerMarker({ state }: { state: TrackerState }) {
 
 // AB#PAM-15, G-PRD-21 (AC3): a stored yyyy-mm-dd date is shown as M/D/YYYY (no leading zeros); a missing or
 // unreadable date is an en dash.
-export function formatMdyDate(value: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+export function formatMdyDate(value: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((value ?? '').trim());
   if (!m) return EMPTY_VALUE;
   return `${Number(m[2])}/${Number(m[3])}/${m[1]}`;
 }
 
 // AB#PAM-15, G-PRD-21 (AC3): a period is "M/D/YYYY - M/D/YYYY"; a missing side shows an en dash.
-export function formatPeriod(start: string, end: string): string {
-  if (start.trim() === '' && end.trim() === '') return EMPTY_VALUE;
+export function formatPeriod(start: string | null | undefined, end: string | null | undefined): string {
+  if ((start ?? '').trim() === '' && (end ?? '').trim() === '') return EMPTY_VALUE;
   return `${formatMdyDate(start)} - ${formatMdyDate(end)}`;
 }
 
 // AB#PAM-15, G-PRD-21 (AC2): Grant Type is "Discretionary" or "Non-Discretionary" from the stored funding type.
-export function grantTypeLabel(fundingType: string): string {
-  const key = fundingType.replace(/[^a-z]/gi, '').toUpperCase();
+export function grantTypeLabel(fundingType: string | null | undefined): string {
+  const raw = fundingType ?? '';
+  const key = raw.replace(/[^a-z]/gi, '').toUpperCase();
   if (key === '') return EMPTY_VALUE;
   if (key === 'NONDISCRETIONARY') return 'Non-Discretionary';
   if (key === 'DISCRETIONARY') return 'Discretionary';
-  return fundingType;
+  return raw;
 }
 
 // ST-012 AC5: amounts are shown as currency. A value is an amount when the changed field is an amount field.
 // AB#ST-012, criterion 5: "1500", "1,500" and "$1,500.00" are all amounts; other values are shown unchanged.
-export function formatAmountValue(value: string): string {
-  const t = value.trim().replace(/^\$/, '').replace(/,/g, '');
-  if (!/^-?\d+(\.\d+)?$/.test(t)) return value;
+export function formatAmountValue(value: string | null | undefined): string {
+  const t = (value ?? '').trim().replace(/^\$/, '').replace(/,/g, '');
+  if (!/^-?\d+(\.\d+)?$/.test(t)) return value ?? '';
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Number(t));
 }
 
@@ -399,9 +400,62 @@ export function requestActions(s: RequestActionState): string[] {
   return ['Approve', 'Reject', 'Update Routing', 'Update Request', 'Cancel'];
 }
 
+// AB#R-67, criteria 1 and 3: the Financial Summary values of one grant. They are totals over the PMS lines of the grant's
+// document number. Budget Period and PMS Status show once each; CAN(s) is one line with "; " between values.
+// Remaining = Authorized - Disbursed - Expired, never below $0.00 (remainingAmount).
+export interface FinancialGrantBlock {
+  budgetPeriod: string[];
+  pmsStatus: string[];
+  can: string;
+  authorized: string;
+  charged: string;
+  disbursed: string;
+  expired: string;
+  remaining: string;
+}
+
+const uniqueValues = (values: readonly string[]): string[] => [...new Set(values)];
+const sumOf = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);
+
+export function financialGrantBlock(lines: readonly PmsFinancialLine[]): FinancialGrantBlock {
+  const rows = financialSummaryRows(lines, 'all');
+  const budgetPeriod = uniqueValues(rows.map((r) => r.obligationPeriod));
+  const pmsStatus = uniqueValues(rows.flatMap((r) => r.pmsStatuses));
+  const cans = uniqueValues(lines.map((l) => (l.can ?? '').trim()).filter((c) => c !== ''));
+  if (lines.length === 0) {
+    return {
+      budgetPeriod, pmsStatus, can: EMPTY_VALUE, authorized: EMPTY_VALUE, charged: EMPTY_VALUE,
+      disbursed: EMPTY_VALUE, expired: EMPTY_VALUE, remaining: EMPTY_VALUE,
+    };
+  }
+  const authorized = sumOf(lines.map((l) => l.authorized));
+  const charged = sumOf(lines.map((l) => l.charged));
+  const disbursed = sumOf(lines.map((l) => l.disbursed));
+  // A null expired amount is not a value; the total is null only when no line has one.
+  const knownExpired = lines.map((l) => l.expired).filter((v): v is number => v !== null && Number.isFinite(v));
+  const expired = knownExpired.length === 0 ? null : sumOf(knownExpired);
+  return {
+    budgetPeriod,
+    pmsStatus,
+    can: cans.length === 0 ? EMPTY_VALUE : cans.join('; '),
+    authorized: formatUsd(authorized),
+    charged: formatUsd(charged),
+    disbursed: formatUsd(disbursed),
+    expired: formatUsd(expired),
+    remaining: formatUsd(remainingAmount(authorized, disbursed, expired)),
+  };
+}
+
 const NOT_AVAILABLE = 'Not available';
 // AB#PAM-14, G-PRD-16 (AC2): a missing value shows the en dash.
-const shown = (v: string): string => (v.trim() === '' ? EMPTY_VALUE : v);
+// A missing (undefined or null) value is shown as the dash too.
+const shown = (v: string | null | undefined): string => ((v ?? '').trim() === '' ? EMPTY_VALUE : (v ?? ''));
+
+// AB#R-67, criterion 2 and AC2 / AC3: a link value (FAIN, Grant Program, Recipient) is a link; an empty value shows the dash.
+function ShownLink({ href, value }: { href: string; value: string | null | undefined }) {
+  if ((value ?? '').trim() === '') return <>{EMPTY_VALUE}</>;
+  return <a href={href}>{value}</a>;
+}
 
 // AB#PAM-14, G-PRD-14 / G-PRD-17 (AC1, AC3, AC4): a card's field row, one line that does not wrap.
 const CARD_ROW_STYLE: CSSProperties = {
@@ -416,7 +470,8 @@ function FinancialField({ label, values }: { label: string; values: string[] }) 
   const items = values.length === 0 ? [EMPTY_VALUE] : values;
   return (
     <div>
-      <dt>{label}</dt>
+      {/* AB#R-67, criterion 1: the label is bold and sits above its value. */}
+      <dt style={{ fontWeight: 'bold' }}>{label}</dt>
       <dd>
         {items.map((v, i) => (
           <span key={`${i}-${v}`} style={{ display: 'block' }}>{v}</span>
@@ -633,8 +688,6 @@ export function PaymentRequestDetail({
     dueAt: row.dueDate,
     nowMs: nowValue,
   });
-  // AB#PAM-14, G-PRD-17 (AC3-AC5): the Financial Summary values, one entry per financial line (all lines, CLOSED included).
-  const financial = financialSummaryRows(financialLines, 'all');
   return (
     <main>
       {/* AB#PAM-14, G-PRD-01 (AC1): the title is the Request ID only, in bold (h1). */}
@@ -838,20 +891,29 @@ export function PaymentRequestDetail({
           {isRouted && grants.length > 0 && (
             <section className="card" aria-labelledby="pr-financial">
               <h2 id="pr-financial">Financial Summary</h2>
-              {/* AB#PAM-14, G-PRD-17 (AC3): row 1 stays on one line. */}
-              <dl style={CARD_ROW_STYLE}>
-                <FinancialField label="Budget Period" values={financial.map((r) => r.obligationPeriod)} />
-                <FinancialField label="PMS Status" values={financial.flatMap((r) => r.pmsStatuses)} />
-                <FinancialField label="CAN" values={financial.map((r) => r.can)} />
-                <FinancialField label="Remaining Amount" values={financial.map((r) => r.remaining)} />
-              </dl>
-              {/* AB#PAM-14, G-PRD-17 (AC4): row 2 stays on one line. */}
-              <dl style={CARD_ROW_STYLE}>
-                <FinancialField label="Authorized Amount" values={financial.map((r) => r.authorized)} />
-                <FinancialField label="Charged Amount" values={financial.map((r) => r.charged)} />
-                <FinancialField label="Disbursed Amount" values={financial.map((r) => r.disbursed)} />
-                <FinancialField label="Expired Amount" values={financial.map((r) => r.expired)} />
-              </dl>
+              {/* AB#R-67, criterion 3: one block per grant, headed by its FAIN. */}
+              {grants.map((g) => {
+                const block = financialGrantBlock(financialLines.filter((l) => l.documentNumber === g.documentNumber));
+                return (
+                  <div key={g.grantId} className="financial-grant-block">
+                    <h3>{shown(g.fain)}</h3>
+                    {/* AB#R-67, criterion 1: row 1 stays on one line. */}
+                    <dl style={CARD_ROW_STYLE}>
+                      <FinancialField label="Budget Period" values={block.budgetPeriod} />
+                      <FinancialField label="PMS Status" values={block.pmsStatus} />
+                      <FinancialField label="CAN(s)" values={[block.can]} />
+                      <FinancialField label="Remaining Amount" values={[block.remaining]} />
+                    </dl>
+                    {/* AB#R-67, criterion 1: row 2 stays on one line. */}
+                    <dl style={CARD_ROW_STYLE}>
+                      <FinancialField label="Authorized Amount" values={[block.authorized]} />
+                      <FinancialField label="Charged Amount" values={[block.charged]} />
+                      <FinancialField label="Disbursed Amount" values={[block.disbursed]} />
+                      <FinancialField label="Expired Amount" values={[block.expired]} />
+                    </dl>
+                  </div>
+                );
+              })}
             </section>
           )}
 
@@ -1032,7 +1094,7 @@ export function PaymentRequestDetail({
                   {/* AB#ST-003, criterion 1: FAIN opens Grant Detail. */}
                   <div>
                     <dt>FAIN</dt>
-                    <dd><ValueLink href={grantDetailHref(g.grantId)} value={g.fain} /></dd>
+                    <dd><ShownLink href={grantDetailHref(g.grantId)} value={g.fain} /></dd>
                   </div>
                   <div>
                     <dt>Current Document Number</dt>
@@ -1049,7 +1111,7 @@ export function PaymentRequestDetail({
                   {/* AB#ST-003, criterion 2 (FR-GEN-09): the Grant Program opens the record of that value. */}
                   <div>
                     <dt>Grant Program</dt>
-                    <dd><ValueLink href={grantProgramHref(g.grantProgram)} value={g.grantProgram} /></dd>
+                    <dd><ShownLink href={grantProgramHref(g.grantProgram ?? '')} value={g.grantProgram} /></dd>
                   </div>
                   <div>
                     <dt>Grant Type</dt>
@@ -1062,6 +1124,20 @@ export function PaymentRequestDetail({
                   <div>
                     <dt>OGM Portfolio</dt>
                     <dd>{shown(g.portfolio)}</dd>
+                  </div>
+                  <div>
+                    <dt>ACF Program Office</dt>
+                    <dd>{shown(g.programOffice)}</dd>
+                  </div>
+                  {/* Assumption: the grant line has no region; the request's region (the first grant's) is shown. */}
+                  <div>
+                    <dt>ACF Region</dt>
+                    <dd>{shown(row.region)}</dd>
+                  </div>
+                  {/* AB#R-67, criterion 2: Recipient opens the Recipient Detail of that recipient. */}
+                  <div>
+                    <dt>Recipient</dt>
+                    <dd><ShownLink href={recipientDetailHref(g.recipient ?? '')} value={g.recipient} /></dd>
                   </div>
                 </dl>
               ))}
