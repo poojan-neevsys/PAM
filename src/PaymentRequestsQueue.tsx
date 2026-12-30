@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import type { PaymentQueueRow } from './contactStore';
 import type * as PagerModule from './Pager';
 import type * as GridControlsModule from './gridControls';
+import type * as LinkedFiltersModule from './linkedFilters';
 
 // AB#ST-013, FR-GRID-03 and AB#ST-009 (MSG-07): the paging helpers, the Pager and the empty-grid message. They are loaded
 // when the queue is rendered, not when this module loads, because a plain test harness loads this module without
@@ -606,6 +607,28 @@ const CARD_TITLE_STYLE: CSSProperties = {
   fontSize: 18, fontWeight: 600, color: '#264A64', margin: '0 0 12px', paddingBottom: 8, borderBottom: '1px solid #E5E5E5',
 };
 
+// AB#R-90 (linked filters): the list filters whose choices are limited by the other picked filters.
+type LinkKey =
+  | 'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'recipient' | 'gsModule' | 'gms' | 'gmo' | 'alert'
+  | 'decision' | 'decisionBy' | 'status' | 'returnOfFundsStatus';
+
+// AB#R-90: the values one row gives a list filter (GMS and GMO rows carry several names).
+function linkValueOf(r: QueueRow, key: LinkKey): string | string[] {
+  switch (key) {
+    case 'gms': return r.gms.split(', ');
+    case 'gmo': return r.gmo.split(', ');
+    case 'alert': return shownAlertList(r);
+    case 'status': return r.pmsStatus ?? '';
+    case 'returnOfFundsStatus': return r.returnOfFundsStatus ?? '';
+    default: return r[key as Exclude<LinkKey, 'gms' | 'gmo' | 'alert' | 'status' | 'returnOfFundsStatus'>];
+  }
+}
+
+// AB#R-90: the shared helper (linkedFilters.ts), loaded when the queue is rendered like the other helpers above.
+function linkedFiltersModule(): typeof LinkedFiltersModule {
+  return require('./linkedFilters');
+}
+
 export function PaymentRequestsQueue({
   rows, tab, filters, nowMs, page = 1, pageSize, sort, dir = 'asc', requestId, filterChoices,
 }: {
@@ -629,13 +652,39 @@ export function PaymentRequestsQueue({
   const { GridFilterSelect, FilterSearchBox, FilterIconButtons, FilterDateRange, FilterRows } = gridControlsModule();
   // AB#PAM-11, criteria 2-4 (N-02): a reference-list filter lists its reference values and the values already picked; without
   // reference values the rows on screen are the choices.
+  // AB#R-90, criteria 1-4 (linked filters): the picks of the other list filters limit each list to the values of this tab's rows
+  // that give at least one row. Date ranges and search are not passed, so they do not limit. A filter's own picks do not limit its
+  // own list, and a picked value always stays in its list. With nothing picked every value is listed, as before.
+  const tabRows = rows.filter((r) => inQueueTab(tab, r, nowMs));
+  const linkPicks: Partial<Record<LinkKey, string[]>> = {
+    portfolio: filters.portfolio,
+    region: filters.region,
+    grantProgram: filters.grantProgram,
+    programOffice: filters.programOffice,
+    recipient: filters.recipient,
+    gsModule: filters.gsModule,
+    gms: filters.gms.map(personFilterName),
+    gmo: filters.gmo.map(personFilterName),
+    ...(tab === 'returnOfFunds'
+      ? { status: filters.status ?? [], returnOfFundsStatus: filters.returnOfFundsStatus ?? [] }
+      : { alert: filters.alert }),
+    ...(tab === 'archive' ? { decision: filters.decision, decisionBy: filters.decisionBy } : {}),
+  };
+  const linked = linkedFiltersModule().linkedFilterOptions<QueueRow, LinkKey>(tabRows, linkPicks, linkValueOf);
+  const anyLinkPick = Object.values(linkPicks).some((v) => (v ?? []).length > 0);
+  // AB#R-90, criterion 1: keep only the values that give at least one row with the other picks.
+  const linkedList = (key: LinkKey, values: string[]): string[] => {
+    if (!anyLinkPick) return values;
+    const allowed = new Set(linked[key] ?? []);
+    return values.filter((v) => allowed.has(v));
+  };
   const choice = (key: 'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'gsModule' | 'alert', fromRows: string[]) =>
-    options(filterChoices ? [...(filterChoices[key] as string[]), ...filters[key]] : fromRows);
+    options([...linkedList(key, filterChoices ? (filterChoices[key] as string[]) : fromRows), ...filters[key]]);
   // AB#PAM-11, criterion 6 (AC6): GMS and GMO list the grantor staff as "Name (email)", one entry per person; the value sent is that label.
   const personOptions = (key: 'gms' | 'gmo') => {
     const labels = filterChoices?.peopleLabels?.[key] ?? {};
-    const names = filterChoices ? [...(filterChoices[key] ?? []), ...filters[key]] : rows.flatMap((r) => r[key].split(', '));
-    return options(names, (v) => labels[v] ?? v);
+    const names = filterChoices ? (filterChoices[key] ?? []) : rows.flatMap((r) => r[key].split(', '));
+    return options([...linkedList(key, names), ...filters[key]], (v) => labels[v] ?? v);
   };
   // AB#R-66, criterion 1 (AC1): the Return of Funds count is all its rows before the filters.
   const counts = Object.fromEntries(QUEUE_TABS.map((t) => [
@@ -654,7 +703,8 @@ export function PaymentRequestsQueue({
   const returnOfFunds = tab === 'returnOfFunds';
   const columns = returnOfFunds ? RETURN_OF_FUNDS_COLUMNS : archive ? ARCHIVE_COLUMNS : BASE_COLUMNS;
   // AB#R-66, criterion 2 (AC2): STATUS choices are Open, Pending and Re-opened, plus the PMS statuses on screen.
-  const statusOptions = options([...RETURN_OF_FUNDS_DEFAULT_STATUS, ...rows.map((r) => r.pmsStatus ?? ''), ...(filters.status ?? [])]);
+  // AB#R-90, criterion 1: the STATUS choices follow the other picked filters too.
+  const statusOptions = options([...linkedList('status', [...RETURN_OF_FUNDS_DEFAULT_STATUS, ...rows.map((r) => r.pmsStatus ?? '')]), ...(filters.status ?? [])]);
   const tabLabel = QUEUE_TABS.find((t) => t.key === tab)?.label ?? '';
   // AB#ST-014, criteria 1-2: the current sort as an "order" parameter (kept by the filters, the header links and the pager).
   const order = sort === undefined ? undefined : `${sort}:${dir === 'desc' ? 'desc' : 'asc'}`;
@@ -694,21 +744,21 @@ export function PaymentRequestsQueue({
             <GridFilterSelect multiple id="pq-region" name="region" label="Region" selected={filters.region} options={choice('region', rows.map((r) => r.region))} />,
             <GridFilterSelect multiple id="pq-grantProgram" name="grantProgram" label="Grant Program" selected={filters.grantProgram} options={choice('grantProgram', rows.map((r) => r.grantProgram))} />,
             <GridFilterSelect multiple id="pq-programOffice" name="programOffice" label="Program Office" selected={filters.programOffice} options={choice('programOffice', rows.map((r) => r.programOffice))} />,
-            <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options(rows.map((r) => r.recipient))} />,
+            <GridFilterSelect multiple id="pq-recipient" name="recipient" label="Recipient" selected={filters.recipient} options={options([...linkedList('recipient', rows.map((r) => r.recipient)), ...filters.recipient])} />,
             <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={choice('gsModule', rows.map((r) => r.gsModule))} />,
             <GridFilterSelect multiple search id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={personOptions('gms')} />,
             <GridFilterSelect multiple search id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={personOptions('gmo')} />,
             // AB#R-66, criterion 2 (AC2): the Return of Funds tab has no Alert filter; its row two ends with STATUS and RETURN OF FUNDS STATUS.
             ...(returnOfFunds ? [
               <GridFilterSelect multiple search id="pq-status" name="status" label="Status" selected={filters.status ?? []} options={statusOptions} />,
-              <GridFilterSelect multiple id="pq-returnOfFundsStatus" name="returnOfFundsStatus" label="Return of Funds Status" selected={filters.returnOfFundsStatus ?? []} options={RETURN_OF_FUNDS_STATUS_CHOICES.map((v) => ({ value: v, label: v }))} />,
+              <GridFilterSelect multiple id="pq-returnOfFundsStatus" name="returnOfFundsStatus" label="Return of Funds Status" selected={filters.returnOfFundsStatus ?? []} options={linkedList('returnOfFundsStatus', RETURN_OF_FUNDS_STATUS_CHOICES).map((v) => ({ value: v, label: v }))} />,
             ] : [
               <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={choice('alert', rows.flatMap((r) => paymentRequestAlertList(r)))} />,
             ]),
             ...(archive ? [
               // AB#PAM-14, U-07 G-PRQ-28 (AC10): the DECISION values are always listed, in the Appian order (not sorted).
-              <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={QUEUE_DECISION_CHOICES.map((v) => ({ value: v, label: v }))} />,
-              <GridFilterSelect multiple id="pq-decisionBy" name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options(rows.map((r) => r.decisionBy))} />,
+              <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={linkedList('decision', QUEUE_DECISION_CHOICES).map((v) => ({ value: v, label: v }))} />,
+              <GridFilterSelect multiple id="pq-decisionBy" name="decisionBy" label="Decision By" selected={filters.decisionBy} options={options([...linkedList('decisionBy', rows.map((r) => r.decisionBy)), ...filters.decisionBy])} />,
               // AB#PAM-14, U-07 G-PRQ-27 (AC9): DECISION ON is a date range (inclusive).
               <FilterDateRange
               label="Decision On"
