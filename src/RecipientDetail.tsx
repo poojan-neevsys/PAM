@@ -53,11 +53,15 @@ export function RecipientDetailFrame({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
         {/* AB#PAM-24, R-80 criterion 1: the title is the recipient name only. */}
         <h1>{name}</h1>
-        {/* AB#PAM-15, G-RDP-01 (AC1, FR-REC-03): the SEND EMAIL button at the top right opens Send Email for this recipient (/email?recipient=). */}
-        <form method="get" action="/email">
-          <input type="hidden" name="recipient" value={name} />
-          <button type="submit">SEND EMAIL</button>
-        </form>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {/* AB#PAM-15, G-RDP-01 (AC1, FR-REC-03): the SEND EMAIL button at the top right opens Send Email for this recipient (/email?recipient=). */}
+          <form method="get" action="/email">
+            <input type="hidden" name="recipient" value={name} />
+            <button type="submit">SEND EMAIL</button>
+          </form>
+          {/* AB#PAM-24, R-81 criterion 3: ADD PAM NOTE beside SEND EMAIL on every tab; it opens the note pop-up for this recipient. */}
+          <AddPamNoteButton recipient={name} />
+        </div>
       </div>
       <RecipientDetailTabs name={name} uei={uei} active={active} />
       {children}
