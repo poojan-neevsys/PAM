@@ -9,6 +9,7 @@ import {
 } from './mpaMailboxListener';
 import type { MpaMailboxPollResult, MpaMailboxSettings } from './mpaMailboxListener';
 import { logEvent } from './opsMonitoring';
+import { retryPendingDecisionEmails } from './mpaDecision/outbox';
 
 // AB#PAM-10, criterion 1 (FR-JOB-01, PF-09): when PAM_SCHEDULER is "true", the server runs PAM's jobs itself, in the same process
 // as the web application. The nightly chain starts at 11:00 PM Eastern and runs its steps at their own Eastern times (alert refresh
@@ -25,6 +26,9 @@ const MAILBOX_POLL_LOCK_LEASE_MS = 10 * 60 * 1000;
 export { MAILBOX_POLL_JOB };
 const NIGHTLY_CHAIN_CODE = 'NIGHTLY_CHAIN';
 const ALERT_REFRESH_CODE = 'ALERT_REFRESH';
+// AB#R-71, criterion 2: waiting emails are sent again every 5 minutes.
+const WAITING_EMAILS_CODE = 'WAITING_EMAILS';
+const WAITING_EMAIL_RETRY_MS = 5 * 60 * 1000;
 
 // AB#PAM-10, criterion 1: PAM_SCHEDULER is on only when set to "true" (the same reading as the other feature switches).
 export function isSchedulerEnabled(env: Record<string, string | undefined> = process.env): boolean {
@@ -137,6 +141,13 @@ export function startPamScheduler(dbPath: string, env: Record<string, string | u
     });
   });
   startMailboxListener(dbPath, env);
+  // AB#R-71, criterion 2: waiting emails (decision, assignment and needs-routing) are sent again every 5 minutes. A run that is
+  // due while the previous one is still running is skipped (runOnce), and each email is sent once (outbox.ts).
+  setInterval(() => {
+    void runOnce(WAITING_EMAILS_CODE, async () => {
+      await retryPendingDecisionEmails(dbPath, undefined, env);
+    });
+  }, WAITING_EMAIL_RETRY_MS);
   void runOnce(ALERT_REFRESH_CODE, async () => {
     await refreshAlertsIfStale(dbPath);
   });

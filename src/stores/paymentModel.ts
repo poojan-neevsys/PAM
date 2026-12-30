@@ -100,6 +100,9 @@ export interface PaymentRequestEmail {
   // Empty for received emails.
   templateType: string;
   sentAt: string;
+  // AB#R-71, criterion 4: the Emails tab tag of a sent email: Sent, Waiting (in the outbox, to be sent again) or Failed
+  // (not sent within 24 hours of the first try). Empty for received emails.
+  status?: 'Sent' | 'Waiting' | 'Failed';
 }
 
 // ST-012: a PAM_EMAIL_RECEIVED row as read for a payment request.

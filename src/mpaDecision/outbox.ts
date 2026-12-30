@@ -51,6 +51,58 @@ interface OutboxEntry {
   state: string;
 }
 
+// AB#R-71, criterion 2: a payment request email (assignment, needs-routing or other request email) written by
+// beginPaymentRequestEmailAudit (stores/payments.ts). Its attachments are kept in the entry, base64 encoded.
+interface RoutingOutboxPayload {
+  kind: 'paymentRequest';
+  ref: string;
+  senderName: string;
+  senderEmail: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  templateType: string;
+  testMode: boolean;
+  actor?: string;
+  sentAt: string;
+  // The HTML part of the email (empty or missing when none); kept so a retried email has the same body as the first try.
+  html?: string;
+  attachments?: { filename: string; contentType: string; contentBase64: string }[];
+}
+
+function isRoutingPayload(payload: DecisionOutboxPayload | RoutingOutboxPayload): payload is RoutingOutboxPayload {
+  return (payload as RoutingOutboxPayload).kind === 'paymentRequest';
+}
+
+// The addresses, subject and text of either kind of outbox entry, as the mailer needs them.
+function outboxMail(payload: DecisionOutboxPayload | RoutingOutboxPayload): {
+  from: { name: string; email: string };
+  to: string[];
+  cc: string[];
+  subject: string;
+  text: string;
+} {
+  if (isRoutingPayload(payload)) {
+    return {
+      from: { name: payload.senderName, email: payload.senderEmail },
+      to: payload.to,
+      cc: payload.cc,
+      subject: payload.subject,
+      text: payload.body,
+    };
+  }
+  return payload.mail;
+}
+
+function routingAttachments(payload: RoutingOutboxPayload): OutgoingAttachment[] {
+  return (payload.attachments ?? []).map((a) => ({
+    filename: a.filename,
+    contentType: a.contentType,
+    content: Buffer.from(a.contentBase64, 'base64'),
+  }));
+}
+
 // The request is found by its Request ID (REQUEST_REF); the caller has already checked that the actor may see it.
 export function loadDecisionRequest(db: DatabaseSync, requestRef: string): DecisionRequestRow {
   const row = db
@@ -224,45 +276,55 @@ export function decisionOutboxPayload(
 // (send succeeded earlier, logging did not finish) is only logged, so it is never sent twice.
 // AB#ST-026, criterion 1 (FR-MPA-16): the recipients stored in the outbox are the real ones. The active settings are
 // read here, just before the send: in test mode To is the test list and CC is cleared.
-async function sendOutboxEntry(
+async function sendOutboxEntryOnce(
   dbPath: string,
   store: ContactStore,
   entry: OutboxEntry,
   mailer: Mailer,
   env: Record<string, string | undefined>
 ): Promise<void> {
-  const payload = JSON.parse(entry.payload) as DecisionOutboxPayload;
+  const payload = JSON.parse(entry.payload) as DecisionOutboxPayload | RoutingOutboxPayload;
   if (entry.state === 'pending') {
     const settings = readMpaRoutingSettings(env);
+    const mail = outboxMail(payload);
     // Throws when test mode is on without a test list; the entry then stays pending and nothing is sent.
-    const to = mailTargets(payload.mail.to, settings);
-    const cc = settings.testMode ? [] : uniqueEmails(payload.mail.cc);
-    const db = new DatabaseSync(dbPath);
+    const to = mailTargets(mail.to, settings);
+    const cc = settings.testMode ? [] : uniqueEmails(mail.cc);
+    // AB#R-71, criterion 1: the attachments are read at send time (decision: the original email's files; routing: stored in the entry).
     let attachments: OutgoingAttachment[];
-    try {
-      attachments = loadOriginalAttachments(db, payload.decisionRequestId);
-    } finally {
-      db.close();
+    if (isRoutingPayload(payload)) {
+      attachments = routingAttachments(payload);
+    } else {
+      const db = new DatabaseSync(dbPath);
+      try {
+        attachments = loadOriginalAttachments(db, payload.decisionRequestId);
+      } finally {
+        db.close();
+      }
     }
     await mailer({
-      from: payload.mail.from,
+      from: mail.from,
       to,
       cc,
       bcc: [],
-      subject: payload.mail.subject,
-      text: payload.mail.text,
+      subject: mail.subject,
+      text: mail.text,
+      // AB#R-71, criterion 1: a payment request email keeps its HTML part when it was stored with one.
+      ...(isRoutingPayload(payload) && payload.html ? { html: payload.html } : {}),
       attachments,
       // AB#ST-060, criterion 1: decision emails are MPA email (test mode from pam.mpa.testMode).
       emailType: 'mpa',
     });
     // The log shows the addresses the email was actually sent to.
-    const sentPayload: DecisionOutboxPayload = {
-      ...payload,
-      to: to.join('; '),
-      cc: cc.join('; '),
-      testMode: settings.testMode,
-      mail: { ...payload.mail, to, cc },
-    };
+    const sentPayload: DecisionOutboxPayload | RoutingOutboxPayload = isRoutingPayload(payload)
+      ? { ...payload, to, cc, testMode: settings.testMode }
+      : {
+          ...payload,
+          to: to.join('; '),
+          cc: cc.join('; '),
+          testMode: settings.testMode,
+          mail: { ...payload.mail, to, cc },
+        };
     const update = new DatabaseSync(dbPath);
     try {
       update.prepare('UPDATE pam_email_outbox SET payload = ? WHERE id = ?').run(JSON.stringify(sentPayload), entry.id);
@@ -274,7 +336,117 @@ async function sendOutboxEntry(
   store.completeEmailAudit(entry.id);
 }
 
-// ST-017 AC1 / ST-028: retries every decision email still in the outbox (never sent, or sent but not logged yet).
+// AB#R-71, criteria 2 and 3: the claim and first-try columns are added when they are missing (old databases keep working).
+// A duplicate-column error means another run added the column first, so it is ignored.
+function ensureOutboxRetryColumns(db: DatabaseSync): void {
+  const columns = new Set(
+    (db.prepare('PRAGMA table_info(pam_email_outbox)').all() as unknown as { name: string }[]).map((c) => c.name)
+  );
+  const missing: [string, string][] = [
+    ['first_attempt_at', 'TEXT'],
+    ['claimed_until', 'TEXT'],
+  ];
+  for (const [name, type] of missing) {
+    if (columns.has(name)) continue;
+    try {
+      db.exec(`ALTER TABLE pam_email_outbox ADD COLUMN ${name} ${type}`);
+    } catch {
+      // Added by another run in the meantime.
+    }
+  }
+}
+
+// AB#R-71, criterion 2 (never send one email twice): a run claims an entry in the database before it sends or logs it.
+// The claim is one UPDATE that succeeds only when no other run holds an unexpired claim, so overlapping runs in this or
+// another process cannot both send the same email. A claim left by a run that stopped expires after the lease.
+const CLAIM_LEASE_MS = 10 * 60 * 1000;
+
+// AB#R-71, criterion 3: the first try of an email is recorded when it is first claimed (first_attempt_at, kept after that).
+export function claimOutboxEntry(dbPath: string, id: number, now: Date): boolean {
+  const nowIso = now.toISOString();
+  const leaseUntil = new Date(now.getTime() + CLAIM_LEASE_MS).toISOString();
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureOutboxRetryColumns(db);
+    const result = db
+      .prepare(
+        `UPDATE pam_email_outbox
+         SET claimed_until = ?, first_attempt_at = COALESCE(first_attempt_at, ?)
+         WHERE id = ? AND state IN ('pending', 'sent') AND (claimed_until IS NULL OR claimed_until < ?)`
+      )
+      .run(leaseUntil, nowIso, id, nowIso);
+    return Number(result.changes) === 1;
+  } finally {
+    db.close();
+  }
+}
+
+// Releases the claim after a run ends. An entry that was sent and logged has been removed, so this changes nothing then.
+export function releaseOutboxClaim(dbPath: string, id: number): void {
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.prepare('UPDATE pam_email_outbox SET claimed_until = NULL WHERE id = ?').run(id);
+  } finally {
+    db.close();
+  }
+}
+
+// AB#R-71, criterion 3: a waiting email is tried for 24 hours after its first try (first_attempt_at; created_at for an
+// entry never tried). After that it is marked Failed and is not tried again. Only pending entries expire; a sent entry is
+// still logged. Returns the number expired.
+export const EMAIL_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function expireWaitingEmails(dbPath: string, now: Date = new Date()): number {
+  const cutoff = new Date(now.getTime() - EMAIL_RETRY_WINDOW_MS).toISOString();
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureOutboxRetryColumns(db);
+    const result = db
+      .prepare(
+        `UPDATE pam_email_outbox SET state = 'failed', claimed_until = NULL
+         WHERE state = 'pending' AND COALESCE(first_attempt_at, created_at) < ?`
+      )
+      .run(cutoff);
+    return Number(result.changes);
+  } finally {
+    db.close();
+  }
+}
+
+// Reads the current state of an outbox entry (undefined when it has been completed and removed).
+function readOutboxEntry(dbPath: string, id: number): OutboxEntry | undefined {
+  const db = new DatabaseSync(dbPath);
+  try {
+    return db.prepare('SELECT id, payload, state FROM pam_email_outbox WHERE id = ?').get(id) as unknown as
+      | OutboxEntry
+      | undefined;
+  } finally {
+    db.close();
+  }
+}
+
+// AB#R-71, criteria 1, 2 and 4: claims the entry in the database (skipped when another run holds it), reads its state at
+// send time (a run that finished first has already sent or removed it) and releases the claim when done. Failed entries
+// are not sent. A send that throws leaves the entry pending for the next run.
+async function sendOutboxEntry(
+  dbPath: string,
+  store: ContactStore,
+  entry: OutboxEntry,
+  mailer: Mailer,
+  env: Record<string, string | undefined>
+): Promise<void> {
+  if (!claimOutboxEntry(dbPath, entry.id, new Date())) return;
+  try {
+    const current = readOutboxEntry(dbPath, entry.id);
+    if (!current || current.state === 'failed') return;
+    await sendOutboxEntryOnce(dbPath, store, current, mailer, env);
+  } finally {
+    releaseOutboxClaim(dbPath, entry.id);
+  }
+}
+
+// ST-017 AC1 / ST-028 / AB#R-71, criteria 1-3: retries every waiting email still in the outbox (decision, assignment and
+// needs-routing emails; never sent, or sent but not logged yet). Waiting emails older than 24 hours are marked Failed first.
 // Each entry is tried on its own, so one failing entry does not block the others. Returns the number that failed.
 // AB#ST-026: the test-mode routing is read from env at send time.
 export async function retryPendingDecisionEmails(
@@ -286,13 +458,14 @@ export async function retryPendingDecisionEmails(
   const store = new ContactStore(dbPath);
   let failed = 0;
   try {
+    expireWaitingEmails(dbPath);
     const db = new DatabaseSync(dbPath);
     let entries: OutboxEntry[];
     try {
       entries = db
         .prepare(
           `SELECT id, payload, state FROM pam_email_outbox
-           WHERE state IN ('pending', 'sent') AND json_extract(payload, '$.decisionRequestId') IS NOT NULL
+           WHERE state IN ('pending', 'sent')
            ORDER BY id`
         )
         .all() as unknown as OutboxEntry[];
