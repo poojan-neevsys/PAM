@@ -409,17 +409,17 @@ td2.appendChild(p2);tr2.appendChild(td2);tb.appendChild(tr2);}
 if(table.hasAttribute('data-no-count'))continue;
 var next=table.nextElementSibling;
 if(next&&next.classList.contains('grid-count'))continue;
-var total=data;
-var pc=next&&next.querySelector?next.querySelector('.pager-count'):null;
-if(pc){var m=/ of ([\\d,]+)$/.exec(pc.textContent||'');if(m)total=parseInt(m[1].replace(/,/g,''),10);}
+// R-78: when the shared pager follows the table, its "1 – 20 of 1,234" line is the only count, so no "N items" line is added.
+var hasPager=!!(next&&next.querySelector&&(next.classList.contains('pager')||next.querySelector('.pager')));
 // AB#R-27, criterion 1: an empty grid (no rows) keeps its grey footer bar but shows no item count.
 var emptyGrid=data===0;
 var cp=document.createElement('p');cp.className='grid-count';
-if(!emptyGrid){var cs=document.createElement('strong');cs.textContent=total.toLocaleString('en-US');
+if(!emptyGrid&&!hasPager){var cs=document.createElement('strong');cs.textContent=data.toLocaleString('en-US');
 cp.appendChild(cs);cp.appendChild(document.createTextNode(' items'));}
 // AB#PAM-14, U-04 G-PRQ-26 (AC4): a grid with checkboxes shows "N selected" at the left of the same footer bar.
 // The grid is a checkbox grid by its structure (data-checkbox-grid or a checkbox in the header or body), so an empty grid counts too.
 if(table.hasAttribute('data-checkbox-grid')||table.querySelector('thead input[type=checkbox],tbody input[type=checkbox]')){var sel=document.createElement('span');sel.className='grid-selected';sel.textContent=table.querySelectorAll('tbody input[type=checkbox]:checked').length.toLocaleString('en-US')+' selected';cp.insertBefore(sel,cp.firstChild);table._gridSel=sel;}
+if(!cp.firstChild)continue;
 table.parentNode.insertBefore(cp,table.nextSibling);
 }}
 enhance();
