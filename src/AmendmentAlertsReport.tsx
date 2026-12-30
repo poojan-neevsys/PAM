@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AlertCharts } from './AlertCharts';
+import { AlertCharts, ChartInfoNote } from './AlertCharts';
 import type { ChartItem } from './AlertCharts';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
 import { formatDisplayDate, formatDisplayDateTime } from './displayFormat';
@@ -127,6 +127,8 @@ export function AmendmentAlertsReport({
     <main>
       {/* AB#PAM-14, G-RPT-14 (AC1): the page title. */}
       <h1>Amendment Alerts (PAA)</h1>
+      {/* AB#PAM-24, R-79 criterion 3 (AC3): the info icon and the hover sentence under the title. */}
+      <ChartInfoNote />
       <div className="report-cols">
       <div className="report-main">
       {/* AB#PAM-14, G-RPT-15 (AC2): the left card, with the tabs, the filters and the grid. */}

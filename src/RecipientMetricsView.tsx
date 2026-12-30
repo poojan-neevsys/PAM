@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { NoItemsMessage } from './Pager';
+import { ChartInfoNote } from './AlertCharts';
 import { CHART_PALETTE, GREY } from './chartPalette';
 import { BUSINESS_TYPE_NOT_RECORDED, RECIPIENT_METRICS_NOTE, UEI_STATUS_LEGEND_LABELS } from './recipientMetrics';
 import type { MetricCount, RecipientMetricsData, UeiExpirationStatus } from './recipientMetrics';
@@ -58,7 +59,8 @@ function CountDonut({
   items.forEach((item) => {
     if (item.count <= 0 || total <= 0) return;
     const color = colorOf(item.label);
-    const tip = <title>{`${shownLabel(item.label)}: ${item.count.toLocaleString('en-US')}`}</title>;
+    // AB#PAM-24, R-79 criterion 2: the tooltip shows the same "Label (count)" as the legend.
+    const tip = <title>{`${shownLabel(item.label)} (${item.count.toLocaleString('en-US')})`}</title>;
     const full = item.count === total;
     const len = full ? DONUT_C : (item.count / total) * DONUT_C;
     // A value that is the whole total is drawn as a full ring (no dash pattern).
@@ -155,6 +157,8 @@ export function RecipientMetricsPanel({
         {/* AB#PAM-14, U-04 AC17: the hover note is not shown on report charts. */}
         {RECIPIENT_METRICS_NOTE}
       </p>
+      {/* AB#PAM-24, R-79 criterion 3 (AC3): the info icon and the hover sentence under the title. */}
+      <ChartInfoNote />
       <div className="card" style={{ margin: '0 0 12px' }}>
         <ul style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, listStyle: 'none', padding: 0, margin: 0 }}>
           <li style={TILE_STYLE}>
