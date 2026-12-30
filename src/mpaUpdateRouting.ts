@@ -1,6 +1,14 @@
 import { DatabaseSync } from 'node:sqlite';
 import { ensureMpaIntakeSchema } from './mpaIntake';
-import { findDocumentNumberSummary, isValidEmailAddress, parseAssignedEmails, uniqueEmails } from './mpaRouting';
+import {
+  computeOwnerEmails,
+  findDocumentNumberSummary,
+  isValidEmailAddress,
+  loadGrantOwnerAssignments,
+  loadProgramInboxEmails,
+  parseAssignedEmails,
+  uniqueEmails,
+} from './mpaRouting';
 import { VALUE_REQUIRED_MESSAGE } from './paymentRequestAlerts';
 
 // AB#ST-015 (FR-MPA-07, PF-05, POP-06, POP-07, VAL-07 to VAL-10, BR-MPA-65): the Update Routing pop-up. The values are
@@ -76,6 +84,9 @@ export interface RoutingMatchGrant {
 export interface RoutingMatch {
   documentNumber: string;
   grants: RoutingMatchGrant[];
+  // AB#ST-015, criterion 1-2: the owners Confirm saves (active GMS/GMO of each grant plus the active Payment Review Inbox
+  // emails of its grant program, each once). Empty when no owner is found.
+  owners: string[];
 }
 
 // AB#ST-015, criteria 2 and 5 (VAL-08, VAL-09): finds the grants of the entered values. A document number is matched by
@@ -121,7 +132,18 @@ export function matchUpdateRouting(dbPath: string, v: UpdateRoutingValues): Rout
         budgetPeriod: detail?.budgetPeriod ?? '',
       };
     });
-    return { documentNumber: documentNumber.trim(), grants };
+    // AB#ST-015, criterion 1-2: the same owner lookup as routing (BR-MPA-10 to 12), combined over every grant of the match.
+    const today = new Date();
+    const owners = uniqueEmails(
+      summary.flatMap((g) =>
+        computeOwnerEmails(
+          loadGrantOwnerAssignments(db, g.grantId),
+          loadProgramInboxEmails(db, g.grantProgram, today),
+          today
+        )
+      )
+    );
+    return { documentNumber: documentNumber.trim(), grants, owners };
   } finally {
     db.close();
   }

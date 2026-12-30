@@ -34,6 +34,8 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
   const action = `${base}/update-routing`;
   if (view === 'confirm') {
     const grants = match?.grants ?? [];
+    // AB#ST-015, criterion 1-2: the owners shown are the owners that Confirm saves (the owner lookup, not typed values).
+    const owners = match?.owners ?? [];
     const recipients = [...new Set(grants.map((g) => g.recipient).filter((r) => r !== ''))];
     const cell: React.CSSProperties = { minWidth: 0 };
     return (
@@ -94,9 +96,8 @@ export function UpdateRoutingDialog({ requestRef, view, values, errors = {}, mat
                   <p>
                     <strong>Owner(s)</strong>
                   </p>
-                  {values.owners.map((o, i) => (
-                    <p key={i}>{o}</p>
-                  ))}
+                  {/* AB#ST-015, criterion 3: with no owner found, Owner(s) shows a dash. */}
+                  {owners.length === 0 ? <p>{EMPTY_VALUE}</p> : owners.map((o, i) => <p key={i}>{o}</p>)}
                 </div>
               </div>
             </section>
