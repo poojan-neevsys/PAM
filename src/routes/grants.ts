@@ -8,7 +8,9 @@ import { dateOrText, readExportMaxRows } from '../xlsxExport';
 import type { XlsxCell } from '../xlsxExport';
 import { recordUserActivity } from '../userActivity';
 import { matchesAssignmentKeyword } from '../ContactsByRecipient';
-import type { GrantRow, GroupRecordKind } from '../contactStore';
+import type { ContactStore, GrantRow, GroupRecordKind } from '../contactStore';
+import { PAM_NOTE_TAG_MAX, PAM_NOTE_TEXT_MAX } from '../AddPamNoteDialog';
+import { AddGrantNotesDialog } from '../contactsByGrant/sections';
 import { GroupRecordPage } from '../GroupRecordPage';
 import { grantHistoryView } from '../GrantHistory';
 import { paaRowsFor } from '../postAwardAmendments';
@@ -35,6 +37,33 @@ function selectedGrantIds(values: string[]): number[] {
     if (Number.isInteger(n) && n > 0) ids.add(n);
   }
   return [...ids];
+}
+
+// AB#PAM-24, R-83 criterion 4: the Grants page link the pop-up returns to (search, filters and page kept). Only the Grants pages
+// are accepted; anything else goes to the Grants page.
+function grantsReturnTo(raw: string | null): string {
+  const fallback = '/grants';
+  if (!raw) return fallback;
+  try {
+    const u = new URL(raw.slice(0, 2000), 'http://localhost');
+    if (u.pathname !== '/grants' && u.pathname !== CONTACTS_BY_GRANT_PATH) return fallback;
+    return `${u.pathname}${u.search}`;
+  } catch {
+    return fallback;
+  }
+}
+
+// AB#PAM-24, R-83 criteria 2 and 4: the Add PAM Note to Selected Grants pop-up as a full page, listing the grants still chosen.
+function notesDialogPage(store: ContactStore, ids: number[], note: string, tag: string, returnTo: string, error?: string): string {
+  const grants = ids.flatMap((id) => {
+    const g = store.getGrant(id);
+    return g ? [{ id, fain: String(g.fain) }] : [];
+  });
+  return htmlPage(
+    'Add PAM Note to Selected Grants',
+    renderToStaticMarkup(createElement(AddGrantNotesDialog, { grants, note, tag, returnTo, error })),
+    returnTo.split('?')[0]
+  );
 }
 
 // AB#R-74, criterion 5: the link the editor returns to (Cancel, Save). Only the Assignment report's own link is accepted, so the
@@ -264,6 +293,39 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
     return;
   }
 
+  // AB#PAM-24, R-83 criteria 2-4: the Add PAM Note to Selected Grants pop-up. GET opens it for the grants in ?sel=; POST
+  // /grants/note-selection takes one FAIN off the list (× button); POST /grants/note saves the note to every grant still listed and
+  // returns to the Grants page with its search, filters and page (returnTo). Same auth and same-site check as the other POSTs.
+  if (url.pathname === '/grants/note' || url.pathname === '/grants/note-selection') {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    if (req.method === 'GET' && url.pathname === '/grants/note') {
+      const ids = selectedGrantIds(url.searchParams.getAll('sel'));
+      return send(200, notesDialogPage(store, ids, '', '', grantsReturnTo(url.searchParams.get('returnTo'))));
+    }
+    if (req.method !== 'POST') return NEXT;
+    if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+    const form = await readBody(req);
+    const returnTo = grantsReturnTo(form.get('returnTo'));
+    const note = (form.get('note') ?? '').trim();
+    const tag = (form.get('tag') ?? '').trim().slice(0, PAM_NOTE_TAG_MAX);
+    const ids = selectedGrantIds(form.getAll('sel'));
+    if (url.pathname === '/grants/note-selection') {
+      const removed = Number(form.get('remove'));
+      const kept = ids.filter((id) => id !== removed);
+      return send(200, notesDialogPage(store, kept, note, tag, returnTo));
+    }
+    // AB#PAM-24, R-83 criterion 2 (AC3): the note is refused when empty or too long; the pop-up shows the message.
+    if (note === '' || note.length > PAM_NOTE_TEXT_MAX) {
+      return send(200, notesDialogPage(store, ids, note, tag, returnTo, 'Enter a note of up to 2000 characters.'));
+    }
+    // AB#PAM-24, R-83 criterion 3 (AC3): the note is added to every grant still listed (ids that exist).
+    const existing = ids.filter((id) => store.getGrant(id) !== undefined);
+    store.addPamNoteToGrants(user.email, existing, note, tag);
+    // AB#PAM-24, R-83 criterion 4 (AC4): back to the Grants page with its search, filters and page as they were.
+    return send(303, '', { Location: returnTo });
+  }
+
   // ST-018 AC1: Grant Detail (read-only) is the By Grant view with the grant selected.
   const grantDetail = /^\/grants\/(\d+)$/.exec(url.pathname);
 
@@ -283,6 +345,12 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
     const noteRows = onInfoTab ? store.listGrantNotes(selected.id, notesPaging.pageSize, notesPaging.win.start) : undefined;
     // AB#R-50, criterion 2: Created By shows the person's name when the email matches a PAM user or contact; otherwise the email.
     const creatorNames = noteRows ? store.displayNamesByEmail(noteRows.map((n) => n.createdBy)) : new Map<string, string>();
+    // AB#PAM-24, R-83 criterion 1: the RECIPIENT tab (?notes=recipient) shows the notes of the grant's recipient, matched by UEI.
+    // Notes are read from recipient_note only; grant notes are never copied to the recipient.
+    const showRecipientNotes = onInfoTab && url.searchParams.get('notes') === 'recipient';
+    const recipientUei = showRecipientNotes ? store.getGrantUei(selected.id).trim() : '';
+    const recipientRows = recipientUei !== '' ? store.listRecipientNotes(recipientUei, Number.MAX_SAFE_INTEGER) : [];
+    const recipientCreators = store.displayNamesByEmail(recipientRows.map((n) => n.createdBy));
     const page = renderToStaticMarkup(
       createElement(ContactsByGrant, {
         selected,
@@ -305,6 +373,15 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
         notes: noteRows?.map((n) => ({ ...n, createdBy: creatorNames.get(n.createdBy.trim().toLowerCase()) ?? n.createdBy })),
         notesTotal,
         notesPaging: onInfoTab ? notesPaging : undefined,
+        // AB#PAM-24, R-83 criterion 1: the RECIPIENT tab and the recipient's notes (newest first, the same columns as the grant's).
+        notesShowRecipient: showRecipientNotes,
+        recipientNotes: recipientRows.map((n) => ({
+          id: n.id,
+          tag: n.tag,
+          text: n.text,
+          createdBy: recipientCreators.get(n.createdBy.trim().toLowerCase()) ?? n.createdBy,
+          createdAt: n.createdAt,
+        })),
         // AB#ST-018, criteria 1-2 (FR-GDP-07): the SF-425 reports of the grant; the "All" toggle (?ffr=all) adds the past ones.
         ffrShowAll: url.searchParams.get('ffr') === 'all',
         ffrReports: store.listFfrReports(selected.id, url.searchParams.get('ffr') === 'all'),

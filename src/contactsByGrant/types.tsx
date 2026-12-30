@@ -151,6 +151,9 @@ export interface ContactsByGrantProps {
   // AB#PAM-10, round 3 (correctness): the total of the grant's notes and the pager of the notes (Grant Information tab only).
   notesTotal?: number;
   notesPaging?: GridPaging;
+  // AB#PAM-24, R-83 criterion 1: the RECIPIENT tab of the PAM Notes (?notes=recipient) and the notes of the grant's recipient.
+  notesShowRecipient?: boolean;
+  recipientNotes?: GrantNoteRecord[];
   // The render functions of the parts drawn by other modules.
   renderers?: GrantViewRenderers;
   // AB#PAM-10, criteria 1-2 / criterion 8: the Contacts By Grant page (its own route, with the Contacts tabs and the
