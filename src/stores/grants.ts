@@ -8,6 +8,21 @@ import { EmailStore } from './emails';
 import { grantRecordId } from './eventModel';
 import { AssignedGrantRow, FilterValue, GRANT_PROGRESS_DAYS, GRANT_STATUS_DEFAULTS, GRANT_STATUS_STORE_DEFAULTS, GRANT_STATUS_STORED_VALUES, GROUP_RECORD_COLUMNS, GrantFilters, GrantProgressCounts, GrantRow, GrantStoredFinancials, GridPage, GroupRecordKind, KNOWN_STORED_STATUS_VALUES, PagedRows, filterValues, grantStatusValue, groupByGrant, normalizePage, peopleFilterName } from './grantModel';
 
+// AB#R-92, criteria 1-3: the values of one grant that the list filters read (see listGrantFilterRows). people holds the
+// "Name (email)" labels of each people role code; status is the readable status (grantStatusValue).
+export interface GrantFilterRow {
+  id: number;
+  region: string;
+  programOffice: string;
+  grantProgram: string;
+  portfolio: string;
+  recipient: string;
+  gsModule: string;
+  status: string;
+  noteTags: string[];
+  people: Record<GrantRole, string[]>;
+}
+
 // AB#PAM-10, FR-RPT-01: the Type shown for a grant note on the Notes report (the keyword search matches it too).
 export const GRANT_NOTE_TYPE = 'Grant note';
 export const RECIPIENT_NOTE_TYPE = 'Recipient note';
@@ -679,6 +694,67 @@ export class GrantStore extends EmailStore {
       programOffice: String(r.programOffice ?? '').trim(),
       grantProgram: String(r.grantProgram ?? '').trim(),
     }));
+  }
+
+  // AB#R-92, criteria 1-3 (AC3): the values the list filters read, for every grant, in one read per table (no grant rows are built).
+  // A scope (grantIds, e.g. the user's assigned grants on Home) limits the read to those grants; without one, every grant is read.
+  listGrantFilterRows(grantIds?: number[]): GrantFilterRow[] {
+    return this.readTransaction(() => {
+      const scoped = grantIds !== undefined;
+      const scopeParams: unknown[] = scoped ? [JSON.stringify(grantIds)] : [];
+      const grants = this.db
+        .prepare(
+          `SELECT g.id AS id, TRIM(COALESCE(g.region, '')) AS region, TRIM(COALESCE(g.program_office, '')) AS programOffice,
+                  TRIM(COALESCE(g.grant_program, '')) AS grantProgram, TRIM(COALESCE(g.portfolio, '')) AS portfolio,
+                  TRIM(COALESCE(g.recipient, '')) AS recipient, TRIM(COALESCE(g.gs_module, '')) AS gsModule, COALESCE(g.status, '') AS status
+             FROM grant_record g ${scoped ? 'WHERE g.id IN (SELECT value FROM json_each(?))' : ''} ORDER BY g.id`
+        )
+        .all(...scopeParams) as unknown as {
+          id: number; region: string; programOffice: string; grantProgram: string; portfolio: string; recipient: string; gsModule: string; status: string;
+        }[];
+      const assignments = this.db
+        .prepare(
+          `SELECT grant_id AS grantId, role, TRIM(COALESCE(name, '')) AS name, TRIM(COALESCE(email, '')) AS email
+             FROM grant_assignment WHERE TRIM(COALESCE(name, '')) <> '' AND ${CURRENT_ASSIGNMENT_SQL}
+             ${scoped ? 'AND grant_id IN (SELECT value FROM json_each(?))' : ''}`
+        )
+        .all(...scopeParams) as unknown as { grantId: number; role: string; name: string; email: string }[];
+      const tags = this.db
+        .prepare(
+          `SELECT DISTINCT grant_id AS grantId, TRIM(tag) AS tag FROM grant_note
+            WHERE tag IS NOT NULL AND TRIM(tag) <> '' ${scoped ? 'AND grant_id IN (SELECT value FROM json_each(?))' : ''}`
+        )
+        .all(...scopeParams) as unknown as { grantId: number; tag: string }[];
+      const noPeople = (): Record<GrantRole, string[]> => ({ GMS: [], GMO: [], PO: [], PAO: [], AO: [], 'PI/PD': [] });
+      const peopleByGrant = new Map<number, Record<GrantRole, string[]>>();
+      for (const a of assignments) {
+        const codes = parseRoles(a.role).map(grantRoleCode).filter((c): c is GrantRole => (GRANT_ROLES as readonly string[]).includes(c));
+        if (codes.length === 0) continue;
+        // The same "Name (email)" label as the people filters (peopleChoices).
+        const label = a.email !== '' ? `${a.name} (${a.email})` : a.name;
+        const grantId = Number(a.grantId);
+        let byRole = peopleByGrant.get(grantId);
+        if (byRole === undefined) peopleByGrant.set(grantId, (byRole = noPeople()));
+        for (const code of codes) if (!byRole[code].includes(label)) byRole[code].push(label);
+      }
+      const tagsByGrant = new Map<number, string[]>();
+      for (const t of tags) {
+        const grantId = Number(t.grantId);
+        tagsByGrant.set(grantId, [...(tagsByGrant.get(grantId) ?? []), t.tag]);
+      }
+      return grants.map((g) => ({
+        id: Number(g.id),
+        region: String(g.region),
+        programOffice: String(g.programOffice),
+        grantProgram: String(g.grantProgram),
+        portfolio: String(g.portfolio),
+        recipient: String(g.recipient),
+        gsModule: String(g.gsModule),
+        status: grantStatusValue(String(g.status)),
+        noteTags: tagsByGrant.get(Number(g.id)) ?? [],
+        people: peopleByGrant.get(Number(g.id)) ?? noPeople(),
+      }));
+    });
   }
 
   // AB#ST-012, FR-GRID-02: distinct State/Territory or Business Type values of the not-closed grants (the choices of the
