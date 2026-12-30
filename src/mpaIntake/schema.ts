@@ -142,6 +142,8 @@ export function ensureMpaIntakeSchema(db: DatabaseSync): void {
     'PMS_EXPIRED_AMOUNT',
     // AB#PAM-11, criterion 5 (Decision reason): the decision note entered with Approve, Reject or Confirm Return of Funds.
     'DECISION_NOTE',
+    // AB#R-65, criterion 1: Return of Funds tracking status (see src/returnOfFundsTracking.ts), NULL when not tracked.
+    'RETURN_OF_FUNDS_TRACKING_STATUS',
   ]) {
     if (!columns.some((c) => c.name === col)) {
       db.exec(`ALTER TABLE PAM_WF_PAYMENT_REQUEST ADD COLUMN ${col} TEXT NULL`);

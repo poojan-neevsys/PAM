@@ -4,6 +4,7 @@ import { ensureMpaIntakeSchema, extractAddress } from '../mpaIntake';
 import { mailTargets, parseAssignedEmails, readMpaRoutingSettings, uniqueEmails } from '../mpaRouting';
 import type { MpaRoutingSettings } from '../mpaRouting';
 import { RETURN_OF_FUNDS_OPTIONS, RETURN_OF_FUNDS_REMAINING_STEPS, RETURN_OF_FUNDS_REOPEN_OPTION, assertStoredRequestStatus } from '../paymentRequestAlerts';
+import { RETURN_OF_FUNDS_REQUESTED } from '../returnOfFundsTracking';
 import { DecisionRequestRow, loadDecisionRequest, storeDecisionSnapshot } from './outbox';
 
 // AB#ST-020, criteria 2-7 (FR-MPA-11, BR-MPA-24, BR-MPA-25): the Response to Request must be one of the two options,
@@ -166,4 +167,25 @@ export function recordReturnOfFunds(
       'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).run(requestId, 'Request Changed', nowIso, user, 'Decision Note', '', note);
   }
+  // AB#R-65, criterion 1: confirming the reopen answer starts the Return of Funds tracking. The other answer sets no tracking status.
+  if (response === RETURN_OF_FUNDS_REOPEN_OPTION) {
+    setReturnOfFundsTrackingStatus(db, requestId, '', RETURN_OF_FUNDS_REQUESTED, 'Return of Funds Tracking', user, nowIso);
+  }
+}
+
+// AB#R-65, criterion 3: stores a tracking status and writes its single history event (old and new status). The caller
+// passes the old status it works from (an older request with no stored status counts as Return Of Funds Requested).
+export function setReturnOfFundsTrackingStatus(
+  db: DatabaseSync,
+  requestId: number,
+  oldStatus: string,
+  newStatus: string,
+  field: string,
+  actor: string,
+  nowIso: string
+): void {
+  db.prepare('UPDATE PAM_WF_PAYMENT_REQUEST SET RETURN_OF_FUNDS_TRACKING_STATUS = ? WHERE ID = ?').run(newStatus, requestId);
+  db.prepare(
+    'INSERT INTO PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY (REQUEST_ID, EVENT_TYPE, EVENT_AT, ACTOR, FIELD, OLD_VALUE, NEW_VALUE) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(requestId, 'Request Changed', nowIso, actor, field, oldStatus, newStatus);
 }

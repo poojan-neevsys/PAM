@@ -10,6 +10,14 @@ import { ensureConfigItemSchema } from '../configTables';
 import { isInactivityEmailsEnabled } from '../featureFlags';
 import { deactivateInactiveAccounts, sendInactivityWarnings } from '../inactivityWarning';
 import { IDENTIFIER, replaceTableFromStaging } from './upstreamLoad';
+import { ensureMpaIntakeSchema } from '../mpaIntake';
+import { setReturnOfFundsTrackingStatus } from '../mpaDecision/returnOfFunds';
+import { RETURN_OF_FUNDS_REOPEN_OPTION } from '../paymentRequestAlerts';
+import {
+  RETURN_OF_FUNDS_CLOSED,
+  RETURN_OF_FUNDS_REQUESTED,
+  nextReturnOfFundsTrackingStatus,
+} from '../returnOfFundsTracking';
 
 // AB#ST-015 (FR-ALR-01, PF-09): the nightly load and alert refresh chain, run as `npm run nightly-chain`.
 // Assumption: the steps run in the order of NIGHTLY_CHAIN_STEPS, one pass per run. The times are Eastern time.
@@ -184,6 +192,90 @@ async function referenceDataRefresh(dbPath: string): Promise<object> {
   return upstreamFullRefresh('REFERENCE_DATA')(dbPath);
 }
 
+// AB#R-65, criteria 2-4: the daily Return of Funds tracking, after the alert refresh. For each request not yet Closed (and each
+// older reopen request with no tracking status, which counts as Return Of Funds Requested), it reads the PMS status and the
+// current PMS amounts of its document number and moves the status at most one step (returnOfFundsTracking.ts). Each change
+// writes one history event with the user "System". No PMS data for the document number: nothing changes (criterion 4).
+// Assumption: the PMS status is the first non-empty pms_status of the document's FCO lines (grant_pms_fco_line).
+function returnOfFundsTrackingJob(dbPath: string, now: Date = new Date()): object {
+  const nowIso = now.toISOString();
+  const db = new DatabaseSync(dbPath);
+  try {
+    ensureMpaIntakeSchema(db);
+    const hasLines = db
+      .prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'grant_pms_fco_line'")
+      .get();
+    const requests = db
+      .prepare(
+        `SELECT r.ID AS id, TRIM(COALESCE(r.ROUTED_DOCUMENT_NUMBER, '')) AS documentNumber,
+                r.RETURN_OF_FUNDS_TRACKING_STATUS AS trackingStatus,
+                r.PMS_AUTHORIZED_AMOUNT AS savedAuthorized, r.PMS_CHARGED_AMOUNT AS savedCharged,
+                r.PMS_DISBURSED_AMOUNT AS savedDisbursed, r.PMS_EXPIRED_AMOUNT AS savedExpired
+         FROM PAM_WF_PAYMENT_REQUEST r
+         WHERE COALESCE(r.RETURN_OF_FUNDS_TRACKING_STATUS, '') <> ?
+           AND (r.RETURN_OF_FUNDS_TRACKING_STATUS IS NOT NULL
+                OR EXISTS (SELECT 1 FROM PAM_WF_PAYMENT_REQUEST_EVENT_HISTORY h
+                           WHERE h.REQUEST_ID = r.ID AND h.FIELD = 'Response to Request' AND h.NEW_VALUE = ?))
+         ORDER BY r.ID`
+      )
+      .all(RETURN_OF_FUNDS_CLOSED, RETURN_OF_FUNDS_REOPEN_OPTION) as unknown as {
+      id: number;
+      documentNumber: string;
+      trackingStatus: string | null;
+      savedAuthorized: string | null;
+      savedCharged: string | null;
+      savedDisbursed: string | null;
+      savedExpired: string | null;
+    }[];
+    let changed = 0;
+    db.exec('BEGIN');
+    try {
+      for (const r of requests) {
+        if (r.documentNumber === '' || !hasLines) continue;
+        const pms = db
+          .prepare(
+            "SELECT TRIM(pms_status) AS pmsStatus FROM grant_pms_fco_line WHERE document_number = ? AND TRIM(COALESCE(pms_status, '')) <> '' ORDER BY id LIMIT 1"
+          )
+          .get(r.documentNumber) as unknown as { pmsStatus: string } | undefined;
+        if (!pms) continue;
+        const totals = db
+          .prepare(
+            `SELECT COALESCE(CAST(SUM(authorized) AS TEXT), '') AS authorized, COALESCE(CAST(SUM(charged) AS TEXT), '') AS charged,
+                    COALESCE(CAST(SUM(disbursed) AS TEXT), '') AS disbursed, COALESCE(CAST(SUM(expired) AS TEXT), '') AS expired
+             FROM grant_pms_fco_line WHERE document_number = ?`
+          )
+          .get(r.documentNumber) as unknown as { authorized: string; charged: string; disbursed: string; expired: string };
+        const current = {
+          authorized: totals.authorized,
+          charged: totals.charged,
+          disbursed: totals.disbursed,
+          expired: totals.expired,
+        };
+        const saved = {
+          authorized: r.savedAuthorized,
+          charged: r.savedCharged,
+          disbursed: r.savedDisbursed,
+          expired: r.savedExpired,
+        };
+        // The status this run works from: an older reopen request with no stored status is Return Of Funds Requested.
+        const effective = (r.trackingStatus ?? '').trim() === '' ? RETURN_OF_FUNDS_REQUESTED : (r.trackingStatus ?? '').trim();
+        const next = nextReturnOfFundsTrackingStatus(effective, pms.pmsStatus, saved, current);
+        if (next !== effective) {
+          setReturnOfFundsTrackingStatus(db, r.id, effective, next, 'Return of Funds Tracking', 'System', nowIso);
+          changed += 1;
+        }
+      }
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    return { checked: requests.length, changed };
+  } finally {
+    db.close();
+  }
+}
+
 // AB#PAM-14, criterion 7 (D-014, TR-JOB-01 row 7): the alert and event history write, after the alert refresh. The refresh stores
 // each raised or cleared alert in GMPA_ALERT_EVENT; this step makes sure that history exists and logs its counts (the events
 // recorded and the alerts active after the refresh).
@@ -230,6 +322,8 @@ export const NIGHTLY_CHAIN_STEPS: readonly NightlyChainStep[] = [
     scheduledAt: '02:00',
     run: (dbPath) => refreshNightlyAlerts(dbPath),
   },
+  // AB#R-65, criteria 2-4: the Return of Funds tracking runs once a day after the alert refresh, for requests not yet Closed.
+  { code: 'RETURN_OF_FUNDS_TRACKING', name: 'Return of Funds tracking', scheduledAt: '02:30', run: (dbPath) => returnOfFundsTrackingJob(dbPath) },
   // AB#PAM-14, criterion 7 (D-014, TR-JOB-01 row 7): the alert and event history is written at 3:00 AM, after the alert refresh.
   { code: 'ALERT_HISTORY', name: 'Alert and event history', scheduledAt: '03:00', run: alertAndEventHistoryWrite },
   // AB#PAM-10, criterion 1 (FR-JOB-01) and AB#ST-051 (TR-JOB-04): the inactivity checks at 5:00 and 5:15 AM ET. Independent: they read
