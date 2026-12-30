@@ -1,7 +1,7 @@
-import type { AssignedGrantRow, GrantProgressCounts, PaymentRequestRow } from './contactStore';
+import type { AssignedGrantRow, PaymentRequestRow } from './contactStore';
 import { PMT_REQ_TAGS, paymentRequestAlertList } from './paymentRequestAlerts';
 import { AlertBadges } from './PaymentRequestsQueue';
-import { FilterDateRange, FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect, MetricTile } from './gridControls';
+import { FilterDateRange, FilterIconButtons, FilterRows, FilterSearchBox, GridFilterSelect } from './gridControls';
 import type { GridFilterOption } from './gridControls';
 import { SaveFilterDialog } from './contactsByGrant/filterForm';
 import { percentOver30Days } from './alertCards';
@@ -11,8 +11,6 @@ import { trendDaysFor } from './metricTrends';
 import { appianVariance } from './alertVariance';
 import { formatDisplayDate, formatDisplayDateTime } from './displayFormat';
 import type { CountLevel } from './grantMetricTiles';
-import { AlertCharts } from './AlertCharts';
-import type { ChartItem } from './AlertCharts';
 import { LOAD_MORE_STEP, LoadMore, clampLoadMoreShown } from './Pager';
 import { readQuickLinks } from './quickLinks';
 import { SF425_REPORT_TILES } from './alertCatalogue';
@@ -80,8 +78,6 @@ export interface HomeProps {
   // AB#ST-002, criterion 2 (FR-HOME-02, PERM-01): My Assigned Payment Requests is shown only to the payment approval
   // feature group (FEATURE_MPA); the server sets this, and the panel is left out otherwise.
   showPaymentRequests?: boolean;
-  // AB#ST-003, criterion 1 (FR-HOME-03, BR-MET-04): the four Grant Progress tile counts for the user's grants.
-  grantProgress?: GrantProgressCounts;
   // AB#ST-007, criterion 1 (FR-HOME-07): the user's own recent PAM actions, newest first, each with a link to its record.
   myActivity?: MyPamActivityRow[];
   // AB#ST-064, criterion 1 (UAT-03): the same day's Appian Test count per alert item (keyed by item label). When an item has
@@ -94,14 +90,6 @@ export interface HomeProps {
   // AB#PAM-15, G-HOME-20 / G-HOME-27 (AC2, AC3): the full value list of each filter (not only the values on the user's grants).
   filterLists?: Partial<Record<'portfolio' | 'region' | 'gmo' | 'grantProgram' | 'programOffice' | 'alert' | 'noteTag', string[]>>;
 }
-
-// AB#ST-003, criterion 1: the four Grant Progress tiles in their 2x2 order.
-export const GRANT_PROGRESS_TILES: { key: keyof GrantProgressCounts; label: string }[] = [
-  { key: 'paasCompleted', label: 'PAAs Completed' },
-  { key: 'nccsCompleted', label: 'NCCs Completed' },
-  { key: 'sf425Completed', label: 'SF-425s Completed' },
-  { key: 'ueisRenewed', label: 'UEIs Renewed' },
-];
 
 // AB#ST-006, criteria 1-2 (FR-HOME-06): Quick Links, with URLs from pam.quickLinks (see quickLinks.ts).
 export const QUICK_LINKS = readQuickLinks();
@@ -204,9 +192,6 @@ interface AlertCardView {
   countOf: (label: string) => number;
 }
 
-// AB#ST-006, criterion 2: the story's example chart segment; always charted, even with no grants carrying it.
-export const UEI_EXPIRED_ALERT = 'UEI Expired';
-
 // AB#ST-005, AC1 (FR-HOME-05): the columns of My Assigned Grants, in this order.
 const COLUMNS: { key: HomeSortKey; label: string }[] = [
   { key: 'fain', label: 'FAIN' },
@@ -246,8 +231,9 @@ export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
             </td>
             <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
             {/* AB#PAM-12, criterion 3: dates show as M/D/YYYY. */}
-            <td>{formatDisplayDate(r.receivedDate)}</td>
-            <td>{formatDisplayDate(r.dueDate)}</td>
+            {/* Story R-73, criterion 3: Received Date and Due Date also show the time (M/D/YYYY h:mm AM/PM). */}
+            <td>{formatDisplayDateTime(r.receivedDate)}</td>
+            <td>{formatDisplayDateTime(r.dueDate)}</td>
           </tr>
         ))
       )}
@@ -307,7 +293,7 @@ export function HomePage({
   assignedCount, paymentRequests, noted, noteError, earlierCounts, allGrants, grants, filters,
   // AB#PAM-14, U-06.4 (AC2, G-HOME-32): My Assigned Grants is sorted by Project Period End Date, descending, by default.
   sort = 'projectPeriodEnd', dir = 'desc', showNav = true, grantLimit = LOAD_MORE_STEP, paymentRequestLimit = 3,
-  showPaymentRequests = true, grantProgress = { paasCompleted: 0, nccsCompleted: 0, sf425Completed: 0, ueisRenewed: 0 },
+  showPaymentRequests = true,
   myActivity = [], grantTotal, paymentRequestRows, appianCounts, saveOpen = false, saveState, filterLists = {},
 }: Omit<HomeProps, 'sort' | 'dir'> & { sort?: HomeSortKey; dir?: 'asc' | 'desc'; showNav?: boolean }) {
   // AB#PAM-14, U-06.1 (AC6, G-HOME-12): the Save Filters As… link and its dialog return to this grid with its filters and sort.
@@ -344,26 +330,6 @@ export function HomePage({
     return p;
   };
   const alertTypes = uniq(allGrants.flatMap((g) => g.alerts));
-  // AB#ST-006, criteria 1-3: chart values count every assigned grant, so they do not move with the grid filter.
-  // A segment links to the grid filtered to its alert; a segment whose alert is already the filter clears it.
-  // Chart segments: every metric-card alert, the UEI Expired alert (the story's example), then any other alert on an
-  // assigned grant. Each value counts the assigned grants carrying that alert.
-  const chartLabels: string[] = [];
-  for (const label of [...METRIC_CARDS.flatMap((c) => c.items), UEI_EXPIRED_ALERT, ...alertTypes]) {
-    if (label !== '' && !chartLabels.includes(label)) chartLabels.push(label);
-  }
-  const chartItems: ChartItem[] = chartLabels.map((label) => {
-    const selected = filters.alert.includes(label);
-    const p = filterParams(filters, 'alert');
-    if (!selected) p.set('alert', label);
-    p.set('order', `${sort}:${dir}`);
-    return {
-      label,
-      value: allGrants.filter((g) => g.alerts.includes(label)).length,
-      href: `/home?${p.toString()}`,
-      selected,
-    };
-  });
   // AB#ST-004, criteria 1-3 (FR-HOME-04, BR-MET-05): the alert cards. A sub-count links to My Assigned Grants filtered to its alert.
   const alertHref = (label: string): string => {
     const p = filterParams(filters, 'alert');
@@ -442,8 +408,8 @@ export function HomePage({
           {/* AB#ST-002, criteria 1-3 (FR-HOME-02): the panel is shown only to the payment approval feature group. */}
           {showPaymentRequests && (
             <section aria-labelledby="pr-h">
-              {/* AB#PAM-14, U-05 G-HOME-02 (AC13): the title has no count. */}
-              <h2 id="pr-h">My Assigned Payment Requests</h2>
+              {/* Story R-73, criterion 3 (AC3): the title shows the count of assigned payment requests. */}
+              <h2 id="pr-h">{`My Assigned Payment Requests (${prTotal})`}</h2>
               <table>
                 <thead>
                   <tr>
@@ -611,17 +577,6 @@ export function HomePage({
             </dialog>
           </section>
 
-          {/* AB#PAM-12, criterion 2 (01-home-dashboard.md): Grant Progress and the alert charts sit below the assigned work. */}
-          {/* AB#ST-003, criterion 1 (FR-HOME-03, BR-MET-04): Grant Progress (Last 30 Days), a 2x2 tile block of the user's grants. */}
-          <section aria-labelledby="gp-h">
-            <h2 id="gp-h">Grant Progress (Last 30 Days)</h2>
-            <ul style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, listStyle: 'none', padding: 0 }}>
-              {GRANT_PROGRESS_TILES.map((t) => (
-                <MetricTile key={t.key} label={t.label} value={grantProgress[t.key]} />
-              ))}
-            </ul>
-          </section>
-          <AlertCharts items={chartItems} />
         </div>
 
         {/* AB#PAM-14, U-05 G-HOME-38 (AC19): right column about 28%. */}

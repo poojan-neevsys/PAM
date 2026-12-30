@@ -120,8 +120,6 @@ export async function homeRoutes({ req, res, url, send, store }: RouteContext): 
         noted: /^\d{1,6}$/.test(url.searchParams.get('noted') ?? '') ? Number(url.searchParams.get('noted')) : undefined,
         noteError: url.searchParams.get('noteError') === '1' ? 'Select at least one grant and enter a note of up to 2000 characters.' : undefined,
         allGrants: all, grants: grants.slice(0, grantPageLimit), grantTotal: grants.length, filters, sort, dir, showNav: false, // homeShell already renders the top nav
-        // AB#ST-003, criteria 1-2 (FR-HOME-03, BR-MET-04): Grant Progress counts of the user's grants (not the grid filter), last 30 days.
-        grantProgress: store.grantProgressCounts(all.map((g) => g.id)),
         // AB#ST-013, AC4: My Assigned Grants shows one step of rows at first; Load More asks for more (up to 500).
         grantLimit: grantPageLimit,
         // AB#ST-013, AC4: the payment requests panel shows 3 rows at first; Load More asks for more (up to 500).
