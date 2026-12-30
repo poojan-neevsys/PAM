@@ -4,11 +4,12 @@ import { GRANT_STATUS_OPTIONS } from './contactStore';
 import { RecipientDetailTabs } from './GrantHistory';
 import type { RecipientDetailTab } from './GrantHistory';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
-import { formatDisplayDate } from './displayFormat';
+import { formatDisplayDate, htmlToPlainText } from './displayFormat';
+import { storedDateKey } from './dataFreshness';
 import { GridFilterSelect } from './gridControls';
 import { NoItemsMessage, Pager } from './Pager';
 import type { GridPaging } from './Pager';
-import { ValueLink, grantDetailHref } from './RecordLinks';
+import { ValueLink, grantDetailHref, recipientDetailHref } from './RecordLinks';
 import { daysFromExpiration } from './recipientGrid';
 import { isContactEditEnabled } from './featureFlags';
 import { AlertCards } from './PaymentRequestDetail';
@@ -54,10 +55,14 @@ export function RecipientDetailFrame({
         {/* AB#PAM-24, R-80 criterion 1: the title is the recipient name only. */}
         <h1>{name}</h1>
         {/* AB#PAM-15, G-RDP-01 (AC1, FR-REC-03): the SEND EMAIL button at the top right opens Send Email for this recipient (/email?recipient=). */}
-        <form method="get" action="/email">
-          <input type="hidden" name="recipient" value={name} />
-          <button type="submit">SEND EMAIL</button>
-        </form>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <form method="get" action="/email">
+            <input type="hidden" name="recipient" value={name} />
+            <button type="submit">SEND EMAIL</button>
+          </form>
+          {/* AB#R-81, criterion 3: ADD PAM NOTE opens the note pop-up on the same page (any tab). */}
+          <a href={`${recipientDetailHref(name, uei)}&addNote=1`} className="btn-outline" role="button">ADD PAM NOTE</a>
+        </div>
       </div>
       <RecipientDetailTabs name={name} uei={uei} active={active} />
       {children}
@@ -398,5 +403,185 @@ export function RecipientContactsSection({ contacts }: { contacts: RecipientCont
       />
       <ContactGrid id="grantor-contacts" caption="Grantor Contacts" rows={contacts.grantorContacts} columns={GRANTOR_CONTACT_COLUMNS} />
     </>
+  );
+}
+
+// AB#R-81, criterion 2: one PAM note of a recipient (recipient_note). Task fields are empty for a plain note.
+export interface RecipientNoteRecord {
+  id: number;
+  tag: string;
+  text: string;
+  createdBy: string;
+  createdAt: string;
+  taskDueDate: string;
+  taskStatus: string;
+}
+
+// AB#R-81, criterion 4: the Search text, the Filters (user, note tag, date range) of the Notes tab, and the order.
+export interface RecipientNotesFilter {
+  q: string;
+  user: string;
+  tag: string;
+  startDate: string;
+  endDate: string;
+}
+
+export interface RecipientNotesView {
+  notes: RecipientNoteRecord[];
+  filter: RecipientNotesFilter;
+  newestFirst: boolean;
+}
+
+// The Notes tab filters of a request (?q=, ?user=, ?tag=, ?start=, ?end=).
+export function recipientNotesFilterFrom(p: URLSearchParams): RecipientNotesFilter {
+  const value = (k: string) => (p.get(k) ?? '').trim().slice(0, 100);
+  return { q: value('q'), user: value('user'), tag: value('tag'), startDate: value('start'), endDate: value('end') };
+}
+
+// AB#R-81, criteria 2 and 4: the notes after the search and the filters, New To Old by default (order=oldest for Old To New).
+// The dates are inclusive, by the day the note was written (yyyy-mm-dd).
+export function recipientNotesView(all: RecipientNoteRecord[], p: URLSearchParams): RecipientNotesView {
+  const filter = recipientNotesFilterFrom(p);
+  const newestFirst = p.get('order') !== 'oldest';
+  const q = filter.q.toLowerCase();
+  const user = filter.user.toLowerCase();
+  const tag = filter.tag.toLowerCase();
+  const filtered = all.filter((n) => {
+    const day = storedDateKey(n.createdAt);
+    return (q === '' || n.text.toLowerCase().includes(q) || n.tag.toLowerCase().includes(q) || n.createdBy.toLowerCase().includes(q)) &&
+      (user === '' || n.createdBy.toLowerCase().includes(user)) &&
+      (tag === '' || n.tag.toLowerCase().includes(tag)) &&
+      (filter.startDate === '' || day >= filter.startDate) &&
+      (filter.endDate === '' || day <= filter.endDate);
+  });
+  return { notes: newestFirst ? filtered : [...filtered].reverse(), filter, newestFirst };
+}
+
+// The initials of a note's author (from the e-mail name part), in the circle of the note card.
+function initialsOf(email: string): string {
+  const local = (email.split('@')[0] ?? '').trim();
+  const parts = local.split(/[._\-\s]+/).filter((s) => s !== '');
+  const letters = parts.length >= 2 ? `${(parts[0] ?? '').charAt(0)}${(parts[1] ?? '').charAt(0)}` : local.slice(0, 2);
+  return letters.toUpperCase() || '?';
+}
+
+// AB#R-81, criteria 1-4: the Notes tab. One full-width card "PAM Notes" with New To Old, Filters (user, tag, date range) and a
+// Search box. Each note is a light grey card: tag, initials circle, "Name: date and time", the text, and for a task its due date and
+// status (an open task past its due date is red). The filters are GET forms on the record page (tab=notes).
+export function RecipientNotesSection({
+  view,
+  today,
+  hiddenFields,
+  path,
+}: {
+  view: RecipientNotesView;
+  today: string;
+  hiddenFields: Record<string, string>;
+  path: string;
+}) {
+  const { filter, notes, newestFirst } = view;
+  const base: Record<string, string> = { ...hiddenFields, tab: 'notes' };
+  // The page's query with the current search and filters, minus or plus the given fields (an empty value removes a field).
+  const params = (overrides: Record<string, string>): URLSearchParams => {
+    const p = new URLSearchParams(base);
+    const current: Record<string, string> = {
+      q: filter.q,
+      user: filter.user,
+      tag: filter.tag,
+      start: filter.startDate,
+      end: filter.endDate,
+      order: newestFirst ? 'newest' : 'oldest',
+      ...overrides,
+    };
+    for (const [k, v] of Object.entries(current)) {
+      if (v !== '') p.set(k, v);
+    }
+    return p;
+  };
+  const filtersOpen = filter.user !== '' || filter.tag !== '' || filter.startDate !== '' || filter.endDate !== '';
+  const clearHref = `${path}?${new URLSearchParams(base).toString()}`;
+  return (
+    // AB#R-81, criterion 1: the card is full width under the tabs.
+    <section aria-labelledby="recipient-notes-title" id="recipient-notes" className="card" style={{ width: '100%' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <h2 id="recipient-notes-title" style={{ margin: 0 }}>PAM Notes</h2>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <a className="btn-outline" href={`${path}?${params({ order: newestFirst ? 'oldest' : 'newest' }).toString()}`}>
+            {newestFirst ? 'New To Old' : 'Old To New'}
+          </a>
+          <details className="history-filters" open={filtersOpen}>
+            <summary className="btn-outline" style={{ display: 'inline-block', cursor: 'pointer', listStyle: 'none' }}>Filters</summary>
+            <form method="get" action={path} aria-label="PAM note filters" style={{ marginTop: '0.5rem', minWidth: '16rem' }}>
+              {[...params({ user: '', tag: '', start: '', end: '' }).entries()].map(([name, value]) => (
+                <input key={name} type="hidden" name={name} value={value} />
+              ))}
+              <p>
+                <label htmlFor="notes-user">User</label>{' '}
+                <input id="notes-user" name="user" type="text" defaultValue={filter.user} />
+              </p>
+              <p>
+                <label htmlFor="notes-tag">Note Tag</label>{' '}
+                <input id="notes-tag" name="tag" type="text" defaultValue={filter.tag} />
+              </p>
+              <p>
+                <label htmlFor="notes-start">Start Date</label>{' '}
+                <input id="notes-start" name="start" type="date" defaultValue={filter.startDate} />
+              </p>
+              <p>
+                <label htmlFor="notes-end">End Date</label>{' '}
+                <input id="notes-end" name="end" type="date" defaultValue={filter.endDate} />
+              </p>
+              <p>
+                <button type="submit" className="btn-outline">Apply filters</button>{' '}
+                <a id="notes-clear" href={clearHref}>Clear Filters</a>
+              </p>
+            </form>
+          </details>
+        </div>
+      </div>
+      <form method="get" action={path} aria-label="PAM note search" style={{ marginTop: '0.75rem' }}>
+        {[...params({ q: '' }).entries()].map(([name, value]) => (
+          <input key={name} type="hidden" name={name} value={value} />
+        ))}
+        <label htmlFor="notes-search">Search</label>{' '}
+        <input id="notes-search" type="search" name="q" defaultValue={filter.q} placeholder="Search notes" />{' '}
+        <button type="submit">Search</button>
+      </form>
+      {notes.length === 0 ? (
+        <p>No notes to display</p>
+      ) : (
+        <ul style={{ listStyle: 'none', padding: 0, margin: '0.75rem 0 0' }}>
+          {notes.map((n) => {
+            // AB#R-81, criterion 2: an open task past its due date is shown in red.
+            const isOverdue = n.taskStatus.toLowerCase() === 'open' && n.taskDueDate !== '' && n.taskDueDate < today;
+            return (
+              <li key={n.id} style={{ background: '#f2f2f2', borderRadius: '4px', padding: '0.75rem', marginBottom: '0.5rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <span className="badge">{orEmptyDash(n.tag)}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: 32, height: 32, borderRadius: '50%', background: '#1F3864', color: '#FFFFFF',
+                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 'bold',
+                      }}
+                    >
+                      {initialsOf(n.createdBy)}
+                    </span>
+                    <strong>{`${orEmptyDash(n.createdBy)}: ${formatRailTime(n.createdAt)}`}</strong>
+                  </div>
+                </div>
+                <p style={{ whiteSpace: 'pre-line', margin: '0.5rem 0 0' }}>{htmlToPlainText(n.text) || EMPTY_VALUE}</p>
+                {n.taskDueDate !== '' && (
+                  <p style={{ margin: '0.5rem 0 0', color: isOverdue ? '#C00000' : undefined }}>
+                    {`Task Due Date: ${formatDisplayDate(n.taskDueDate)} | Task Status: ${orEmptyDash(n.taskStatus)}`}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

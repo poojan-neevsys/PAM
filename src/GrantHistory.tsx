@@ -358,12 +358,14 @@ export function GrantHistorySection({ view }: { view: HistoryTabView }) {
 
 // AB#PAM-10, criterion 2 (FR-REC-03): the Recipient Detail tabs, Recipient Information, Contacts and History (the current tab is
 // marked as the current page). The links keep the recipient name and its UEI when the page has one.
-export type RecipientDetailTab = 'info' | 'contacts' | 'history';
+// AB#R-81, criterion 1: the Notes tab sits between Contacts and History.
+export type RecipientDetailTab = 'info' | 'contacts' | 'notes' | 'history';
 export function RecipientDetailTabs({ name, uei, active }: { name: string; uei?: string; active: RecipientDetailTab }) {
   const base = recipientDetailHref(name, uei);
   const tabs: { tab: RecipientDetailTab; label: string; href: string }[] = [
     { tab: 'info', label: 'Recipient Information', href: base },
     { tab: 'contacts', label: 'Contacts', href: `${base}&tab=contacts` },
+    { tab: 'notes', label: 'Notes', href: `${base}&tab=notes` },
     { tab: 'history', label: 'History', href: `${base}&tab=history` },
   ];
   return (

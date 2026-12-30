@@ -56,6 +56,49 @@ export class EventStore extends GrantStore {
     return Number(row?.n ?? 0);
   }
 
+  // AB#R-81, criterion 2: the PAM notes of a recipient (recipient_note, keyed by UEI), newest first, one page at a time.
+  // Task fields (due date and status) are null for a plain note. Values are bound parameters.
+  listRecipientNotes(
+    uei: string,
+    limit: number,
+    offset = 0
+  ): { id: number; tag: string; text: string; createdBy: string; createdAt: string; taskDueDate: string; taskStatus: string }[] {
+    const rows = this.db
+      .prepare(
+        'SELECT id, tag, note AS text, created_by AS createdBy, created_at AS createdAt, task_due_date AS taskDueDate, task_status AS taskStatus FROM recipient_note WHERE uei = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?'
+      )
+      .all(uei, Math.max(0, Math.trunc(limit)), Math.max(0, Math.trunc(offset))) as unknown as {
+      id: number; tag: string; text: string; createdBy: string; createdAt: string; taskDueDate: string; taskStatus: string;
+    }[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      tag: String(r.tag ?? ''),
+      text: String(r.text ?? ''),
+      createdBy: String(r.createdBy ?? ''),
+      createdAt: String(r.createdAt ?? ''),
+      taskDueDate: String(r.taskDueDate ?? ''),
+      taskStatus: String(r.taskStatus ?? ''),
+    }));
+  }
+
+  // AB#R-81, criterion 2: the number of PAM notes of a recipient, for the notes total.
+  countRecipientNotes(uei: string): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM recipient_note WHERE uei = ?')
+      .get(uei) as unknown as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  // AB#R-81, criterion 4: adds a PAM note to a recipient. A note with a due date is a task and gets status "Open";
+  // a plain note has no task fields. Author is the signed-in user (lower-cased), time is now (ISO).
+  addRecipientNote(userEmail: string, uei: string, note: string, tag: string, taskDueDate: string | null): void {
+    const now = new Date().toISOString();
+    const isTask = taskDueDate !== null && taskDueDate !== '';
+    this.db
+      .prepare('INSERT INTO recipient_note (uei, note, tag, created_by, created_at, task_due_date, task_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(uei, note, tag, userEmail.trim().toLowerCase(), now, isTask ? taskDueDate : null, isTask ? 'Open' : null);
+  }
+
   // ST-017 AC2: events of a record for its History tab; excluded event type ids are left out.
   // Grants and recipients default to the pam.history.* settings; payment requests show everything.
   listEvents(
