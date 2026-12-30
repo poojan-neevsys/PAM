@@ -134,8 +134,23 @@ export class PaymentStore extends RecipientStore {
   // AB#ST-029, criteria 1-2 (FR-MPA-03, FR-MPA-04): one Payment Requests Queue row of a request. Its FAIN, recipient and grant
   // values come from the grants of its routed document number; its owners are the routed owners (ASSIGNED_EMAILS), or the GMS
   // and GMO names of its grants when no owner is stored. Decision values and alert tags come from the same table.
-  protected paymentQueueRowFor(r: PaymentWorkflowRow, now: Date): PaymentQueueRow {
+  protected paymentQueueRowFor(r: PaymentWorkflowRow, now: Date): PaymentQueueRow & { pmsStatus: string; returnOfFundsStatus: string } {
     const grants = this.grantsForDocument(r.documentNumber);
+    // AB#R-66, criterion 2 (AC2): Status on the Return of Funds tab is the PMS status of the routed document (the first non-empty
+    // pms_status of its FCO lines, as the nightly Return of Funds tracking reads it). Decision on that tab is the tracking status.
+    const pmsRow =
+      this.hasTable('grant_pms_fco_line') && r.documentNumber.trim() !== ''
+        ? (this.db
+            .prepare(
+              "SELECT TRIM(pms_status) AS pmsStatus FROM grant_pms_fco_line WHERE document_number = ? AND TRIM(COALESCE(pms_status, '')) <> '' ORDER BY id LIMIT 1"
+            )
+            .get(r.documentNumber.trim()) as unknown as { pmsStatus: string } | undefined)
+        : undefined;
+    const trackingRow = this.db
+      .prepare(
+        `SELECT ${this.blankIfMissing('PAM_WF_PAYMENT_REQUEST', 'RETURN_OF_FUNDS_TRACKING_STATUS')} AS trackingStatus FROM PAM_WF_PAYMENT_REQUEST WHERE ID = ?`
+      )
+      .get(r.id) as unknown as { trackingStatus: string | null } | undefined;
     const namesStmt = this.db.prepare(
       `SELECT DISTINCT name FROM grant_assignment WHERE grant_id = ? AND (',' || REPLACE(role, ' ', '') || ',') LIKE ? AND ${CURRENT_ASSIGNMENT_SQL} ORDER BY name`
     );
@@ -173,6 +188,9 @@ export class PaymentStore extends RecipientStore {
       dueDate: r.dueAt,
       // AB#ST-025 criteria 1-5: alert tags of undecided requests, shown on the queue.
       alertTags: this.paymentRequestAlertTagsFor(r.requestNumber, r.decision, r.dueAt, now),
+      // AB#R-66, criterion 2 (AC2): the PMS status (Status column) and the Return of Funds tracking status (Decision column).
+      pmsStatus: pmsRow?.pmsStatus ?? '',
+      returnOfFundsStatus: (trackingRow?.trackingStatus ?? '').trim(),
     };
   }
 
