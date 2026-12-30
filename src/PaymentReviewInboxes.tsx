@@ -4,6 +4,8 @@ import type { PaymentReviewInboxGroup } from './paymentReviewInbox';
 import { ModalFrame } from './ModalFrame';
 import { Pager } from './Pager';
 import type { GridPaging } from './Pager';
+import { GridFilterSelect } from './gridControls';
+import type { GridFilterOption } from './gridControls';
 
 // AB#ST-008 (FR-MGT-08, PF-07) / AB#ST-031 (BR-MPA-80) / AB#P-12b (FR-MGT-05 to FR-MGT-08): the Payment Review Inboxes page,
 // the All Payment Review Inboxes grid and the Add Inbox and Update Inbox Address forms. Server-rendered: every value is
@@ -23,8 +25,10 @@ export interface PaymentReviewInboxesProps {
   // when paging is not given).
   paging?: GridPaging;
   total?: number;
-  // AB#PAM-14, G-MGT-38: the GRANT PROGRAM filter currently applied ("" when Any).
-  program?: string;
+  // AB#R-75, criteria 1-3: the GRANT PROGRAM filter: the programs picked (none = not applied) and the choices, "CODE - NAME",
+  // sorted A to Z, only the programs in the list.
+  programs?: string[];
+  programOptions?: GridFilterOption[];
   // AB#PAM-14, G-MGT-40 / AC4: the grant program codes keyed by program name (see grantProgramCodesByName).
   codes?: ReadonlyMap<string, string>;
   // AB#PAM-14, G-MGT-43 / AC1: the Add Inbox or Update Inbox Address dialog, shown as a modal over the grid (none when absent).
@@ -59,7 +63,7 @@ export function grantProgramLabel(value: string, codes: ReadonlyMap<string, stri
 }
 
 // AB#P-12b, criterion 1: the grid of grant programs and owner emails, with keyword search, filter, refresh and an edit icon per row.
-export function PaymentReviewInboxes({ groups, notice, canChange = true, query = '', paging, total, program = '', codes = new Map(), dialog }: PaymentReviewInboxesProps) {
+export function PaymentReviewInboxes({ groups, notice, canChange = true, query = '', paging, total, programs = [], programOptions = [], codes = new Map(), dialog }: PaymentReviewInboxesProps) {
   return (
     <main>
       {/* AB#PAM-14, U-01 G-MGT-36 (AC7-style button): the add button sits at the top right, on the title row. */}
@@ -85,8 +89,16 @@ export function PaymentReviewInboxes({ groups, notice, canChange = true, query =
         <form method="get" action="/payment-review-inboxes" role="search" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}>
           <label htmlFor="pri-search">Search</label>
           <input id="pri-search" name="q" type="search" defaultValue={query} placeholder="Search using keywords..." />
-          <label htmlFor="pri-program">Grant Program</label>
-          <input id="pri-program" name="program" type="search" defaultValue={program} placeholder="Any" />
+          {/* AB#R-75, criteria 1-3: GRANT PROGRAM is the shared checklist filter (search field, checkmarks); picking applies at once. */}
+          <GridFilterSelect
+            id="pri-program"
+            name="program"
+            label="Grant Program"
+            options={programOptions}
+            multiple
+            search
+            selected={programs}
+          />
           <button type="submit">SEARCH</button>
           <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: '0.75rem', alignItems: 'center' }}>
             <a href="/saved-filters">Saved filters</a>

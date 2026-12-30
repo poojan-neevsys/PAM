@@ -9,6 +9,7 @@ import {
   MAX_INBOX_EMAIL_ROWS,
   countPaymentReviewInboxGroups,
   grantProgramCodesByName,
+  grantProgramFilterOptions,
   listAddableGrantPrograms,
   readInboxEmailDomain,
   readPaymentReviewInboxGroup,
@@ -26,22 +27,28 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
   // ?edit=<grant program> the Update Inbox Address dialog, both as modals over the grid (AB#PAM-14, G-MGT-43).
   type InboxFormState = { mode: 'add' | 'edit'; program: string; emails: string[]; errors: Record<string, string> };
   // AB#P-12b, criterion 4 (FR-GRID-03): one page of the grid, with its paging and the total number of programs.
-  type GridView = { query: string; program: string; paging: GridPaging; total: number; groups: PaymentReviewInboxGroup[] };
+  type GridView = { query: string; programs: string[]; paging: GridPaging; total: number; groups: PaymentReviewInboxGroup[] };
 
-  // AB#PAM-14, G-MGT-38: the grid for the given query parameters (keyword q, GRANT PROGRAM filter, page and size), filtered,
-  // counted and paged in SQL.
+  // AB#R-75, criteria 1-3: the grid for the given query parameters (keyword q, GRANT PROGRAM filter as one or more program
+  // names, page and size), filtered, counted and paged in SQL.
   const readGrid = (params: URLSearchParams): GridView => {
     const query = (params.get('q') ?? '').slice(0, 100);
-    const program = (params.get('program') ?? '').slice(0, 100);
-    const total = countPaymentReviewInboxGroups(store.path, query, program);
+    const programs = params
+      .getAll('program')
+      .map((p) => p.slice(0, 200))
+      .filter((p) => p.trim() !== '')
+      .slice(0, 100);
+    const total = countPaymentReviewInboxGroups(store.path, query, programs);
     const paging = gridPaging(params, '/payment-review-inboxes', total, defaultPageSize('other'));
-    const groups = readPaymentReviewInboxGroups(store.path, query, paging.win.start, paging.pageSize, program);
-    return { query, program, paging, total, groups };
+    const groups = readPaymentReviewInboxGroups(store.path, query, paging.win.start, paging.pageSize, programs);
+    return { query, programs, paging, total, groups };
   };
 
   // AB#PAM-14, G-MGT-43: the grid page, with the Add Inbox or Update Inbox Address dialog over it when a form is given.
   // AB#PAM-14, G-MGT-40 / AC4: the grant program codes come from the grant-program reference list ("CODE - NAME").
   const inboxesPage = (notice: string, grid: GridView, canChange: boolean, form?: InboxFormState) => {
+    // AB#R-75, criterion 1: the GRANT PROGRAM choices, from the grant-program reference list (CODE - NAME, A to Z).
+    const programOptions = grantProgramFilterOptions(readReferenceList(store.path, REFERENCE_LIST.grantProgram));
     const dialog = form
       ? createElement(GrantProgramRoutingForm, {
           mode: form.mode,
@@ -59,7 +66,8 @@ export async function paymentInboxRoutes({ req, url, send, store }: RouteContext
           notice,
           canChange,
           query: grid.query,
-          program: grid.program,
+          programs: grid.programs,
+          programOptions,
           codes: grantProgramCodesByName(readReferenceList(store.path, REFERENCE_LIST.grantProgram)),
           paging: grid.paging,
           total: grid.total,

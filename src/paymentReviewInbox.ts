@@ -200,28 +200,57 @@ function likeContains(query: string): string {
   return `%${query.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
 }
 
-// The active grant programs matching the keyword and the GRANT PROGRAM filter (all, when each is empty).
-// Parameters: keyword, pattern, pattern, program keyword, program pattern.
-const MATCHED_PROGRAMS_SQL = `SELECT grant_program FROM payment_review_inbox WHERE active = 1
-    AND (? = '' OR grant_program LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')
-    AND (? = '' OR grant_program LIKE ? ESCAPE '\\')
-    GROUP BY grant_program`;
+// AB#R-75, criteria 1-3: the GRANT PROGRAM filter is a checklist, so the picked program names are matched exactly (IN list).
+// The filter is trimmed, empty values are dropped, duplicates removed and at most 100 names are used. An empty list = not applied.
+function programFilterList(program: string | string[]): string[] {
+  const values = typeof program === 'string' ? [program] : program;
+  const names = values.map((p) => p.trim().slice(0, 200)).filter((p) => p !== '');
+  return [...new Set(names)].slice(0, 100);
+}
 
-// AB#PAM-14, G-MGT-38: the GRANT PROGRAM filter text (trimmed, at most 100 characters).
-function programFilterText(program: string): string {
-  return program.trim().slice(0, 100);
+// The GRANT PROGRAM clause of the matched-programs query and its parameters.
+function programClause(programs: string[]): { sql: string; params: string[] } {
+  if (programs.length === 0) return { sql: '', params: [] };
+  return { sql: `AND grant_program IN (${programs.map(() => '?').join(', ')})`, params: programs };
+}
+
+// The active grant programs matching the keyword and the GRANT PROGRAM filter (all, when each is empty).
+// Parameters: keyword, pattern, pattern, then the program names of the filter.
+function matchedProgramsQuery(programs: string[]): { sql: string; params: string[] } {
+  const clause = programClause(programs);
+  return {
+    sql: `SELECT grant_program FROM payment_review_inbox WHERE active = 1
+    AND (? = '' OR grant_program LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')
+    ${clause.sql}
+    GROUP BY grant_program`,
+    params: clause.params,
+  };
+}
+
+// AB#R-75, criterion 1: the GRANT PROGRAM choices, "CODE - NAME" in uppercase, sorted A to Z. Built from the grant-program
+// reference list (values "CODE - NAME"); values without " - " are skipped and each name is listed once.
+export function grantProgramFilterOptions(values: readonly string[]): { value: string; label: string }[] {
+  const options = new Map<string, { value: string; label: string }>();
+  for (const value of values) {
+    const at = value.indexOf(' - ');
+    if (at <= 0) continue;
+    const code = value.slice(0, at).trim();
+    const name = value.slice(at + 3).trim();
+    if (code === '' || name === '' || options.has(name)) continue;
+    options.set(name, { value: name, label: `${code} - ${name}`.toUpperCase() });
+  }
+  return [...options.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
 // AB#P-12b, criterion 4: the number of grant programs in the grid for a keyword (drives the paging).
-export function countPaymentReviewInboxGroups(dbPath: string, query = '', program = ''): number {
+export function countPaymentReviewInboxGroups(dbPath: string, query = '', program: string | string[] = []): number {
   const keyword = query.trim().slice(0, 100);
   const pattern = likeContains(keyword);
-  const programKeyword = programFilterText(program);
-  const programPattern = likeContains(programKeyword);
+  const matched = matchedProgramsQuery(programFilterList(program));
   return inTransaction(dbPath, (db) => {
     const row = db
-      .prepare(`SELECT COUNT(*) AS n FROM (${MATCHED_PROGRAMS_SQL})`)
-      .get(keyword, pattern, pattern, programKeyword, programPattern) as unknown as { n: number };
+      .prepare(`SELECT COUNT(*) AS n FROM (${matched.sql})`)
+      .get(keyword, pattern, pattern, ...matched.params) as unknown as { n: number };
     return Number(row.n);
   });
 }
@@ -270,19 +299,18 @@ export function readPaymentReviewInboxGroups(
   query = '',
   start = 0,
   size = 20,
-  program = ''
+  program: string | string[] = []
 ): PaymentReviewInboxGroup[] {
   const keyword = query.trim().slice(0, 100);
   const pattern = likeContains(keyword);
-  const programKeyword = programFilterText(program);
-  const programPattern = likeContains(programKeyword);
+  const matched = matchedProgramsQuery(programFilterList(program));
   const limit = Math.min(Math.max(1, Math.floor(size)), INBOX_GRID_MAX_PAGE_SIZE);
   const offset = Math.max(0, Math.floor(start));
   return inTransaction(dbPath, (db) => {
     const programs = (
       db
-        .prepare(`${MATCHED_PROGRAMS_SQL} ORDER BY grant_program LIMIT ? OFFSET ?`)
-        .all(keyword, pattern, pattern, programKeyword, programPattern, limit, offset) as unknown as { grant_program: string }[]
+        .prepare(`${matched.sql} ORDER BY grant_program LIMIT ? OFFSET ?`)
+        .all(keyword, pattern, pattern, ...matched.params, limit, offset) as unknown as { grant_program: string }[]
     ).map((r) => r.grant_program);
     return readGroupsForPrograms(db, programs);
   });
