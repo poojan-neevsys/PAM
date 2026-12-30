@@ -1,4 +1,5 @@
-import { MAILBOX_POLL_JOB, easternInstantOnDay, runIfJobFree, runNightlyChain, sleepUntil, writeLogRow } from './nightlyChain';
+import { MAILBOX_POLL_JOB, easternInstantOnDay, readLastJobRuns, rerunNightlyJob, runIfJobFree, runNightlyChain, sleepUntil, writeLogRow } from './nightlyChain';
+import { zonedDate } from './alertMetricsSnapshot';
 import {
   pollMpaDecisionMailboxOnce,
   pollMpaMailboxOnce,
@@ -23,6 +24,7 @@ export const NIGHTLY_CHAIN_START_ET = '23:00';
 const MAILBOX_POLL_LOCK_LEASE_MS = 10 * 60 * 1000;
 export { MAILBOX_POLL_JOB };
 const NIGHTLY_CHAIN_CODE = 'NIGHTLY_CHAIN';
+const ALERT_REFRESH_CODE = 'ALERT_REFRESH';
 
 // AB#PAM-10, criterion 1: PAM_SCHEDULER is on only when set to "true" (the same reading as the other feature switches).
 export function isSchedulerEnabled(env: Record<string, string | undefined> = process.env): boolean {
@@ -117,7 +119,16 @@ function startMailboxListener(dbPath: string, env: Record<string, string | undef
   );
 }
 
-// AB#PAM-10, criteria 1-3: starts PAM's own job schedule. Call once, at server start, only when isSchedulerEnabled is true.
+// The hosted app starts from the uploaded database file, which can be days old. When the last successful alert refresh was before today
+// (Eastern), the refresh runs once now. It is logged like any run, so the Data load monitor shows it.
+export async function refreshAlertsIfStale(dbPath: string, now: Date = new Date()): Promise<boolean> {
+  const last = readLastJobRuns(dbPath).find((job) => job.code === ALERT_REFRESH_CODE)?.lastRun;
+  if (last?.success === true && zonedDate(new Date(last.startedAt)) >= zonedDate(now)) return false;
+  await rerunNightlyJob(dbPath, ALERT_REFRESH_CODE);
+  return true;
+}
+
+// AB#PAM-10, criteria 1-3: starts PAM's own job schedule. Call once, when the server is listening, only when isSchedulerEnabled is true.
 export function startPamScheduler(dbPath: string, env: Record<string, string | undefined> = process.env): void {
   // AB#PAM-10, criterion 1: the nightly chain at 11:00 PM Eastern. Its steps wait for their own Eastern times.
   scheduleDaily(NIGHTLY_CHAIN_START_ET, () => {
@@ -126,4 +137,7 @@ export function startPamScheduler(dbPath: string, env: Record<string, string | u
     });
   });
   startMailboxListener(dbPath, env);
+  void runOnce(ALERT_REFRESH_CODE, async () => {
+    await refreshAlertsIfStale(dbPath);
+  });
 }

@@ -538,9 +538,9 @@ export const PAM_CSS = `
 .card h2{font-size:18px;font-weight:600;color:var(--brand);border-bottom:1px solid var(--rule);padding-bottom:var(--s1);margin:0 0 12px}
 /* AB#PAM-14, U-15.1 G-GDP-06 (AC4, AC5): a collapsible card (PAM Notes, Financial Summary, SF-425 Financial Reports, PAA) has a
    chevron "v" before its title; the title keeps the card title style. */
-.card-collapsible>summary{display:flex;align-items:center;gap:var(--s1);cursor:pointer;list-style:none}
+.card-collapsible>summary{display:flex;align-items:flex-start;gap:var(--s1);cursor:pointer;list-style:none}
 .card-collapsible>summary::-webkit-details-marker{display:none}
-.card-collapsible>summary::before{content:"˅";font-size:12px;line-height:1;color:var(--brand)}
+.card-collapsible>summary::before{content:"˅";font-size:12px;line-height:24px;color:var(--brand)}
 .card-collapsible>summary h2{flex:1 1 auto;min-width:0}
 /* AB#ST-025, AC1 (NFR-USE-03): alert badges take their colour inline from gridAlertStyle (BR-ALR-02 tag colours); this is the default. */
 /* AB#PAM-14, U-04 G-RPT-05 (AC9, AC10): alert tags are 9px semibold, 2px 4px padding, 2px radius; colours stay inline (BR-ALR-02). */

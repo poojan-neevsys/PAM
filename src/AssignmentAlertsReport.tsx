@@ -122,11 +122,11 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
       <div style={DETAIL_HEADER_STYLE}>
         <h1 style={{ margin: 0 }}>Assignments</h1>
         <div style={DETAIL_ACTIONS_STYLE}>
-          {editAssignmentEnabled && <a href="/grants">Edit Grantor Assignment</a>}
+          {editAssignmentEnabled && <a className="btn-outline btn-outline-brand" href="/grants">Edit Grantor Assignment</a>}
         </div>
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', alignItems: 'flex-start' }}>
-        <section aria-labelledby="assignments-grid-heading" style={{ flex: '3 1 0', minWidth: 0 }}>
+      <div className="report-cols">
+        <section className="card report-main" aria-labelledby="assignments-grid-heading">
           <h2 id="assignments-grid-heading">All Active Grants</h2>
           {/* AB#ST-001, FR-RPT-01: the ACTIVE and ALL tabs stay above the filters. */}
           <nav className="view-tabs" aria-label="Assignment Alerts tabs">
@@ -197,15 +197,15 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
           {/* AB#ST-013, FR-GRID-03: paging controls and the count of the rows. */}
           <Pager idPrefix="assignment-alerts" label="Assignment Alerts pages" total={rows.length} {...paging} />
         </section>
-        <section aria-labelledby="assignments-alerts-heading" style={{ flex: '1 1 14rem', minWidth: '14rem' }}>
+        <section className="card report-side" aria-labelledby="assignments-alerts-heading">
           <h2 id="assignments-alerts-heading">Assignments Alerts</h2>
-          {/* AB#R-58 (layout): the total across the full card, with its percentage of the active grants. */}
-          <p>
-            <span>Total Active Grants with Assignment Alerts</span>{' '}
-            <strong className="tile-count">{totalCount.toLocaleString('en-US')}</strong>
-          </p>
-          <p>{percent}% of Active Grants</p>
           <ul className="report-tiles" aria-label="Assignment alert totals" style={{ listStyle: 'none', padding: 0, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.5rem' }}>
+            {/* AB#R-58 (layout): the total across the full card, with its percentage of the active grants. */}
+            <li style={{ gridColumn: '1 / -1' }}>
+              <span className="tile-label">Total Active Grants with Assignment Alerts</span>{' '}
+              <strong className="tile-count">{totalCount.toLocaleString('en-US')}</strong>
+              <p className="tile-detail" style={{ margin: 0 }}>{percent}% of Active Grants</p>
+            </li>
             {TILE_ORDER.map(({ label, display }) => {
               const t = tiles.find((x) => x.label === label);
               return (

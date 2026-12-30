@@ -36,7 +36,7 @@ export function arrangeContactDetail(detail: Detail, q: string): Detail {
     assignments: byRole(detail.assignments).filter((a) =>
       matches(assignmentRoleLabel(a.role), a.fain, a.projectPeriod, a.pmsStatus, a.status, a.source)),
     grantAssociations: byRole(detail.grantAssociations).filter((g) =>
-      matches(assignmentRoleLabel(g.role), g.fain, g.projectPeriod, g.pmsStatus)),
+      matches(assignmentRoleLabel(g.role), g.fain, g.projectPeriod, g.pmsStatus, g.source)),
   };
 }
 

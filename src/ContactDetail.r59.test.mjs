@@ -46,7 +46,7 @@ test('summary renders the six fields before Last Updated in a four-column grid',
     assert.ok(html.slice(index, end).includes(label), `expected ${label} in summary order`);
     previous = end;
   }
-  assert.match(html, /grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
+  assert.match(html, /grid-template-columns:repeat\(4, ?minmax\(0, ?1fr\)\)/);
 });
 
 test('both lists render ACTIVE and ALL tabs, search controls, and their requested columns', () => {

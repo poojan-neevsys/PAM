@@ -22,6 +22,8 @@ function reportMarkup() {
     win: { start: 0, end: 0, page: 1, pages: 1 },
     page: 1,
     pageSize: 20,
+    formAction: '/reports/assignment-alerts',
+    keep: [],
     hrefFor: () => '/reports/assignment-alerts',
   };
   const controls = {
@@ -65,16 +67,10 @@ test('assignment report retains tabs, action, alert tiles and chart alongside bo
 test('assignment report orders filters and grid columns as specified', () => {
   const html = reportMarkup();
   const tableHead = html.match(/<thead>([\s\S]*?)<\/thead>/)?.[1] ?? '';
-  const text = (value) => value.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&');
-  const columns = ['FAIN', 'Alerts', 'Recipient', 'Grant Program', 'Program Office', 'GMM/MGM', 'State/Territory', 'GMS', 'GMO', 'PO', 'PAO', 'Action'];
-  let last = -1;
-  for (const column of columns) {
-    const next = text(tableHead).indexOf(column);
-    assert.ok(next > last, `${column} must follow the preceding grid column`);
-    last = next;
-  }
+  const headers = [...tableHead.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map((m) => m[1].replace(/<span[\s\S]*?<\/span>/g, '').replace(/<[^>]*>/g, '').trim());
+  assert.deepEqual(headers, ['FAIN', 'Alerts', 'Recipient', 'Grant Program', 'Program Office', 'GMM/MGM', 'State/Territory', 'GMS', 'GMO', 'PO', 'PAO', 'Action']);
   const filterLabels = ['Portfolio', 'Region', 'Grant Program', 'Program Office', 'Recipient', 'GMM/MGM', 'GMS', 'GMO', 'PO', 'PAO', 'Alert'];
-  last = -1;
+  let last = -1;
   for (const label of filterLabels) {
     const next = html.indexOf(label, last + 1);
     assert.ok(next > last, `${label} must follow the preceding filter`);

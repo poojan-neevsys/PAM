@@ -178,10 +178,10 @@ export function GrantHistoryCard({ view }: { view: GrantHistoryView }) {
           <details className="history-filters" open={filtersOpen}>
             <summary className="btn-outline" style={{ display: 'inline-block', cursor: 'pointer', listStyle: 'none' }}>Filters</summary>
             <form method="get" action={view.action} aria-label="History filters" style={{ marginTop: '0.5rem', minWidth: '16rem' }}>
-              {[...orderParams.entries()].map(([name, value]) => (
+              {/* The tab and the order only: the fields below send the filters. */}
+              {[...clearParams.entries()].map(([name, value]) => (
                 <input key={name} type="hidden" name={name} value={value} />
               ))}
-              {!view.newestFirst && <input type="hidden" name="feedOrder" value="oldest" />}
               <p>
                 <label htmlFor="history-start">Start Date</label>{' '}
                 <input

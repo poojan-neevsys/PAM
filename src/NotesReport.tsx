@@ -1,4 +1,7 @@
+import type { ReactNode } from 'react';
+import { MultiFilterSelect } from './ContactsByGrant';
 import { EMPTY_VALUE, orEmptyDash } from './emptyValue';
+import { FilterDateRange } from './gridControls';
 import { htmlToPlainText } from './displayFormat';
 import { Pager } from './Pager';
 import type { GridPaging } from './Pager';
@@ -6,6 +9,8 @@ import { FainLink } from './RecordLinks';
 import { ReportFilterForm } from './ReportGridControls';
 import type { ReportControls } from './ReportGridControls';
 import { REPORT_GRIDS } from './reportGrid';
+import { noteFiltersFrom } from './noteFilters';
+import type { NoteFilters, NoteListFilter } from './noteFilters';
 
 // AB#ST-028, criterion 1 (spec 19-reports-notes.md): one note as shown in the Notes cell.
 export interface NoteRow {
@@ -26,14 +31,26 @@ export interface NoteRow {
 }
 
 export interface NotesReportProps {
-  // The rows of the page (already matched and paged in SQL).
+  // The rows of the page (already filtered and paged).
   rows: NoteRow[];
   // AB#ST-013, FR-GRID-03: the count of all matching notes and the paging of the page (the Pager is shown when given).
   total?: number;
   paging?: GridPaging;
   // AB#PAM-10: the shared grid controls (keyword, export, saved filters) of this request.
   controls?: ReportControls;
+  // AB#R-61: the picked filters and the choices of each filter box.
+  filters?: NoteFilters;
+  options?: Partial<Record<NoteListFilter, string[]>>;
 }
+
+// AB#R-61: the filter boxes. Row 1 follows the search box and ends with the Export, Saved filters and Refresh icons.
+const FILTER_ROWS = [
+  ['tag', 'createdBy', 'createdOn', 'due', 'taskStatus'],
+  ['recipient', 'gms', 'gmo', 'po', 'pao'],
+];
+const LIST_LABELS: Record<NoteListFilter, string> = {
+  tag: 'Note Tag', createdBy: 'Note Created By', taskStatus: 'Task Status', recipient: 'Recipient', gms: 'GMS', gmo: 'GMO', po: 'PO', pao: 'PAO',
+};
 
 const GRID_HEADERS = [
   'FAIN', 'Recipient', 'Notes', 'Note Created By', 'Note Created On', 'Task Status', 'GMS', 'GMO', 'PO', 'PAO',
@@ -55,9 +72,22 @@ export function NoteCell({ note }: { note: NoteRow }) {
   );
 }
 
-// AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report. The page title "Notes" and one centred
+// AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report. The page title "Notes" and one full-width
 // "All Notes" card. Read-only; the values are rendered as React text (escaped).
-export function NotesReport({ rows, total, paging, controls }: NotesReportProps) {
+export function NotesReport({ rows, total, paging, controls, filters = noteFiltersFrom(new URLSearchParams()), options = {} }: NotesReportProps) {
+  const boxes: Record<string, ReactNode> = {
+    createdOn: (
+      <FilterDateRange label="Note Created On" fromId="notes-created-from" fromName="createdFrom" from={filters.createdFrom}
+        toId="notes-created-to" toName="createdTo" to={filters.createdTo} />
+    ),
+    due: (
+      <FilterDateRange label="Note Due Date" fromId="notes-due-from" fromName="dueFrom" from={filters.dueFrom}
+        toId="notes-due-to" toName="dueTo" to={filters.dueTo} />
+    ),
+  };
+  for (const name of Object.keys(LIST_LABELS) as NoteListFilter[]) {
+    boxes[name] = <MultiFilterSelect name={name} label={LIST_LABELS[name]} selected={filters[name]} options={options[name] ?? []} />;
+  }
   return (
     <main>
       <h1>Notes</h1>
@@ -70,6 +100,8 @@ export function NotesReport({ rows, total, paging, controls }: NotesReportProps)
           path={REPORT_GRIDS.notes.path}
           clearHref={REPORT_GRIDS.notes.path}
           controls={controls}
+          rows={FILTER_ROWS}
+          boxes={boxes}
         />
         {rows.length === 0 ? (
           <p className="grid-empty" role="status">No items available</p>

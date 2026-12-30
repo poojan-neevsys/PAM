@@ -83,7 +83,9 @@ $settings = [ordered]@{
   PORT = "$port"; PAM_DB_PATH = '/data/pam.db'; PAM_BASE_URL = "https://$hostName"
   # Test deployment: PAM then never sends to real recipients. No PAM_SMTP_HOST is set, so no email can be sent at all.
   PAM_DEPLOYMENT_ENVIRONMENT = 'test'; PAM_TEST_MODE = 'true'; PAM_EMAIL_TEST_MODE = 'true'; PAM_MPA_TEST_MODE = 'true'
-  PAM_SCHEDULER = 'false'
+  PAM_SCHEDULER = 'true' # nightly jobs run in the app, at Eastern times. Keep one replica (below), or each replica would run them on its own copy.
+  # These jobs only load from Upstream, which this deployment does not have. They stay off, or the first one fails and the alert refresh is skipped.
+  PAM_JOB_DISABLED = 'REFERENCE_DATA,GRANTS_AND_LINKS,PMS_DOCUMENTS_AND_LINES,ASSIGNMENTS,CONTACTS,APPLICATIONS,RECIPIENTS,REGISTRATION,HISTORY'
   PAM_REFRESH_TEST_REQUESTS = 'true' # each start gives 9 open payment requests fresh dates and makes the administrators extra owners of 2, in the app's local copy only
   PAM_TRUST_AZURE_AUTH = 'true'; PAM_TRUST_PROXY_AUTH = 'false'; PAM_TLS_TERMINATED_BY_PLATFORM = 'true'
   PAM_ALLOWED_EMAIL_DOMAIN = 'neevsys.com'; PAM_ADMIN_EMAILS = $AdminEmails

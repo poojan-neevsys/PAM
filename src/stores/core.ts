@@ -147,6 +147,13 @@ export class StoreCore {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS payment_request_note (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id INTEGER NOT NULL, note TEXT NOT NULL, created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
     );
+    // AB#R-61: the task of a note (due date yyyy-mm-dd and status name), added for existing databases; empty when the note has no task.
+    for (const table of ['grant_note', 'recipient_note']) {
+      const has = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[]).map((c) => c.name));
+      for (const col of ['task_due_date', 'task_status']) {
+        if (!has.has(col)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS payment_request (id INTEGER PRIMARY KEY AUTOINCREMENT, grant_id INTEGER NOT NULL, request_number TEXT NOT NULL, alert TEXT NOT NULL DEFAULT '', received_date TEXT NOT NULL DEFAULT '', due_date TEXT NOT NULL DEFAULT '')"
     );

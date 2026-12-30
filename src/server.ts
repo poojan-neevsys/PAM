@@ -203,9 +203,10 @@ if (require.main === module) {
     seedDemoGrantDetails(dbPath);
   }
   // AB#PAM-10, criterion 1 and 4 (FR-JOB-01): PAM_SCHEDULER "true" runs PAM's jobs on schedule inside this process. Otherwise nothing
-  // runs on its own (the jobs stay available as their npm commands for an external scheduler).
-  if (isSchedulerEnabled(process.env)) startPamScheduler(dbPath, process.env);
+  // runs on its own (the jobs stay available as their npm commands for an external scheduler). It starts once PAM is listening.
   const port = Number(process.env.PORT ?? 3000);
   logEvent('info', 'server.started', { port });
-  createServer(store).listen(port);
+  createServer(store).listen(port, () => {
+    if (isSchedulerEnabled(process.env)) startPamScheduler(dbPath, process.env);
+  });
 }

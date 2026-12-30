@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ReportsLandingPage } from '../ReportsPage';
 import { NotesReport } from '../NotesReport';
 import type { NoteRow } from '../NotesReport';
+import { filterNoteRows, noteFilterOptions, noteFiltersFrom } from '../noteFilters';
 import { readAlertMetricRows } from '../alertMetrics';
 import { AssignmentAlertsReport } from '../AssignmentAlertsReport';
 import { ASSIGNMENT_ALERT_TYPES, assignmentAlertRows, assignmentAlertTiles, assignmentAlertsOf, parseAssignmentAlertTab, programOfficeText } from '../assignmentAlerts';
@@ -293,14 +294,13 @@ function noteCells(r: NoteRow): XlsxCell[] {
   ];
 }
 
-// AB#PAM-10, FR-RPT-01: a note as the Notes grid shows it, with the author's name when the email is known. The day is M/D/YYYY; a note has no task, so the task columns are empty.
-function noteRowsFrom(notes: GrantNoteRow[], store: ContactStore): NoteRow[] {
-  const names = store.displayNamesByEmail(notes.map((n) => n.createdBy));
-  return notes.map((n) => noteRowFrom({ ...n, createdBy: names.get(n.createdBy.trim().toLowerCase()) ?? n.createdBy }));
-}
+// AB#PAM-10, FR-RPT-01: a note as the Notes grid shows it. The days are M/D/YYYY.
 function noteRowFrom(n: GrantNoteRow): NoteRow {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(n.createdAt.trim());
-  const day = m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : '';
+  const dayOf = (v: string): string => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v.trim());
+    return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : '';
+  };
+  const day = dayOf(n.createdAt);
   return {
     fain: n.fain,
     recipient: n.recipient,
@@ -308,10 +308,10 @@ function noteRowFrom(n: GrantNoteRow): NoteRow {
     type: n.type,
     date: day,
     text: n.text,
-    taskDue: null,
+    taskDue: dayOf(n.taskDue) || null,
     createdBy: n.createdBy,
     createdOn: day,
-    taskStatus: '',
+    taskStatus: n.taskStatus,
     gms: n.people.GMS.join(', '),
     gmo: n.people.GMO.join(', '),
     po: n.people.PO.join(', '),
@@ -983,26 +983,28 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
   }
 
   // AB#ST-028, criterion 1 (FR-UI-14, spec 19-reports-notes.md): the Notes report, read-only, ALL_USERS (see ALL_USERS_PAGES).
-  // The rows are the grant and recipient notes that match the keyword. The keyword is matched, and the rows paged, in SQL; the export
-  // reads the same matching notes (up to the export limit + 1, so an oversized result is refused).
+  // AB#R-61: all notes are read once and filtered in code; the page, the count and the export use the same filtered rows.
   // AB#PAM-10, FR-GRID-01 / FR-EXP-01 / FR-FLT-01 to FR-FLT-04 (AC1, AC2, AC3): the keyword, the export and the saved filters of the Notes grid.
   if (req.method === 'GET' && url.pathname === '/reports/notes') {
     const user = currentUser(req);
     const defaultHref = reportDefaultHref(store, user, REPORT_GRIDS.notes, url);
     if (defaultHref !== undefined) return send(303, '', { Location: defaultHref });
     const keyword = reportKeywordFrom(url.searchParams);
-    if (url.searchParams.get('export') === '1') {
-      const exported = noteRowsFrom(store.listGrantNoteRows(keyword, { limit: readExportMaxRows() + 1, offset: 0 }), store);
-      return sendReportExport(ctx, REPORT_GRIDS.notes, NOTES_HEADERS, exported, noteCells);
-    }
-    const total = store.countGrantNoteRows(keyword);
-    const paging = gridPaging(url.searchParams, url.pathname, total, defaultPageSize('other'));
-    const rows = noteRowsFrom(store.listGrantNoteRows(keyword, { limit: paging.pageSize, offset: paging.win.start }), store);
+    const stored = store.listGrantNoteRows();
+    // The author's name is shown when the email is known.
+    const names = store.displayNamesByEmail(stored.map((n) => n.createdBy));
+    const notes = stored.map((n) => ({ ...n, createdBy: names.get(n.createdBy.trim().toLowerCase()) ?? n.createdBy }));
+    const filters = noteFiltersFrom(url.searchParams);
+    const rows = filterNoteRows(notes, filters).map(noteRowFrom).filter((r) => reportRowMatches(noteCells(r), keyword));
+    if (url.searchParams.get('export') === '1') return sendReportExport(ctx, REPORT_GRIDS.notes, NOTES_HEADERS, rows, noteCells);
+    const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
     const page = renderToStaticMarkup(
       createElement(NotesReport, {
-        rows,
-        total,
+        rows: rows.slice(paging.win.start, paging.win.end),
+        total: rows.length,
         paging,
+        filters,
+        options: noteFilterOptions(notes),
         controls: reportControls(store, user, REPORT_GRIDS.notes, url),
       })
     );

@@ -4,7 +4,7 @@ Image: `screens/19_Reports_Notes.png`. Route: Reports > Notes. Uses `00-shared.m
 
 ## Layout
 
-- Page title "Notes". One card "All Notes", centered with wide side margins (about 150px each side at 1900px). No right column, no tabs.
+- Page title "Notes". One card "All Notes", full width, as the other reports. No right column, no tabs. Newest note first.
 
 ## Card "All Notes"
 
