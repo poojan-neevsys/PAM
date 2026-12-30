@@ -1,6 +1,7 @@
 // AB#ST-008, criteria 1-2 (FR-GRT-01, FR-GEN-05): the metric tiles of the Grants page.
 import { SF425_REPORT_TILES } from './alertCatalogue';
 import { ASSIGNMENT_ALERT_TYPES } from './assignmentAlerts';
+import type { EarlierCount } from './metricTrends';
 
 // One active alert of one grant; `since` is the day it became active (yyyy-mm-dd), empty when unknown.
 export interface GrantAlertRow {
@@ -33,8 +34,10 @@ export interface GrantAlertTile {
   label: string;
   // Grants with an alert of the family now.
   today: number;
-  // The count saved 30 days ago (FR-GEN-05 trend); null when none was saved that day (AB#R-49, AC2).
+  // The earlier saved count (FR-GEN-05 trend); null when none was saved before today (AB#R-49, AC2; AB#R-77, criterion 5).
   earlier: number | null;
+  // AB#R-77, criterion 2: the real age in days of the earlier count used (0 when there is none).
+  earlierDays: number;
 }
 
 export interface GrantMetricTileData {
@@ -44,14 +47,14 @@ export interface GrantMetricTileData {
   alerts: GrantAlertTile[];
 }
 
-// AB#R-49, criterion 2 (AC2, BR-MET-01): the 30-day trend of an alert tile compares with the count saved 30 days ago, by tile key
-// (savedTileCounts). A tile with no saved count for that day has no trend (earlier null).
+// AB#R-49, criterion 2 (AC2, BR-MET-01) / AB#R-77, criterion 1: the trend of an alert tile compares with the earlier saved count, by
+// tile key (savedTileCounts). A tile with no saved count before today has no trend (earlier null).
 // AB#R-49, criterion 3 (AC4): the Assignment tile counts every not-CLOSED grant (notClosedGrantIds), the same grants as the
 // Assignment Alerts report's total; the other tiles and Total Active Grants use grantIds. notClosedGrantIds defaults to grantIds.
 export function grantMetricTiles(
   grantIds: readonly number[],
   alertRows: readonly GrantAlertRow[],
-  saved: ReadonlyMap<string, number> = new Map(),
+  saved: ReadonlyMap<string, EarlierCount> = new Map(),
   notClosedGrantIds: readonly number[] = grantIds
 ): GrantMetricTileData {
   const ids = new Set(grantIds);
@@ -59,7 +62,8 @@ export function grantMetricTiles(
   const alerts = GRANT_ALERT_TILES.map((t): GrantAlertTile => {
     const scope = t.key === 'assignment' ? notClosed : ids;
     const today = new Set(alertRows.filter((r) => scope.has(r.grantId) && t.alerts.includes(r.alert)).map((r) => r.grantId)).size;
-    return { key: t.key, label: t.label, today, earlier: saved.get(t.key) ?? null };
+    const earlier = saved.get(t.key);
+    return { key: t.key, label: t.label, today, earlier: earlier?.count ?? null, earlierDays: earlier?.days ?? 0 };
   });
   return { total: ids.size, alerts };
 }

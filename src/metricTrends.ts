@@ -59,9 +59,42 @@ export interface MetricTrend {
   text: string;
 }
 
+// AB#R-77, criteria 1-2: one saved daily count; date is yyyy-mm-dd.
+export interface SavedCount {
+  date: string;
+  count: number;
+}
+
+// The earlier count used for a trend and its real age in days.
+export interface EarlierCount {
+  count: number;
+  days: number;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function dayMs(isoDay: string): number {
+  const [y, m, d] = isoDay.split('-').map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+// AB#R-77, criterion 1: the earlier count is the newest saved count at least `minDays` old (before today). If there is none,
+// it is the oldest saved count from before today. `today` is yyyy-mm-dd. Returns null when no count was saved before today.
+export function pickEarlierCount(history: readonly SavedCount[], today: string, minDays: number): EarlierCount | null {
+  const todayMs = dayMs(today);
+  const older: EarlierCount[] = history
+    .filter((s) => s.date < today && Number.isFinite(dayMs(s.date)))
+    .map((s) => ({ count: s.count, days: Math.round((todayMs - dayMs(s.date)) / DAY_MS) }));
+  if (older.length === 0) return null;
+  const atLeast = older.filter((s) => s.days >= minDays);
+  if (atLeast.length > 0) return atLeast.reduce((best, s) => (s.days < best.days ? s : best));
+  return older.reduce((best, s) => (s.days > best.days ? s : best));
+}
+
 // BR-MET-01: trend % = (today − earlier) ÷ earlier × 100, whole number. When the earlier count is 0 the
 // percentage is not defined, so only the count change is shown (ST-005 AC3).
-// AB#R-49, criterion 2 (AC2): when no count was saved for the day N days ago (earlier is null), there is no trend at all (null).
+// AB#R-77, criterion 5: when no earlier count exists at all (earlier is null), there is no trend at all (null).
+// `days` is the real age in days of the earlier count used (R-77 criterion 2), not necessarily the nominal look-back.
 export function metricTrend(today: number, earlier: number | null, days: number): MetricTrend | null {
   if (earlier === null) return null;
   const change = today - earlier;

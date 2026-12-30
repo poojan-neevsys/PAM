@@ -1,5 +1,4 @@
 import { MetricTrendLine } from './MetricTrend';
-import { TREND_DAYS_DEFAULT } from './metricTrends';
 import type { GrantMetricTileData } from './grantMetricTiles';
 import { MetricTile } from './gridControls';
 
@@ -21,7 +20,8 @@ export function GrantMetricTiles({ tiles }: { tiles: GrantMetricTileData }) {
           // AB#ST-026, criterion 1: the alert tiles are the shared MetricTile.
           // AB#R-49, criterion 1 (AC1): the numbers show thousands separators (16,188).
           <MetricTile key={t.key} label={t.label} value={formatTileCount(t.today)}>
-            <MetricTrendLine today={t.today} earlier={t.earlier} days={TREND_DAYS_DEFAULT} />
+            {/* AB#R-77, criterion 2: the days in the text are the real age of the earlier count used. */}
+            <MetricTrendLine today={t.today} earlier={t.earlier} days={t.earlierDays} />
           </MetricTile>
         ))}
       </ul>

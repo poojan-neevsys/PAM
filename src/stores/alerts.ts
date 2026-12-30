@@ -1,6 +1,7 @@
 import { SHOWN_ALERT } from '../alertCatalogue';
 import { TILE_LEVEL, zonedDate } from '../alertMetricsSnapshot';
-import { TREND_DAYS_DEFAULT } from '../metricTrends';
+import { TREND_DAYS_DEFAULT, pickEarlierCount } from '../metricTrends';
+import type { EarlierCount, SavedCount } from '../metricTrends';
 import { StoreCore } from './core';
 import { PMT_REQ_TAGS, paymentRequestAlertTags } from './paymentModel';
 
@@ -78,6 +79,33 @@ export class AlertStore extends StoreCore {
       )
       .all(today, `-${TREND_DAYS_DEFAULT} days`, today, `-${TREND_DAYS_DEFAULT} days`, TILE_LEVEL) as unknown as { key: string; n: number }[];
     return new Map(rows.map((r) => [r.key, Number(r.n)]));
+  }
+
+  // AB#R-77, criteria 1-2 (FR-GEN-05): the earlier count of each Grants tile key, from the counts the daily snapshot saved before today
+  // (Eastern days). The earlier count is the newest one at least 30 days old, else the oldest one (pickEarlierCount). days is the real
+  // age of the count used. Keys with no saved count before today are absent.
+  savedTileTrends(now: Date = new Date()): Map<string, EarlierCount> {
+    if (!this.hasTable('GMPA_METRIC') || !this.hasTable('GMPA_METRIC_LEVEL') || !this.hasTable('GMPA_ALERT_TYPE')) return new Map();
+    const today = zonedDate(now);
+    const rows = this.db
+      .prepare(
+        `SELECT t.NAME AS key, m.METRIC_DATE AS d, m.METRIC_COUNT AS n FROM GMPA_METRIC m JOIN GMPA_ALERT_TYPE t ON t.CODE = m.ALERT_TYPE_CODE
+          WHERE m.METRIC_DATE < ?
+         UNION ALL SELECT ALERT_TYPE_CODE, METRIC_DATE, METRIC_COUNT FROM GMPA_METRIC_LEVEL WHERE METRIC_DATE < ? AND GROUP_LEVEL = ?`
+      )
+      .all(today, today, TILE_LEVEL) as unknown as { key: string; d: string; n: number }[];
+    const byKey = new Map<string, SavedCount[]>();
+    for (const r of rows) {
+      const list = byKey.get(r.key) ?? [];
+      list.push({ date: String(r.d), count: Number(r.n) });
+      byKey.set(r.key, list);
+    }
+    const result = new Map<string, EarlierCount>();
+    for (const [key, history] of byKey) {
+      const earlier = pickEarlierCount(history, today, TREND_DAYS_DEFAULT);
+      if (earlier !== null) result.set(key, earlier);
+    }
+    return result;
   }
 
   // AB#FIX-02, criterion 1 (FR-ALR-01, TR-DAT-08): the active alerts, read from GMPA_ALERT joined to GMPA_ALERT_TYPE (the rows the
