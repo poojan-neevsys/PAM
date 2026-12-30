@@ -499,6 +499,13 @@ export class GrantStore extends EmailStore {
       clauses.push('TRIM(g.uei) = ?');
       params.push(filters.exactUei.trim());
     }
+    // AB#PAM-24, R-80 criterion 4: the Related Grants Search text matches the FAIN or the grant program (bound, '!' escaped).
+    const keywordTerm = (filters.keyword ?? '').trim().toLowerCase();
+    if (keywordTerm !== '') {
+      const term = `%${keywordTerm.replace(/[!%_]/g, (m) => `!${m}`)}%`;
+      clauses.push("(LOWER(g.fain) LIKE ? ESCAPE '!' OR LOWER(COALESCE(g.grant_program, '')) LIKE ? ESCAPE '!')");
+      params.push(term, term);
+    }
     // AB#ST-010, AC5 (Alert filter): a grant matches when one of its active alert types is selected.
     const alertWanted = filterValues(filters.alert).map((x) => x.toLowerCase());
     if (alertWanted.length > 0) {

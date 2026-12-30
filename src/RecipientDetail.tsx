@@ -12,7 +12,7 @@ import { ValueLink, grantDetailHref } from './RecordLinks';
 import { daysFromExpiration } from './recipientGrid';
 import { isContactEditEnabled } from './featureFlags';
 import { AlertCards } from './PaymentRequestDetail';
-import { AlertBadges } from './PaymentRequestsQueue';
+import { AlertBadges, gridAlertStyle } from './PaymentRequestsQueue';
 import { activityDetail, formatRailTime } from './GrantDetailRightRail';
 
 // AB#PAM-10, criteria 2-3 (FR-REC-03): the summary card values of one recipient, read from its grants' records.
@@ -51,7 +51,8 @@ export function RecipientDetailFrame({
   return (
     <main className="recipients-page">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
-        <h1>Recipient Detail: {name}</h1>
+        {/* AB#PAM-24, R-80 criterion 1: the title is the recipient name only. */}
+        <h1>{name}</h1>
         {/* AB#PAM-15, G-RDP-01 (AC1, FR-REC-03): the SEND EMAIL button at the top right opens Send Email for this recipient (/email?recipient=). */}
         <form method="get" action="/email">
           <input type="hidden" name="recipient" value={name} />
@@ -80,6 +81,9 @@ export interface RecipientInformationProps {
   alertsByGrant: Map<number, string[]>;
   statusFilter: string[];
   alertFilter: string[];
+  // AB#PAM-24, R-80 criterion 4: the Search text of the related grants, and the FAIN sort direction (criterion 3).
+  search: string;
+  sort: 'asc' | 'desc';
   // The Alert choices (the alerts of this recipient's grants).
   alertOptions: string[];
   // AB#PAM-15, G-RDP-03 / G-RDP-05: the active alerts of the recipient (Recipient Alerts card), and its latest events, newest first
@@ -107,6 +111,8 @@ export function RecipientInformation({
   alertsByGrant,
   statusFilter,
   alertFilter,
+  search,
+  sort,
   alertOptions,
   railAlerts,
   recentActivity,
@@ -114,8 +120,11 @@ export function RecipientInformation({
   path,
 }: RecipientInformationProps) {
   const days = daysFromExpiration(summary.ueiExpirationDate, today);
+  // AB#PAM-24, R-80 criterion 4: the recipient's UEI alert (its colour is used for the days box).
+  const ueiAlert = railAlerts.find((a) => a.startsWith('UEI')) ?? null;
   const alertChoices = [...new Set([...alertOptions, ...alertFilter])].map((v) => ({ value: v, label: v }));
-  const statusChoices = GRANT_STATUS_OPTIONS.map((v) => ({ value: v, label: v }));
+  // AB#PAM-24, R-80 criterion 4: the stored "Reopened" status is shown as "Re-opened".
+  const statusChoices = GRANT_STATUS_OPTIONS.map((v) => ({ value: v, label: v === 'Reopened' ? 'Re-opened' : v }));
   return (
     // AB#PAM-15, G-RDP-02 (AC2, FR-REC-03): two columns, the main cards about 73% and the right rail about 26%.
     <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-start' }}>
@@ -144,15 +153,34 @@ export function RecipientInformation({
       </section>
       <section aria-labelledby="related-grants-title">
         <h2 id="related-grants-title">Related Grants</h2>
-        <form method="get" action={path} aria-label="Related grants filters">
+        <form
+          id="recipient-grants-form"
+          method="get"
+          action={path}
+          aria-label="Related grants filters"
+          /* AB#PAM-24, R-80 rules: a pick in any filter box submits the form at once (no Apply button). */
+          onChange={(e) => {
+            // The search box submits on Enter, not on every keystroke.
+            if ((e.target as HTMLElement).id !== 'recipient-grants-search') e.currentTarget.requestSubmit();
+          }}
+        >
           {Object.entries(hiddenFields).map(([k, v]) => (
             <input key={k} type="hidden" name={k} value={v} />
           ))}
+          {/* AB#PAM-24, R-80 criterion 4: filters are Search, STATUS, ALERT, then the saved filter and refresh icons. */}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+            <label htmlFor="recipient-grants-search">Search</label>
+            <input id="recipient-grants-search" type="search" name="q" defaultValue={search} placeholder="Search grants" />
             <GridFilterSelect multiple id="recipient-status" name="status" label="Status" selected={statusFilter} options={statusChoices} />
             <GridFilterSelect multiple id="recipient-alert" name="alert" label="Alert" selected={alertFilter} options={alertChoices} />
+            {/* AB#PAM-24, R-80 criterion 4: saved filter and refresh icons (refresh re-runs the filters). */}
+            <button type="button" aria-label="Saved filters" title="Saved filters" disabled>
+              &#9733;
+            </button>
+            <button type="submit" aria-label="Refresh" title="Refresh">
+              &#8635;
+            </button>
           </div>
-          <button type="submit">Apply Filters</button>{' '}
           <a id="recipient-grants-clear" href={`${path}?${new URLSearchParams(hiddenFields).toString()}`}>
             Clear Filters
           </a>
@@ -161,12 +189,23 @@ export function RecipientInformation({
           <caption>{`Grants related to ${summary.name}`}</caption>
           <thead>
             <tr>
-              {/* AB#PAM-15, G-RDP-07 (AC1): the Related Grants columns in Appian order. */}
-              <th scope="col">FAIN</th>
+              {/* AB#PAM-24, R-80 criterion 3: the ten Related Grants columns in Appian order; FAIN sorts (criterion 3). */}
+              <th scope="col" aria-sort={sort === 'desc' ? 'descending' : 'ascending'}>
+                <button
+                  type="submit"
+                  form="recipient-grants-form"
+                  name="sort"
+                  value={sort === 'desc' ? 'asc' : 'desc'}
+                  style={{ background: 'none', border: 0, padding: 0, font: 'inherit', fontWeight: 'bold', cursor: 'pointer' }}
+                >
+                  FAIN {sort === 'desc' ? '▼' : '▲'}
+                </button>
+              </th>
               <th scope="col">Alerts</th>
               <th scope="col">Grant Program</th>
+              <th scope="col">Program Office</th>
               <th scope="col">Project Period</th>
-              <th scope="col">PMS Status</th>
+              <th scope="col">Status</th>
               <th scope="col">GMS</th>
               <th scope="col">GMO</th>
               <th scope="col">PO</th>
@@ -180,11 +219,14 @@ export function RecipientInformation({
                   <ValueLink href={grantDetailHref(g.id)} value={g.fain} />
                 </th>
                 {/* AB#PAM-15, G-RDP-08 (AC2): one BR-ALR-02 tag per alert, each on its own line (AlertBadges, all alerts). */}
+                {/* AB#PAM-24, R-80 criterion 4: the row shows this grant's own alerts and the recipient's UEI alert only. */}
                 <td>
-                  <AlertBadges alerts={alertsByGrant.get(g.id) ?? []} all />
+                  <AlertBadges alerts={[...new Set([...(alertsByGrant.get(g.id) ?? []), ...(ueiAlert ? [ueiAlert] : [])])]} all />
                 </td>
                 <td>{orEmptyDash(g.grantProgram)}</td>
-                <td>{orEmptyDash(formatDisplayDate(g.projectPeriodEnd ?? ''))}</td>
+                <td>{orEmptyDash(g.programOffice ?? '')}</td>
+                {/* AB#PAM-24, R-80 criterion 3: Project Period shows start and end. */}
+                <td>{`${orEmptyDash(formatDisplayDate(g.projectPeriodStart ?? ''))} – ${orEmptyDash(formatDisplayDate(g.projectPeriodEnd ?? ''))}`}</td>
                 <td>{orEmptyDash(g.status ?? '')}</td>
                 <td>{orEmptyDash(peopleOfRole(g, 'GMS'))}</td>
                 <td>{orEmptyDash(peopleOfRole(g, 'GMO'))}</td>
@@ -208,16 +250,34 @@ export function RecipientInformation({
       <section aria-labelledby="uei-status-title" id="recipient-uei-status" className="card">
         <h2 id="uei-status-title">UEI Status</h2>
         {/* AB#PAM-15, G-RDP-04 (AC2, AC3, FR-REC-03): UEI, status, expiration date (M/D/YYYY) and days from the UEI expiration. */}
-        <dl>
-          <dt>UEI</dt>
-          <dd>{orEmptyDash(summary.uei)}</dd>
-          <dt>Status</dt>
-          <dd>{orEmptyDash(summary.ueiRegistrationStatus)}</dd>
-          <dt>Expiration Date</dt>
-          <dd>{formatDisplayDate(summary.ueiExpirationDate)}</dd>
-          <dt>Days from UEI Expiration</dt>
-          <dd>{days === null ? EMPTY_VALUE : days}</dd>
-        </dl>
+        {/* AB#PAM-24, R-80 criteria 3-4: UEI, UEI Status and Exp Date in three columns, then the days box in the colour of the UEI alert. */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+          <div>
+            <div>UEI</div>
+            <div>{orEmptyDash(summary.uei)}</div>
+          </div>
+          <div>
+            <div>UEI Status</div>
+            <div>{orEmptyDash(summary.ueiRegistrationStatus)}</div>
+          </div>
+          <div>
+            <div>Exp Date</div>
+            <div>{formatDisplayDate(summary.ueiExpirationDate)}</div>
+          </div>
+        </div>
+        {/* AB#PAM-24, R-80 criterion 4: the days box, coloured as the recipient's UEI alert (BR-ALR-02); grey when there is none. */}
+        <div
+          className="badge"
+          style={{
+            ...(ueiAlert ? gridAlertStyle(ueiAlert) : { background: '#E9E9E9', color: '#434343' }),
+            display: 'block',
+            padding: '6px 8px',
+            marginTop: 8,
+            borderRadius: 4,
+          }}
+        >
+          {`Days from UEI Expiration: ${days === null ? EMPTY_VALUE : days}`}
+        </div>
       </section>
       {/* AB#PAM-15, G-RDP-05 (AC4, FR-REC-03): the latest recipient events, newest first (the route sorts them). */}
       <section aria-labelledby="recipient-activity-title" id="recipient-activity" className="card">
