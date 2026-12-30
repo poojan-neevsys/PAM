@@ -183,7 +183,8 @@ export async function paymentUpdateRoutes({ req, url, send, store, mailer }: Rou
             // The subaccount and payee account numbers change only for the subaccount option.
             subaccountNumber: values.routingOption === 'subaccount' ? values.subaccountNumber : stored.subaccountNumber,
             payeeAccountNumber: values.routingOption === 'subaccount' ? values.payeeAccountNumber : stored.payeeAccountNumber,
-            ownerEmails: values.owners,
+            // AB#ST-015, criterion 2: Confirm saves the owners of the match, the same list the confirmation shows.
+            ownerEmails: match.owners,
           },
           process.env,
           mailer
