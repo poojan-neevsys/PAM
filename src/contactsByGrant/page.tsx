@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { GRANT_ROLES } from '../contactStore';
 import type { Assignment } from '../contactStore';
-import { isAssignmentEditEnabled, isContactEditEnabled } from '../featureFlags';
+import { isContactEditEnabled } from '../featureFlags';
 import { grantDetailHref } from '../RecordLinks';
 import { formatStoredDate } from '../dataFreshness';
 import { orEmptyDash } from '../emptyValue';
@@ -177,21 +177,16 @@ export function ContactsByGrant({
             />
             {saveOpen && <SaveFilterDialog returnTo={saveBack} notice={filterNotice} />}
             {filterNotice === 'saved' && <p role="status">Filter saved.</p>}
-            {/* AB#PAM-11, criterion 1 (N-03, AC1): the count of the ticked grants (kept while paging); opens the bulk Edit Grantor Assignment.
-                Hidden until the script finds a ticked grant. */}
-            {isAssignmentEditEnabled() && !contactsView && (
-              <p hidden>
-                <a id="view-selected-grants" className="btn btn-secondary" href="/grants/edit-assignments">View 0 selected</a>
-              </p>
-            )}
+            {/* AB#R-74, criterion 2: the Grants page has no assignment edit action, so its grid has no selection checkboxes. */}
             <GrantsGrid
               caption="Grants"
               grants={shown}
               selectedId={selected?.id}
               rowHref={rowHref}
               // AB#PAM-14, G-CON-14 / G-CON-15: Contacts By Grant shows exactly FAIN and the six roles, with no checkbox column.
+              // AB#R-74, criterion 2: no assignment edit from the Grants page, so no checkbox column there either.
               columns={contactsView ? [...GRANT_ROLES] : columns}
-              selectable={!contactsView}
+              selectable={false}
               portfolios={portfolios}
               assignmentsByGrant={assignmentsByGrant}
               alertsByGrant={alertsByGrant}

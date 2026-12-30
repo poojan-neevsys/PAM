@@ -60,6 +60,11 @@ const TABS: { tab: AssignmentAlertTab; label: string }[] = [
   { tab: 'all', label: 'All' },
 ];
 
+// AB#R-74, criteria 2-3: the bulk editor the report's button opens with the ticked grants (?grants=). Its route checks its own access.
+export const ASSIGNMENT_EDITOR_PATH = '/grants/edit-assignments';
+// AB#R-74, criterion 2: the form of the button; the ticked checkboxes of the grid belong to it through their form attribute.
+export const ASSIGNMENT_EDIT_FORM_ID = 'assignment-edit-form';
+
 // AB#ST-001, FR-RPT-01 (action): Edit Assignment (FR-ASG-01) for a grant. The Edit Assignment page checks its own access.
 export const editAssignmentHref = (grantId: number): string => `/grants/${grantId}/edit-assignment`;
 
@@ -118,12 +123,16 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
   );
   return (
     <main>
-      {/* AB#R-58 (layout): the title on the left, Edit Grantor Assignment at the top right (same switch as on Grant Detail). */}
+      {/* AB#R-58 (layout): the title on the left, Edit Grantor Assignment at the top right (same switch as on Grant Detail).
+          AB#R-74, criteria 1-3: the button submits the ticked MGM grants (checkboxes below) to the editor, and returns to this report. */}
       <div style={DETAIL_HEADER_STYLE}>
         <h1 style={{ margin: 0 }}>Assignments</h1>
-        <div style={DETAIL_ACTIONS_STYLE}>
-          {editAssignmentEnabled && <a className="btn-outline btn-outline-brand" href="/grants">Edit Grantor Assignment</a>}
-        </div>
+        {editAssignmentEnabled && (
+          <form id={ASSIGNMENT_EDIT_FORM_ID} method="get" action={ASSIGNMENT_EDITOR_PATH} style={DETAIL_ACTIONS_STYLE}>
+            <input type="hidden" name="returnTo" value={sortBase} />
+            <button type="submit" className="btn-outline btn-outline-brand">Edit Grantor Assignment</button>
+          </form>
+        )}
       </div>
       <div className="report-cols">
         <section className="card report-main" aria-labelledby="assignments-grid-heading">
@@ -157,6 +166,7 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
             <caption>{tab === 'all' ? 'All grants with assignment alerts' : 'Active grants with assignment alerts'}</caption>
             <thead>
               <tr>
+                {/* AB#R-74, criterion 2: the checkbox column (MGM rows only) has no header cell; each checkbox has its own aria-label. */}
                 <ReportSortTh label="FAIN" sortKey="fain" sort={sort} base={sortBase} />
                 <ReportSortTh label="Alerts" sortKey="alerts" sort={sort} base={sortBase} />
                 <ReportSortTh label="Recipient" sortKey="recipient" sort={sort} base={sortBase} />
@@ -168,12 +178,21 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
                 <ReportSortTh label="GMO" sortKey="GMO" sort={sort} base={sortBase} />
                 <ReportSortTh label="PO" sortKey="PO" sort={sort} base={sortBase} />
                 <ReportSortTh label="PAO" sortKey="PAO" sort={sort} base={sortBase} />
-                <th scope="col">Action</th>
+                {/* AB#R-74, criterion 1 / AB#R-58: the Action column, with the Edit Assignment link of the MGM rows only. */}
+                {editAssignmentEnabled && <th scope="col">Action</th>}
               </tr>
             </thead>
             <tbody>
               {shown.map((g) => (
                 <tr key={g.id}>
+                  {/* AB#R-74, criterion 2: a checkbox only on MGM rows (GMM rows have none). Sent with the button's form. */}
+                  {editAssignmentEnabled && (
+                    <td>
+                      {canEditAssignment(g.gsModule) && (
+                        <input type="checkbox" name="grants" value={g.id} form={ASSIGNMENT_EDIT_FORM_ID} aria-label={`Select FAIN ${g.fain}`} />
+                      )}
+                    </td>
+                  )}
                   <td><ValueLink href={grantDetailHref(g.id)} value={g.fain} /></td>
                   {/* AB#PAM-14, G-RPT-04 (AC6, AC7): one BR-ALR-02 tag per alert, one per line. AB#R-58, criterion 3: only the four assignment alerts. */}
                   <td><AlertBadges alerts={g.alerts} all /></td>
@@ -186,7 +205,14 @@ export function AssignmentAlertsReport({ rows, tiles, tab, tabHref, filters, opt
                   <td>{orEmptyDash(g.people.GMO.join(', '))}</td>
                   <td>{orEmptyDash(g.people.PO.join(', '))}</td>
                   <td>{orEmptyDash(g.people.PAO.join(', '))}</td>
-                  <td>{editAssignmentEnabled && canEditAssignment(g.gsModule) && <a href={editAssignmentHref(g.id)}>Edit Assignment<span className="visually-hidden"> for {g.fain}</span></a>}</td>
+                  {/* AB#R-74, criteria 2-4: the link opens the editor with this MGM grant ticked; GMM rows have no action. */}
+                  {editAssignmentEnabled && (
+                    <td>
+                      {canEditAssignment(g.gsModule) && (
+                        <a href={`${ASSIGNMENT_EDITOR_PATH}?grants=${g.id}&returnTo=${encodeURIComponent(sortBase)}`}>Edit Assignment</a>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
