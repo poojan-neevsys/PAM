@@ -36,7 +36,112 @@ function recipientGridOrderSql(sort?: RecipientGridSort): string {
 }
 
 // Recipients list, recipient grid and recipient metrics.
+// AB#R-82: one PAM note of a recipient as the Notes tab reads it (a hidden note is not read).
+// parentId is the note it follows up (null for a note of its own); the completion fields are empty for a plain note.
+export interface RecipientNoteRecord {
+  id: number;
+  tag: string;
+  text: string;
+  createdBy: string;
+  createdAt: string;
+  taskDueDate: string;
+  taskStatus: string;
+  parentId: number | null;
+  completedBy: string;
+  completedAt: string;
+}
+
 export class RecipientStore extends ContactDataStore {
+  // AB#R-82: the columns of the note actions (follow-up parent, hidden flag, who and when a task was completed), added for existing
+  // databases only when they are missing.
+  constructor(path: string) {
+    super(path);
+    const cols = new Set((this.db.prepare('PRAGMA table_info(recipient_note)').all() as unknown as { name: string }[]).map((c) => c.name));
+    const added: [string, string][] = [
+      ['parent_id', 'INTEGER NULL'],
+      ['deleted', 'INTEGER NOT NULL DEFAULT 0'],
+      ['completed_by', "TEXT NOT NULL DEFAULT ''"],
+      ['completed_at', "TEXT NOT NULL DEFAULT ''"],
+    ];
+    for (const [col, def] of added) {
+      if (!cols.has(col)) this.db.exec(`ALTER TABLE recipient_note ADD COLUMN ${col} ${def}`);
+    }
+  }
+
+  // AB#R-82, criterion 2: the PAM notes of a recipient (by UEI), newest first, one page at a time. Hidden notes are left out.
+  listRecipientNotes(uei: string, limit: number, offset = 0): RecipientNoteRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, tag, note AS text, created_by AS createdBy, created_at AS createdAt, task_due_date AS taskDueDate,
+                task_status AS taskStatus, parent_id AS parentId, completed_by AS completedBy, completed_at AS completedAt
+         FROM recipient_note WHERE uei = ? AND deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+      )
+      .all(uei, Math.max(0, Math.trunc(limit)), Math.max(0, Math.trunc(offset))) as unknown as (Omit<RecipientNoteRecord, 'parentId'> & { parentId: number | null })[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      tag: String(r.tag ?? ''),
+      text: String(r.text ?? ''),
+      createdBy: String(r.createdBy ?? ''),
+      createdAt: String(r.createdAt ?? ''),
+      taskDueDate: String(r.taskDueDate ?? ''),
+      taskStatus: String(r.taskStatus ?? ''),
+      parentId: r.parentId === null || r.parentId === undefined ? null : Number(r.parentId),
+      completedBy: String(r.completedBy ?? ''),
+      completedAt: String(r.completedAt ?? ''),
+    }));
+  }
+
+  // AB#R-82, criterion 2: the number of shown (not hidden) PAM notes of a recipient.
+  countRecipientNotes(uei: string): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM recipient_note WHERE uei = ? AND deleted = 0')
+      .get(uei) as unknown as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  // AB#R-82: one shown note of a recipient by id, for the server checks of Edit, Delete, Follow Up and Complete.
+  recipientNoteForAction(id: number, uei: string): { id: number; createdBy: string; parentId: number | null; taskStatus: string } | undefined {
+    const row = this.db
+      .prepare('SELECT id, created_by AS createdBy, parent_id AS parentId, task_status AS taskStatus FROM recipient_note WHERE id = ? AND uei = ? AND deleted = 0')
+      .get(id, uei) as unknown as { id: number; createdBy: string; parentId: number | null; taskStatus: string } | undefined;
+    if (!row) return undefined;
+    return {
+      id: Number(row.id),
+      createdBy: String(row.createdBy ?? ''),
+      parentId: row.parentId === null || row.parentId === undefined ? null : Number(row.parentId),
+      taskStatus: String(row.taskStatus ?? ''),
+    };
+  }
+
+  // AB#R-82, criterion 1: saves the edited text and tag of a note (the author check is in the route).
+  updateRecipientNote(id: number, note: string, tag: string): void {
+    this.db.prepare('UPDATE recipient_note SET note = ?, tag = ? WHERE id = ?').run(note, tag, id);
+  }
+
+  // AB#R-82, criterion 2: hides a note (deleted = 1); the record stays in the table.
+  hideRecipientNote(id: number): void {
+    this.db.prepare('UPDATE recipient_note SET deleted = 1 WHERE id = ?').run(id);
+  }
+
+  // AB#R-82, criterion 3: a follow-up is a note whose parent_id is the note it answers; it is not a task.
+  addRecipientReply(userEmail: string, uei: string, parentId: number, note: string, tag: string): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare('INSERT INTO recipient_note (uei, note, tag, created_by, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(uei, note, tag, userEmail.trim().toLowerCase(), now, parentId);
+  }
+
+  // AB#R-82, criterion 4: a task is marked Completed (saving who and when) or In Progress again (Open, completion cleared).
+  setRecipientTaskCompletion(id: number, userEmail: string, completed: boolean): void {
+    if (completed) {
+      this.db
+        .prepare("UPDATE recipient_note SET task_status = 'Completed', completed_by = ?, completed_at = ? WHERE id = ?")
+        .run(userEmail.trim().toLowerCase(), new Date().toISOString(), id);
+    } else {
+      this.db.prepare("UPDATE recipient_note SET task_status = 'Open', completed_by = '', completed_at = '' WHERE id = ?").run(id);
+    }
+  }
+
   // AB#PAM-10, criteria 3 and 5 (FR-REC-03): the grants of one recipient, by its exact name and, when given, its exact UEI, as a
   // grant id subquery with its bound values. Recipients with the same name and different UEIs are kept apart.
   protected recipientGrantScope(name: string, uei?: string): { sql: string; params: unknown[] } {
