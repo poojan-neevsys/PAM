@@ -46,6 +46,13 @@ fetch('/recipient-contacts/search?q='+encodeURIComponent(q)).then(function(r){re
 i.addEventListener('input',function(){clearTimeout(t);t=setTimeout(go,200);});
 })();`;
 
+// AB#R-84, criterion 5: AO and PI/PD are not offered on Add or Edit; a contact that already has one of them keeps it on save.
+const RETIRED_CONTACT_ROLES = ['AO', 'PI/PD'];
+function withKeptRoles(posted: string[], current: string[]): string[] {
+  const offered = posted.filter((r) => !RETIRED_CONTACT_ROLES.includes(r));
+  return [...new Set([...offered, ...current.filter((r) => RETIRED_CONTACT_ROLES.includes(r))])];
+}
+
 // AB#PAM-16, criterion 4: the By Contact sort from "sort" (a listed column) and "dir" (asc or desc); an unknown column uses the
 // default, Name A to Z.
 function contactSortFrom(p: URLSearchParams): ContactSort {
@@ -216,12 +223,17 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
       const gid = Number(url.searchParams.get('grant'));
       const grant = Number.isInteger(gid) && gid > 0 ? store.getGrant(gid) : undefined;
       const org = (url.searchParams.get('recipient') ?? '').slice(0, 200);
+      // AB#R-84, criterion 4: from Grant Detail the grant and its recipient are filled in; from Recipient Detail the recipient is.
+      const organization = grant ? grant.recipient : org;
+      const recipient = store.resolveRecipient(organization);
       return wrap({
-        step: 1,
+        step: 'popup',
+        showGrants: grant !== undefined,
+        grantChoices: recipient === undefined ? [] : store.listGrantChoices(recipient),
         state: {
           ...blank,
           start: grant ? String(grant.id) : '',
-          organization: grant ? grant.recipient : org,
+          organization,
           grants: grant ? [grant.id] : [],
         },
       });
@@ -270,6 +282,25 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
       return wrap({ step: 3, state, grantChoices: choices, errors });
     };
     const input = () => ({ ...state });
+
+    // AB#R-84, criteria 1-3, 5: the one Add Contact pop-up. ADD GRANTS TO CONTACT only shows the grant choices; SAVE validates, saves
+    // the contact (a grant is optional) and returns the confirmation.
+    if (step === 'popup') {
+      // AB#R-84, criterion 5: only the offered roles are taken; AO and PI/PD are not offered on Add.
+      state.roles = withKeptRoles(body.getAll('roles').slice(0, 10), []);
+      const showGrants = body.get('action') === 'grants' || body.get('grantsShown') === '1';
+      const popup = (errors?: Record<string, string>, status = 200) =>
+        wrap({ step: 'popup', state, showGrants, grantChoices: choicesFor(), errors }, status);
+      if (body.get('action') !== 'save') return popup();
+      // AB#R-84, criterion 2: a required field left empty is an error on that field and nothing is saved.
+      const errors: Record<string, string> = { ...validateRecipientContact(input()) };
+      if (state.roles.length === 0) errors.roles = 'A value is required';
+      if (Object.keys(errors).length > 0) return popup(errors, 400);
+      // AB#R-84, criterion 3: SAVE works without a grant; any grants picked are associated.
+      const r = store.addRecipientContact(input(), state.grants, currentUser(req)?.name ?? '');
+      if (!r.ok) return popup(r.errors, 400);
+      return wrap({ step: 5, state, grantChoices: choicesFor(), savedCount: new Set(state.grants).size });
+    }
 
     if (step === '1') {
       const action = body.get('action');
@@ -400,7 +431,7 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
           department: body.get('department') ?? '',
           portalAccess: body.get('portalAccess') === '1',
           comment: body.get('comment') ?? '',
-          roles: body.getAll('roles').slice(0, 10),
+          roles: withKeptRoles(body.getAll('roles').slice(0, 10), current.roles),
           organization: body.get('organization') ?? undefined,
         }
       : {

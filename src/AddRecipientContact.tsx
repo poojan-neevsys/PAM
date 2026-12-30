@@ -1,5 +1,10 @@
 import { RECIPIENT_CONTACT_ROLES } from './contactStore';
 import type { ExistingContact } from './contactStore';
+import { ModalFrame } from './ModalFrame';
+
+// AB#R-84, criterion 1: the notice at the top of the Add Contact pop-up.
+export const ADD_CONTACT_NOTICE =
+  'Adding recipient contact data in PAM is for non-key personnel only (e.g. a common point of contact in the Accounting department). For key personnel changes, users shall continue to follow formal processes and documentation through GrantSolutions.';
 
 export const POP_11_MESSAGE =
   'Only contacts created in PAM can be associated to grants through PAM. To associate existing contacts to grants, users should adjust directly in source systems.';
@@ -28,7 +33,10 @@ export interface WizardState {
 export type WizardOrigin = 'grants' | 'recipients' | '';
 
 export interface AddRecipientContactProps {
-  step: 1 | 2 | 3 | 4 | 5;
+  // 'popup' is the one Add Contact pop-up (AB#R-84); 1-5 are the earlier wizard steps.
+  step: 1 | 2 | 3 | 4 | 5 | 'popup';
+  // AB#R-84, criterion 3: the grant checkboxes are shown once ADD GRANTS TO CONTACT is used (or a grant is already filled in).
+  showGrants?: boolean;
   state: WizardState;
   origin?: WizardOrigin;
   errors?: Record<string, string>;
@@ -114,8 +122,59 @@ export function AddRecipientContact({
   notice,
   grantChoices = [],
   savedCount,
+  showGrants = false,
 }: AddRecipientContactProps) {
   const errorList = Object.entries(errors);
+  // AB#R-84, criteria 1-5: the one Add Contact pop-up. Title and x come from ModalFrame; ADD GRANTS TO CONTACT and SAVE are posted
+  // as the "action" field. Roles offered are RECIPIENT_CONTACT_ROLES (AO and PI/PD are not offered).
+  if (step === 'popup') {
+    return (
+      <main>
+        <ModalFrame titleId="ac-title" title="Add Contact" closeHref="/">
+          <p>{ADD_CONTACT_NOTICE}</p>
+          <form method="post" action={ACTION} aria-label="Add Contact">
+            <input type="hidden" name="step" value="popup" />
+            <input type="hidden" name="origin" value={origin} />
+            <input type="hidden" name="start" value={state.start} />
+            <input type="hidden" name="grantsShown" value={showGrants ? '1' : ''} />
+            {errorList.length > 0 && <p role="alert">Fix the highlighted fields and continue.</p>}
+            {/* AB#R-84, criterion 4: a Full Name is stored as first and last; the last word is the last name. */}
+            <Field id="name" label="Full Name" value={state.name} errors={errors} required max={255} autoFocus />
+            <Field id="organization" label="Recipient (type a name or UEI to search)" value={state.organization} errors={errors} required max={200} />
+            <fieldset aria-describedby={errors.roles ? 'e-roles' : undefined}>
+              <legend>Role *</legend>
+              {RECIPIENT_CONTACT_ROLES.map((r, i) => (
+                <p key={r}>
+                  <input id={`r-${i}`} type="checkbox" name="roles" value={r} defaultChecked={state.roles.includes(r)} />{' '}
+                  <label htmlFor={`r-${i}`}>{r}</label>
+                </p>
+              ))}
+              {errors.roles && <span id="e-roles" role="alert">{errors.roles}</span>}
+            </fieldset>
+            <Field id="jobTitle" label="Job Title" value={state.jobTitle} errors={errors} max={255} />
+            <Field id="email" label="Email" type="email" value={state.email} errors={errors} required max={255} />
+            <Field id="phone" label="Phone (###-###-####)" type="tel" value={state.phone} errors={errors} max={30} />
+            {showGrants && (
+              <fieldset>
+                <legend>Grants to add to this contact</legend>
+                {grantChoices.map((g) => (
+                  <p key={g.id}>
+                    <input id={`g-${g.id}`} type="checkbox" name="grants" value={g.id} defaultChecked={state.grants.includes(g.id)} />{' '}
+                    <label htmlFor={`g-${g.id}`}>{g.fain} ({g.recipient})</label>
+                  </p>
+                ))}
+              </fieldset>
+            )}
+            <footer className="modal-footer">
+              <a href="/" role="button">CANCEL</a>
+              <button type="submit" name="action" value="grants">ADD GRANTS TO CONTACT</button>
+              <button type="submit" name="action" value="save">SAVE</button>
+            </footer>
+          </form>
+        </ModalFrame>
+      </main>
+    );
+  }
   return (
     <main>
       <h1>Add Recipient Contact</h1>
