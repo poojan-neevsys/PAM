@@ -17,6 +17,7 @@ import { recipientMetricsFromAggregates } from '../recipientMetrics';
 import { ContactStore, GRANT_ROLES, GRANT_STATUS_OPTIONS } from '../contactStore';
 import type { Assignment, GrantFilters, RecipientFilters, RecipientGridGroup, RecipientRow } from '../contactStore';
 import { RecipientHistoryPage, recipientHistoryView } from '../GrantHistory';
+import { stateName } from '../GrantDetailRightRail';
 import { RECIPIENT_RECENT_ACTIVITY_LIMIT, RecipientContactsSection, RecipientDetailFrame, RecipientInformation } from '../RecipientDetail';
 import type { RecipientSummary } from '../RecipientDetail';
 import { contactsShell } from '../layout';
@@ -74,7 +75,8 @@ function recipientGridRowOf(g: RecipientGridGroup, today: string): RecipientGrid
   return {
     name: recipientGridName(g.name, g.uei),
     named: g.name !== '',
-    recipientState: g.recipientState,
+    // AB#PAM-24, R-80 criterion 2: the State/Territory is shown spelled out ("California"), on the grid and its export.
+    recipientState: stateName(g.recipientState),
     businessType: g.businessType,
     activeGrants: g.activeGrants,
     closedGrants: g.closedGrants,
@@ -114,6 +116,10 @@ function recipientFiltersFrom(p: URLSearchParams): RecipientFilters {
     businessType: multiParam(p, 'businessType'),
   };
 }
+
+// AB#PAM-24, R-80 criterion 2: the Related Grants Status choices picked on a fresh open (Closed is not picked).
+// The stored status is "Reopened" (GrantRow.status), shown as Re-opened.
+const RELATED_GRANTS_DEFAULT_STATUSES: string[] = ['Open', 'Pending', 'Reopened'];
 
 // AB#PAM-10, round 4 (criteria 5, 11; performance): a recipient with the UEI of its label (read from its first grant, for a nameless
 // recipient only). The rows of a page get it here, not the whole recipient list.
@@ -279,7 +285,8 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     const summary: RecipientSummary = {
       name,
       uei: details.uei,
-      recipientState: details.recipientState,
+      // AB#PAM-24, R-80 criterion 1: the State/Territory spelled out.
+      recipientState: stateName(details.recipientState),
       businessType: details.businessType,
       ein: details.ein,
       activeGrants: counts.activeGrants,
@@ -288,9 +295,14 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
       ueiRegistrationStatus: details.ueiRegistrationStatus,
       ueiExpirationDate: details.ueiExpirationDate,
     };
-    const statusFilter = multiParam(url.searchParams, 'status').filter((s) => GRANT_STATUS_OPTIONS.includes(s));
+    // AB#PAM-24, R-80 criterion 2: a fresh open has Open, Pending and Reopened picked, so Closed grants are hidden until Closed is added.
+    const statusParam = multiParam(url.searchParams, 'status');
+    const statusFilter = (url.searchParams.has('status') ? statusParam : RELATED_GRANTS_DEFAULT_STATUSES).filter((s) => GRANT_STATUS_OPTIONS.includes(s));
     const alertFilter = multiParam(url.searchParams, 'alert');
-    const filters: GrantFilters = { ...scope, status: statusFilter, alert: alertFilter };
+    // AB#PAM-24, R-80 criteria 3-4: the Search text and the FAIN sort (ascending unless sort=desc).
+    const search = (url.searchParams.get('q') ?? '').slice(0, 100).trim();
+    const sort: 'asc' | 'desc' = url.searchParams.get('sort') === 'desc' ? 'desc' : 'asc';
+    const filters: GrantFilters = { ...scope, status: statusFilter, alert: alertFilter, keyword: search, sort: 'fain', sortDir: sort };
     const size = defaultPageSize('other');
     const requestedOffset = (parsePage(url.searchParams.get('page')) - 1) * size;
     let related = store.listGrantsPage(filters, { limit: size, offset: requestedOffset });
@@ -298,9 +310,13 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     if (paging.win.start !== requestedOffset) {
       related = store.listGrantsPage(filters, { limit: size, offset: paging.win.start });
     }
-    const alertsByGrant = new Map<number, string[]>(related.rows.map((g) => [g.id, store.listActiveAlertNamesOfGrant(g.id)]));
     // The Alert filter choices: the alerts of every grant of this recipient, read in SQL.
     const alertOptions = distinctSorted(store.listRecipientAlertNames(name, uei));
+    // AB#PAM-24, R-80 criterion 4 (rules): each row shows only its grant's own alerts plus the recipient's UEI alert.
+    const recipientUeiAlerts = alertOptions.filter((a) => a.startsWith('UEI'));
+    const alertsByGrant = new Map<number, string[]>(
+      related.rows.map((g) => [g.id, [...store.listActiveAlertNamesOfGrant(g.id).filter((a) => !a.startsWith('UEI')), ...recipientUeiAlerts]])
+    );
     const hiddenFields: Record<string, string> = uei === undefined ? { name } : { name, uei };
     // AB#PAM-15, G-RDP-03 / G-RDP-05 (AC3, AC4): the rail's Recipient Alerts are the recipient's active alerts (the same list as the
     // Alert filter choices); Recent Activity is the latest events of the recipient, newest first, with the History tab's event scope.
@@ -321,6 +337,8 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
           alertsByGrant,
           statusFilter,
           alertFilter,
+          search,
+          sort,
           alertOptions,
           railAlerts: alertOptions,
           recentActivity,

@@ -184,6 +184,8 @@ export interface GrantFilters {
   // (exact match; '' matches the grants that carry no UEI). Undefined leaves the filter out.
   exactRecipient?: string;
   exactUei?: string;
+  // AB#PAM-24, R-80 criterion 4: the Related Grants Search text (contains match on the FAIN or the grant program); blank applies no search.
+  keyword?: string;
   // AB#PAM-14, U-08.3 (G-GRT-15, G-GRT-16, AC2-AC3, FR-GRID-04): the grid's sort column (a key of the store's sortable columns;
   // FAIN when not given) and direction. Not a filter: it is read by the grid query and kept by every link of the grid.
   sort?: string;
