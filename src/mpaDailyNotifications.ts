@@ -24,16 +24,23 @@ const UNAVAILABLE = 'Unavailable';
 const PENDING_SUBJECT = 'Notification - Payment Request(s) Pending Action';
 const OVERDUE_SUBJECT = 'Notification - Payment Request(s) Overdue';
 const DAY_MS = 24 * 60 * 60 * 1000;
+// AB#R-72, AC1: the same eight columns, in this order, in both emails.
 const EMAIL_TABLE_HEADERS = [
   'Payment Request ID',
   'Request Status',
-  'Required Action',
-  'Due Time',
   'Document Number',
-  'Grant Program',
+  'Grant Program (Acronym)',
+  'Required Action',
+  'Due Date',
   'Recipient Name',
   'Assigned GMO',
 ];
+
+// AB#R-72, AC2: an empty value shows "Unavailable".
+function orUnavailable(value: string | null | undefined): string {
+  const v = (value ?? '').trim();
+  return v === '' ? UNAVAILABLE : v;
+}
 // AB#PAM-14, criterion 5 (N-07): the dark horizontal rule of the Overdue email.
 const DARK_RULE_STYLE = 'border: 0; border-top: 2px solid #000000; margin: 16px 0;';
 
@@ -174,8 +181,11 @@ function inWindow(dueAt: string, window: { start: number; end: number }): boolea
   return !Number.isNaN(due) && due >= window.start && due < window.end;
 }
 
-function formatDueTime(dueAt: string): string {
-  return DUE_TIME_FORMAT.format(new Date(dueAt)).replace(', ', ' ');
+// AB#R-72, AC2: an empty or unreadable due time shows "Unavailable" instead of "Invalid Date".
+function formatDueTime(dueAt: string | null | undefined): string {
+  const due = Date.parse(dueAt ?? '');
+  if (Number.isNaN(due)) return UNAVAILABLE;
+  return DUE_TIME_FORMAT.format(new Date(due)).replace(', ', ' ');
 }
 
 function escapeHtml(s: string): string {
@@ -299,9 +309,8 @@ export function notificationRecipients(rows: readonly NotificationRow[], setting
   return addresses.length > 0 ? mailTargets(addresses, settings) : [];
 }
 
-// N-06: one email per window listing all its requests. Pending shows Due Time, Overdue shows Document Number.
-// The table has the same columns in both emails (Payment Request ID, Request Status, Required Action, Due Time, Document Number,
-// Grant Program, Recipient Name, Assigned GMO).
+// N-06: one email per window listing all its requests. Both emails share the same table (see EMAIL_TABLE_HEADERS).
+// AB#R-72, AC3: all requests of a window are rows of one table in one email.
 export function buildDailyNotificationEmail(
   kind: 'pending' | 'overdue',
   rows: readonly NotificationRow[],
@@ -312,18 +321,21 @@ export function buildDailyNotificationEmail(
   if (settings.noReplyAddress === '') throw new Error('MPA no-reply address is not configured.');
   const isPending = kind === 'pending';
   const items = rows.map((r) => ({
-    id: r.ref,
-    viewUrl: `${settings.baseUrl}/payment-requests/${encodeURIComponent(r.ref)}`,
-    status: r.status,
+    // AB#R-72, AC2: an empty request ID shows "Unavailable" and is not linked.
+    id: orUnavailable(r.ref),
+    viewUrl: (r.ref ?? '').trim() === '' ? '' : `${settings.baseUrl}/payment-requests/${encodeURIComponent(r.ref.trim())}`,
+    status: orUnavailable(r.status),
     // BR-MPA-50: Needs Routing -> "Update Routing Information"; otherwise "Payment Approval Decision".
     action: r.status === STATUS_NEEDS_ROUTING ? ACTION_NEEDS_ROUTING : ACTION_DECISION,
     due: formatDueTime(r.dueAt),
-    // BR-MPA-50: a missing document number shows "Unavailable".
-    document: (r.documentNumber ?? '').trim() || UNAVAILABLE,
-    grantProgram: (r.grantProgram ?? '').trim(),
-    recipient: (r.recipient ?? '').trim(),
-    // AB#PAM-14, criterion 3 (N-07): the assigned GMO email, one address.
-    gmo: (r.gmo ?? '').trim(),
+    // (AC2) the due time is shown as "Unavailable" when it cannot be read.
+    // BR-MPA-50 / AB#R-72, AC2: a missing value shows "Unavailable".
+    document: orUnavailable(r.documentNumber),
+    grantProgram: orUnavailable(r.grantProgram),
+    recipient: orUnavailable(r.recipient),
+    // AB#PAM-14, criterion 3 (N-07): the assigned GMO email, one address (raw value kept for the mailto link).
+    gmoEmail: (r.gmo ?? '').trim(),
+    gmo: orUnavailable(r.gmo),
   }));
   // AB#PAM-14, criterion 4 (N-06): the Pending intro text, word for word from the Appian N-06 text.
   const pendingIntro = `The following Payment Requests are set to become overdue ${tomorrowOrMonday}. As a reminder, Payment Requests must be completed within three (3) business days from the day the request was received. You are assigned to one or more of the following Payment Requests. Please complete before expiration.`;
@@ -342,16 +354,17 @@ export function buildDailyNotificationEmail(
     '',
     EMAIL_TABLE_HEADERS.join(' | '),
     ...items.map((i) =>
-      [`${i.id} (${i.viewUrl})`, i.status, i.action, i.due, i.document, i.grantProgram, i.recipient, i.gmo].join(' | ')
+      [i.viewUrl === '' ? i.id : `${i.id} (${i.viewUrl})`, i.status, i.document, i.grantProgram, i.action, i.due, i.recipient, i.gmo].join(' | ')
     ),
     '',
     'Thank you,',
     'PAM Support Team',
   ].join('\n');
-  const gmoLink = (g: string): string => (g === '' ? '' : `<a href="mailto:${escapeHtml(g)}">${escapeHtml(g)}</a>`);
+  const gmoCell = (i: (typeof items)[number]): string =>
+    i.gmoEmail === '' ? escapeHtml(UNAVAILABLE) : `<a href="mailto:${escapeHtml(i.gmoEmail)}">${escapeHtml(i.gmoEmail)}</a>`;
   const tableRows = items.map(
     (i) =>
-      `<tr><td><a href="${escapeHtml(i.viewUrl)}">${escapeHtml(i.id)}</a></td><td>${escapeHtml(i.status)}</td><td>${escapeHtml(i.action)}</td><td>${escapeHtml(i.due)}</td><td>${escapeHtml(i.document)}</td><td>${escapeHtml(i.grantProgram)}</td><td>${escapeHtml(i.recipient)}</td><td>${gmoLink(i.gmo)}</td></tr>`
+      `<tr><td>${i.viewUrl === '' ? escapeHtml(i.id) : `<a href="${escapeHtml(i.viewUrl)}">${escapeHtml(i.id)}</a>`}</td><td>${escapeHtml(i.status)}</td><td>${escapeHtml(i.document)}</td><td>${escapeHtml(i.grantProgram)}</td><td>${escapeHtml(i.action)}</td><td>${escapeHtml(i.due)}</td><td>${escapeHtml(i.recipient)}</td><td>${gmoCell(i)}</td></tr>`
   );
   const html = isPending
     ? [

@@ -1,1 +1,4 @@
-[]
+[
+  "overdue email has the required subject, wording, columns, links, and sign-off",
+  "pending email includes the request link, required action, and due time"
+]
