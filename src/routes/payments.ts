@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readExportMaxRows } from '../xlsxExport';
 import { recordUserActivity } from '../userActivity';
 import { homeShell, htmlPage } from '../layout';
-import { PaymentRequestsQueue, QUEUE_CHANGE_SCRIPT, QUEUE_SCRIPT, QUEUE_SORT_KEYS, defaultQueueTab, parseQueueTab, queueExportTable, queueRowsFor, sortQueueRows } from '../PaymentRequestsQueue';
-import type { QueueFilters, QueueSortKey } from '../PaymentRequestsQueue';
+import { PaymentRequestsQueue, QUEUE_CHANGE_SCRIPT, QUEUE_SCRIPT, QUEUE_SORT_KEYS, RETURN_OF_FUNDS_DEFAULT_STATUS, defaultQueueTab, parseQueueTab, queueExportTable, queueRowsFor, sortQueueRows } from '../PaymentRequestsQueue';
+import type { QueueFilters, QueueRow, QueueSortKey, QueueTab } from '../PaymentRequestsQueue';
 import { defaultPageSize, parsePage, parsePageSize } from '../Pager';
 import { PaymentRequestDetail, parseDetailTab } from '../PaymentRequestDetail';
 import { ActionCompletedToast, EMAIL_NOT_SENT_NOTICE, EmailNotSentNotice, ROUTING_UPDATED_NOTICE } from '../UpdateRoutingDialog';
@@ -31,6 +31,18 @@ export function alreadySubmittedPage(requestRef: string): string {
   );
 }
 
+// AB#R-66, criterion 1 (AC1, AC4): a tab name that is not a known tab opens Active; with no tab name the default tab is used.
+function queueTabFrom(url: URL, rows: QueueRow[], filters: QueueFilters, nowMs: number): QueueTab {
+  const name = url.searchParams.get('tab');
+  if (name === null) return defaultQueueTab(rows, filters, nowMs);
+  return parseQueueTab(name) ?? 'active';
+}
+
+// AB#R-66, criterion 2 (AC2): the Return of Funds tab starts with STATUS Open, Pending and Re-opened picked, when the URL names no STATUS.
+function applyReturnOfFundsDefaults(url: URL, tab: QueueTab, filters: QueueFilters): void {
+  if (tab === 'returnOfFunds' && !url.searchParams.has('status')) filters.status = [...RETURN_OF_FUNDS_DEFAULT_STATUS];
+}
+
 export async function paymentRoutes({ req, res, url, send, store, mailer }: RouteContext): Promise<unknown> {
   // AB#ST-025, criteria 1-4, 6 (FR-EXP-01): the Payment Requests Queue exported to .xlsx. The rows are those of the tab
   // after the filters, in the order the screen shows them; the columns are the screen's columns.
@@ -46,12 +58,15 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
       decisionOnFrom: qs('decisionOnFrom'), decisionOnTo: qs('decisionOnTo'),
       // AB#PAM-14, U-07 G-PRQ-08 (AC8): the SEARCH keyword narrows the grid.
       keyword: qs('keyword'),
+      // AB#R-66, criterion 2 (AC2): STATUS (PMS status) and RETURN OF FUNDS STATUS, on the Return of Funds tab.
+      status: qs('status'), returnOfFundsStatus: qs('returnOfFundsStatus'),
     };
     const nowMs = Date.now();
     // PERM-01: payment-request rows are data of FEATURE_MPA members; the export of an ALL_USERS member has none.
     // AB#ST-029, criterion 2: other pages are not limited to the user's assignments.
     const allRows = currentGroups(req).has('FEATURE_MPA') ? store.listAllPaymentRequestQueue() : [];
-    const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(allRows, filters, nowMs);
+    const tab = queueTabFrom(url, allRows, filters, nowMs);
+    applyReturnOfFundsDefaults(url, tab, filters);
     const [orderCol, orderDir] = (url.searchParams.get('order') ?? '').split(':');
     const sort = (QUEUE_SORT_KEYS as readonly string[]).includes(orderCol) ? (orderCol as QueueSortKey) : undefined;
     const matching = sortQueueRows(queueRowsFor(allRows, tab, filters, nowMs), sort, orderDir === 'desc' ? 'desc' : 'asc');
@@ -80,13 +95,16 @@ export async function paymentRoutes({ req, res, url, send, store, mailer }: Rout
       decisionOnFrom: qs('decisionOnFrom'), decisionOnTo: qs('decisionOnTo'),
       // AB#PAM-14, U-07 G-PRQ-08 (AC8): the SEARCH keyword narrows the grid.
       keyword: qs('keyword'),
+      // AB#R-66, criterion 2 (AC2): STATUS (PMS status) and RETURN OF FUNDS STATUS, on the Return of Funds tab.
+      status: qs('status'), returnOfFundsStatus: qs('returnOfFundsStatus'),
     };
     const nowMs = Date.now();
     // PERM-01: payment-request rows are data of FEATURE_MPA members; an ALL_USERS member without it sees an empty grid.
     // AB#ST-029, criterion 2: the Payment Requests Queue shows every request, not only the user's assignments.
     const allRows = currentGroups(req).has('FEATURE_MPA') ? store.listAllPaymentRequestQueue() : [];
     const rows = allRows.filter((r) => id === null || String(r.id) === id);
-    const tab = parseQueueTab(url.searchParams.get('tab')) ?? defaultQueueTab(rows, filters, nowMs);
+    const tab = queueTabFrom(url, rows, filters, nowMs);
+    applyReturnOfFundsDefaults(url, tab, filters);
     // AB#ST-014, FR-GRID-04: "order=<column>:<asc|desc>" from the header links; an unknown column leaves the default order.
     const [orderCol, orderDir] = (url.searchParams.get('order') ?? '').split(':');
     const sort = (QUEUE_SORT_KEYS as readonly string[]).includes(orderCol) ? (orderCol as QueueSortKey) : undefined;

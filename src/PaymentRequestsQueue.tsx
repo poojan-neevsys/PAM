@@ -155,7 +155,11 @@ export function AlertBadges({ alerts: rawAlerts, all = false }: { alerts: readon
   return <>{badges}</>;
 }
 
-export type QueueTab = 'active' | 'needsRouting' | 'overdue' | 'dueSoon' | 'archive';
+// AB#R-66: the Return of Funds tab reads two more values of each row, filled by the store: the PMS status (Status column)
+// and the Return of Funds tracking status (Decision column of that tab). A row with a tracking status is a reopen request.
+export type QueueRow = PaymentQueueRow & { pmsStatus?: string; returnOfFundsStatus?: string };
+
+export type QueueTab = 'active' | 'needsRouting' | 'overdue' | 'dueSoon' | 'returnOfFunds' | 'archive';
 
 // AB#ST-015, criterion 1 (FR-UI-05): the queue tabs in Appian order, each with its live count.
 // AB#PAM-14, U-07 G-PRQ-02 (AC3, AC4): the tabs in Appian order, ACTIVE, NEEDS ROUTING, OVERDUE, DUE SOON, ARCHIVE. The DUE SOON
@@ -165,6 +169,8 @@ export const QUEUE_TABS: { key: QueueTab; label: string }[] = [
   { key: 'needsRouting', label: 'Needs Routing' },
   { key: 'overdue', label: 'Overdue' },
   { key: 'dueSoon', label: 'Due Soon' },
+  // AB#R-66, criterion 1 (AC1): RETURN OF FUNDS sits between OVERDUE/DUE SOON and ARCHIVE.
+  { key: 'returnOfFunds', label: 'Return of Funds' },
   { key: 'archive', label: 'Archive' },
 ];
 
@@ -175,6 +181,8 @@ export const QUEUE_CARD_TITLES: Record<QueueTab, string> = {
   needsRouting: 'Needs Routing Payment Requests',
   overdue: 'Overdue Payment Requests',
   dueSoon: 'Due Soon Payment Requests',
+  // AB#R-66, criterion 2 (AC2): the card title of the Return of Funds tab.
+  returnOfFunds: 'Return of Funds Payment Requests',
   archive: 'Archive Payment Requests',
 };
 
@@ -197,7 +205,21 @@ export interface QueueFilters {
   decisionOnTo: string[];
   // AB#ST-006, criterion 1: the SEARCH box text (one value; blank means no keyword search).
   keyword?: string[];
+  // AB#R-66, criterion 2 (AC2): Return of Funds tab only. STATUS is the PMS status; RETURN OF FUNDS STATUS is the tracking status.
+  status?: string[];
+  returnOfFundsStatus?: string[];
 }
+
+// AB#R-66, criterion 2 (AC2): the filters that belong to the Return of Funds tab only.
+const RETURN_OF_FUNDS_FILTER_KEYS: (keyof QueueFilters)[] = ['status', 'returnOfFundsStatus'];
+
+// AB#R-66, criterion 2 (AC2): the STATUS values picked when the tab opens (Open, Pending and Re-opened, as in Appian).
+export const RETURN_OF_FUNDS_DEFAULT_STATUS: string[] = ['Open', 'Pending', 'Re-opened'];
+
+// AB#R-66, criterion 2 (AC2): the RETURN OF FUNDS STATUS choices (the tracking statuses of returnOfFundsTracking.ts).
+export const RETURN_OF_FUNDS_STATUS_CHOICES: string[] = [
+  'Return Of Funds Requested', 'Return Of Funds Re-Opened', 'Return Of Funds Verified', 'Return Of Funds Closed',
+];
 
 // AB#ST-012, AC4: the page defaults. This page has no pre-selected filters, so Clear Filters resets to none selected.
 export const QUEUE_DEFAULT_FILTERS: QueueFilters = {
@@ -294,13 +316,17 @@ export function formatEtDateTime(value: string): string {
 // - Archive: a decision is recorded (Decision columns are filled).
 // - Active: undecided (no decision recorded).
 // - Needs Routing, Overdue, Due in 1 Day: undecided and carrying the matching BR-MPA-70 tag (AB#ST-025 criteria 1-3).
-export function inQueueTab(tab: QueueTab, r: PaymentQueueRow, nowMs: number): boolean {
+export function inQueueTab(tab: QueueTab, r: QueueRow, nowMs: number): boolean {
   void nowMs;
   const decided = r.decision.trim() !== '';
   const tags = r.alertTags ?? [];
+  // AB#R-66, criteria 1 and 3 (AC1, AC3): a reopen request (tracking status set) is in the Return of Funds tab and not in Archive.
+  const reopen = (r.returnOfFundsStatus ?? '').trim() !== '';
   switch (tab) {
     case 'archive':
-      return decided;
+      return decided && !reopen;
+    case 'returnOfFunds':
+      return reopen;
     case 'active':
       return !decided;
     case 'needsRouting':
@@ -316,7 +342,7 @@ export function inQueueTab(tab: QueueTab, r: PaymentQueueRow, nowMs: number): bo
 
 // ST-010 AC4: filters. The Archive-only decision filters apply to the Archive tab only.
 // AB#ST-012, criteria 1-2: different filters combine with AND, values inside one filter with OR.
-export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: QueueFilters): PaymentQueueRow[] {
+export function applyQueueFilters(rows: QueueRow[], tab: QueueTab, f: QueueFilters): QueueRow[] {
   const want = (k: keyof QueueFilters) => selectedValues(f[k]);
   const portfolio = want('portfolio');
   const region = want('region');
@@ -332,10 +358,13 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
   const decisionBy = want('decisionBy');
   const decisionOnFrom = want('decisionOnFrom')[0] ?? '';
   const decisionOnTo = want('decisionOnTo')[0] ?? '';
+  // AB#R-66, criterion 2 (AC2): STATUS (PMS status) and RETURN OF FUNDS STATUS (tracking status), Return of Funds tab only.
+  const status = want('status');
+  const returnOfFundsStatus = want('returnOfFundsStatus');
   // AB#ST-006, criterion 1: the SEARCH text matches any of the request's shown values (case-insensitive).
   // AB#PAM-14, U-07 G-PRQ-08 (AC8): the grid values are searched too: grant fields, the decision fields and the dates as shown.
   const keyword = (want('keyword')[0] ?? '').trim().toLowerCase();
-  const keywordMatch = (r: PaymentQueueRow) => keyword === '' || [
+  const keywordMatch = (r: QueueRow) => keyword === '' || [
     String(r.requestNumber),
     shownAlertList(r).join(' '),
     listOf(r.fainValues, r.fain).join(' '),
@@ -350,6 +379,8 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
     r.gmo,
     r.decision,
     r.decisionBy,
+    r.pmsStatus ?? '',
+    r.returnOfFundsStatus ?? '',
     formatEtDateTime(r.receivedDate),
     formatEtDateTime(r.dueDate),
     formatEtDateTime(r.decisionOn),
@@ -367,11 +398,13 @@ export function applyQueueFilters(rows: PaymentQueueRow[], tab: QueueTab, f: Que
     // AB#R-27, criterion 4: the ALERT filter matches only the alerts that are shown (Closed Grant is not one).
     anyMatch(alert, shownAlertList(r)) &&
     (tab !== 'archive' ||
-      (anyMatch(decision, [r.decision]) && anyMatch(decisionBy, [r.decisionBy]) && inDateRange(r.decisionOn, decisionOnFrom, decisionOnTo))));
+      (anyMatch(decision, [r.decision]) && anyMatch(decisionBy, [r.decisionBy]) && inDateRange(r.decisionOn, decisionOnFrom, decisionOnTo))) &&
+    (tab !== 'returnOfFunds' ||
+      (anyMatch(status, [r.pmsStatus ?? '']) && anyMatch(returnOfFundsStatus, [r.returnOfFundsStatus ?? '']))));
 }
 
 // Rows of one tab after the filters; a tab's count is the length of this list (BR-MPA-40).
-export function queueRowsFor(rows: PaymentQueueRow[], tab: QueueTab, f: QueueFilters, nowMs: number): PaymentQueueRow[] {
+export function queueRowsFor(rows: QueueRow[], tab: QueueTab, f: QueueFilters, nowMs: number): QueueRow[] {
   return applyQueueFilters(rows.filter((r) => inQueueTab(tab, r, nowMs)), tab, f);
 }
 
@@ -380,13 +413,15 @@ export function parseQueueTab(value: string | null): QueueTab | undefined {
 }
 
 // The first tab with items; Active when none has items.
-export function defaultQueueTab(rows: PaymentQueueRow[], f: QueueFilters, nowMs: number): QueueTab {
+export function defaultQueueTab(rows: QueueRow[], f: QueueFilters, nowMs: number): QueueTab {
   return QUEUE_TABS.find((t) => queueRowsFor(rows, t.key, f, nowMs).length > 0)?.key ?? 'active';
 }
 
 // AB#ST-014, FR-GRID-04: the columns a header can sort by.
 export const QUEUE_SORT_KEYS = [
   'requestNumber', 'alert', 'fain', 'recipient', 'receivedDate', 'dueDate', 'owners', 'decision', 'decisionBy', 'decisionOn',
+  // AB#R-66, criterion 2 (AC2): the Return of Funds columns Status (PMS status) and Decision (tracking status).
+  'pmsStatus', 'returnOfFundsStatus',
 ] as const;
 export type QueueSortKey = (typeof QUEUE_SORT_KEYS)[number];
 
@@ -415,9 +450,22 @@ const ARCHIVE_COLUMNS: QueueColumn[] = [
   { label: 'Decision By', sort: 'decisionBy' },
   { label: 'Decision On', sort: 'decisionOn' },
 ];
+// AB#R-66, criterion 2 (AC2): the Return of Funds columns, in the order of the story. No Alerts column.
+const RETURN_OF_FUNDS_COLUMNS: QueueColumn[] = [
+  { label: 'Request ID', sort: 'requestNumber' },
+  { label: 'FAIN', sort: 'fain' },
+  { label: 'Status', sort: 'pmsStatus' },
+  { label: 'Recipient', sort: 'recipient' },
+  { label: 'Received Date', sort: 'receivedDate' },
+  { label: 'Due Date', sort: 'dueDate' },
+  { label: 'Owner(s)', sort: 'owners', align: 'right' },
+  { label: 'Decision', sort: 'returnOfFundsStatus' },
+  { label: 'Decision By', sort: 'decisionBy' },
+  { label: 'Decision On', sort: 'decisionOn' },
+];
 
 // AB#ST-014, FR-GRID-04: the value a row sorts by. Blank values (and dates that cannot be read) give undefined, which sorts last.
-function sortValueOf(r: PaymentQueueRow, key: QueueSortKey): string | number | undefined {
+function sortValueOf(r: QueueRow, key: QueueSortKey): string | number | undefined {
   const text = (v: string | undefined) => (v === undefined || v.trim() === '' ? undefined : v.trim());
   const time = (v: string | undefined) => {
     const t = v === undefined || v.trim() === '' ? NaN : Date.parse(v.trim());
@@ -434,13 +482,15 @@ function sortValueOf(r: PaymentQueueRow, key: QueueSortKey): string | number | u
     case 'decision': return text(String(r.decision));
     case 'decisionBy': return text(String(r.decisionBy));
     case 'decisionOn': return time(String(r.decisionOn));
+    case 'pmsStatus': return text(r.pmsStatus);
+    case 'returnOfFundsStatus': return text(r.returnOfFundsStatus);
     default: return undefined;
   }
 }
 
 // AB#ST-014, criteria 1-2: rows sorted by one column, ascending or descending. Blank values stay last in both directions.
 // With no column (the page default) the rows keep the queue order.
-export function sortQueueRows(rows: PaymentQueueRow[], sort: QueueSortKey | undefined, dir: 'asc' | 'desc'): PaymentQueueRow[] {
+export function sortQueueRows(rows: QueueRow[], sort: QueueSortKey | undefined, dir: 'asc' | 'desc'): QueueRow[] {
   if (sort === undefined) return rows;
   const d = dir === 'desc' ? -1 : 1;
   return [...rows].sort((a, b) => {
@@ -455,7 +505,11 @@ export function sortQueueRows(rows: PaymentQueueRow[], sort: QueueSortKey | unde
 function queueParams(tab: QueueTab, f: QueueFilters): URLSearchParams {
   const p = new URLSearchParams();
   for (const k of Object.keys(f) as (keyof QueueFilters)[]) {
-    if (tab === 'archive' || !ARCHIVE_FILTER_KEYS.includes(k)) {
+    // AB#R-66, criterion 2 (AC2): the Return of Funds filters belong to their own tab only.
+    const onThisTab = ARCHIVE_FILTER_KEYS.includes(k)
+      ? tab === 'archive'
+      : RETURN_OF_FUNDS_FILTER_KEYS.includes(k) ? tab === 'returnOfFunds' : true;
+    if (onThisTab) {
       // AB#ST-012: one query parameter per selected value.
       for (const v of selectedValues(f[k])) p.append(k, v);
     }
@@ -520,7 +574,7 @@ function listOf(values: string[] | undefined, joined: string): string[] {
 }
 
 // AB#ST-025, criteria 1-2 (FR-EXP-01): the rows for export, with the header and the values the screen shows (the same text).
-export function queueExportTable(rows: PaymentQueueRow[], archive: boolean): string[][] {
+export function queueExportTable(rows: QueueRow[], archive: boolean): string[][] {
   const headers = archive ? ARCHIVE_COLUMNS : BASE_COLUMNS;
   return [
     headers.map((c) => c.label),
@@ -555,7 +609,7 @@ const CARD_TITLE_STYLE: CSSProperties = {
 export function PaymentRequestsQueue({
   rows, tab, filters, nowMs, page = 1, pageSize, sort, dir = 'asc', requestId, filterChoices,
 }: {
-  rows: PaymentQueueRow[];
+  rows: QueueRow[];
   tab: QueueTab;
   filters: QueueFilters;
   nowMs: number;
@@ -583,7 +637,11 @@ export function PaymentRequestsQueue({
     const names = filterChoices ? [...(filterChoices[key] ?? []), ...filters[key]] : rows.flatMap((r) => r[key].split(', '));
     return options(names, (v) => labels[v] ?? v);
   };
-  const counts = Object.fromEntries(QUEUE_TABS.map((t) => [t.key, queueRowsFor(rows, t.key, filters, nowMs).length])) as Record<QueueTab, number>;
+  // AB#R-66, criterion 1 (AC1): the Return of Funds count is all its rows before the filters.
+  const counts = Object.fromEntries(QUEUE_TABS.map((t) => [
+    t.key,
+    (t.key === 'returnOfFunds' ? rows.filter((r) => inQueueTab(t.key, r, nowMs)) : queueRowsFor(rows, t.key, filters, nowMs)).length,
+  ])) as Record<QueueTab, number>;
   // AB#PAM-14, U-04 G-PRQ-23 (AC2): the default sort is Received Date (ascending; descending on Archive) until a header is clicked.
   const effSort: QueueSortKey = sort ?? 'receivedDate';
   const effDir: 'asc' | 'desc' = sort === undefined ? (tab === 'archive' ? 'desc' : 'asc') : (dir ?? 'asc');
@@ -592,7 +650,11 @@ export function PaymentRequestsQueue({
   const win = pageWindow(matching.length, page, size);
   const shown = matching.slice(win.start, win.end);
   const archive = tab === 'archive';
-  const columns = archive ? ARCHIVE_COLUMNS : BASE_COLUMNS;
+  // AB#R-66, criterion 2 (AC2): the Return of Funds tab has its own columns and filters.
+  const returnOfFunds = tab === 'returnOfFunds';
+  const columns = returnOfFunds ? RETURN_OF_FUNDS_COLUMNS : archive ? ARCHIVE_COLUMNS : BASE_COLUMNS;
+  // AB#R-66, criterion 2 (AC2): STATUS choices are Open, Pending and Re-opened, plus the PMS statuses on screen.
+  const statusOptions = options([...RETURN_OF_FUNDS_DEFAULT_STATUS, ...rows.map((r) => r.pmsStatus ?? ''), ...(filters.status ?? [])]);
   const tabLabel = QUEUE_TABS.find((t) => t.key === tab)?.label ?? '';
   // AB#ST-014, criteria 1-2: the current sort as an "order" parameter (kept by the filters, the header links and the pager).
   const order = sort === undefined ? undefined : `${sort}:${dir === 'desc' ? 'desc' : 'asc'}`;
@@ -625,7 +687,7 @@ export function PaymentRequestsQueue({
             at its end, the Export, Saved filters and Refresh icon buttons. */}
         {/* AB#PAM-14, U-07 G-PRQ-04 (AC5, AC6): five cells per row (seven on Archive); the boxes of row two line up with row one. */}
         <FilterRows
-          columns={archive ? 7 : 5}
+          columns={returnOfFunds ? 6 : archive ? 7 : 5}
           cells={[
             <FilterSearchBox id="pq-keyword" value={filters.keyword?.[0] ?? ''} />,
             <GridFilterSelect multiple id="pq-portfolio" name="portfolio" label="Portfolio" selected={filters.portfolio} options={choice('portfolio', rows.map((r) => r.portfolio))} />,
@@ -636,7 +698,13 @@ export function PaymentRequestsQueue({
             <GridFilterSelect multiple id="pq-gsModule" name="gsModule" label="GMM/MGM" selected={filters.gsModule} options={choice('gsModule', rows.map((r) => r.gsModule))} />,
             <GridFilterSelect multiple search id="pq-gms" name="gms" label="GMS" selected={filters.gms} options={personOptions('gms')} />,
             <GridFilterSelect multiple search id="pq-gmo" name="gmo" label="GMO" selected={filters.gmo} options={personOptions('gmo')} />,
-            <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={choice('alert', rows.flatMap((r) => paymentRequestAlertList(r)))} />,
+            // AB#R-66, criterion 2 (AC2): the Return of Funds tab has no Alert filter; its row two ends with STATUS and RETURN OF FUNDS STATUS.
+            ...(returnOfFunds ? [
+              <GridFilterSelect multiple search id="pq-status" name="status" label="Status" selected={filters.status ?? []} options={statusOptions} />,
+              <GridFilterSelect multiple id="pq-returnOfFundsStatus" name="returnOfFundsStatus" label="Return of Funds Status" selected={filters.returnOfFundsStatus ?? []} options={RETURN_OF_FUNDS_STATUS_CHOICES.map((v) => ({ value: v, label: v }))} />,
+            ] : [
+              <GridFilterSelect multiple id="pq-alert" name="alert" label="Alert" selected={filters.alert} options={choice('alert', rows.flatMap((r) => paymentRequestAlertList(r)))} />,
+            ]),
             ...(archive ? [
               // AB#PAM-14, U-07 G-PRQ-28 (AC10): the DECISION values are always listed, in the Appian order (not sorted).
               <GridFilterSelect multiple id="pq-decision" name="decision" label="Decision" selected={filters.decision} options={QUEUE_DECISION_CHOICES.map((v) => ({ value: v, label: v }))} />,
@@ -704,12 +772,15 @@ export function PaymentRequestsQueue({
               shown.map((r) => (
                 <tr key={r.id} tabIndex={0} data-selectable-row="true">
                   <td><a href={`/payment-requests/${r.id}`}>{r.requestNumber}</a></td>
-                  <td><AlertBadges alerts={paymentRequestAlertList(r)} /></td>
+                  {/* AB#R-66, criterion 2 (AC2): the Return of Funds rows have no Alerts column. */}
+                  {!returnOfFunds && <td><AlertBadges alerts={paymentRequestAlertList(r)} /></td>}
                   {/* AB#ST-003, criterion 1: each FAIN opens Grant Detail and each recipient opens Recipient Detail. */}
                   {/* AB#PAM-14, U-07 G-PRQ-19 (AC13): no grant, so the cell stays empty (data-blank keeps the grid's dash off). */}
                   <td data-blank="true">
                     <ValueList values={listOf(r.fainValues, r.fain)} hrefFor={(v) => `/grant-detail?fain=${encodeURIComponent(v)}`} emptyText="" />
                   </td>
+                  {/* AB#R-66, criterion 2 (AC2): Status is the PMS status. */}
+                  {returnOfFunds && <td>{dashIfEmpty(r.pmsStatus)}</td>}
                   {/* AB#PAM-12, U-06 criterion 2: a request that needs routing shows a dash for Recipient and Owner(s). */}
                   <td>
                     {(r.alertTags ?? []).includes(PMT_REQ_TAGS.needsRouting)
@@ -722,9 +793,10 @@ export function PaymentRequestsQueue({
                     {/* AB#PAM-14, U-07 G-PRQ-21 / AC14: the routed owners are listed; a hyphen shows only when there are none. */}
                     <OwnerLines owners={String(r.owners)} />
                   </td>
-                  {archive && (
+                  {(archive || returnOfFunds) && (
                     <>
-                      <td>{dashIfEmpty(r.decision)}</td>
+                      {/* AB#R-66, criterion 2 (AC2): on the Return of Funds tab the Decision column is the tracking status. */}
+                      <td>{dashIfEmpty(returnOfFunds ? r.returnOfFundsStatus : r.decision)}</td>
                       <td>{dashIfEmpty(r.decisionBy)}</td>
                       <td>{formatEtDateTime(r.decisionOn) || GRID_EMPTY_DASH}</td>
                     </>
