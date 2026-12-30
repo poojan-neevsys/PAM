@@ -43,10 +43,11 @@ export function formatCount(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-// AB#ST-013, AC1 / AB#PAM-12, AC3 (00-shared.md Grid): the count reads "1 - 20 of 1,234" (never "of many").
+// AB#ST-013, AC1 / AB#PAM-12, AC3 (00-shared.md Grid): the count reads "1 – 20 of 1,234" (never "of many").
+// R-78, AC1 and "An empty list shows no count": an empty grid gives an empty label.
 export function pageRangeLabel(total: number, win: PageWindow): string {
-  if (total === 0) return '0 of 0';
-  return `${formatCount(win.start + 1)} - ${formatCount(win.end)} of ${formatCount(total)}`;
+  if (total === 0) return '';
+  return `${formatCount(win.start + 1)} – ${formatCount(win.end)} of ${formatCount(total)}`;
 }
 
 // AB#ST-013, AC4 (POP-15): Load More adds rows in steps and stops at 500 rows.
@@ -107,11 +108,11 @@ export function pageParams(paging: GridPaging | undefined): Record<string, strin
   return paging ? { page: String(paging.win.page), size: String(paging.pageSize) } : {};
 }
 
-function PagerLink({ enabled, name, text, href, greyed = false }: { enabled: boolean; name: string; text: string; href: string; greyed?: boolean }) {
+function PagerLink({ enabled, name, text, href }: { enabled: boolean; name: string; text: string; href: string }) {
   if (!enabled) {
-    // AB#PAM-14, U-09.6 G-CON-40 (AC6): on the Appian footer the disabled first/previous (or next/last) controls are greyed.
+    // AB#PAM-14, U-09.6 G-CON-40 (AC6) / R-78: the disabled first and previous (or next and last) controls are grey.
     return (
-      <span aria-disabled="true" style={greyed ? { color: '#A6A6A6', cursor: 'default' } : undefined}>
+      <span aria-disabled="true" style={{ color: '#A6A6A6', cursor: 'default' }}>
         <span className="visually-hidden">{name}</span>
         <span aria-hidden="true">{text}</span>
       </span>
@@ -130,7 +131,7 @@ function PagerLink({ enabled, name, text, href, greyed = false }: { enabled: boo
 // parameters (filters, tab, order) so that the rows-per-page form keeps them; a new size starts on page 1.
 // AB#PAM-12, AC3 (00-shared.md Grid): no Apply button; the page script (layout.ts) submits the form when the size changes.
 export function Pager({
-  idPrefix, label, total, win, pageSize, formAction, hrefFor, keep, showCount = true, appianFooter = false,
+  idPrefix, label, total, win, pageSize, formAction, hrefFor, keep,
 }: {
   idPrefix: string;
   label: string;
@@ -140,39 +141,34 @@ export function Pager({
   formAction: string;
   hrefFor: (page: number, size: number) => string;
   keep: [string, string][];
-  // AB#PAM-12, U-03b criterion 2 (AC2): a grid that shows its own "N items" count turns the range label off (showCount={false}).
+  // AB#PAM-12, U-03b criterion 2: kept so existing callers compile; R-78 shows the range on every list, so it has no effect.
   showCount?: boolean;
-  // AB#PAM-14, U-09.6 G-CON-40 (AC5-AC7): the Appian footer, bottom right: « ‹ "1 – 25" (bold) "of 19,172" › », the first and
-  // previous controls greyed on page 1, and no rows-per-page control.
+  // R-78: appianFooter is kept so existing callers compile; every list now uses the one footer style, so it has no effect.
   appianFooter?: boolean;
 }) {
   const { page, pages } = win;
-  if (appianFooter) {
-    const range = total === 0 ? '0' : `${formatCount(win.start + 1)} – ${formatCount(win.end)}`;
-    return (
-      <nav aria-label={label} className="pager" style={{ textAlign: 'right' }}>
-        <p>
-          <PagerLink greyed enabled={page > 1} name="First page" text="«" href={hrefFor(1, pageSize)} />{' '}
-          <PagerLink greyed enabled={page > 1} name="Previous page" text="‹" href={hrefFor(page - 1, pageSize)} />{' '}
-          <span className="pager-count">
-            <strong>{range}</strong> of {formatCount(total)}
-          </span>{' '}
-          <PagerLink greyed enabled={page < pages} name="Next page" text="›" href={hrefFor(page + 1, pageSize)} />{' '}
-          <PagerLink greyed enabled={page < pages} name="Last page" text="»" href={hrefFor(pages, pageSize)} />
-        </p>
-      </nav>
-    );
-  }
+  // R-78, bottom right, one style on every list: « ‹ **1 – 20** of 1,234 › », grey first/previous on page 1 and
+  // next/last on the last page, with "Rows per page" beside it. An empty list shows no count.
+  // R-78, AC1 / AC2: the range is shown on every list with rows (the page script no longer adds a second count).
+  const showRange = total > 0;
   return (
-    <nav aria-label={label} className="pager">
-      <p>
+    <nav
+      aria-label={label}
+      className="pager"
+      style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: '0.5rem', textAlign: 'right' }}
+    >
+      <span className="pager-controls" style={{ display: 'inline' }}>
         <PagerLink enabled={page > 1} name="First page" text="«" href={hrefFor(1, pageSize)} />{' '}
         <PagerLink enabled={page > 1} name="Previous page" text="‹" href={hrefFor(page - 1, pageSize)} />{' '}
+        {showRange && (
+          <span className="pager-count">
+            <strong>{`${formatCount(win.start + 1)} – ${formatCount(win.end)}`}</strong> of {formatCount(total)}
+          </span>
+        )}{' '}
         <PagerLink enabled={page < pages} name="Next page" text="›" href={hrefFor(page + 1, pageSize)} />{' '}
-        <PagerLink enabled={page < pages} name="Last page" text="»" href={hrefFor(pages, pageSize)} />{' '}
-        {showCount && <span className="pager-count">{pageRangeLabel(total, win)}</span>}
-      </p>
-      <form method="get" action={formAction} className="pager-size">
+        <PagerLink enabled={page < pages} name="Last page" text="»" href={hrefFor(pages, pageSize)} />
+      </span>
+      <form method="get" action={formAction} className="pager-size" style={{ display: 'inline', margin: 0, textAlign: 'right' }}>
         {keep.map(([k, v], i) => (
           <input key={`${i}-${k}`} type="hidden" name={k} value={v} />
         ))}
