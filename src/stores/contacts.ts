@@ -3,6 +3,7 @@ import { AssignmentStore } from './assignments';
 import { ByContactResult, Contact, ContactDetail, ContactFilters, ContactInput, ContactRow, ContactType, EditContactInput, EditableContact, ExistingContact, RECIPIENT_CONTACT_ROLES, RecipientContactInput, contactTypeOfRole, formatPhone, isSystemIdName, splitName, validateRecipientContact } from './contactModel';
 import { FilterValue, RecipientContactSummary, filterMatches, filterValues, grantStatusValue } from './grantModel';
 import { formatDisplayPeriod } from '../displayFormat';
+import { linkedFilterOptions } from '../linkedFilters';
 
 // AB#PAM-16, criteria 1, 4: the By Contact grid sorts by any of its columns; an unknown key falls back to the default (Name A to Z).
 export const CONTACT_SORT_KEYS = ['name', 'phone', 'email', 'jobTitle', 'contactType', 'organization', 'source', 'status'] as const;
@@ -12,6 +13,18 @@ export interface ContactSort {
   dir: 'asc' | 'desc';
 }
 export const DEFAULT_CONTACT_SORT: ContactSort = { key: 'name', dir: 'asc' };
+
+// AB#pam-24 R-93: the By Contact list filters that link to each other (linkedFilters.ts).
+type LinkedContactKey = 'portfolio' | 'region' | 'grantProgram' | 'programOffice' | 'contactType' | 'recipient' | 'organization' | 'source';
+const LINKED_CONTACT_KEYS: LinkedContactKey[] = [
+  'portfolio', 'region', 'grantProgram', 'programOffice', 'contactType', 'recipient', 'organization', 'source',
+];
+// One row's value(s) for each linked filter: a grant with several offices ("A;B") and a contact with several sources ("A, B").
+function linkedContactValue(row: ContactRow, key: LinkedContactKey): string[] {
+  if (key === 'programOffice') return row.programOffice.split(';').map((s) => s.trim());
+  if (key === 'source') return row.source.split(',').map((s) => s.trim());
+  return [String(row[key] ?? '')];
+}
 
 // AB#PAM-16, criteria 1, 3: one comparer shared by all the rows (case-insensitive, as the grid ignores upper and lower case).
 const CONTACT_TEXT_ORDER = new Intl.Collator(undefined, { sensitivity: 'base' });
@@ -685,6 +698,26 @@ export class ContactDataStore extends AssignmentStore {
         .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
         .map(([source, count]) => ({ source, count })),
     };
+  }
+
+  // AB#pam-24 R-93, criteria 1-3: the By Contact filter lists, linked to the picked filters. The rows are the contacts of the tab with no
+  // filter applied; a picked filter limits the other lists to values that give rows, and a filter's own picks do not limit its own list.
+  // With nothing picked, each list is its base list as before.
+  linkedContactFilterOptions(
+    filters: ContactFilters,
+    base: Record<string, string[]>,
+    scope: 'active' | 'all' = 'active'
+  ): Record<string, string[]> {
+    const picked = {} as Record<LinkedContactKey, string[]>;
+    for (const key of LINKED_CONTACT_KEYS) picked[key] = filterValues(filters[key]);
+    const rows = this.listContacts({}, scope).rows;
+    return linkedFilterOptions<ContactRow, LinkedContactKey>(
+      rows,
+      picked,
+      linkedContactValue,
+      undefined,
+      base as Partial<Record<LinkedContactKey, readonly string[]>>
+    );
   }
 
   // ST-005 AC1-AC3: detail for one recipient contact, identified by name and email.

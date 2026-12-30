@@ -82,9 +82,16 @@ function contactFiltersFrom(p: URLSearchParams): { filters: ContactFilters; scop
 // AB#PAM-15, criterion 1 (G-CON-32): the choices of the By Contact filter boxes. Portfolio, Region, Grant Program and Program Office
 // come from the reference lists; Recipient from the grant recipients; Contact Type is the two contact kinds; Source and Organization
 // are the single values of the contacts listed.
-function contactFilterOptions(store: ContactStore, choices: ByContactResult['choices']): Record<string, string[]> {
+// AB#pam-24 R-93, criterion 1-3: a picked filter limits the other filter lists (linkedFilters.ts). With nothing picked the lists are
+// the same as before.
+function contactFilterOptions(
+  store: ContactStore,
+  filters: ContactFilters,
+  scope: 'active' | 'all',
+  choices: ByContactResult['choices']
+): Record<string, string[]> {
   const lists = reportFilterLists(store);
-  return {
+  const base: Record<string, string[]> = {
     portfolio: lists.portfolio,
     region: lists.region,
     grantProgram: lists.grantProgram,
@@ -93,6 +100,7 @@ function contactFilterOptions(store: ContactStore, choices: ByContactResult['cho
     recipient: store.listGrantRecipients(),
     ...choices,
   };
+  return store.linkedContactFilterOptions(filters, base, scope);
 }
 
 // AB#R-85, criteria 2 and 5: the Delete Contact and Restore pop-ups. Navy title with an x at the top right, CANCEL outlined on the
@@ -209,7 +217,7 @@ export async function contactRoutes({ req, res, url, send, store, upstream }: Ro
     pagingQuery.delete('size');
     const paging = gridPaging(pagingQuery, url.pathname, result.rows.length, BY_CONTACT_PAGE_SIZE);
     const page = renderToStaticMarkup(
-      createElement(ContactsByContact, { result, filters, scope, paging, keyword, sort, options: contactFilterOptions(store, all.choices) })
+      createElement(ContactsByContact, { result, filters, scope, paging, keyword, sort, options: contactFilterOptions(store, filters, scope, all.choices) })
     );
     return send(200, htmlPage('Contacts By Contact', page, '/contacts-by-contact'));
   }
