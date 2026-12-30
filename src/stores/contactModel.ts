@@ -84,8 +84,16 @@ export interface EditableContact extends EditContactInput {
   roles: string[];
 }
 
-// Roles offered for recipient contacts (same set the By Contact view treats as recipient-side).
-export const RECIPIENT_CONTACT_ROLES = ['AO', 'PI/PD'] as const;
+// AB#R-84, criterion 5: the roles offered on Add Contact and Edit. AO and PI/PD are no longer offered.
+export const RECIPIENT_CONTACT_ROLES = [
+  'Data Team Member',
+  'Finance Team Member',
+  'Program Team Member',
+  'Support Team Member',
+] as const;
+
+// AB#R-84, criterion 5: a contact that already has one of these roles keeps it; it is not offered.
+export const RETIRED_RECIPIENT_CONTACT_ROLES = ['AO', 'PI/PD'] as const;
 
 export const EMAIL_PATTERN = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
@@ -104,8 +112,9 @@ export function validateRecipientContact(i: RecipientContactInput): Record<strin
   // Email is checked as submitted (no trimming) so surrounding whitespace is rejected.
   const email = i.email;
   // ST-037 VAL-15 (AC1, AC2): required; letters, spaces, hyphen, apostrophe, period.
+  // AB#R-84, criterion 6: Full Name allows 255 characters.
   if (name === '') e.name = 'A value is required';
-  else if (name.length > 200 || !/^[\p{L} '.-]+$/u.test(name)) e.name = 'Enter a valid name';
+  else if (name.length > 255 || !/^[\p{L} '.-]+$/u.test(name)) e.name = 'Enter a valid name';
   // ST-037 VAL-16 (AC3)
   if (i.organization.trim() === '') e.organization = 'A value is required';
   else if (i.organization.trim().length > 200) e.organization = 'Enter an organization of up to 200 characters.';
@@ -114,11 +123,13 @@ export function validateRecipientContact(i: RecipientContactInput): Record<strin
   else if (email.length > 255 || !EMAIL_PATTERN.test(email)) e.email = 'Email must be a valid email address';
   // ST-037 VAL-18 (AC7): optional.
   if (i.phone.trim() !== '' && formatPhone(i.phone) === null) e.phone = 'Enter a valid phone number';
-  if (i.jobTitle.trim().length > 200) e.jobTitle = 'Enter a job title of up to 200 characters.';
+  // AB#R-84, criterion 6: Job Title allows 255 characters.
+  if (i.jobTitle.trim().length > 255) e.jobTitle = 'Enter a job title of up to 255 characters.';
   if (i.department.trim().length > 200) e.department = 'Enter a department of up to 200 characters.';
   if (i.comment.trim().length > 2000) e.comment = 'Enter a comment of up to 2000 characters.';
-  // Roles are optional; only known values are accepted.
-  if (!i.roles.every((r) => (RECIPIENT_CONTACT_ROLES as readonly string[]).includes(r))) {
+  // Roles are optional; only offered values (plus the retired roles a contact already holds) are accepted.
+  const known = [...RECIPIENT_CONTACT_ROLES, ...RETIRED_RECIPIENT_CONTACT_ROLES] as readonly string[];
+  if (!i.roles.every((r) => known.includes(r))) {
     e.roles = 'Choose valid roles.';
   }
   return e;

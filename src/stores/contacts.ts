@@ -169,12 +169,25 @@ export class ContactDataStore extends AssignmentStore {
     if (Object.keys(errors).length > 0) return { ok: false, errors };
     const allowed = new Set(this.listGrantChoices(recipient).map((g) => g.id));
     const ids = [...new Set(grantIds)];
-    if (ids.length === 0 || !ids.every((id) => allowed.has(id))) {
+    // AB#R-84, criterion 3: SAVE works without a grant; the contact is saved and no grant is associated. Any grant picked must
+    // belong to the recipient.
+    if (!ids.every((id) => allowed.has(id))) {
       return { ok: false, errors: { grants: 'Choose at least one grant of the organization.' } };
     }
     const now = new Date().toISOString();
     // AB#R-39, criterion 1: the new assignment starts today (Eastern), so it shows on the grant's lists.
     const startDate = easternToday();
+    // Roles are optional; a contact without roles is stored with an empty role.
+    // ST-025 criterion 2: all roles of the contact on one grant go into one comma-separated value.
+    const roleValue = joinRoles([...new Set(input.roles)]);
+    // AB#R-84, criterion 3: a contact saved without a grant keeps its details too. The contact table gets the phone, job title
+    // and role columns when an existing database does not have them yet.
+    const contactCols = this.db.prepare('PRAGMA table_info(contact)').all() as unknown as { name: string }[];
+    for (const col of ['phone', 'job_title', 'role']) {
+      if (!contactCols.some((c) => c.name === col)) {
+        this.db.exec(`ALTER TABLE contact ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+      }
+    }
     this.db.exec('BEGIN');
     try {
       const ins = this.db.prepare(
@@ -184,13 +197,11 @@ export class ContactDataStore extends AssignmentStore {
       // AC6: also keep the contact in the contact table so the Contacts page lists it.
       if (!this.hasPamContactRow(input.name.trim(), input.email.trim())) {
         this.db
-          .prepare('INSERT INTO contact (name, email, organization, first_name, last_name) VALUES (?, ?, ?, ?, ?)')
+          .prepare('INSERT INTO contact (name, email, organization, first_name, last_name, phone, job_title, role) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(input.name.trim(), input.email.trim(), recipient ?? input.organization.trim(),
-            splitName(input.name).firstName, splitName(input.name).lastName);
+            splitName(input.name).firstName, splitName(input.name).lastName,
+            formatPhone(input.phone) ?? input.phone.trim(), input.jobTitle.trim(), roleValue);
       }
-      // Roles are optional; a contact without roles is stored with an empty role.
-      // ST-025 criterion 2: all roles of the contact on one grant go into one comma-separated value.
-      const roleValue = joinRoles([...new Set(input.roles)]);
       for (const id of ids) {
         ins.run(id, roleValue, input.name.trim(), formatPhone(input.phone) ?? input.phone.trim(), input.email.trim(), now, input.jobTitle.trim(),
           input.department.trim(), input.comment.trim(), input.portalAccess ? 1 : 0, startDate);
