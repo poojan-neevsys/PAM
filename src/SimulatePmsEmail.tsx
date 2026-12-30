@@ -16,8 +16,10 @@ export interface SimulationValues {
   body: string;
 }
 export interface SimulationResult {
-  tone: 'success' | 'refused';
+  // warning: the change was saved but its notification email could not be sent (yellow, with an optional link).
+  tone: 'success' | 'refused' | 'warning';
   text: string;
+  href?: string;
 }
 
 // Assumption: the attachment is read in the browser and sent as base64 text inside the form body. PAM reads a form body of up to
@@ -104,7 +106,17 @@ export function intakeResultText(result: MpaIntakeResult, status: string): Simul
   return { tone: 'refused', text: INTAKE_REFUSALS[result.outcome] ?? SIMULATE_FAILED_MESSAGE };
 }
 
-const DECISION_WORDS: Record<MpaDecisionAction, string> = { Approve: 'Approved', Reject: 'Rejected', Cancel: 'Cancelled' };
+// AB#R-62, criteria 2-3: the change was saved but its email could not be sent. The yellow message is the one the request
+// pages show; when the request is known (a new intake request) the result links to it. A save failure is not this result.
+export function savedEmailNotSentResult(paymentRequestId?: string): SimulationResult {
+  return {
+    tone: 'warning',
+    text: 'Saved. The notification email could not be sent.',
+    href: paymentRequestId !== undefined ? `/payment-requests/${encodeURIComponent(paymentRequestId)}` : undefined,
+  };
+}
+
+const DECISION_WORDS: Record<MpaDecisionAction, string> ={ Approve: 'Approved', Reject: 'Rejected', Cancel: 'Cancelled' };
 
 // AB#PAM-10, criterion 3: the reason each ignored decision email was refused (DecisionEmailResult.refusal from mpaDecision.ts).
 const DECISION_REFUSALS: Record<DecisionRefusalReason, string> = {
@@ -160,6 +172,9 @@ reader.readAsArrayBuffer(picked);
 });
 })();`;
 
+// AB#R-62: the same yellow colours as the "Saved. The notification email could not be sent." notice (EmailNotSentNotice).
+const SAVED_EMAIL_NOT_SENT_STYLE = { background: '#FFF4E5', borderLeft: '4px solid #8A4B00', padding: '12px 16px' } as const;
+
 export interface SimulatePmsEmailPageProps {
   kind: SimulationKind;
   values: SimulationValues;
@@ -175,7 +190,18 @@ export function SimulatePmsEmailPage({ kind, values, errors, result }: SimulateP
         Test page for administrators. The email runs through normal intake or decision handling. It is not available in Production.
       </p>
       {errors.form !== undefined && <p role="alert">{errors.form}</p>}
-      {result !== undefined && (
+      {result !== undefined && result.tone === 'warning' && (
+        <p role="status" id="simulate-result" data-toast="email-not-sent" style={SAVED_EMAIL_NOT_SENT_STYLE}>
+          {result.text}
+          {result.href !== undefined && (
+            <>
+              {' '}
+              <a href={result.href}>Open the payment request</a>
+            </>
+          )}
+        </p>
+      )}
+      {result !== undefined && result.tone !== 'warning' && (
         <p role={result.tone === 'refused' ? 'alert' : 'status'} id="simulate-result">
           {result.text}
         </p>

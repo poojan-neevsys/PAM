@@ -10,6 +10,10 @@ import { readRequestChangeState, storeRequestedAmount, withRequestChanges } from
 import { sendAuditedRoutingEmails } from './routingEmails';
 import { ensureMpaIntakeSchema } from './schema';
 
+// AB#R-62, criterion 1: the message of a change that is saved but whose email could not be sent. It must match
+// SAVED_EMAIL_NOT_SENT_MESSAGE in routes/paymentDecisions.ts, which shows the yellow "Saved" notice.
+export const ROUTING_SAVED_EMAIL_NOT_SENT_MESSAGE = 'The decision was saved, but the email to PMS could not be sent. It will be retried.';
+
 // ST-028 (PERM-18) guard and AB#ST-029, criterion 3 (BR-MPA-05): refuses a reroute before any change or Upstream call.
 // A decided request (Approved, Rejected, Cancelled, Return of Funds) is read-only, whether or not a guard was passed.
 function assertRerouteAllowed(db: DatabaseSync, requestId: number, guard?: (db: DatabaseSync, requestId: number) => void): void {
@@ -139,6 +143,12 @@ export async function rerouteMpaPaymentRequest(
     db.close();
   }
   // AB#ST-010, criterion 1 (NFR-AUD-02): each routing email is audited through the outbox, before and after its send.
-  await sendAuditedRoutingEmails(dbPath, requestId, emails, mailer, routingSettings.testMode, actor);
+  // AB#R-62, criterion 1: the routing is already committed, so a failed email is reported as "saved, email not sent" (the same
+  // message as the Confirm Return of Funds path in mpaDecision/update.ts), not as a failed update.
+  try {
+    await sendAuditedRoutingEmails(dbPath, requestId, emails, mailer, routingSettings.testMode, actor);
+  } catch {
+    throw new Error(ROUTING_SAVED_EMAIL_NOT_SENT_MESSAGE);
+  }
   return outcome;
 }

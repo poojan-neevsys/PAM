@@ -7,6 +7,7 @@ import { createUpstreamGrantSource } from '../upstreamGrantSource';
 import { htmlBodyToText, matchGrantFound, parseMpaEmailDetails, parseMpaIntakeMessage, parseMpaRequestDetails, parseMpaRoutingDetails, readMpaRequestReasons } from './parse';
 import { decideMpaIntake, receiveMpaEmail } from './receive';
 import { storeFailedInboundEmail, storeRequestDetails, storeRequestedAmount, withRequestChanges } from './requests';
+import { ROUTING_SAVED_EMAIL_NOT_SENT_MESSAGE } from './reroute';
 import { sendAuditedRoutingEmails } from './routingEmails';
 import { MpaIntakeResult, ensureMpaIntakeSchema, readMpaIntakeSettings } from './schema';
 
@@ -99,7 +100,14 @@ export async function processMpaIntakeMessage(
   // AB#ST-010, criterion 1 (NFR-AUD-02): each routing email is audited through the outbox, before and after its send.
   // Routing emails exist only for a processed email, which always has a payment request.
   if (result.requestId !== null) {
-    await sendAuditedRoutingEmails(dbPath, result.requestId, pending, mailer, routingSettings.testMode);
+    try {
+      await sendAuditedRoutingEmails(dbPath, result.requestId, pending, mailer, routingSettings.testMode);
+    } catch {
+      // AB#R-62, criterion 2: the request is saved and only its email failed. The error carries the request reference so the
+      // Simulate PMS email page can show the yellow notice with a link to that request (criterion 3: a save failure still throws
+      // the plain error above and keeps the red message).
+      throw Object.assign(new Error(ROUTING_SAVED_EMAIL_NOT_SENT_MESSAGE), { paymentRequestId: result.paymentRequestId });
+    }
   }
   return result;
 }

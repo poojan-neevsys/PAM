@@ -9,7 +9,8 @@ import { htmlPage, isProductionDeployment } from '../layout';
 import { processMpaDecisionEmail } from '../mpaDecision';
 import { processMpaIntakeMessage, readMpaIntakeSettings } from '../mpaIntake';
 import type { MpaIntakeMessage } from '../mpaIntake';
-import { SIMULATE_FAILED_MESSAGE, SIMULATE_SCRIPT, SimulatePmsEmailPage, decisionResultText, intakeResultText, parseSimulatedEmail } from '../SimulatePmsEmail';
+import { ROUTING_SAVED_EMAIL_NOT_SENT_MESSAGE } from '../mpaIntake/reroute';
+import { SIMULATE_FAILED_MESSAGE, SIMULATE_SCRIPT, SimulatePmsEmailPage, decisionResultText, intakeResultText, parseSimulatedEmail, savedEmailNotSentResult } from '../SimulatePmsEmail';
 import type { SimulatePmsEmailPageProps, SimulationResult } from '../SimulatePmsEmail';
 import { readSignInEvents } from '../signIn';
 import { userLoginsPage } from '../signInPages';
@@ -214,7 +215,18 @@ export async function adminRoutes({ req, url, send, store }: RouteContext): Prom
       } else {
         result = decisionResultText(await processMpaDecisionEmail(store.path, message, process.env));
       }
-    } catch {
+    } catch (err) {
+      // AB#R-62, criteria 2-3: the change was saved but its email failed. The yellow notice is shown (with a link to the new
+      // request when the intake created one); the request is not created again. Any other failure keeps the red message.
+      if (err instanceof Error && err.message === ROUTING_SAVED_EMAIL_NOT_SENT_MESSAGE) {
+        const id = (err as { paymentRequestId?: unknown }).paymentRequestId;
+        return showSimulate({
+          kind: input.kind,
+          values: { from: '', subject: '', body: '' },
+          errors: {},
+          result: savedEmailNotSentResult(typeof id === 'string' && id !== '' ? id : undefined),
+        });
+      }
       // The failure details are not shown to the user (and are not logged here: they may hold the email text).
       return showSimulate({ kind: input.kind, values: parsed.values, errors: { form: SIMULATE_FAILED_MESSAGE } }, 500);
     }
