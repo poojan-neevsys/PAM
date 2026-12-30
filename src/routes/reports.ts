@@ -61,6 +61,8 @@ import type { DrawdownAlertRow } from '../drawdownAlerts';
 import type { AmendmentAlertRow } from '../amendmentAlerts';
 import type { NccAlertRow } from '../nccAlerts';
 import type { Sf425AlertRow } from '../sf425Alerts';
+import { linkedFilterOptions } from '../linkedFilters';
+import type { LinkedRowValue } from '../linkedFilters';
 
 // AB#ST-001, FR-RPT-01: the Assignment Alerts filters of a request (repeated parameters, see multiParam). The Alert filter is
 // pre-set to the report's alerts when the request has no Alert parameter (or only blank ones).
@@ -365,6 +367,41 @@ function closeoutOptions(rows: CloseoutAlertRow[], lists: ReturnType<typeof repo
   };
 }
 
+// AB#pam-24 R-91: a row's value for one filter key. People keys read the row's people; a key with no field of its own reads the
+// plural field (alerts, recipients) of the row.
+const PEOPLE_FILTER_KEYS: Record<string, 'GMS' | 'GMO' | 'PO' | 'PAO'> = { gms: 'GMS', gmo: 'GMO', po: 'PO', pao: 'PAO' };
+const PLURAL_FILTER_FIELDS: Record<string, string> = { alert: 'alerts', recipient: 'recipients' };
+function linkedRowValue(row: object, key: string): LinkedRowValue {
+  const person = PEOPLE_FILTER_KEYS[key];
+  const people = (row as { people?: Record<string, string[]> }).people;
+  if (person !== undefined && people !== undefined) return people[person];
+  const fields = row as Record<string, unknown>;
+  const field = fields[key] !== undefined ? key : (PLURAL_FILTER_FIELDS[key] ?? key);
+  const value = fields[field];
+  return typeof value === 'string' || Array.isArray(value) ? (value as LinkedRowValue) : undefined;
+}
+
+// AB#pam-24 R-91, AC1-AC3: the choices of a report's filter boxes are linked. Every array-valued filter (the preset ALERT values
+// included) limits the other boxes to values on rows that match it; a box's own picks do not limit its list and always stay in it.
+// The rows are read once per page here; `base` is the report's own choices (the list when nothing else is picked).
+// AB#pam-24 R-91, criterion 1: the same filter keys with no picks (each list empty), to read the rows of a tab only.
+function clearedFilters<F extends object>(filters: F): F {
+  return Object.fromEntries(Object.entries(filters).map(([key, value]) => [key, Array.isArray(value) ? [] : ''])) as F;
+}
+
+// The return type is the type of `base`, so each report's options keep the shape its view expects.
+function linkedChoices<R extends object, B extends Record<string, string[]>>(rows: readonly R[], filters: object, base: B): B {
+  // Every filter box of the base takes part, so a box with no pick still narrows by the picks of the others.
+  const picked: Record<string, string[]> = {};
+  for (const key of Object.keys(base)) picked[key] = [];
+  for (const [key, value] of Object.entries(filters)) {
+    if (Array.isArray(value)) picked[key] = value as string[];
+    // AB#pam-24 R-91: a single-value box (the Carryover boxes) is picked when it has a value.
+    else if (typeof value === 'string' && value !== '' && key in base) picked[key] = [value];
+  }
+  return { ...base, ...linkedFilterOptions(rows, picked, linkedRowValue, undefined, base) } as B;
+}
+
 export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
   const { req, url, send, store } = ctx;
   // AB#ST-028, criterion 1 (PERM-25): Reports (read-only). Every SF-425 report of every grant is listed, with no
@@ -422,7 +459,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         tab,
         tabHref,
         filters,
-        options: assignmentAlertOptions(scope, reportFilterLists(store)),
+        options: linkedChoices(scope, filters, assignmentAlertOptions(scope, reportFilterLists(store))),
         paging,
         path: url.pathname,
         // AB#FIX-07, criterion 1: the Edit Assignment action is shown only while pam.feature.assignmentEdit is on.
@@ -462,7 +499,20 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     const page = renderToStaticMarkup(
       createElement(CarryoverAlertsReport, {
         rows,
-        choiceRows: allRows,
+        // AB#pam-24 R-91, AC1-AC3: the choices of each Carryover box, linked to the picks of the other boxes; the base is the rows' values.
+        options: linkedChoices(allRows, filters, {
+          portfolio: distinctSorted(allRows.map((r) => r.portfolio)),
+          region: distinctSorted(allRows.map((r) => r.region)),
+          grantProgram: distinctSorted(allRows.map((r) => r.grantProgram)),
+          programOffice: distinctSorted(allRows.map((r) => r.programOffice)),
+          recipient: distinctSorted(allRows.map((r) => r.recipient)),
+          gsModule: distinctSorted(allRows.map((r) => r.gsModule)),
+          gms: distinctSorted(allRows.flatMap((r) => r.people.GMS)),
+          gmo: distinctSorted(allRows.flatMap((r) => r.people.GMO)),
+          po: distinctSorted(allRows.flatMap((r) => r.people.PO)),
+          pao: distinctSorted(allRows.flatMap((r) => r.people.PAO)),
+          alert: [CARRYOVER_ALERT],
+        }),
         filters,
         // AB#R-49, criterion 2 (AC2): the trend uses the count saved 30 days ago (none saved = no trend line).
         tile: carryoverTile(allRows, store.savedTileCounts()),
@@ -497,7 +547,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         rows,
         tiles: closeoutTiles(allRows, store.savedTileCounts()),
         filters,
-        options: closeoutOptions(allRows, reportFilterLists(store)),
+        options: linkedChoices(allRows, filters, closeoutOptions(allRows, reportFilterLists(store))),
         paging,
         path: url.pathname,
         controls: reportControls(store, user, REPORT_GRIDS.closeout, url),
@@ -548,7 +598,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         tabHref,
         filters,
         controls: reportControls(store, user, REPORT_GRIDS.drawdown, url),
-        options: drawdownOptions(allRows, reportFilterLists(store)),
+        options: linkedChoices(allRows, filters, drawdownOptions(allRows, reportFilterLists(store))),
         paging,
         path: url.pathname,
       })
@@ -598,6 +648,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
     const rows = filterAmendmentRows(allRows, tab, filters).filter((r) => reportRowMatches(amendmentCells(r), keyword));
+    // AB#pam-24 R-91, criterion 1 (AC1): the rows of the current tab, with no filter picks (the picks narrow the other lists).
+    const tabRows = filterAmendmentRows(allRows, tab, clearedFilters(filters));
     if (url.searchParams.get('export') === '1') return sendReportExport(ctx, REPORT_GRIDS.amendment, AMENDMENT_HEADERS, rows, amendmentCells);
     // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
     const paging = gridPaging(url.searchParams, url.pathname, rows.length, defaultPageSize('other'));
@@ -640,7 +692,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         tabHref,
         selected: { ...filters },
         controls: reportControls(store, user, REPORT_GRIDS.amendment, url),
-        options: {
+        // AB#pam-24 R-91, criterion 1 (AC1): the linked choices read the rows of the current tab (no other picks).
+        options: linkedChoices(tabRows, filters, {
           // AB#PAM-11, criteria 2, 4 (AC2, AC4): the choices that come from the reference lists (every alert type).
           portfolio: lists.portfolio,
           region: lists.region,
@@ -649,15 +702,15 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
           gsModule: lists.gsModule,
           alert: lists.alert,
           // AB#PAM-14, G-RPT-17: the other choices are the rows' own values.
-          recipient: distinctSorted(allRows.map((r) => r.recipient)),
-          paaType: distinctSorted(allRows.map((r) => r.paaType)),
+          recipient: distinctSorted(tabRows.map((r) => r.recipient)),
+          paaType: distinctSorted(tabRows.map((r) => r.paaType)),
           substatus: [...PAA_SUBSTATUSES],
-          gms: distinctSorted(allRows.flatMap((r) => r.people.GMS)),
-          gmo: distinctSorted(allRows.flatMap((r) => r.people.GMO)),
-          po: distinctSorted(allRows.flatMap((r) => r.people.PO)),
-          pao: distinctSorted(allRows.flatMap((r) => r.people.PAO)),
-          status: distinctSorted(allRows.map((r) => r.status)),
-        },
+          gms: distinctSorted(tabRows.flatMap((r) => r.people.GMS)),
+          gmo: distinctSorted(tabRows.flatMap((r) => r.people.GMO)),
+          po: distinctSorted(tabRows.flatMap((r) => r.people.PO)),
+          pao: distinctSorted(tabRows.flatMap((r) => r.people.PAO)),
+          status: distinctSorted(tabRows.map((r) => r.status)),
+        }),
         paging,
         path: url.pathname,
       })
@@ -703,6 +756,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
     // AB#PAM-10, FR-GRID-01 / FR-EXP-01: the keyword search narrows the rows; the export holds the same rows (before paging).
     const keyword = reportKeywordFrom(url.searchParams);
     const rows = filterNccAlertRows(allRows, tab, filters).filter((r) => reportRowMatches(nccCells(r, tab === 'all'), keyword));
+    // AB#pam-24 R-91, criterion 1 (AC1): the rows of the current tab, with no filter picks (the picks narrow the other lists).
+    const tabRows = filterNccAlertRows(allRows, tab, clearedFilters(filters));
     if (url.searchParams.get('export') === '1') {
       return sendReportExport(ctx, REPORT_GRIDS.ncc, NCC_HEADERS(tab === 'all'), rows, (r) => nccCells(r, tab === 'all'));
     }
@@ -747,7 +802,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         tabHref,
         selected: { ...filters },
         controls: reportControls(store, user, REPORT_GRIDS.ncc, url),
-        options: {
+        // AB#pam-24 R-91, criterion 1 (AC1): the linked choices read the rows of the current tab (no other picks).
+        options: linkedChoices(tabRows, filters, {
           // AB#PAM-11, criteria 2, 4 (AC2, AC4): the choices that come from the reference lists (every alert type).
           portfolio: lists.portfolio,
           region: lists.region,
@@ -756,13 +812,13 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
           gsModule: lists.gsModule,
           alert: lists.alert,
           // AB#PAM-14, G-RPT-37: the other choices are the rows' own values.
-          recipient: distinctSorted(allRows.map((r) => r.recipient)),
+          recipient: distinctSorted(tabRows.map((r) => r.recipient)),
           substatus: [...NCC_SUBSTATUSES],
-          gms: distinctSorted(allRows.flatMap((r) => r.people.GMS)),
-          gmo: distinctSorted(allRows.flatMap((r) => r.people.GMO)),
-          po: distinctSorted(allRows.flatMap((r) => r.people.PO)),
-          pao: distinctSorted(allRows.flatMap((r) => r.people.PAO)),
-        },
+          gms: distinctSorted(tabRows.flatMap((r) => r.people.GMS)),
+          gmo: distinctSorted(tabRows.flatMap((r) => r.people.GMO)),
+          po: distinctSorted(tabRows.flatMap((r) => r.people.PO)),
+          pao: distinctSorted(tabRows.flatMap((r) => r.people.PAO)),
+        }),
         paging,
         path: url.pathname,
       })
@@ -800,6 +856,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
       pao: multiParam(url.searchParams, 'pao'),
     };
     const rows = filterSf425AlertRows(allRows, tab, filters);
+    // AB#pam-24 R-91, criterion 1 (AC1): the rows of the current tab, with no filter picks (the picks narrow the other lists).
+    const tabRows = filterSf425AlertRows(allRows, tab, clearedFilters(filters));
     // AB#PAM-10, FR-EXP-01: the export holds the rows the grid shows for its tab, search and filters (before paging).
     if (url.searchParams.get('export') === '1') return sendReportExport(ctx, REPORT_GRIDS.sf425, SF425_HEADERS, rows, sf425Cells);
     // AB#ST-013, FR-GRID-03: the report pages 20 rows at a time by default; the tab links keep the filters.
@@ -830,7 +888,8 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         filters,
         controls: reportControls(store, user, REPORT_GRIDS.sf425, url),
         // AB#PAM-11, criteria 2, 4 (AC2, AC4): the choices that come from the reference lists (every alert type).
-        options: { ...sf425FilterOptions(allRows), ...sf425ReferenceOptions(store) },
+        // AB#pam-24 R-91, criterion 1 (AC1): the linked choices read the rows of the current tab (no other picks).
+        options: linkedChoices(tabRows, filters, { ...sf425FilterOptions(tabRows), ...sf425ReferenceOptions(store) }),
         paging,
         path: url.pathname,
       })
@@ -868,7 +927,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         rows: viewRows,
         filters,
         // AB#PAM-11, criterion 4 (AC4): every alert type, from the reference list.
-        options: { ...recipientGridOptions(grants), alert: reportFilterLists(store).alert },
+        options: linkedChoices(grants, filters, { ...recipientGridOptions(grants), alert: reportFilterLists(store).alert }),
         paging,
         path: url.pathname,
         viewHref: (v: RecipientAlertsView) => (v === 'new' ? `${url.pathname}?view=new` : url.pathname),
@@ -962,18 +1021,19 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         tab,
         tabHref,
         filters,
-        options: {
+        // AB#pam-24 R-91, criterion 1 (AC1): the linked choices read the rows of the current tab (no other picks).
+        options: linkedChoices(tabRows, filters, {
           // AB#PAM-11, criteria 2, 4 (AC2, AC4): the reference lists, so the choices show even when the report has no rows.
           ...reportFilterLists(store),
           // AB#PAM-11, criterion 2 (AC2): the Status choices are the payment request status reference list (payment-request-status).
           status: readReferenceList(store.path, REFERENCE_LIST.paymentRequestStatus),
           // AB#PAM-14, G-RPT-45 (AC2): the other choices are the rows' own values.
-          recipient: distinctSorted(allRows.flatMap((r) => r.recipients)),
-          gms: distinctSorted(allRows.flatMap((r) => r.gms)),
-          gmo: distinctSorted(allRows.flatMap((r) => r.gmo)),
+          recipient: distinctSorted(tabRows.flatMap((r) => r.recipients)),
+          gms: distinctSorted(tabRows.flatMap((r) => r.gms)),
+          gmo: distinctSorted(tabRows.flatMap((r) => r.gmo)),
           decision: [...PR_ALERT_DECISIONS],
-          decisionBy: distinctSorted(allRows.map((r) => r.decisionBy)),
-        },
+          decisionBy: distinctSorted(tabRows.map((r) => r.decisionBy)),
+        }),
         paging,
         path: url.pathname,
       })
@@ -1004,7 +1064,7 @@ export async function reportRoutes(ctx: RouteContext): Promise<unknown> {
         total: rows.length,
         paging,
         filters,
-        options: noteFilterOptions(notes),
+        options: linkedChoices(notes, filters, noteFilterOptions(notes)),
         controls: reportControls(store, user, REPORT_GRIDS.notes, url),
       })
     );
