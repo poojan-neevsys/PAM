@@ -16,14 +16,15 @@ import type { RecipientGridFilters, RecipientGridRow, RecipientGridTab } from '.
 import { recipientMetricsFromAggregates } from '../recipientMetrics';
 import { ContactStore, GRANT_ROLES, GRANT_STATUS_OPTIONS } from '../contactStore';
 import type { Assignment, GrantFilters, RecipientFilters, RecipientGridGroup, RecipientRow } from '../contactStore';
-import { RecipientHistoryPage, recipientHistoryView } from '../GrantHistory';
+import { GrantHistorySection, recipientHistoryView } from '../GrantHistory';
+import { AddPamNoteDialog } from '../AddPamNoteDialog';
 import { stateName } from '../GrantDetailRightRail';
-import { RECIPIENT_RECENT_ACTIVITY_LIMIT, RecipientContactsSection, RecipientDetailFrame, RecipientInformation } from '../RecipientDetail';
+import { RECIPIENT_RECENT_ACTIVITY_LIMIT, RecipientContactsSection, RecipientDetailFrame, RecipientInformation, RecipientNotesSection, recipientNotesView } from '../RecipientDetail';
 import type { RecipientSummary } from '../RecipientDetail';
 import { contactsShell } from '../layout';
 import { defaultPageSize, gridPaging, parsePage } from '../Pager';
 import { currentUser } from './access';
-import { NEXT, RouteContext, distinctSorted, exportTooLargePage, multiParam, sendWorkbook, textOrDash } from './context';
+import { NEXT, RouteContext, distinctSorted, exportTooLargePage, multiParam, readBody, sendWorkbook, textOrDash } from './context';
 import { assignmentsOfGrants, grantFilterChoices, reportFilterLists } from './grantHelpers';
 
 // AB#ST-012, FR-GRID-02: the choices of each Recipients filter.
@@ -103,6 +104,13 @@ function recipientGridChoices(store: ContactStore): Record<string, string[]> {
   };
 }
 
+// AB#R-81, criterion 3: a real calendar date in yyyy-mm-dd (impossible dates such as 2026-99-99 are refused).
+function isRealCalendarDate(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
 // AB#ST-012, FR-GRID-02: the Recipients filters of a request (repeated parameters, see multiParam).
 function recipientFiltersFrom(p: URLSearchParams): RecipientFilters {
   return {
@@ -149,6 +157,19 @@ function recipientOfSelection(store: ContactStore, key: string): RecipientWithUe
 function recipientPanelGroups(store: ContactStore, recipient: RecipientWithUei): { fain: string; assignments: Assignment[] }[] {
   if (recipient.name.trim() !== '') return store.listRecipientAssignments(recipient.name);
   return recipient.grants.map((g) => ({ fain: g.fain, assignments: store.listAssignments(g.id) }));
+}
+
+// AB#R-81, criteria 3-4: the Add PAM Note pop-up, shown on any Recipient Detail tab when the link has addNote=1. Its × and Cancel
+// return to the same tab. A refused note comes back with noteError=1 (see POST /recipient-detail/note).
+function addNoteDialogFor(url: URL, name: string, noteUei: string) {
+  if (url.searchParams.get('addNote') !== '1') return null;
+  const closeParams = new URLSearchParams(url.searchParams);
+  closeParams.delete('addNote');
+  closeParams.delete('noteError');
+  const error = url.searchParams.get('noteError') === '1'
+    ? 'Enter a note of up to 2000 characters and a tag of up to 50 characters. A task needs a Task Due Date.'
+    : undefined;
+  return createElement(AddPamNoteDialog, { recipientName: name, uei: noteUei, closeHref: `${url.pathname}?${closeParams.toString()}`, error });
 }
 
 export async function recipientRoutes({ req, res, url, send, store }: RouteContext): Promise<unknown> {
@@ -235,6 +256,47 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     return send(200, contactsShell('Recipients', page));
   }
 
+  // AB#R-81, criterion 4: adds a PAM note to a recipient (recipient_note, keyed by UEI). The checks are those of POST /home/note.
+  // On success it returns to the Notes tab, with the new note at the top (New To Old).
+  if (req.method === 'POST' && url.pathname === '/recipient-detail/note') {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
+    let sameSite = false;
+    if (src) {
+      try {
+        sameSite = new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
+      } catch {
+        sameSite = false;
+      }
+    } else {
+      sameSite = req.headers['sec-fetch-site'] === 'same-origin';
+    }
+    if (!sameSite) return send(403, 'Forbidden');
+    const body = await readBody(req);
+    const name = (body.get('name') ?? '').trim().slice(0, 200);
+    const uei = (body.get('uei') ?? '').trim().slice(0, 100);
+    const note = (body.get('note') ?? '').trim();
+    const tag = (body.get('tag') ?? '').trim();
+    // AB#R-81, criterion 3: a task has a Task Due Date (yyyy-mm-dd); a plain note has none.
+    const isTask = body.get('task') === '1';
+    const dueDate = isTask ? (body.get('dueDate') ?? '').trim() : '';
+    // AB#R-81, criterion 3: the Task Due Date must be a real calendar date (yyyy-mm-dd), not only the right shape.
+    const dueOk = !isTask || isRealCalendarDate(dueDate);
+    const recipientQuery = (extra: Record<string, string>) => {
+      const p = new URLSearchParams({ name });
+      if (uei !== '') p.set('uei', uei);
+      p.set('tab', 'notes');
+      for (const [k, v] of Object.entries(extra)) p.set(k, v);
+      return `/recipient-detail?${p.toString()}`;
+    };
+    if (name === '' || uei === '' || note === '' || note.length > 2000 || tag.length > 50 || !dueOk) {
+      return send(303, '', { Location: recipientQuery({ addNote: '1', noteError: '1' }) });
+    }
+    store.addRecipientNote(user.email, uei, note, tag, isTask ? dueDate : null);
+    return send(303, '', { Location: recipientQuery({}) });
+  }
+
   // AB#ST-003, criterion 6 (FR-GEN-03): Recipient Detail. The recipient's grants (expanded) and its Assignments panel.
   // AB#PAM-10, criteria 2-5 (FR-REC-03, FR-REC-04, FR-REC-05): Recipient Detail is its own page with the tabs Recipient Information
   // (default), Contacts (?tab=contacts) and History (?tab=history). A recipient is its name and, when the link gives one, its UEI
@@ -246,6 +308,8 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     // AB#PAM-10, criterion 3 (NFR-PRF): the grant count and the first grant are read in SQL; no grant list is loaded for this page.
     const grantSummary = store.recipientGrantSummary(name, uei);
     if (grantSummary.count === 0 || grantSummary.firstGrantId === undefined) return send(404, 'Not found');
+    // AB#R-81, criteria 3-4: PAM notes are kept by UEI. A link with no UEI uses the recipient's UEI from its first grant.
+    const noteUei = uei || store.grantRecipientDetails(grantSummary.firstGrantId).uei;
     const tab = url.searchParams.get('tab');
     // AB#ST-027, criteria 1-2 (FR-REC-05): the History tab is the recipient's event log, with the same filters as the Grant Detail
     // History tab (FR-GDP-11). Read only.
@@ -257,14 +321,35 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
       const recipientEvents = store.listRecipientActivity(name, uei).filter(
         (e) => e.recordType === 'grant' || (e.recordType === 'recipient' && uei === undefined && e.recordId === name)
       );
+      // AB#R-81, criterion 3 / item 7: the History tab keeps the page frame (its buttons and tabs) with the History section inside.
       const historyPage = renderToStaticMarkup(
-        createElement(RecipientHistoryPage, {
-          name,
-          uei,
-          view: recipientHistoryView(name, url.searchParams, recipientEvents, uei),
-        })
+        createElement(
+          RecipientDetailFrame,
+          { name, uei, active: 'history' },
+          createElement(GrantHistorySection, { view: recipientHistoryView(name, url.searchParams, recipientEvents, uei) }),
+          addNoteDialogFor(url, name, noteUei)
+        )
       );
       return send(200, contactsShell('Recipient Detail', historyPage));
+    }
+    // AB#R-81, criteria 2, 4: the Notes tab. The PAM notes of this recipient (by UEI), with the search and filters, New To Old by default.
+    if (tab === 'notes') {
+      const total = store.countRecipientNotes(noteUei);
+      const notesView = recipientNotesView(store.listRecipientNotes(noteUei, total), url.searchParams);
+      const notesPage = renderToStaticMarkup(
+        createElement(
+          RecipientDetailFrame,
+          { name, uei, active: 'notes' },
+          createElement(RecipientNotesSection, {
+            view: notesView,
+            today: easternToday(),
+            hiddenFields: uei === undefined ? { name } : { name, uei },
+            path: url.pathname,
+          }),
+          addNoteDialogFor(url, name, noteUei)
+        )
+      );
+      return send(200, contactsShell('Recipient Detail', notesPage));
     }
     // AB#PAM-10, criterion 4 (FR-REC-04): the Contacts tab, read in SQL for this recipient only.
     if (tab === 'contacts') {
@@ -272,7 +357,8 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
         createElement(
           RecipientDetailFrame,
           { name, uei, active: 'contacts' },
-          createElement(RecipientContactsSection, { contacts: store.listRecipientContacts(name, uei) })
+          createElement(RecipientContactsSection, { contacts: store.listRecipientContacts(name, uei) }),
+          addNoteDialogFor(url, name, noteUei)
         )
       );
       return send(200, contactsShell('Recipient Detail', contactsPage));
@@ -344,7 +430,8 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
           recentActivity,
           hiddenFields,
           path: url.pathname,
-        })
+        }),
+        addNoteDialogFor(url, name, noteUei)
       )
     );
     return send(200, contactsShell('Recipient Detail', page));
