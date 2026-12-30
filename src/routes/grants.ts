@@ -15,9 +15,10 @@ import { paaRowsFor } from '../postAwardAmendments';
 import { nccRowsFor } from '../ncc';
 import { financialSummaryRows, parseFinancialFilter } from '../financialSummary';
 import { grantProgramHref, portfolioHref, programOfficeHref } from '../RecordLinks';
+import { REPORT_GRIDS } from '../reportGrid';
 import { isAssignmentEditEnabled, isUpstreamWritebackEnabled } from '../featureFlags';
 import { writebackWithRetry } from '../upstreamWriteback';
-import { ASSIGNMENT_SELECTION_SCRIPT, BulkEditGrantorAssignment, CLEAR_GRANT_SELECTION_SCRIPT, CONFIRM_ASSIGNMENT_SCRIPT, EditGrantorAssignment, GRANT_SELECTION_SCRIPT, REASSIGNABLE_GS_MODULE, validateAssignmentChoices } from '../EditGrantorAssignment';
+import { BulkEditGrantorAssignment, CLEAR_GRANT_SELECTION_SCRIPT, GRANT_SELECTION_SCRIPT, REASSIGNABLE_GS_MODULE } from '../EditGrantorAssignment';
 import type { BulkGrantorAssignmentValues } from '../EditGrantorAssignment';
 import { htmlPage } from '../layout';
 import { Pager, defaultPageSize, gridPaging } from '../Pager';
@@ -34,6 +35,19 @@ function selectedGrantIds(values: string[]): number[] {
     if (Number.isInteger(n) && n > 0) ids.add(n);
   }
   return [...ids];
+}
+
+// AB#R-74, criterion 5: the link the editor returns to (Cancel, Save). Only the Assignment report's own link is accepted, so the
+// value cannot send the user to another site. Returns the path and query, or undefined.
+function reportReturnTo(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const u = new URL(raw.slice(0, 2000), 'http://localhost');
+    if (u.pathname !== REPORT_GRIDS.assignment.path) return undefined;
+    return `${u.pathname}${u.search}`;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function grantRoutes({ req, res, url, send, store, upstream }: RouteContext): Promise<unknown> {
@@ -424,100 +438,42 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
     return send(303, '', { Location: `/grants/${grant.id}` });
   }
 
-  // ST-011: Edit Grantor Assignment; refused while pam.feature.assignmentEdit is off.
-  const editAsg = /^\/grants\/(\d+)\/edit-assignment$/.exec(url.pathname);
+  // AB#R-74, criterion 1 (story: edit assignments only from the Assignment report): the single-grant Edit Grantor Assignment page
+  // (/grants/:id/edit-assignment) is removed. Its GET and POST fall through to NEXT (not found).
 
-  if (editAsg && (req.method === 'GET' || req.method === 'POST')) {
-    if (!isAssignmentEditEnabled()) return send(404, 'Not found');
-    // Authenticated principal required (same mechanism as the other write routes).
-    if (!currentUser(req)) return send(401, 'Sign in required.');
-    if (req.method === 'POST') {
-      const src = [req.headers.origin, req.headers.referer].find((v) => typeof v === 'string' && v !== '') as string | undefined;
-      let sameSite = false;
-      if (src) {
-        try {
-          sameSite = new URL(src).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase();
-        } catch {
-          sameSite = false;
-        }
-      } else {
-        sameSite = req.headers['sec-fetch-site'] === 'same-origin';
-      }
-      if (!sameSite) return send(403, 'Forbidden');
-    }
-    const grant = store.getGrant(Number(editAsg[1]));
-    if (!grant) return send(404, 'Not found');
-    // ST-022 AC3 (PERM-16): only MGM grants may have their grantor assignment edited.
-    if (grant.gsModule !== 'MGM') {
-      return send(403, 'Grantor assignments can be edited only for MGM grants.');
-    }
-    const show = (errors?: Record<string, string>, saved = false, status = 200, values?: Record<string, { name: string; phone: string; email: string; startDate: string; endDate: string; action?: string }>) =>
-      send(status, htmlPage('Edit Grantor Assignment',
-        renderToStaticMarkup(createElement(EditGrantorAssignment, { grant, assignments: store.listGrantorAssignments(grant.id), errors, saved, values })),
-        '/grants', `<script>${CONFIRM_ASSIGNMENT_SCRIPT}</script><script>${ASSIGNMENT_SELECTION_SCRIPT}</script>`));
-    if (req.method === 'GET') return show();
-    const body = await readBody(req, 100_000);
-    // ST-038-AC1: every existing role is validated, whether or not the client submitted its id.
-    const edits = store.listGrantorAssignments(grant.id)
-      .map((a) => a.id)
-      .map((id) => ({
-        id,
-        name: body.get(`name-${id}`) ?? '',
-        phone: body.get(`phone-${id}`) ?? '',
-        email: body.get(`email-${id}`) ?? '',
-        startDate: body.get(`start-${id}`) ?? '',
-        endDate: body.get(`end-${id}`) ?? '',
-        action: body.get(`action-${id}`) ?? '',
-      }));
-    const redisplay = Object.fromEntries(edits.map((e) => [String(e.id), e]));
-    // ST-038 (VAL-19 to VAL-21), criteria 1-4.
-    const choiceErrors = validateAssignmentChoices(edits);
-    if (Object.keys(choiceErrors).length > 0) return show(choiceErrors, false, 400, redisplay);
-    // AB#FIX-07, criterion 2: the store applies each row's Change (submitted values), Remove (row removed) or Keep (no change).
-    // AB#ST-009, criterion 1: the history rows record the signed-in user.
-    const errors = store.updateGrantorAssignments(grant.id, edits, currentUser(req)?.name ?? '');
-    if (errors) return show(errors, false, 400, redisplay);
-    // AB#ST-059, criteria 1-2 (TR-INT-05): with the switch off (PAM_FEATURE_UPSTREAMWRITEBACK unset or false) the assignment is saved
-    // to the PAM database only and no upstream call is made. ST-016 AC1: with the switch on, retry a failing upstream call, log it,
-    // and do not report success.
-    if (isUpstreamWritebackEnabled()) {
-      const ok = await writebackWithRetry(
-        upstream,
-        { grantId: grant.id, fain: grant.fain, assignments: store.listGrantorAssignments(grant.id) },
-        (attempt, message) => store.logWritebackError(grant.id, attempt, message)
-      );
-      if (!ok) {
-        return show({ form: 'The assignment could not be sent to the upstream system. The failure has been logged.' }, false, 502);
-      }
-    }
-    return show(undefined, true);
-  }
-
-  // AB#PAM-11, criteria 1-3 (N-03, AC1-AC3, FR-GDP-09, FR-CON-05): Edit Grantor Assignment for the grants ticked on the Grants grid.
-  // Only MGM grants are shown and saved (others are managed elsewhere). Each selected grant gets one new assignment with a start
+  // AB#PAM-11, criteria 1-3 (N-03, AC1-AC3, FR-GDP-09, FR-CON-05): Edit Grantor Assignment for the grants ticked on the Assignment
+  // report (AB#R-74). Only MGM grants are shown and saved. Each selected grant gets one new assignment with a start
   // date, written to the grant history. Refused while pam.feature.assignmentEdit is off.
   if (url.pathname === '/grants/edit-assignments' && (req.method === 'GET' || req.method === 'POST')) {
     if (!isAssignmentEditEnabled()) return send(404, 'Not found');
     const user = currentUser(req);
     if (!user) return send(401, 'Sign in required.');
-    // Only grants that exist and are MGM grants are kept; any other id is dropped.
+    // Only grants that exist and are MGM grants are kept.
     const reassignable = (ids: number[]): GrantRow[] =>
       ids.flatMap((id) => {
         const g = store.getGrant(id);
         return g !== undefined && g.gsModule === REASSIGNABLE_GS_MODULE ? [g] : [];
       });
-    const show = (grants: GrantRow[], errors: Record<string, string> = {}, saved = false, status = 200, values?: Record<string, BulkGrantorAssignmentValues>, skipped = 0) =>
+    const show = (grants: GrantRow[], errors: Record<string, string> = {}, saved = false, status = 200, values?: Record<string, BulkGrantorAssignmentValues>, skipped = 0, returnTo?: string) =>
       send(status, htmlPage('Edit Grantor Assignment',
-        renderToStaticMarkup(createElement(BulkEditGrantorAssignment, { grants, skipped, errors, saved, values })),
+        renderToStaticMarkup(createElement(BulkEditGrantorAssignment, { grants, skipped, errors, saved, values, returnTo })),
         '/grants', saved ? `<script>${CLEAR_GRANT_SELECTION_SCRIPT}</script>` : ''));
     if (req.method === 'GET') {
       const ids = selectedGrantIds(url.searchParams.getAll('grants'));
-      const grants = reassignable(ids);
-      return show(grants, {}, false, 200, undefined, ids.length - grants.length);
+      // AB#R-74, criterion 2: with no grant ticked the editor opens with no grants (its empty message), as before.
+      const grants = ids.length === 0 ? [] : reassignable(ids);
+      return show(grants, {}, false, 200, undefined, ids.length - grants.length, reportReturnTo(url.searchParams.get('returnTo')));
     }
     if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
     const body = await readBody(req, 100_000);
-    const grants = reassignable(selectedGrantIds(body.getAll('grant')));
+    const submitted = selectedGrantIds(body.getAll('grant'));
+    // AB#R-74, criterion 3 (PERM-16): a change for any grant that is not an MGM grant (or does not exist) is refused.
+    const grants = reassignable(submitted);
+    if (grants.length !== submitted.length) {
+      return send(403, 'Grantor assignments can be edited only for MGM grants.');
+    }
+    // AB#R-74, criterion 5: Cancel and Save return to the Assignment report with its filters (when the report sent the grants).
+    const returnTo = reportReturnTo(body.get('returnTo'));
     const fieldsOf = (id: number): BulkGrantorAssignmentValues => ({
       role: body.get(`role-${id}`) ?? '',
       name: body.get(`name-${id}`) ?? '',
@@ -528,7 +484,7 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
     const redisplay = Object.fromEntries(grants.map((g) => [String(g.id), fieldsOf(g.id)]));
     // Server-side checks of every row (role, name, phone, email, start date); errors are keyed "<grantId>.<field>".
     const errors = store.addGrantorAssignments(grants.map((g) => ({ grantId: g.id, ...fieldsOf(g.id) })), user.name);
-    if (errors) return show(grants, errors, false, 400, redisplay);
+    if (errors) return show(grants, errors, false, 400, redisplay, 0, returnTo);
     // AB#ST-059 / ST-016 AC1: the same upstream write-back as the single-grant edit, for each grant (see that route).
     if (isUpstreamWritebackEnabled()) {
       for (const g of grants) {
@@ -538,10 +494,12 @@ export async function grantRoutes({ req, res, url, send, store, upstream }: Rout
           (attempt, message) => store.logWritebackError(g.id, attempt, message)
         );
         if (!ok) {
-          return show(grants, { form: 'The assignment could not be sent to the upstream system. The failure has been logged.' }, false, 502, redisplay);
+          return show(grants, { form: 'The assignment could not be sent to the upstream system. The failure has been logged.' }, false, 502, redisplay, 0, returnTo);
         }
       }
     }
+    // AB#R-74, criterion 5: Save returns to the report with its filters.
+    if (returnTo !== undefined) return send(303, '', { Location: returnTo });
     return show([], {}, true);
   }
 

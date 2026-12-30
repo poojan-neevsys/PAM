@@ -199,11 +199,13 @@ export interface BulkEditGrantorAssignmentProps {
   errors?: Record<string, string>;
   saved?: boolean;
   values?: Record<string, BulkGrantorAssignmentValues>;
+  // AB#R-74, criterion 5: the Assignment report's link (with its filters) that Cancel and Save return to.
+  returnTo?: string;
 }
 
 // AB#PAM-11, criteria 1-3 (N-03, AC3): one new grantor assignment with a start date for each ticked grant. Errors are keyed
 // "<grantId>.<field>" (role, name, phone, email, start); "form" holds a form-level message. The server validates again on save.
-export function BulkEditGrantorAssignment({ grants, skipped = 0, errors = {}, saved = false, values = {} }: BulkEditGrantorAssignmentProps) {
+export function BulkEditGrantorAssignment({ grants, skipped = 0, errors = {}, saved = false, values = {}, returnTo }: BulkEditGrantorAssignmentProps) {
   const hasFieldErrors = Object.keys(errors).some((k) => k !== 'form');
   return (
     <main>
@@ -219,11 +221,12 @@ export function BulkEditGrantorAssignment({ grants, skipped = 0, errors = {}, sa
         </p>
       )}
       {grants.length === 0 && !saved && (
-        <p>No MGM grants are selected. Tick MGM grants on the Grants page, then select View selected.</p>
+        <p>No MGM grants are selected. Tick MGM grants on the Assignments report, then select Edit Grantor Assignment.</p>
       )}
       {grants.length > 0 && (
         <form method="post" action="/grants/edit-assignments" id="edit-grantor-assignments">
           <p>{grants.length === 1 ? '1 grant selected' : `${grants.length} grants selected`}</p>
+          {returnTo !== undefined && <input type="hidden" name="returnTo" value={returnTo} />}
           {grants.map((g) => {
             const v: BulkGrantorAssignmentValues = values[String(g.id)] ?? {
               role: 'GMS', name: '', phone: '', email: '', startDate: '',
@@ -261,7 +264,8 @@ export function BulkEditGrantorAssignment({ grants, skipped = 0, errors = {}, sa
           <button type="submit">Save</button>
         </form>
       )}
-      <a href="/grants">Back to grants</a>
+      {/* AB#R-74, criterion 5: Cancel returns to the Assignment report with its filters; without one, to the Grants page. */}
+      <a href={returnTo ?? '/grants'}>{returnTo !== undefined ? 'Cancel' : 'Back to grants'}</a>
     </main>
   );
 }

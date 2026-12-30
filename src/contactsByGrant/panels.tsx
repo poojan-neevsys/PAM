@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { Assignment, GrantRow } from '../contactStore';
-import { isAssignmentEditEnabled, isContactEditEnabled } from '../featureFlags';
+import { isContactEditEnabled } from '../featureFlags';
 import { EMPTY_VALUE, orEmptyDash } from '../emptyValue';
 import { NoItemsMessage } from '../Pager';
 import { FilterIconButtons, FilterSearchBox } from '../gridControls';
@@ -158,11 +158,7 @@ export function GrantActionLinks({ grant }: { grant: GrantRow }) {
           <a href={`/recipient-contacts/new?grant=${grant.id}`} className="btn-outline btn-outline-brand">ADD RECIPIENT CONTACT</a>{' '}
         </>
       )}
-      {isAssignmentEditEnabled() && grant.gsModule === 'MGM' && (
-        <>
-          <a href={`/grants/${grant.id}/edit-assignment`}>Edit Grantor Assignment</a>{' '}
-        </>
-      )}
+      {/* AB#R-74, criterion 1: no assignment edit link on Grant Detail; assignments are edited only from the Assignment report. */}
     </>
   );
 }
