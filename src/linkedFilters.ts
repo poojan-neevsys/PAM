@@ -25,12 +25,16 @@ const defaultCompare = (a: string, b: string) => a.localeCompare(b);
  * @param picked   picked value(s) per filter key; empty/null/undefined means not picked
  * @param readValue reads one filter's value(s) from a row
  * @param compare  sort order for the returned lists (default: localeCompare)
+ * @param base    optional choices per filter key (the report's own list). With no other filter picked, a key gets its whole base list;
+ *                 with other filters picked, the base list is narrowed to the values of the matching rows. Keys without a base list
+ *                 get the sorted values of the matching rows.
  */
 export function linkedFilterOptions<R, K extends string>(
   rows: readonly R[],
   picked: Partial<Record<K, LinkedPick>>,
   readValue: (row: R, filter: K) => LinkedRowValue,
   compare: (a: string, b: string) => number = defaultCompare,
+  base?: Partial<Record<K, readonly string[]>>,
 ): Record<K, string[]> {
   const keys = Object.keys(picked) as K[];
 
@@ -39,33 +43,39 @@ export function linkedFilterOptions<R, K extends string>(
     pickedLists[key] = toList(picked[key] as LinkedRowValue);
   }
 
+  // Each row's values are read once, for every filter key.
+  const rowValues = rows.map((row) => {
+    const values = {} as Record<K, string[]>;
+    for (const key of keys) values[key] = toList(readValue(row, key));
+    return values;
+  });
+
   const result = {} as Record<K, string[]>;
   for (const target of keys) {
+    const others = keys.filter((other) => other !== target && pickedLists[other].length > 0);
     const found = new Set<string>();
 
-    for (const row of rows) {
+    for (const values of rowValues) {
       // Row must match every other picked filter (own picks do not limit own list).
-      let matches = true;
-      for (const other of keys) {
-        if (other === target) continue;
-        const wanted = pickedLists[other];
-        if (wanted.length === 0) continue;
-        const have = toList(readValue(row, other));
-        if (!have.some((v) => wanted.includes(v))) {
-          matches = false;
-          break;
-        }
-      }
+      const matches = others.every((other) => values[other].some((v) => pickedLists[other].includes(v)));
       if (!matches) continue;
 
       // A row with several values counts for each of them.
-      for (const v of toList(readValue(row, target))) found.add(v);
+      for (const v of values[target]) found.add(v);
     }
 
     // A picked value always stays in its own list, so it can be cleared.
     for (const v of pickedLists[target]) found.add(v);
 
-    result[target] = [...found].sort(compare);
+    const baseList = base?.[target];
+    if (baseList !== undefined) {
+      // AB#pam-24 R-91, AC3: with no other filter picked, the whole base list comes back.
+      const kept = others.length === 0 ? [...baseList] : baseList.filter((v) => found.has(v));
+      for (const v of pickedLists[target]) if (!kept.includes(v)) kept.push(v);
+      result[target] = kept;
+    } else {
+      result[target] = [...found].sort(compare);
+    }
   }
 
   return result;

@@ -44,6 +44,8 @@ export interface CarryoverAlertsReportProps {
   rows: CarryoverAlertRow[];
   // The rows the filter boxes take their choices from (every Carryover row, so a choice stays listed once picked); defaults to rows.
   choiceRows?: CarryoverAlertRow[];
+  // AB#pam-24 R-91: the choices of each filter box, by filter key (linked to the other picks by the route). Used when given.
+  options?: Partial<Record<CarryoverFilterKey, string[]>>;
   // The selected value of each filter box; a box with no value shows Any (the ALERT box shows Carryover Available).
   filters?: CarryoverFilters;
   tile: CarryoverTile;
@@ -57,7 +59,7 @@ export interface CarryoverAlertsReportProps {
 // AB#ST-024, criterion 1 (FR-UI-10): the Carryover report. Two columns: the "All Carryovers" card (about 73%) holds the filters and
 // the grid; the "Carryover Alerts" card (about 26%) holds the one full-width tile. Read-only; the values are rendered as React text (escaped).
 // AB#PAM-10, FR-FLT-01 (AC2, AC3): the filter boxes' values are applied to the rows by the route (filterCarryoverRows).
-export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, totals, paging, controls }: CarryoverAlertsReportProps) {
+export function CarryoverAlertsReport({ rows, choiceRows, options, filters = {}, tile, totals, paging, controls }: CarryoverAlertsReportProps) {
   // AB#PAM-14, G-RPT-10 (AC8, AC9): the grid sorts by FAIN, ascending, unless the link names another column.
   const sortBase: string = REPORT_GRIDS.carryover.path;
   const sort = reportSortFrom(sortBase, 'fain', 'asc');
@@ -92,7 +94,7 @@ export function CarryoverAlertsReport({ rows, choiceRows, filters = {}, tile, to
         id={carryoverFilterName(label)}
         name={carryoverFilterName(label)}
         label={label}
-        options={choices[label as keyof typeof choices].map((c) => ({ value: c, label: c }))}
+        options={(options?.[keyOf[label]] ?? choices[label as keyof typeof choices]).map((c) => ({ value: c, label: c }))}
         selected={selected ?? (label === 'Alert' ? CARRYOVER_ALERT : '')}
       />
     );
