@@ -3,6 +3,7 @@ import { smtpMailer } from '../mailer';
 import type { Mailer, OutgoingEmail } from '../mailer';
 import { fetchMissingGrant, readMpaRoutingSettings, resolveRoutingInput, routePaymentRequest, storeUpstreamGrant } from '../mpaRouting';
 import type { UpstreamGrantSource } from '../mpaRouting';
+import { tableExists } from '../mpaRouting/lookup';
 import { createUpstreamGrantSource } from '../upstreamGrantSource';
 import { htmlBodyToText, matchGrantFound, parseMpaEmailDetails, parseMpaIntakeMessage, parseMpaRequestDetails, parseMpaRoutingDetails, readMpaRequestReasons } from './parse';
 import { decideMpaIntake, receiveMpaEmail } from './receive';
@@ -24,7 +25,10 @@ export async function processMpaIntakeMessage(
   mailer: Mailer = smtpMailer,
   // AB#ST-005, criterion 1: Upstream source for a grant that is not in PAM yet; configured from PAM_UPSTREAM_INGEST_URL
   // (null when no endpoint is configured; routing then fails when a grant must be loaded).
-  upstream: UpstreamGrantSource | null = createUpstreamGrantSource(env)
+  upstream: UpstreamGrantSource | null = createUpstreamGrantSource(env),
+  // AB#PAM-24, criterion 2: the time the email counts as received (the Simulate PMS email page sets it; a real email uses now).
+  // The due date of the request is set from this time.
+  receivedAt: Date = new Date()
 ): Promise<MpaIntakeResult> {
   const settings = readMpaIntakeSettings(env);
   const routingSettings = readMpaRoutingSettings(env);
@@ -58,7 +62,7 @@ export async function processMpaIntakeMessage(
       decideMpaIntake(email, settings) === 'processed'
         ? await fetchMissingGrant(db, details.documentNumber, upstream)
         : null;
-    result = receiveMpaEmail(db, settings, email, new Date(), matchGrantFound(email), (requestId) => {
+    result = receiveMpaEmail(db, settings, email, receivedAt, matchGrantFound(email), (requestId) => {
       // ST-012 criterion 5: the intake details and the initial routing are recorded as field changes.
       const routing = withRequestChanges(db, requestId, 'System', new Date().toISOString(), () => {
         storeRequestedAmount(db, requestId, details.requestedAmount);
@@ -110,4 +114,42 @@ export async function processMpaIntakeMessage(
     }
   }
   return result;
+}
+
+// AB#PAM-24, criterion 1: real document numbers for the Simulate PMS email test cases, read from the grant data PAM holds.
+// inReview: a document number whose grant has owners (assignments). returnOfFunds: a document number of one grant.
+// twoGrants: a document number that belongs to two or more grants (null when none exists).
+export interface SimulationDocuments {
+  inReview: string | null;
+  returnOfFunds: string | null;
+  twoGrants: string | null;
+}
+
+export function findSimulationDocuments(dbPath: string): SimulationDocuments {
+  const db = new DatabaseSync(dbPath);
+  try {
+    const empty: SimulationDocuments = { inReview: null, returnOfFunds: null, twoGrants: null };
+    const tables = ['grant_document_budget', 'grant_alert', 'grant_ffr_report', 'grant_upstream_document'].filter((t) =>
+      tableExists(db, t)
+    );
+    if (tables.length === 0) return empty;
+    // Every (document number, grant) pair PAM holds, with the document number trimmed.
+    const pairs = `SELECT DISTINCT TRIM(document_number) AS doc, grant_id AS grantId FROM (${tables
+      .map((t) => `SELECT document_number, grant_id FROM ${t}`)
+      .join(' UNION ALL ')}) WHERE TRIM(document_number) <> ''`;
+    const first = (sql: string): string | null => {
+      const row = db.prepare(sql).get() as unknown as { doc: string } | undefined;
+      return row ? String(row.doc) : null;
+    };
+    const twoGrants = first(`SELECT doc FROM (${pairs}) GROUP BY doc HAVING COUNT(*) >= 2 ORDER BY doc LIMIT 1`);
+    const returnOfFunds = first(`SELECT doc FROM (${pairs}) GROUP BY doc HAVING COUNT(*) = 1 ORDER BY doc LIMIT 1`);
+    const inReview = tableExists(db, 'grant_assignment')
+      ? first(
+          `SELECT p.doc AS doc FROM (${pairs}) p WHERE EXISTS (SELECT 1 FROM grant_assignment a WHERE a.grant_id = p.grantId) ORDER BY p.doc LIMIT 1`
+        )
+      : null;
+    return { inReview, returnOfFunds, twoGrants };
+  } finally {
+    db.close();
+  }
 }

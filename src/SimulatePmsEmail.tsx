@@ -1,6 +1,7 @@
 import type { DecisionEmailResult, DecisionRefusalReason, MpaDecisionAction } from './mpaDecision';
 import { extractAddress } from './mpaIntake';
 import type { MpaIntakeResult } from './mpaIntake';
+import type { SimulationDocuments } from './mpaIntake/process';
 import { isValidAddress } from './SendEmail';
 
 // AB#PAM-10, criteria 2-3 (FR-MPA-01, FR-MPA-13, PF-01, PF-03): the "Simulate PMS email" test page for administrators. A submitted
@@ -8,12 +9,42 @@ import { isValidAddress } from './SendEmail';
 // handling (processMpaDecisionEmail), and the page shows what happened. The route is refused in Production (server.ts).
 
 export type SimulationKind = 'intake' | 'decision';
-export type SimulationField = 'kind' | 'from' | 'subject' | 'body' | 'attachment' | 'form';
+export type SimulationField = 'kind' | 'from' | 'subject' | 'body' | 'attachment' | 'testCase' | 'receivedAt' | 'form';
 export type SimulationErrors = Partial<Record<SimulationField, string>>;
 export interface SimulationValues {
   from: string;
   subject: string;
   body: string;
+  // AB#PAM-24: the chosen test case and the received date and time (ET, YYYY-MM-DDTHH:mm), kept when the form is shown again.
+  testCase?: string;
+  receivedAt?: string;
+}
+
+// AB#PAM-24, criterion 1 (FR-MPA-01): the test cases. Picking one fills the subject and body (the user can still change them).
+export const SIMULATE_TEST_CASES: readonly string[] = ['In Review', 'Needs Routing', 'Return of Funds', 'Two grants', 'Custom'];
+export const SIMULATE_TEST_MODE_OFF_MESSAGE = 'Test mode is off, so nothing was sent. Turn on test mode to use this page.';
+export const SIMULATE_NO_TWO_GRANTS_MESSAGE = 'No document number with two grants was found.';
+
+// AB#PAM-24, criterion 1: the text each test case fills in. Custom is empty. The document number, reason and amount are read
+// from the body by the intake ($ marks the amount). A document number is left out when none was found.
+export function simulationPresets(documents: SimulationDocuments | undefined): Record<string, { subject: string; body: string }> {
+  const docLine = (doc: string | null | undefined): string => (doc ? `Document number: ${doc}\n` : '');
+  return {
+    'In Review': {
+      subject: 'Payment Request',
+      body: `${docLine(documents?.inReview)}Reason: Expired Payment\nAmount: $1000.00`,
+    },
+    'Needs Routing': { subject: 'Payment Request', body: 'Amount: $1000.00' },
+    'Return of Funds': {
+      subject: 'Payment Request',
+      body: `${docLine(documents?.returnOfFunds)}Reason: Return of Funds\nAmount: $1000.00`,
+    },
+    'Two grants': {
+      subject: 'Payment Request',
+      body: `${docLine(documents?.twoGrants)}Amount: $1000.00`,
+    },
+    Custom: { subject: '', body: '' },
+  };
 }
 export interface SimulationResult {
   // warning: the change was saved but its notification email could not be sent (yellow, with an optional link).
@@ -147,7 +178,22 @@ export function decisionResultText(result: DecisionEmailResult): SimulationResul
 
 // Client-side helper: reads the chosen attachment into the hidden fields as base64 and then submits the form. Without a file
 // the form is submitted as it is. The file input has no name, so the file itself is never sent as a form field.
-export const SIMULATE_SCRIPT = `(function(){
+// AB#PAM-24, criterion 1: picking a test case fills the subject and body fields from its preset (the values are JSON, not user input).
+function simulatePresetScript(documents: SimulationDocuments | undefined): string {
+  return `(function(){
+var sel=document.getElementById('simulate-test-case');if(!sel)return;
+var presets=${JSON.stringify(simulationPresets(documents))};
+sel.addEventListener('change',function(){
+var p=Object.prototype.hasOwnProperty.call(presets,sel.value)?presets[sel.value]:null;if(!p)return;
+document.getElementById('simulate-subject').value=p.subject;
+document.getElementById('simulate-body').value=p.body;
+});
+})();`;
+}
+
+// The page script: the test case presets (AB#PAM-24, criterion 1) and the attachment reader.
+export function simulateScript(documents: SimulationDocuments | undefined): string {
+  return `${simulatePresetScript(documents)}(function(){
 var f=document.getElementById('simulate-form');if(!f||!window.FileReader)return;
 var file=document.getElementById('simulate-attachment');
 var err=document.getElementById('simulate-attachment-error');
@@ -171,6 +217,7 @@ reader.onerror=function(){if(err)err.textContent='The attachment could not be re
 reader.readAsArrayBuffer(picked);
 });
 })();`;
+}
 
 // AB#R-62: the same yellow colours as the "Saved. The notification email could not be sent." notice (EmailNotSentNotice).
 const SAVED_EMAIL_NOT_SENT_STYLE = { background: '#FFF4E5', borderLeft: '4px solid #8A4B00', padding: '12px 16px' } as const;
@@ -180,9 +227,10 @@ export interface SimulatePmsEmailPageProps {
   values: SimulationValues;
   errors: SimulationErrors;
   result?: SimulationResult;
+  documents?: SimulationDocuments;
 }
 
-export function SimulatePmsEmailPage({ kind, values, errors, result }: SimulatePmsEmailPageProps) {
+export function SimulatePmsEmailPage({ kind, values, errors, result, documents }: SimulatePmsEmailPageProps) {
   return (
     <main>
       <h1>Simulate PMS email</h1>
@@ -221,6 +269,39 @@ export function SimulatePmsEmailPage({ kind, values, errors, result }: SimulateP
           </p>
           {errors.kind !== undefined && <p role="alert">{errors.kind}</p>}
         </fieldset>
+        <p>
+          <label htmlFor="simulate-test-case">Test case</label>{' '}
+          <select
+            id="simulate-test-case"
+            name="testCase"
+            required
+            defaultValue={values.testCase ?? ''}
+            aria-invalid={errors.testCase !== undefined ? 'true' : undefined}
+            aria-describedby={errors.testCase !== undefined ? 'simulate-test-case-error' : undefined}
+          >
+            <option value="">Choose a test case</option>
+            {SIMULATE_TEST_CASES.map((testCase) => (
+              <option key={testCase} value={testCase}>
+                {testCase}
+              </option>
+            ))}
+          </select>
+          {errors.testCase !== undefined && <span id="simulate-test-case-error" role="alert">{errors.testCase}</span>}
+          {documents !== undefined && documents.twoGrants === null && <span> {SIMULATE_NO_TWO_GRANTS_MESSAGE}</span>}
+        </p>
+        <p>
+          <label htmlFor="simulate-received">Received date and time (ET)</label>{' '}
+          <input
+            id="simulate-received"
+            name="receivedAt"
+            type="datetime-local"
+            required
+            defaultValue={values.receivedAt ?? ''}
+            aria-invalid={errors.receivedAt !== undefined ? 'true' : undefined}
+            aria-describedby={errors.receivedAt !== undefined ? 'simulate-received-error' : undefined}
+          />
+          {errors.receivedAt !== undefined && <span id="simulate-received-error" role="alert">{errors.receivedAt}</span>}
+        </p>
         <p>
           <label htmlFor="simulate-from">Sender (From)</label>
           <input

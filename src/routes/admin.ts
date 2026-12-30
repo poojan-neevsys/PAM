@@ -10,8 +10,10 @@ import { processMpaDecisionEmail } from '../mpaDecision';
 import { processMpaIntakeMessage, readMpaIntakeSettings } from '../mpaIntake';
 import type { MpaIntakeMessage } from '../mpaIntake';
 import { ROUTING_SAVED_EMAIL_NOT_SENT_MESSAGE } from '../mpaIntake/reroute';
-import { SIMULATE_FAILED_MESSAGE, SIMULATE_SCRIPT, SimulatePmsEmailPage, decisionResultText, intakeResultText, parseSimulatedEmail, savedEmailNotSentResult } from '../SimulatePmsEmail';
-import type { SimulatePmsEmailPageProps, SimulationResult } from '../SimulatePmsEmail';
+import { SIMULATE_FAILED_MESSAGE, SIMULATE_NO_TWO_GRANTS_MESSAGE, SIMULATE_TEST_CASES, SIMULATE_TEST_MODE_OFF_MESSAGE, SimulatePmsEmailPage, decisionResultText, intakeResultText, parseSimulatedEmail, savedEmailNotSentResult, simulateScript } from '../SimulatePmsEmail';
+import type { SimulatePmsEmailPageProps, SimulationErrors, SimulationResult } from '../SimulatePmsEmail';
+import { findSimulationDocuments } from '../mpaIntake/process';
+import { isTestModeEnabled } from '../featureFlags';
 import { readSignInEvents } from '../signIn';
 import { userLoginsPage } from '../signInPages';
 import { REFERENCE_LIST, addReferenceRows, nextReferenceSortOrder, readReferenceList } from '../configTables';
@@ -20,6 +22,60 @@ import { NEXT, RouteContext, readBody } from './context';
 
 // AB#PAM-11, criterion 5 (N-02, FR-ADM): the maximum length of a grant program name added on Administration.
 const GRANT_PROGRAM_NAME_MAX = 200;
+
+// AB#PAM-24, criterion 2: the Simulate PMS email received time is read and shown as US Eastern time (ET).
+const ET_ZONE = 'America/New_York';
+const etFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: ET_ZONE,
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+// The ET wall-clock parts of an instant.
+function etParts(date: Date): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
+  const parts = Object.fromEntries(etFormatter.formatToParts(date).map((p) => [p.type, p.value]));
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour),
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+  };
+}
+
+// The value of a datetime-local input (YYYY-MM-DDTHH:mm) that shows the instant in ET.
+function etInputValue(date: Date): string {
+  const p = etParts(date);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+// The instant named by an ET date and time (YYYY-MM-DDTHH:mm); null when the text is not a real date and time.
+function etInputToDate(value: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!m) return null;
+  const [year, month, day, hour, minute] = m.slice(1).map(Number);
+  const wallAsUtc = new Date(Date.UTC(year, month - 1, day, hour, minute));
+  if (
+    isNaN(wallAsUtc.getTime()) ||
+    wallAsUtc.getUTCFullYear() !== year ||
+    wallAsUtc.getUTCMonth() !== month - 1 ||
+    wallAsUtc.getUTCDate() !== day ||
+    wallAsUtc.getUTCHours() !== hour ||
+    wallAsUtc.getUTCMinutes() !== minute
+  ) {
+    return null;
+  }
+  const shown = etParts(wallAsUtc);
+  const shownAsUtc = Date.UTC(shown.year, shown.month - 1, shown.day, shown.hour, shown.minute, shown.second);
+  return new Date(wallAsUtc.getTime() - (shownAsUtc - wallAsUtc.getTime()));
+}
 
 // AB#PAM-11, criterion 5 (N-02): the Grant Programs screen on Administration. It lists the count of grant programs in the reference
 // list and adds one; a name added here is in every grant program filter (the reference list grant-program is read by those filters).
@@ -180,23 +236,56 @@ export async function adminRoutes({ req, url, send, store }: RouteContext): Prom
   // page shows the request created (with its status), or why the email was refused.
   if (url.pathname === '/admin/simulate-email' && (req.method === 'GET' || req.method === 'POST')) {
     if (isProductionDeployment()) return send(404, 'Not found');
-    const showSimulate = (props: SimulatePmsEmailPageProps, status = 200) =>
-      send(
+    // AB#PAM-24, criterion 1: the test cases use real document numbers from this database (In Review, Return of Funds, Two grants).
+    const showSimulate = (props: SimulatePmsEmailPageProps, status = 200) => {
+      const documents = findSimulationDocuments(store.path);
+      return send(
         status,
         htmlPage(
           'Simulate PMS email',
-          renderToStaticMarkup(createElement(SimulatePmsEmailPage, props)),
+          renderToStaticMarkup(createElement(SimulatePmsEmailPage, { ...props, documents })),
           '/admin/simulate-email',
-          `<script>${SIMULATE_SCRIPT}</script>`
+          `<script>${simulateScript(documents)}</script>`
         )
       );
+    };
     if (req.method === 'GET') {
-      return showSimulate({ kind: 'intake', values: { from: '', subject: '', body: '' }, errors: {} });
+      // AB#PAM-24, criterion 1 and 2: no test case yet; the received time starts at now (ET).
+      return showSimulate({
+        kind: 'intake',
+        values: { from: '', subject: '', body: '', testCase: '', receivedAt: etInputValue(new Date()) },
+        errors: {},
+      });
     }
     if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
-    const parsed = parseSimulatedEmail(await readBody(req, 20_000));
+    const body = await readBody(req, 20_000);
+    const parsed = parseSimulatedEmail(body);
+    // AB#PAM-24, criterion 3: with test mode off nothing is sent; the page says why and keeps what was typed.
+    if (!isTestModeEnabled(process.env)) {
+      return showSimulate({ kind: parsed.kind, values: parsed.values, errors: { form: SIMULATE_TEST_MODE_OFF_MESSAGE } }, 400);
+    }
+    // AB#PAM-24, criteria 1-2: the test case is required, and the received time (ET) sets the due date of the request.
+    const testCase = (body.get('testCase') ?? '').trim();
+    const receivedText = (body.get('receivedAt') ?? '').trim();
+    const receivedAt = etInputToDate(receivedText);
+    const testErrors: SimulationErrors = {};
+    if (!SIMULATE_TEST_CASES.includes(testCase)) testErrors.testCase = 'Choose a test case.';
+    // AB#PAM-24, criterion 1: the Two grants case needs a document number that belongs to two grants; without one nothing is sent.
+    else if (testCase === 'Two grants' && findSimulationDocuments(store.path).twoGrants === null) {
+      testErrors.testCase = SIMULATE_NO_TWO_GRANTS_MESSAGE;
+    }
+    if (receivedAt === null) testErrors.receivedAt = 'Enter the received date and time (ET).';
     const { input } = parsed;
-    if (!input) return showSimulate({ kind: parsed.kind, values: parsed.values, errors: parsed.errors }, 400);
+    if (!input || receivedAt === null || Object.keys(testErrors).length > 0) {
+      return showSimulate(
+        {
+          kind: parsed.kind,
+          values: { ...parsed.values, testCase, receivedAt: receivedText },
+          errors: { ...parsed.errors, ...testErrors },
+        },
+        400
+      );
+    }
     // The To of the simulated email is this environment's MPA intake address, as the mail transport would deliver it.
     const message: MpaIntakeMessage = {
       from: input.from,
@@ -208,7 +297,8 @@ export async function adminRoutes({ req, url, send, store }: RouteContext): Prom
     let result: SimulationResult;
     try {
       if (input.kind === 'intake') {
-        const outcome = await processMpaIntakeMessage(store.path, message, process.env);
+        // AB#PAM-24, criterion 2: the received time is the time the email is received (it sets the due date).
+        const outcome = await processMpaIntakeMessage(store.path, message, process.env, undefined, undefined, receivedAt);
         const status =
           outcome.paymentRequestId === null ? '' : (store.getPaymentRequestWorkflow(outcome.paymentRequestId)?.status ?? '');
         result = intakeResultText(outcome, status);
