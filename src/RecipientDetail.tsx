@@ -15,6 +15,8 @@ import { isContactEditEnabled } from './featureFlags';
 import { AlertCards } from './PaymentRequestDetail';
 import { AlertBadges, gridAlertStyle } from './PaymentRequestsQueue';
 import { activityDetail, formatRailTime } from './GrantDetailRightRail';
+import { NoteActions, NoteDeleteConfirm, NoteEditForm, canDeleteNote, canEditNote, canFollowUpNote } from './NoteActions';
+import type { NoteActionNote, NoteActionUser } from './NoteActions';
 
 // AB#PAM-10, criteria 2-3 (FR-REC-03): the summary card values of one recipient, read from its grants' records.
 export interface RecipientSummary {
@@ -415,6 +417,10 @@ export interface RecipientNoteRecord {
   createdAt: string;
   taskDueDate: string;
   taskStatus: string;
+  // AB#R-82: the note a follow-up answers (null for a note of its own), and who and when a task was completed.
+  parentId: number | null;
+  completedBy: string;
+  completedAt: string;
 }
 
 // AB#R-81, criterion 4: the Search text, the Filters (user, note tag, date range) of the Notes tab, and the order.
@@ -473,14 +479,29 @@ export function RecipientNotesSection({
   today,
   hiddenFields,
   path,
+  user,
+  noteUei,
+  editNoteId,
+  replyNoteId,
+  deleteNoteId,
 }: {
   view: RecipientNotesView;
   today: string;
   hiddenFields: Record<string, string>;
   path: string;
+  // AB#R-82: the signed-in user (author and OGM Tech checks) and the UEI the note actions post with.
+  user: NoteActionUser;
+  noteUei: string;
+  // AB#R-82: the note whose Edit, Follow Up or Delete step is open (from the link), if any.
+  editNoteId?: number;
+  replyNoteId?: number;
+  deleteNoteId?: number;
 }) {
   const { filter, notes, newestFirst } = view;
   const base: Record<string, string> = { ...hiddenFields, tab: 'notes' };
+  // AB#R-82: the server checks name and UEI with each note action (the same keys as the page link).
+  const actionFields: Record<string, string> = { ...hiddenFields, uei: noteUei };
+  const actionPath = '/recipient-detail/note';
   // The page's query with the current search and filters, minus or plus the given fields (an empty value removes a field).
   const params = (overrides: Record<string, string>): URLSearchParams => {
     const p = new URLSearchParams(base);
@@ -500,6 +521,97 @@ export function RecipientNotesSection({
   };
   const filtersOpen = filter.user !== '' || filter.tag !== '' || filter.startDate !== '' || filter.endDate !== '';
   const clearHref = `${path}?${new URLSearchParams(base).toString()}`;
+  // AB#R-82: a link to this page (same filters and order) with one note action step open.
+  const pageHref = (extra: Record<string, string>): string => `${path}?${params(extra).toString()}`;
+  // AB#R-82, criterion 3: a reply is shown under the note it follows, indented. Replies whose note is not in the list show as notes.
+  const shownIds = new Set(notes.map((n) => n.id));
+  const repliesOf = new Map<number, RecipientNoteRecord[]>();
+  for (const n of notes) {
+    if (n.parentId !== null && shownIds.has(n.parentId)) {
+      repliesOf.set(n.parentId, [...(repliesOf.get(n.parentId) ?? []), n]);
+    }
+  }
+  const topLevel = notes.filter((n) => n.parentId === null || !shownIds.has(n.parentId));
+  // AB#R-82: one note card with its action links and the open step (Edit, Delete confirmation or Follow Up), then its replies.
+  const renderNote = (n: RecipientNoteRecord, isReply: boolean): ReactNode => {
+    // AB#R-81, criterion 2: an open task past its due date is shown in red.
+    const isOverdue = n.taskStatus.toLowerCase() === 'open' && n.taskDueDate !== '' && n.taskDueDate < today;
+    // A task is a note with a task status (the server's rule for Mark Complete).
+    const noteActionRecord: NoteActionNote = {
+      id: n.id,
+      authorId: n.createdBy,
+      isTask: n.taskStatus !== '',
+      taskStatus: n.taskStatus,
+      parentNoteId: n.parentId,
+    };
+    const replies = repliesOf.get(n.id) ?? [];
+    return (
+      <li
+        key={n.id}
+        style={{
+          background: '#f2f2f2', borderRadius: '4px', padding: '0.75rem', marginBottom: '0.5rem',
+          marginLeft: isReply ? '2rem' : undefined,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <span className="badge">{orEmptyDash(n.tag)}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span
+              aria-hidden="true"
+              style={{
+                width: 32, height: 32, borderRadius: '50%', background: '#1F3864', color: '#FFFFFF',
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 'bold',
+              }}
+            >
+              {initialsOf(n.createdBy)}
+            </span>
+            <strong>{`${orEmptyDash(n.createdBy)}: ${formatRailTime(n.createdAt)}`}</strong>
+          </div>
+        </div>
+        <p style={{ whiteSpace: 'pre-line', margin: '0.5rem 0 0' }}>{htmlToPlainText(n.text) || EMPTY_VALUE}</p>
+        {n.taskDueDate !== '' && (
+          <p style={{ margin: '0.5rem 0 0', color: isOverdue ? '#C00000' : undefined }}>
+            {`Task Due Date: ${formatDisplayDate(n.taskDueDate)} | Task Status: ${orEmptyDash(n.taskStatus)}`}
+          </p>
+        )}
+        <NoteActions
+          note={noteActionRecord}
+          user={user}
+          actionPath={actionPath}
+          hiddenFields={actionFields}
+          pageHref={pageHref}
+        />
+        {deleteNoteId === n.id && canDeleteNote(noteActionRecord, user) && (
+          <NoteDeleteConfirm note={noteActionRecord} actionPath={actionPath} hiddenFields={actionFields} cancelHref={pageHref({})} />
+        )}
+        {editNoteId === n.id && canEditNote(noteActionRecord, user) && (
+          <NoteEditForm
+            note={noteActionRecord}
+            mode="edit"
+            text={n.text}
+            tag={n.tag}
+            actionPath={actionPath}
+            hiddenFields={actionFields}
+            cancelHref={pageHref({})}
+          />
+        )}
+        {replyNoteId === n.id && canFollowUpNote(noteActionRecord) && (
+          <NoteEditForm
+            note={noteActionRecord}
+            mode="reply"
+            text=""
+            tag=""
+            actionPath={actionPath}
+            hiddenFields={actionFields}
+            cancelHref={pageHref({})}
+          />
+        )}
+        {replies.length > 0 && (
+          <ul style={{ listStyle: 'none', padding: 0, margin: '0.5rem 0 0' }}>{replies.map((r) => renderNote(r, true))}</ul>
+        )}
+      </li>
+    );
+  };
   return (
     // AB#R-81, criterion 1: the card is full width under the tabs.
     <section aria-labelledby="recipient-notes-title" id="recipient-notes" className="card" style={{ width: '100%' }}>
@@ -551,35 +663,7 @@ export function RecipientNotesSection({
         <p>No notes to display</p>
       ) : (
         <ul style={{ listStyle: 'none', padding: 0, margin: '0.75rem 0 0' }}>
-          {notes.map((n) => {
-            // AB#R-81, criterion 2: an open task past its due date is shown in red.
-            const isOverdue = n.taskStatus.toLowerCase() === 'open' && n.taskDueDate !== '' && n.taskDueDate < today;
-            return (
-              <li key={n.id} style={{ background: '#f2f2f2', borderRadius: '4px', padding: '0.75rem', marginBottom: '0.5rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <span className="badge">{orEmptyDash(n.tag)}</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: 32, height: 32, borderRadius: '50%', background: '#1F3864', color: '#FFFFFF',
-                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 'bold',
-                      }}
-                    >
-                      {initialsOf(n.createdBy)}
-                    </span>
-                    <strong>{`${orEmptyDash(n.createdBy)}: ${formatRailTime(n.createdAt)}`}</strong>
-                  </div>
-                </div>
-                <p style={{ whiteSpace: 'pre-line', margin: '0.5rem 0 0' }}>{htmlToPlainText(n.text) || EMPTY_VALUE}</p>
-                {n.taskDueDate !== '' && (
-                  <p style={{ margin: '0.5rem 0 0', color: isOverdue ? '#C00000' : undefined }}>
-                    {`Task Due Date: ${formatDisplayDate(n.taskDueDate)} | Task Status: ${orEmptyDash(n.taskStatus)}`}
-                  </p>
-                )}
-              </li>
-            );
-          })}
+          {topLevel.map((n) => renderNote(n, false))}
         </ul>
       )}
     </section>

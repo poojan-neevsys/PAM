@@ -23,7 +23,7 @@ import { RECIPIENT_RECENT_ACTIVITY_LIMIT, RecipientContactsSection, RecipientDet
 import type { RecipientSummary } from '../RecipientDetail';
 import { contactsShell } from '../layout';
 import { defaultPageSize, gridPaging, parsePage } from '../Pager';
-import { currentUser } from './access';
+import { currentGroups, currentUser, isSameSiteRequest } from './access';
 import { NEXT, RouteContext, distinctSorted, exportTooLargePage, multiParam, readBody, sendWorkbook, textOrDash } from './context';
 import { assignmentsOfGrants, grantFilterChoices, reportFilterLists } from './grantHelpers';
 
@@ -297,6 +297,51 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     return send(303, '', { Location: recipientQuery({}) });
   }
 
+  // AB#R-82: the note actions of the Notes tab (Edit, Delete, Follow Up, Mark Complete). The same rules as the NoteActions links:
+  // Edit = the author only; Delete = the author or OGM Tech (the note is hidden, its record kept); Follow Up = any user, one level only
+  // (a reply has no Follow Up); Complete = any user, on a task (saves who and when). A refused user gets 403.
+  const noteAction = /^\/recipient-detail\/note\/(edit|delete|follow-up|complete)$/.exec(url.pathname);
+  if (req.method === 'POST' && noteAction) {
+    const user = currentUser(req);
+    if (!user) return send(401, 'Sign in required.');
+    if (!isSameSiteRequest(req)) return send(403, 'Forbidden');
+    const body = await readBody(req);
+    const name = (body.get('name') ?? '').trim().slice(0, 200);
+    const uei = (body.get('uei') ?? '').trim().slice(0, 100);
+    const id = Number((body.get('id') ?? '').trim());
+    if (name === '' || uei === '' || !Number.isSafeInteger(id) || id <= 0) return send(400, 'Bad request');
+    const existing = store.recipientNoteForAction(id, uei);
+    if (!existing) return send(404, 'Not found');
+    const actor = user.email.trim().toLowerCase();
+    const isAuthor = existing.createdBy === actor;
+    // OGM Tech users are the OGM_TECH_USERS group (see access.ts).
+    const isOgmTech = currentGroups(req).has('OGM_TECH_USERS');
+    const action = noteAction[1];
+    if (action === 'edit' || action === 'follow-up') {
+      const text = (body.get('note') ?? '').trim();
+      const tag = (body.get('tag') ?? '').trim();
+      if (text === '' || text.length > 2000 || tag.length > 50) return send(400, 'Bad request');
+      if (action === 'edit') {
+        if (!isAuthor) return send(403, 'Forbidden');
+        store.updateRecipientNote(id, text, tag);
+      } else {
+        if (existing.parentId !== null) return send(403, 'Forbidden');
+        store.addRecipientReply(user.email, uei, id, text, tag);
+      }
+    } else if (action === 'delete') {
+      if (!isAuthor && !isOgmTech) return send(403, 'Forbidden');
+      store.hideRecipientNote(id);
+    } else {
+      if (existing.taskStatus === '') return send(400, 'Bad request');
+      const completed = existing.taskStatus.toLowerCase() !== 'completed';
+      store.setRecipientTaskCompletion(id, user.email, completed);
+    }
+    const p = new URLSearchParams({ name });
+    if (uei !== '') p.set('uei', uei);
+    p.set('tab', 'notes');
+    return send(303, '', { Location: `/recipient-detail?${p.toString()}` });
+  }
+
   // AB#ST-003, criterion 6 (FR-GEN-03): Recipient Detail. The recipient's grants (expanded) and its Assignments panel.
   // AB#PAM-10, criteria 2-5 (FR-REC-03, FR-REC-04, FR-REC-05): Recipient Detail is its own page with the tabs Recipient Information
   // (default), Contacts (?tab=contacts) and History (?tab=history). A recipient is its name and, when the link gives one, its UEI
@@ -336,6 +381,13 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
     if (tab === 'notes') {
       const total = store.countRecipientNotes(noteUei);
       const notesView = recipientNotesView(store.listRecipientNotes(noteUei, total), url.searchParams);
+      // AB#R-82: the signed-in viewer (the same author and OGM Tech checks as the POST route) and the open note step, if any.
+      const viewer = currentUser(req);
+      const noteUser = { id: viewer ? viewer.email.trim().toLowerCase() : '', isOgmTech: currentGroups(req).has('OGM_TECH_USERS') };
+      const openNoteId = (key: string): number | undefined => {
+        const v = Number(url.searchParams.get(key) ?? '');
+        return Number.isSafeInteger(v) && v > 0 ? v : undefined;
+      };
       const notesPage = renderToStaticMarkup(
         createElement(
           RecipientDetailFrame,
@@ -345,6 +397,11 @@ export async function recipientRoutes({ req, res, url, send, store }: RouteConte
             today: easternToday(),
             hiddenFields: uei === undefined ? { name } : { name, uei },
             path: url.pathname,
+            user: noteUser,
+            noteUei,
+            editNoteId: openNoteId('editNote'),
+            replyNoteId: openNoteId('replyNote'),
+            deleteNoteId: openNoteId('deleteNote'),
           }),
           addNoteDialogFor(url, name, noteUei)
         )
