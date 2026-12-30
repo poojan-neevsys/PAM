@@ -34,6 +34,8 @@ export interface PaymentRequestRow {
   // AB#ST-025 / BR-MPA-70: computed alert tags (PmtReq ...) of an undecided request; empty when none.
   alertTags?: string[];
   fain: string;
+  // AB#R-68, criterion 1: each FAIN of the request on its own (fain joins them).
+  fainValues?: string[];
   recipient: string;
   receivedDate: string;
   dueDate: string;

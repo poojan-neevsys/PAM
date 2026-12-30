@@ -32,6 +32,8 @@ export class PaymentStore extends RecipientStore {
           requestNumber: q.requestNumber,
           alert: q.alert,
           fain: q.fain,
+          // AB#R-68, criterion 1: each FAIN of the request is listed on its own line, linked to its grant.
+          fainValues: q.fainValues,
           recipient: q.recipient,
           receivedDate: q.receivedDate,
           dueDate: q.dueDate,

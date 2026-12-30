@@ -238,7 +238,12 @@ export function PaymentRequestRows({ rows }: { rows: PaymentRequestRow[] }) {
             {/* AB#ST-003, criterion 1: the Request ID opens Payment Request Detail; FAIN and recipient open their records. */}
             <td><a href={paymentRequestDetailHref(r.id)}>{r.requestNumber}</a></td>
             <td><AlertBadges alerts={paymentRequestAlertList(r)} /></td>
-            <td><FainLink fain={r.fain} /></td>
+            {/* AB#R-68, criterion 1: each FAIN of the request is its own line, linked to its grant. */}
+            <td>
+              {(r.fainValues ?? [r.fain]).filter((f) => f.trim() !== '').map((f, i) => (
+                <span key={`${i}-${f}`} style={{ display: 'block' }}><FainLink fain={f} /></span>
+              ))}
+            </td>
             <td><ValueLink href={recipientDetailHref(r.recipient)} value={r.recipient} /></td>
             {/* AB#PAM-12, criterion 3: dates show as M/D/YYYY. */}
             <td>{formatDisplayDate(r.receivedDate)}</td>
@@ -374,12 +379,15 @@ export function HomePage({
     for (const r of paymentRequests) {
       const tags = paymentRequestAlertList(r).filter((a) => PAYMENT_REQUEST_CARD.items.includes(a));
       if (tags.length === 0) continue;
-      const item = prByFain.get(r.fain) ?? { alerts: [], alertSince: {} };
-      for (const t of tags) {
-        if (!item.alerts.includes(t)) item.alerts.push(t);
-        if (item.alertSince[t] === undefined || r.receivedDate < item.alertSince[t]) item.alertSince[t] = r.receivedDate;
+      // AB#R-68, criterion 3: the alert shows on each grant of the request.
+      for (const fain of (r.fainValues ?? [r.fain]).filter((f) => f.trim() !== '')) {
+        const item = prByFain.get(fain) ?? { alerts: [], alertSince: {} };
+        for (const t of tags) {
+          if (!item.alerts.includes(t)) item.alerts.push(t);
+          if (item.alertSince[t] === undefined || r.receivedDate < item.alertSince[t]) item.alertSince[t] = r.receivedDate;
+        }
+        prByFain.set(fain, item);
       }
-      prByFain.set(r.fain, item);
     }
   }
   const prItems = [...prByFain.values()];
